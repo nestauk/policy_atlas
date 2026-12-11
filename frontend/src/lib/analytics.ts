@@ -12,6 +12,11 @@ import posthog from "posthog-js";
 
 let started = false;
 
+/** The deployment that this build is for: `prod`, `staging`, or `local` when
+ *  the build names none. The API sends the same property with its events
+ *  (`posthog_environment` in backend/src/policy_atlas/core/posthog_ai.py). */
+const environment = import.meta.env.VITE_ENVIRONMENT || "local";
+
 /**
  * Cut each web address in a value down to its path.
  *
@@ -76,7 +81,11 @@ export function initAnalytics(): void {
     // The address can also hold content of a person's work, under parameter
     // names that change as the app grows. So each event loses everything
     // after the path of each address, whatever the parameter is called.
-    before_send: (event) => event && withoutQueries(event),
+    // The same step names the deployment, so one PostHog project can tell
+    // production from staging and from a developer's computer. It is done
+    // here and not with `register`, which a sign-out would clear.
+    before_send: (event) =>
+      event && withoutQueries({ ...event, properties: { ...event.properties, environment } }),
   });
   started = true;
 }

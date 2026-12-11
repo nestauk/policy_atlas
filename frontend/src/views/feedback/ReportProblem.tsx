@@ -13,8 +13,8 @@ import type { components } from "../../api/gen/types";
 import { useMe } from "../../api/queries";
 import { Button } from "../../ui/brand/Button";
 import { Checkbox } from "../../ui/brand/Checkbox";
-import { cn } from "../../ui/brand/cn";
-import { iconButtonClass } from "../../ui/brand/icons";
+import { ICON_HEADER, WarningIcon } from "../../ui/brand/icons";
+import { NAV_ICON_BUTTON_CLASS, NAV_ICON_GLYPH_CLASS } from "../../ui/brand/Nav";
 import { Sheet, SheetContent } from "../../ui/radix/Sheet";
 
 type Task = components["schemas"]["TaskOut"];
@@ -66,23 +66,9 @@ export function ReportProblem({ task }: { task: Task | undefined }) {
         aria-label="Report a problem"
         title="Report a problem"
         onClick={() => setOpen(true)}
-        className={cn(iconButtonClass("chrome"), "text-navy hover:text-navy")}
+        className={NAV_ICON_BUTTON_CLASS}
       >
-        {/* A warning sign, drawn as the account button's glyph is. */}
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 24 24"
-          className="h-6 w-6"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={2.75}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M10.3 3.9 2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" />
-          <path d="M12 9v4" />
-          <path d="M12 17h.01" />
-        </svg>
+        <WarningIcon size={ICON_HEADER} className={NAV_ICON_GLYPH_CLASS} />
       </button>
       {open && (
         <Sheet open onOpenChange={(next) => !next && setOpen(false)}>

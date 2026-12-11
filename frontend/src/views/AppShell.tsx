@@ -13,7 +13,7 @@ import { scrub } from "../lib/scrub";
 import { StatusMark } from "../ui/brand/Card";
 import { cn } from "../ui/brand/cn";
 import { LifecycleBar, LifecycleBottomBar } from "../ui/brand/LifecycleBar";
-import { NavBar, NavHomeLink, NavItem } from "../ui/brand/Nav";
+import { NAV_ICON_BUTTON_CLASS, NAV_ICON_GLYPH_CLASS, NavBar, NavHomeLink, NavItem } from "../ui/brand/Nav";
 import { TASK_LOCK_ROOT_CLASS, TASK_LOCK_SHELL_CLASS } from "./taskLock";
 import { SkipLink, useFocusPaneOnNavigate } from "../ui/brand/SkipLink";
 import { COPY, PROJECT, TASK, TENANCY_COPY } from "../lib/vocabulary";
@@ -28,7 +28,7 @@ import { ErrorBoundary } from "../ui/feedback/ErrorBoundary";
 import { RunStreamProvider } from "../store";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/radix/Popover";
 import { MENU_ITEM_CLASS, moveMenuFocus } from "../ui/radix/menu";
-import { iconButtonClass } from "../ui/brand/icons";
+import { ICON_HEADER, UserIcon } from "../ui/brand/icons";
 import { PROSE_LINK_CLASS } from "../ui/brand/inlineActions";
 import { AppFooter } from "./AppFooter";
 import { OnboardingGate } from "./feedback/OnboardingGate";
@@ -157,31 +157,16 @@ function AccountMenu({ signOut }: { signOut: () => void }) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        {/* The open state shows on the trigger (the pressed look: Blue Wash,
-            Navy) while the menu is open; Radix sets `aria-expanded`. */}
+        {/* The open state shows on the trigger (the full rule, as under the
+            current nav link) while the menu is open; Radix sets `aria-expanded`. */}
         <button
           type="button"
           aria-label="Account"
           aria-haspopup="menu"
           title="Account"
-          className={cn(
-            iconButtonClass("chrome"),
-            "text-navy hover:text-navy data-[state=open]:bg-blue-tint-2 data-[state=open]:text-navy",
-          )}
+          className={cn(NAV_ICON_BUTTON_CLASS, "data-[state=open]:after:scale-x-100")}
         >
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            className="h-6 w-6"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2.75}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-            <circle cx="12" cy="7" r="4" />
-          </svg>
+          <UserIcon size={ICON_HEADER} className={NAV_ICON_GLYPH_CLASS} />
         </button>
       </PopoverTrigger>
       {/* The account menu: the
@@ -448,12 +433,14 @@ export function AppShell() {
           {/* Below md the link group wraps to its own second row (order-last +
               w-full), left-justified, while the account icon stays on the logo
               row; from md up the DOM order and right grouping are unchanged
-              (ml-auto pins the links against the account icon, mr-5 restores the
-              gap-5 the icon had inside this div on dev — only when it renders). */}
+              (ml-auto pins the links against the icon buttons). One 20 px rhythm
+              runs along the row: between two links (gap-5), from the last link to
+              the first glyph (mr-3.5 plus the 6 px a glyph stands inside its
+              button), and between the two glyphs. */}
           <div
             className={cn(
               "flex items-center gap-5 md:ml-auto max-md:order-last max-md:w-full",
-              auth.user !== null && "md:mr-5",
+              auth.user !== null && "md:mr-3.5",
             )}
           >
             <NavItem to="/new" end>
@@ -470,8 +457,10 @@ export function AppShell() {
           {/* 026 live-check gap: the AuthApi always had signOut; nothing
               rendered it — Cognito users had no way out of a session. */}
           {auth.user !== null && (
-            // One group, so the two buttons stay together at every width.
-            <div className="flex items-center gap-1">
+            // One group, so the two buttons stay together at every width. The
+            // negative margin puts the last glyph, not its button, on the bar's
+            // right padding, as the logo is on the left.
+            <div className="-mr-1.5 flex items-center gap-2">
               {/* In-app feedback, element E: beside the account button on every signed-in page. */}
               {feedbackEnabled("problem_report") && <ReportProblem task={task.data} />}
               <AccountMenu

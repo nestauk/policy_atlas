@@ -84,6 +84,35 @@ def test_the_api_client_runs_in_privacy_mode(monkeypatch: pytest.MonkeyPatch) ->
     assert client.init_kwargs["privacy_mode"] is True
 
 
+def test_each_client_names_its_deployment_in_every_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The API's client and the worker's client both add the property ``environment``."""
+    monkeypatch.setenv("LANGFUSE_TRACING_ENVIRONMENT", "staging")
+    monkeypatch.setenv("POSTHOG_PROJECT_TOKEN", "phc_test")
+    monkeypatch.setenv("POSTHOG_HOST", "http://127.0.0.1")
+    monkeypatch.setattr(posthog_ai, "_client", None)
+    monkeypatch.setattr(posthog_ai, "_fallback_client_created", True)
+    monkeypatch.setattr(posthog_ai, "Posthog", _RecordingClient)
+    monkeypatch.setattr(app_module, "Posthog", _RecordingClient)
+    monkeypatch.setattr(app_module, "configure_posthog_log_exporter", lambda token, host: True)
+    monkeypatch.setattr("atexit.register", lambda function: function)
+    settings = cast(
+        Settings,
+        SimpleNamespace(posthog_project_token="phc_test", posthog_host="http://127.0.0.1"),
+    )
+
+    worker_client = cast(_RecordingClient, posthog_ai.configured_client())
+    api_client = cast(_RecordingClient, app_module._configure_posthog(FastAPI(), settings))
+
+    assert worker_client.init_kwargs["super_properties"] == {"environment": "staging"}
+    assert api_client.init_kwargs["super_properties"] == {"environment": "staging"}
+
+
+def test_a_process_that_names_no_deployment_says_local(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LANGFUSE_TRACING_ENVIRONMENT", raising=False)
+
+    assert posthog_ai.posthog_environment() == "local"
+
+
 def _api_before_send(monkeypatch: pytest.MonkeyPatch) -> Any:
     """The hook that the API gives its PostHog client at start-up."""
     monkeypatch.setattr(posthog_ai, "_client", None)

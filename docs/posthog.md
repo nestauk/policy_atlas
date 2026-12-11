@@ -63,6 +63,36 @@ Staging has the host. Production does not, so PostHog is off there: read "Before
 on for real people" at the end of this guide before you add it. The ingest function gets no
 PostHog values, so PostHog is off in it.
 
+## Tell the environments apart
+
+All environments send to one PostHog project. Each event has the property `environment`, so
+you can keep them apart:
+
+| Value | Sent by |
+| --- | --- |
+| `prod` | The production deployment. |
+| `staging` | The staging deployment. |
+| `local` | A developer's computer. |
+
+To see only real use, filter an insight on `environment` = `prod`. To do this for every
+insight, open **Settings**, then **Project**, then "Filter out internal and test users", and
+add the same filter there. Each insight then has a switch that applies it.
+
+Where the value comes from:
+
+- **The browser.** The deploy script (`scripts/deploy.sh`) gives the frontend build the name
+  of the environment as `VITE_ENVIRONMENT`. A build without it says `local`.
+- **The API and the worker.** `posthog_environment()` in
+  `backend/src/policy_atlas/core/posthog_ai.py` reads `LANGFUSE_TRACING_ENVIRONMENT`, the
+  variable in which the stack already gives each service its name. A process without it
+  says `local`.
+
+One kind of event does not have the property: a model call made with `boto3` (the
+embeddings). It goes to PostHog by a different route, which adds no properties of ours.
+
+To send nothing from your computer, remove the two PostHog values from `backend/.env` and
+from `frontend/.env.local`.
+
 ## What is recorded
 
 ### Automatic

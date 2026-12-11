@@ -28,6 +28,12 @@ interface ImportMetaEnv {
    * `POLICY_ATLAS_FEEDBACK`.
    */
   readonly VITE_FEEDBACK?: string;
+  /**
+   * The deployment that this build is for: `staging` or `prod`. The deploy
+   * script sets it. Unset on a developer's computer, where analytics events
+   * say `local`.
+   */
+  readonly VITE_ENVIRONMENT?: string;
   /** The git tag or commit of this build. Shown in "Report a problem". */
   readonly VITE_PA_VERSION?: string;
   /**

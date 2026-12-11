@@ -897,7 +897,9 @@ config = json.load(open(sys.argv[1], encoding="utf-8"))
 print(config[sys.argv[2]]["policy_atlas_config"]["backend"].get("feedback", ""))
 ' "$REPO_ROOT/infra/pa_config.json" "$ENV_NAME")"
     VITE_PA_VERSION="$(pa_version)"
-    export VITE_FEEDBACK VITE_PA_VERSION
+    # Analytics events name the deployment they come from (docs/posthog.md).
+    VITE_ENVIRONMENT="$ENV_NAME"
+    export VITE_FEEDBACK VITE_PA_VERSION VITE_ENVIRONMENT
 }
 
 # Copy the licensed font files from their private bucket into the frontend's

@@ -15,7 +15,7 @@ The value list below is a frozen copy of ``PROFILE_PROFESSIONS`` in
 own revision.
 
 Revision ID: a3d8e6f1b702
-Revises: e7b3a9c5d1f2
+Revises: a9d2c4e6f8b1
 Create Date: 2026-12-10 00:00:00.000000
 
 """
@@ -26,7 +26,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "a3d8e6f1b702"
-down_revision: str | Sequence[str] | None = "e7b3a9c5d1f2"
+down_revision: str | Sequence[str] | None = "a9d2c4e6f8b1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
