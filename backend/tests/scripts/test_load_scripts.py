@@ -98,6 +98,7 @@ def stub_server(
         thread.join(timeout=30)
 
 
+@pytest.mark.slow
 def test_a_run_s_row_has_its_queue_wait_first_event_wall_time_and_outcome(
     stub_server: tuple[str, str], engine: Engine
 ) -> None:
@@ -119,6 +120,29 @@ def test_a_run_s_row_has_its_queue_wait_first_event_wall_time_and_outcome(
         # task's report still cites stays, with this task's own rows.
         with contextlib.suppress(IntegrityError), engine.begin() as conn:
             delete_task_data(conn, uuid.UUID(row.task_id))
+
+
+def test_a_run_s_outcome_and_queue_wait_are_read_from_its_own_walk() -> None:
+    walks = [
+        {
+            "capability_run_id": "mine",
+            "parent_capability_run_id": None,
+            "status": "succeeded",
+            "started_at": "2026-12-01T10:00:00+00:00",
+            "first_claimed_at": "2026-12-01T10:00:02.500000+00:00",
+        },
+        {
+            "capability_run_id": "waiting",
+            "parent_capability_run_id": None,
+            "status": "queued",
+            "started_at": "2026-12-01T10:00:01+00:00",
+            "first_claimed_at": None,
+        },
+    ]
+    assert run_load._finished("evidence_search", walks, "mine") == "succeeded"
+    assert run_load._finished("evidence_search", walks, "waiting") is None
+    assert run_load._queue_wait(walks, "mine") == 2.5
+    assert run_load._queue_wait(walks, "waiting") is None
 
 
 # --- the steady check -----------------------------------------------------------

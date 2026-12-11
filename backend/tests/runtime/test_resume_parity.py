@@ -24,6 +24,8 @@ from policy_atlas.api.assessment_start import open_assessment_walk
 from policy_atlas.api.run_queue import queue_run
 from policy_atlas.api.toc_start import start_scope
 from policy_atlas.core.schema import option
+from policy_atlas.runtime import option_search
+from policy_atlas.runtime import runner as runner_module
 from policy_atlas.runtime.continuation_state import ContinuationState
 from policy_atlas.runtime.runner import RunnerBackends
 from policy_atlas.runtime.scoping_plan import BASELINE_CONFIRM
@@ -179,7 +181,86 @@ def cleanup(engine: Engine) -> Iterator[list[uuid.UUID]]:
             delete_task_data(conn, task_id)
 
 
-@pytest.mark.usefixtures("quiet_queue")
+def _kill_points(chain: str, walks: list[uuid.UUID]) -> list[int]:
+    """The boundaries (counted from 1) a chain is killed at, from its clean run's walk order.
+
+    The ``baseline`` chain runs three walks end to end: the baseline, then the
+    longlist and the assessment as its follow-ons. Their steps between the
+    first and the last are the ``longlist`` and ``assessment`` chains' own,
+    which those chains kill at; here every boundary of the baseline walk and
+    the first and last of each later walk (the hand-overs) are kept.
+    """
+    every = list(range(1, len(walks) + 1))
+    if chain != "baseline":
+        return every
+    first = walks[0]
+    ends: dict[uuid.UUID, tuple[int, int]] = {}
+    for at, walk in zip(every, walks, strict=True):
+        ends[walk] = (ends.get(walk, (at, at))[0], at)
+    kept = {at for at, walk in zip(every, walks, strict=True) if walk == first}
+    kept |= {at for walk, pair in ends.items() if walk != first for at in pair}
+    return sorted(kept)
+
+
+def _clean_drive(
+    engine: Engine, task_id: uuid.UUID, backends: RunnerBackends, patched: pytest.MonkeyPatch
+) -> tuple[Any, list[uuid.UUID]]:
+    """Run the task to its end on one worker; also return each boundary's walk, in order."""
+    walks: list[uuid.UUID] = []
+    original = runner_module._handle_after_component_boundary
+
+    def boundary(*args: Any, **kwargs: Any) -> Any:
+        walks.append(kwargs["capability_run_id"])
+        return original(*args, **kwargs)
+
+    patched.setattr(runner_module, "_handle_after_component_boundary", boundary)
+    return drive(engine, task_id, backends, patched), walks
+
+
+def _assert_take_over_at(
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    cleanup: list[uuid.UUID],
+    chain: str,
+    kill_at: int,
+    expected_walks: list[tuple[str, str]],
+    expected_rows: dict[str, int],
+) -> None:
+    """Kill worker A at boundary ``kill_at``; the state and the end match the clean run."""
+    seed, backends = _CHAINS[chain]
+    task_id = seed(engine)
+    cleanup.append(task_id)
+    with monkeypatch.context() as patched:
+        driven = drive(engine, task_id, backends(), patched, kill_at=kill_at)
+    assert driven.killed is not None, f"{chain}: no boundary {kill_at}"
+    assert not driven.errors, f"{chain} at boundary {kill_at}: {driven.errors}"
+    built, live = _canonical(driven.killed.built), _canonical(driven.killed.live)
+    # The intent record's context gains each step's directive as the walk
+    # runs; the walk reads only the keys it had when it opened, and those
+    # must be unchanged.
+    built_context, live_context = built.pop("scope_context"), live.pop("scope_context")
+    assert live_context.items() <= built_context.items(), (
+        f"{chain}: the walk's context changed by boundary {kill_at}"
+    )
+    assert built == live, (
+        f"{chain}: the built state differs from the live one at boundary {kill_at}"
+    )
+    assert walk_statuses(engine, task_id) == expected_walks, (
+        f"{chain}: walks differ after a take-over at boundary {kill_at}"
+    )
+    assert _clean_rows(engine, task_id) == expected_rows, (
+        f"{chain}: rows differ after a take-over at boundary {kill_at}"
+    )
+
+
+@pytest.fixture
+def quick_joins(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fan-out's join looks at its children every 10 ms instead of every half second."""
+    monkeypatch.setattr(option_search, "OPTION_SEARCH_JOIN_POLL", 0.01)
+
+
+@pytest.mark.slow
+@pytest.mark.usefixtures("quiet_queue", "quick_joins")
 @pytest.mark.parametrize("chain", list(_CHAINS))
 def test_a_run_taken_over_at_any_step_boundary_ends_as_one_never_stopped(
     engine: Engine, monkeypatch: pytest.MonkeyPatch, cleanup: list[uuid.UUID], chain: str
@@ -188,32 +269,32 @@ def test_a_run_taken_over_at_any_step_boundary_ends_as_one_never_stopped(
     clean_task = seed(engine)
     cleanup.append(clean_task)
     with monkeypatch.context() as patched:
-        clean = drive(engine, clean_task, backends(), patched)
+        clean, walks = _clean_drive(engine, clean_task, backends(), patched)
     assert clean.boundaries > 0 and not clean.errors
     expected_rows = _clean_rows(engine, clean_task)
     expected_walks = walk_statuses(engine, clean_task)
+    for kill_at in _kill_points(chain, walks):
+        _assert_take_over_at(
+            engine, monkeypatch, cleanup, chain, kill_at, expected_walks, expected_rows
+        )
 
-    for kill_at in range(1, clean.boundaries + 1):
-        task_id = seed(engine)
-        cleanup.append(task_id)
-        with monkeypatch.context() as patched:
-            driven = drive(engine, task_id, backends(), patched, kill_at=kill_at)
-        assert driven.killed is not None, f"{chain}: no boundary {kill_at}"
-        assert not driven.errors, f"{chain} at boundary {kill_at}: {driven.errors}"
-        built, live = _canonical(driven.killed.built), _canonical(driven.killed.live)
-        # The intent record's context gains each step's directive as the walk
-        # runs; the walk reads only the keys it had when it opened, and those
-        # must be unchanged.
-        built_context, live_context = built.pop("scope_context"), live.pop("scope_context")
-        assert live_context.items() <= built_context.items(), (
-            f"{chain}: the walk's context changed by boundary {kill_at}"
-        )
-        assert built == live, (
-            f"{chain}: the built state differs from the live one at boundary {kill_at}"
-        )
-        assert walk_statuses(engine, task_id) == expected_walks, (
-            f"{chain}: walks differ after a take-over at boundary {kill_at}"
-        )
-        assert _clean_rows(engine, task_id) == expected_rows, (
-            f"{chain}: rows differ after a take-over at boundary {kill_at}"
-        )
+
+@pytest.mark.usefixtures("quiet_queue", "quick_joins")
+def test_a_run_taken_over_at_a_middle_step_boundary_ends_as_one_never_stopped(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, cleanup: list[uuid.UUID]
+) -> None:
+    """The everyday form of the guarantee above: one evidence search, one take-over."""
+    clean_task = _evidence_search(engine)
+    cleanup.append(clean_task)
+    with monkeypatch.context() as patched:
+        clean = drive(engine, clean_task, _runner_backends(), patched)
+    assert clean.boundaries > 2 and not clean.errors
+    _assert_take_over_at(
+        engine,
+        monkeypatch,
+        cleanup,
+        "evidence_search",
+        clean.boundaries // 2,
+        walk_statuses(engine, clean_task),
+        _clean_rows(engine, clean_task),
+    )
