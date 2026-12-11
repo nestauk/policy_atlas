@@ -30,15 +30,12 @@ same progress; the hub tells the writer which tasks changed
 (:meth:`TickHub.take_changes`). These messages may be lost (a restart forgets
 everything, and the next tick replaces a lost one) and that is by design.
 
-Three things keep the stream calm and alive:
-
-* Coalescing: at most one tick per task and stage every
-  :data:`COALESCE_SECONDS`; quicker ticks are held and the latest one is sent
-  when the window closes.
-* Heartbeats: while a model call is open, the stage's last tick is repeated
-  every :data:`HEARTBEAT_SECONDS`, so a long call still shows signs of life.
-* Delta merging: streamed section text that arrives within
-  :data:`DELTA_COALESCE_SECONDS` is sent as one message.
+The hub holds nothing back: each message updates the memory at once and marks
+its task changed, so the tick writer's next pass stores it. The writer's own
+pace is what keeps the stream calm: a stream sends only what changed between
+two of the store's writes (all text appended since, as one piece). While a
+model call is open, the stage's last tick is repeated every
+:data:`HEARTBEAT_SECONDS`, so a long call still shows signs of life.
 
 This module uses the standard library only, so any part of the code base can
 publish without depending on the web layer.
@@ -57,18 +54,14 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from functools import partial
 from typing import Any, Literal, cast
 
-#: At most one tick per task per stage in this many seconds.
-COALESCE_SECONDS = 0.5
-#: Consecutive appended section text for one task merges within this many seconds.
-DELTA_COALESCE_SECONDS = 0.1
 #: While a model call is open, the current tick is repeated this often (seconds).
 HEARTBEAT_SECONDS = 10.0
 #: Remembered ticks and the section draft are forgotten this long after their last update.
 MEMORY_TTL_SECONDS = 600.0
-#: The remembered section draft keeps at most this many characters (the stream is not cut).
+#: The remembered section draft keeps at most this many characters; a stream
+#: reads the draft, so it sees no more than this either.
 #: Far above the longest section: a reader sends only the text past what it has
 #: sent, so a draft cut shorter than its section would leave a gap.
 DRAFT_MAX_CHARS = 200_000
@@ -422,7 +415,7 @@ def _rows(memory: _TaskMemory) -> LiveRows:
     if memory.sketch is not None:
         rows[("sketch", "")] = to_payload(memory.sketch)
     for n, ((stage, walk), entry) in enumerate(memory.stages.items()):
-        tick = entry.pending if entry.pending is not None else entry.last
+        tick = entry.last
         if tick is not None:
             rows[("tick", f"{stage or ''}|{walk or ''}")] = {**to_payload(tick), "n": n}
     draft = memory.draft
@@ -450,10 +443,6 @@ class _StageMemory:
     last_source: TickSource = "loop"
     last_emit: float | None = None
     updated_at: float = 0.0
-    pending: Tick | None = None
-    pending_source: TickSource = "loop"
-    pending_due: float = 0.0
-    flush_scheduled: bool = False
     open_calls: int = 0
 
 
@@ -475,18 +464,6 @@ class _Draft:
 
 
 @dataclass(slots=True)
-class _PendingDelta:
-    """Appended section text waiting to be sent as one message."""
-
-    index: int
-    text: str
-    due: float
-    flush_scheduled: bool = False
-    #: Where ``text`` begins in the draft.
-    start: int = 0
-
-
-@dataclass(slots=True)
 class _TaskMemory:
     """Everything the hub keeps for one task."""
 
@@ -499,7 +476,6 @@ class _TaskMemory:
     draft_attempt: int = field(default_factory=lambda: int(time.time()))
     stages: dict[_StageKey, _StageMemory] = field(default_factory=dict)
     draft: _Draft | None = None
-    pending_delta: _PendingDelta | None = None
     #: The run's source notes so far, in the order written.
     source_notes: list[SourceNote] = field(default_factory=list)
     source_notes_at: float = 0.0
@@ -577,11 +553,11 @@ class TickHub:
         """Create an empty hub.
 
         Args:
-            clock: A steady clock in seconds, used for coalescing, heartbeats
-                and forgetting old state. Tests pass a fake one.
+            clock: A steady clock in seconds, used for heartbeats and
+                forgetting old state. Tests pass a fake one.
             schedule: ``schedule(delay_s, fn)`` arranges one later call of
                 ``fn``. With ``None`` nothing is arranged and the caller runs
-                :meth:`flush` and :meth:`sweep` itself (tests do this).
+                :meth:`sweep` itself (tests do this).
         """
         self._clock = clock
         self._schedule = schedule
@@ -610,13 +586,11 @@ class TickHub:
         source: TickSource = "loop",
         run_id: uuid.UUID | None = None,
     ) -> None:
-        """Publish one activity line, coalesced per task, walk and stage.
+        """Publish one activity line: it replaces the task, walk and stage's last one.
 
-        The first tick in a :data:`COALESCE_SECONDS` window is sent at once;
-        later ones in the window are held, each replacing the one before, and
-        the latest is sent when the window closes. A tick from the model-call
-        wrapper (``source="hook"``) never replaces a stage loop's own tick
-        (``source="loop"``); a loop tick always replaces a hook tick.
+        A tick from the model-call wrapper (``source="hook"``) never replaces
+        a stage loop's own tick (``source="loop"``); a loop tick always
+        replaces a hook tick.
 
         Args:
             task_id: The task.
@@ -641,9 +615,9 @@ class TickHub:
             if done is not None and total is not None:
                 # Workers publish after releasing their own lock, so a smaller
                 # count can arrive last: the count never goes backwards.
-                for prior in (entry.pending, entry.last):
-                    if prior is not None and prior.total == total and prior.done is not None:
-                        done = max(done, prior.done)
+                prior = entry.last
+                if prior is not None and prior.total == total and prior.done is not None:
+                    done = max(done, prior.done)
             tick = Tick(
                 stage=stage,
                 activity=_clean(activity),
@@ -654,29 +628,9 @@ class TickHub:
                 section=_clean(section) if section is not None else None,
                 run_id=run_id,
             )
-            if source == "hook":
-                current_source = (
-                    entry.pending_source
-                    if entry.pending is not None
-                    else (entry.last_source if entry.last is not None else None)
-                )
-                if current_source == "loop":
-                    return
-            if entry.last_emit is None or now - entry.last_emit >= COALESCE_SECONDS:
-                entry.pending = None
-                self._emit_tick(task_id, entry, tick, source, now)
+            if source == "hook" and entry.last is not None and entry.last_source == "loop":
                 return
-            entry.pending = tick
-            entry.pending_source = source
-            entry.pending_due = entry.last_emit + COALESCE_SECONDS
-            entry.updated_at = now
-            self._changed.add(task_id)
-            if not entry.flush_scheduled and self._schedule is not None:
-                entry.flush_scheduled = True
-                self._schedule(
-                    max(entry.pending_due - now, 0.0),
-                    partial(self._timer_flush_stage, task_id, key),
-                )
+            self._emit_tick(task_id, entry, tick, source, now)
 
     def call_opened(
         self, task_id: uuid.UUID, stage: str, run_id: uuid.UUID | None = None
@@ -719,12 +673,12 @@ class TickHub:
         text: str,
         mode: DeltaMode = "append",
     ) -> None:
-        """Publish a piece of a section's streamed text and remember the draft.
+        """Add a piece of a section's streamed text to the remembered draft.
 
-        A ``replace`` is sent at once (after any held append). Appends within
-        :data:`DELTA_COALESCE_SECONDS` of the first held one are merged into a
-        single message. The remembered draft is capped at
-        :data:`DRAFT_MAX_CHARS`; the messages themselves are not cut.
+        ``append`` adds the text to the draft; ``replace`` makes it the whole
+        draft (a new try of the section). The draft is capped at
+        :data:`DRAFT_MAX_CHARS`, and a stream reads the draft, so text past
+        the cap is not shown live.
 
         Args:
             task_id: The task.
@@ -737,7 +691,6 @@ class TickHub:
             now = self._clock()
             memory = self._tasks.setdefault(task_id, _TaskMemory())
             if mode == "replace":
-                self._emit_pending_delta(task_id, memory)
                 kept = memory.draft
                 memory.draft_attempt += 1
                 # The sources read stay; citations bound to the old text and
@@ -765,30 +718,25 @@ class TickHub:
                 draft = memory.draft = _Draft(index, "", now, attempt=memory.draft_attempt)
             draft.text = (draft.text + text)[:DRAFT_MAX_CHARS]
             draft.updated_at = now
-            self._changed.add(task_id)
-            pending = memory.pending_delta
-            if pending is not None and pending.index != index:
-                self._emit_pending_delta(task_id, memory)
-                pending = None
-            if pending is not None:
-                pending.text += text
-                if now >= pending.due:
-                    self._emit_pending_delta(task_id, memory)
-                return
-            pending = memory.pending_delta = _PendingDelta(
-                index, text, now + DELTA_COALESCE_SECONDS, start=len(draft.text) - len(text)
+            self._fan_out(
+                task_id,
+                SectionDelta(
+                    index=index,
+                    text=text,
+                    mode="append",
+                    occurred_at=_now_utc(),
+                    attempt=draft.attempt,
+                    start=len(draft.text) - len(text),
+                ),
             )
-            if self._schedule is not None:
-                pending.flush_scheduled = True
-                self._schedule(DELTA_COALESCE_SECONDS, partial(self._timer_flush_delta, task_id))
 
     def publish_revising(
         self, task_id: uuid.UUID, *, index: int, spans: Sequence[tuple[int, int]]
     ) -> None:
-        """Send the ranges of a section draft being rewritten (not remembered).
+        """Send the ranges of a section draft being rewritten.
 
-        Any held append is sent first, so the ranges refer to text the
-        client already has.
+        They are kept on the draft, which the stream reads with its text, so
+        the ranges refer to text the client has.
 
         Args:
             task_id: The task.
@@ -803,7 +751,6 @@ class TickHub:
         with self._lock:
             memory = self._tasks.get(task_id)
             if memory is not None:
-                self._emit_pending_delta(task_id, memory)
                 # Kept on the draft so the tick writer passes the ranges on.
                 draft = memory.draft
                 if draft is not None and draft.index == index:
@@ -829,7 +776,6 @@ class TickHub:
             memory = self._tasks.setdefault(task_id, _TaskMemory())
             draft = memory.draft
             if draft is None or draft.index != index:
-                self._emit_pending_delta(task_id, memory)
                 draft = memory.draft = _Draft(index, "", now, attempt=memory.draft_attempt)
             seen = {source_id for source_id, _title in draft.sources}
             added: list[SourceRef] = []
@@ -858,8 +804,8 @@ class TickHub:
     ) -> None:
         """Send one citation bound to the draft, and remember it for a reconnect.
 
-        Any held append is sent first, so the range refers to text the
-        client already has.
+        The stream reads it with the draft's text, so the range refers to
+        text the client has.
 
         Args:
             task_id: The task.
@@ -878,7 +824,6 @@ class TickHub:
         with self._lock:
             now = self._clock()
             memory = self._tasks.setdefault(task_id, _TaskMemory())
-            self._emit_pending_delta(task_id, memory)
             draft = memory.draft
             if draft is None or draft.index != index:
                 draft = memory.draft = _Draft(index, "", now, attempt=memory.draft_attempt)
@@ -905,7 +850,6 @@ class TickHub:
             memory = self._tasks.setdefault(task_id, _TaskMemory())
             draft = memory.draft
             if draft is None or draft.index != index:
-                self._emit_pending_delta(task_id, memory)
                 draft = memory.draft = _Draft(index, "", now, attempt=memory.draft_attempt)
             draft.cards.append(card)
             draft.updated_at = now
@@ -1023,7 +967,7 @@ class TickHub:
             self._fan_out(task_id, message)
 
     def clear_draft(self, task_id: uuid.UUID) -> None:
-        """Forget the section draft, its sources, citations and cards, and any held append.
+        """Forget the section draft, its sources, citations and cards.
 
         Called when a section has finished.
 
@@ -1033,13 +977,7 @@ class TickHub:
         with self._lock:
             memory = self._tasks.get(task_id)
             if memory is not None:
-                # A held append still goes out: the client's draft then holds
-                # every word the writer streamed before the completed section
-                # replaces it.
-                if memory.pending_delta is not None:
-                    self._emit_pending_delta(task_id, memory)
                 memory.draft = None
-                memory.pending_delta = None
                 self._changed.add(task_id)
                 self._forget_if_empty(task_id, memory)
 
@@ -1055,8 +993,7 @@ class TickHub:
         """Start a fresh memory for a task's new top-level run.
 
         A top-level run forgets everything the task's earlier run left
-        (ticks, held ticks, open calls, draft, held text, source notes,
-        search queries, themes). A
+        (ticks, open calls, draft, source notes, search queries, themes). A
         child run (one with a parent) changes nothing, so a parent's and its
         children's activity never wipe each other out.
 
@@ -1096,10 +1033,10 @@ class TickHub:
     def end_stage(
         self, task_id: uuid.UUID, stage: str, run_id: uuid.UUID | None = None
     ) -> None:
-        """Forget one stage's tick, held tick and open calls.
+        """Forget one stage's tick and open calls.
 
         Ending ``synthesise`` also forgets the section draft (with its sources,
-        citations and cards) and held text. Until the stage starts again
+        citations and cards). Until the stage starts again
         (:meth:`open_stage`) or the run ends, a late tick for it is ignored.
 
         Args:
@@ -1117,7 +1054,6 @@ class TickHub:
             self._changed.add(task_id)
             if stage == "synthesise":
                 memory.draft = None
-                memory.pending_delta = None
             if memory.sketch is not None and memory.sketch.stage == stage:
                 # The stored graph is read once the draft's stage ends.
                 memory.sketch = None
@@ -1139,31 +1075,6 @@ class TickHub:
                 memory.ended_stages.discard((stage, run_id))
 
     # Timed work ----------------------------------------------------------
-
-    def flush(self) -> None:
-        """Send every held tick and held text whose time has come."""
-        with self._lock:
-            now = self._clock()
-            for task_id, memory in list(self._tasks.items()):
-                for key, entry in list(memory.stages.items()):
-                    if entry.pending is None:
-                        continue
-                    if now >= entry.pending_due:
-                        self._emit_held_tick(task_id, entry, now)
-                    elif not entry.flush_scheduled and self._schedule is not None:
-                        entry.flush_scheduled = True
-                        self._schedule(
-                            entry.pending_due - now,
-                            partial(self._timer_flush_stage, task_id, key),
-                        )
-                pending = memory.pending_delta
-                if pending is None:
-                    continue
-                if now >= pending.due:
-                    self._emit_pending_delta(task_id, memory)
-                elif not pending.flush_scheduled and self._schedule is not None:
-                    pending.flush_scheduled = True
-                    self._schedule(pending.due - now, partial(self._timer_flush_delta, task_id))
 
     def sweep(self) -> None:
         """Send heartbeats for open model calls, then forget stale memory.
@@ -1202,7 +1113,7 @@ class TickHub:
                         and now - entry.updated_at >= MEMORY_TTL_SECONDS
                     ):
                         entry.last = None
-                    if entry.last is None and entry.pending is None and entry.open_calls == 0:
+                    if entry.last is None and entry.open_calls == 0:
                         del memory.stages[key]
                 draft = memory.draft
                 if draft is not None and now - draft.updated_at >= MEMORY_TTL_SECONDS:
@@ -1224,7 +1135,6 @@ class TickHub:
                 if (
                     not memory.stages
                     and memory.draft is None
-                    and memory.pending_delta is None
                     and not memory.keeps_run_lists()
                     # A run between stages (or before its first) is still going:
                     # forgotten, its later ticks would never reach the tick store.
@@ -1294,31 +1204,6 @@ class TickHub:
         entry.updated_at = now
         self._fan_out(task_id, tick)
 
-    def _emit_held_tick(self, task_id: uuid.UUID, entry: _StageMemory, now: float) -> None:
-        held = entry.pending
-        if held is None:
-            return
-        entry.pending = None
-        self._emit_tick(task_id, entry, held, entry.pending_source, now)
-
-    def _emit_pending_delta(self, task_id: uuid.UUID, memory: _TaskMemory) -> None:
-        pending = memory.pending_delta
-        if pending is None:
-            return
-        memory.pending_delta = None
-        draft = memory.draft
-        self._fan_out(
-            task_id,
-            SectionDelta(
-                index=pending.index,
-                text=pending.text,
-                mode="append",
-                occurred_at=_now_utc(),
-                attempt=draft.attempt if draft is not None else memory.draft_attempt,
-                start=pending.start,
-            ),
-        )
-
     def _fan_out(self, task_id: uuid.UUID, message: HubMessage) -> None:
         """Every message the hub emits passes here: the task changed for the tick writer."""
         self._changed.add(task_id)
@@ -1335,28 +1220,12 @@ class TickHub:
         if (
             not memory.stages
             and memory.draft is None
-            and memory.pending_delta is None
             and not memory.keeps_run_lists()
             and memory.run_id is None
         ):
             self._tasks.pop(task_id, None)
 
     # Timer callbacks (run on a timer thread) -----------------------------
-
-    def _timer_flush_stage(self, task_id: uuid.UUID, key: _StageKey) -> None:
-        with self._lock:
-            memory = self._tasks.get(task_id)
-            entry = memory.stages.get(key) if memory is not None else None
-            if entry is not None:
-                entry.flush_scheduled = False
-        self.flush()
-
-    def _timer_flush_delta(self, task_id: uuid.UUID) -> None:
-        with self._lock:
-            memory = self._tasks.get(task_id)
-            if memory is not None and memory.pending_delta is not None:
-                memory.pending_delta.flush_scheduled = False
-        self.flush()
 
     def _timer_sweep(self) -> None:
         with self._lock:
@@ -1367,8 +1236,7 @@ class TickHub:
 class _Scheduler:
     """One background (daemon) thread that runs each scheduled call at its time.
 
-    The hub's held ticks, held text and sweeps all wait here, instead of one
-    timer thread for each wait.
+    The hub's sweeps wait here.
     """
 
     def __init__(self) -> None:
@@ -1402,7 +1270,7 @@ class _Scheduler:
                 _at, _n, fn = heapq.heappop(self._due)
             try:
                 fn()
-            except Exception:  # noqa: BLE001 - a failed flush must not stop later ones
+            except Exception:  # noqa: BLE001 - a failed sweep must not stop later ones
                 continue
 
 
