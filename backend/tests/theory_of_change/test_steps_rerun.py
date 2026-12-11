@@ -333,6 +333,8 @@ class _Calls:
         self.counts: dict[str, int] = {}
         #: The counts when the cut was disarmed: what the cut attempt asked.
         self.at_cut: dict[str, int] = {}
+        #: The link judgements the cut attempt saved.
+        self.judged_at_cut = 0
         self._lock = threading.Lock()
 
     def __call__(self, name: str) -> None:
@@ -341,9 +343,10 @@ class _Calls:
                 raise Cut(f"{name} cut")
             self.counts[name] = self.counts.get(name, 0) + 1
 
-    def disarm(self) -> None:
+    def disarm(self, *, judged: int = 0) -> None:
         self.cut = None
         self.at_cut = dict(self.counts)
+        self.judged_at_cut = judged
 
     def rerun(self, name: str) -> int:
         """How many ``name`` calls the run after the cut made."""
@@ -379,9 +382,10 @@ def _cut_and_run_again(
             clean_runs[step] = (clean_calls, clean)
     calls = _Calls()
     backend = hooked(base, calls)
+    judged_before = len(_judged(engine, other[0]))
     with cut(calls), pytest.raises(Cut):
         _slot(engine, other, step, backend, search())
-    calls.disarm()
+    calls.disarm(judged=len(_judged(engine, other[0])) - judged_before)
     assert _slot(engine, other, step, backend, search()).status == "succeeded"
     assert _frames_left_out(task_rows(engine, other[0])) == _frames_left_out(
         task_rows(engine, clean[0])
@@ -397,6 +401,7 @@ def _during(name: str, after: int = 0) -> Callable[[_Calls], Any]:
         calls.cut, calls.after = name, after
         yield
 
+    cut.during = True  # type: ignore[attr-defined]
     return cut
 
 
@@ -407,6 +412,24 @@ def _at(owner: Any, attribute: str, after: int = 0) -> Callable[[_Calls], Any]:
 
 #: Cut after the step's own writes committed, before its end transaction.
 _BEFORE_THE_END = _at(step_io.StepIO, "end")
+
+#: The steps whose work is all saved before their end transaction: cut there,
+#: the rerun asks for nothing again. The judge saves its links' judgements
+#: before its end, but its programme judgements only in it.
+_ALL_SAVED_BEFORE_THE_END = frozenset(
+    {"toc_select", "toc_search_new", "toc_discover", "toc_merge", "toc_choose", "toc_figures"}
+)
+
+
+def _rerun_calls_expected(step: str, cut: Any, clean: _Calls, calls: _Calls) -> dict[str, int]:
+    """What the rerun asks for: everything but what was saved before the cut."""
+    if getattr(cut, "during", False):
+        return dict(clean.counts)  # cut in a call: nothing was saved
+    if step in _ALL_SAVED_BEFORE_THE_END:
+        return {name: 0 for name in clean.counts}
+    if step == "toc_judge":
+        return {"judge": clean.counts["judge"] - calls.judged_at_cut}
+    return dict(clean.counts)  # the step's work is in its end transaction
 
 
 #: Each step cut at a model call or before its end transaction. The fast lane keeps the
@@ -442,7 +465,11 @@ _CUTS = [
 def test_a_step_cut_and_run_again_matches_a_step_never_cut(
     engine: Engine, walks: Walks, clean_runs: dict[str, CleanRun], step: str, cut: Any
 ) -> None:
-    _cut_and_run_again(engine, walks, step, cut, clean_runs)
+    clean_calls, calls, _clean, _other = _cut_and_run_again(engine, walks, step, cut, clean_runs)
+    # No second call for anything saved before the cut.
+    assert {name: calls.rerun(name) for name in clean_calls.counts} == _rerun_calls_expected(
+        step, cut, clean_calls, calls
+    )
 
 
 # Slow: a step that saves each item before its end; the judge's test keeps that kind fast.
@@ -502,8 +529,9 @@ def test_judge_cut_after_a_link_was_saved_judges_only_the_others_again(
     judged = _judged(engine, other[0])
     assert len(judged) == len(set(judged)) == len(_judged(engine, clean[0]))
     assert _judge_changes(engine, other[0], "toc_judge") == 1
-    # The link saved before the cut was not judged again.
-    assert calls.counts["judge"] < 2 * clean_calls.counts["judge"]
+    # The link saved before the cut was not judged again; everything else was, once.
+    assert calls.judged_at_cut > 0
+    assert calls.rerun("judge") == clean_calls.counts["judge"] - calls.judged_at_cut
 
 
 # Slow: a step that saves each item before its end; the judge's test keeps that kind fast.
@@ -518,6 +546,9 @@ def test_search_again_cut_after_its_picks_were_saved_does_not_pick_again(
     assert calls.counts.get("pick", 0) == clean_calls.counts["pick"]
     judged = _judged(engine, other[0])
     assert len(judged) == len(set(judged))
+    # No link was saved: the rerun judges every one, once.
+    assert calls.judged_at_cut == 0
+    assert calls.rerun("judge") == clean_calls.counts["judge"]
 
 
 # Slow: a step that saves each item before its end; the judge's test keeps that kind fast.
@@ -534,7 +565,8 @@ def test_search_again_cut_after_a_link_was_saved_judges_only_the_others_again(
     )
     judged = _judged(engine, other[0])
     assert len(judged) == len(set(judged))
-    assert calls.counts["judge"] < 2 * clean_calls.counts["judge"]
+    assert calls.judged_at_cut > 0
+    assert calls.rerun("judge") == clean_calls.counts["judge"] - calls.judged_at_cut
 
 
 # Slow: a step that saves each item before its end; the judge's test keeps that kind fast.
