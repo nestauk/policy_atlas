@@ -11,6 +11,7 @@ from sqlalchemy import select, update
 from sqlalchemy.engine import Connection, Engine
 
 import policy_atlas.runtime.runner as runner_module
+from policy_atlas.api import run_end
 from policy_atlas.core import events
 from policy_atlas.core.fixtures import get_source
 from policy_atlas.core.schema import (
@@ -1440,7 +1441,10 @@ def test_walk_lifecycle_registers_top_level_and_child_runs_with_the_tick_hub(
         def end_run(self, task_id: uuid.UUID, run_id: uuid.UUID) -> None:
             ended.append((task_id, run_id))
 
-    monkeypatch.setattr(runner_module, "tick_hub", FakeHub())
+    hub = FakeHub()
+    monkeypatch.setattr(runner_module, "tick_hub", hub)
+    # A walk's end forgets its live progress in ``end_run``, once the end commits.
+    monkeypatch.setattr(run_end, "tick_hub", hub)
     try:
         task_id, scope_id = _seed_task(engine)
         plan_id = uuid.uuid4()

@@ -11,7 +11,7 @@ from __future__ import annotations
 import contextvars
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -24,6 +24,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 
+from policy_atlas.api import run_end
 from policy_atlas.api.contract import StageKey
 from policy_atlas.api.lifecycle import touch_task
 from policy_atlas.core import events, metrics, otel, tracing
@@ -105,7 +106,6 @@ from policy_atlas.runtime.capability_registry import (
     spec_for,
 )
 from policy_atlas.runtime.continuation_state import ContinuationState, ResumeDecision
-from policy_atlas.runtime.conversation_lifecycle import close_task_agent_conversation
 from policy_atlas.runtime.harness import HarnessResult, run_harness, safe_error
 from policy_atlas.runtime.progress import ProgressEmitter
 from policy_atlas.runtime.run_spec import Plan, compile
@@ -113,7 +113,6 @@ from policy_atlas.runtime.scoping_plan import (
     ASSESSMENT_PURPOSE,
     BASELINE_GATE_STEP,
     LONGLIST_PURPOSE,
-    TARGETED_PURPOSE,
     ScopingPlan,
 )
 from policy_atlas.runtime.steering import (
@@ -1933,21 +1932,34 @@ def _run_plan_impl(
         if finished is not None:
             return finished
 
-    summary_status: RunPlanStatus = (
-        "degraded"
-        if any(outcome.status in {"failed", "skipped"} for outcome in step_outcomes)
-        or any(flag.get("status") == "degraded" for flag in flagged_events)
-        else "succeeded"
-    )
     return _finish_run(
         engine,
         step_outcomes,
         flagged_events,
-        status=summary_status,
+        status=walk_end_status(step_outcomes, flagged_events),
         capability_run_id=capability_run_id,
         task_id=task_id,
         follow_on=steering_state.follow_on,
     )
+
+
+def walk_end_status(
+    outcomes: Sequence[RunStepOutcome], flagged_events: Sequence[Mapping[str, Any]]
+) -> RunPlanStatus:
+    """The status of a walk that ran out of steps.
+
+    Args:
+        outcomes: Its step outcomes.
+        flagged_events: Its flags.
+
+    Returns:
+        ``degraded`` when a step failed or was skipped, or a flag says so; else ``succeeded``.
+    """
+    if any(outcome.status in {"failed", "skipped"} for outcome in outcomes) or any(
+        flag.get("status") == "degraded" for flag in flagged_events
+    ):
+        return "degraded"
+    return "succeeded"
 
 
 def run_plan(
@@ -6173,106 +6185,12 @@ def _finish_run(
         # for, before the walk itself. After a join, a no-op.
         # A theory-of-change check walk's item searches end the same way.
         option_search.abandon_children(engine, task_id=task_id, parent_id=capability_run_id)
-    def write_end(conn: Connection) -> None:
-        # A run's end is work on the task. First in the
-        # transaction, before the walk row is locked: the API takes the task
-        # row before run rows, and one order means no deadlock. Only a walk
-        # the user started: an option search ends inside its parent's run.
-        if walk_scope is not None and walk_scope.parent_capability_run_id is None:
-            touch_task(conn, task_id)
-        ended_at = datetime.now(UTC)
-        walk = conn.execute(
-            select(
-                capability_run.c.parent_capability_run_id,
-                capability_run.c.status,
-                evidence_scope.c.purpose,
-            )
-            .select_from(
-                capability_run.outerjoin(
-                    evidence_scope,
-                    (evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id)
-                    & (evidence_scope.c.task_id == capability_run.c.task_id),
-                )
-            )
-            .where(capability_run.c.capability_run_id == capability_run_id)
-            .where(capability_run.c.task_id == task_id)
-            # Locked: the join's ``_end_child`` updates only an active row, so
-            # the two can never both write a terminal status.
-            .with_for_update(of=capability_run)
-        ).one_or_none()
-        is_child = walk is not None and walk.parent_capability_run_id is not None
-        # The verb *add*'s option search has no parent by design
-        # but is still an option search: the thread the user is watching
-        # is the longlist's, and its end must not close it either (P3).
-        is_option_search = walk is not None and walk.purpose == TARGETED_PURPOSE
-        cut_off = (
-            (is_child or is_option_search)
-            and walk is not None
-            and walk.status not in ("queued", "running", "paused")
-        )
-        if cut_off:
-            # The parent's join (or its end) cut this option search off and
-            # counted it failed; its late finish keeps that
-            # record and appends no second terminal event.
-            log.info(
-                "runner.child_finished_after_interrupt",
-                capability_run_id=str(capability_run_id),
-                status=status,
-            )
-        else:
-            conn.execute(
-                capability_run.update()
-                .where(capability_run.c.capability_run_id == capability_run_id)
-                .where(capability_run.c.task_id == task_id)
-                .values(status=status, ended_at=ended_at)
-            )
-            finished: dict[str, Any] = {
-                "capability_run_id": str(capability_run_id),
-                "status": status,
-            }
-            if purpose == TOC_PURPOSE and not is_child:
-                # The run-level cost line: tokens per step, US dollars.
-                finished["cost"] = walk_cost(conn, task_id=task_id, walk_id=capability_run_id)
-                log.info(
-                    "toc_check.cost",
-                    capability_run_id=str(capability_run_id),
-                    **finished["cost"],
-                )
-            events.append(
-                conn,
-                task_id=task_id,
-                run_id=None,
-                event_type="run.finished",
-                payload=finished,
-            )
-        # A completed run closes its task_agent conversation atomically with the
-        # terminal status + run.finished event (029 strand 2): a crash can
-        # never leave a succeeded run with an active task_agent conversation.
-        # A child walk never does (P3): the thread the user is
-        # watching belongs to its parent. Nor does any option search.
-        # Nor does a theory-of-change walk: the thread stays open
-        # through the check and after it.
-        if purpose == ASSESSMENT_PURPOSE and walk_scope is not None and not cut_off:
-            # An assessment the walk leaves on its way ends ``failed``, with why.
-            # A walk cut off by its parent leaves that to the parent, which
-            # gives the reason it was cut.
-            assessment.end_assessment_walk(
-                conn,
-                task_id=task_id,
-                scope_context=walk_scope.context,
-                status=status,
-                outcomes=outcomes,
-            )
-        if (
-            status in ("succeeded", "degraded")
-            and not is_child
-            and not is_option_search
-            and purpose != TOC_PURPOSE
-        ):
-            close_task_agent_conversation(conn, task_id=task_id, closed_at=ended_at)
-        hook = _walk_end_hook.get()
-        if hook is not None and walk is not None and not is_child and not cut_off:
-            # What follows the walk commits with its end, or neither does.
+    is_child = walk_scope is not None and walk_scope.parent_capability_run_id is not None
+    hook = _walk_end_hook.get()
+
+    def follow(conn: Connection) -> None:
+        # What follows the walk commits with its end, or neither does.
+        if hook is not None:
             hook(
                 conn,
                 WalkEnd(
@@ -6283,10 +6201,38 @@ def _finish_run(
                 ),
             )
 
+    def write_end(conn: Connection) -> None:
+        cost: dict[str, Any] = {}
+        if purpose == TOC_PURPOSE and not is_child:
+            # The run-level cost line: tokens per step, US dollars.
+            cost["cost"] = walk_cost(conn, task_id=task_id, walk_id=capability_run_id)
+        ended = run_end.end_run(
+            conn,
+            task_id=task_id,
+            walk_id=capability_run_id,
+            status=status,
+            payload=cost,
+            assessment_reason=(
+                assessment.end_reason(walk_scope.context or {}, status=status, outcomes=outcomes)
+                if walk_scope is not None
+                else None
+            ),
+            follow_on=follow if hook is not None and not is_child else None,
+        )
+        if ended and cost:
+            log.info("toc_check.cost", capability_run_id=str(capability_run_id), **cost["cost"])
+        if not ended:
+            # The parent's join (or its end) cut this walk off and counted it
+            # failed; its late finish keeps that record.
+            log.info(
+                "runner.child_finished_after_interrupt",
+                capability_run_id=str(capability_run_id),
+                status=status,
+            )
+
     # The run's end must not be lost to a passing database error: the walk
     # would stay ``running`` with nothing left to finish it.
     fencing.fenced_write(engine, write_end, name="run.finished")
-    tick_hub.end_run(task_id, capability_run_id)
     collation = render_collation(flagged_events)
     log.info("runner.collation", render=collation)
     _log_run_summary(outcomes, status=status)

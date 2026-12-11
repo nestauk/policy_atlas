@@ -17,7 +17,7 @@ its context listing the run's ``option_assessment`` rows). Just before its
   a child still running then ends the same way, and one that never started
   is failed as not started.
 
-A child's own end (:func:`end_assessment_walk`, from the runner's finish)
+A child's own end (:func:`end_reason`, from the runner's finish)
 marks its row ``failed`` with a plain reason when the walk did not leave it
 ``assessed``; the others go on. The fan-out and the wait reuse the option
 search's barriers (:mod:`policy_atlas.runtime.option_search`), under their own
@@ -282,41 +282,28 @@ def attach_walk(
     )
 
 
-def end_assessment_walk(
-    conn: Connection,
-    *,
-    task_id: uuid.UUID,
-    scope_context: Mapping[str, Any],
-    status: str,
-    outcomes: Sequence[RunStepOutcome],
-) -> None:
-    """Fail the rows an assessment walk leaves unfinished, with a plain reason.
+def end_reason(
+    scope_context: Mapping[str, Any], *, status: str, outcomes: Sequence[RunStepOutcome]
+) -> str:
+    """Why an assessment walk that finished leaves its unfinished assessments ``failed``.
 
     An option walk fails its own row; the parent fails every row it listed
-    that is still on its way (it ended before the wait, or raised). A row
-    already ``assessed`` or ``failed`` is left as it is.
+    that is still on its way (it ended before the wait, or raised). The rows
+    are failed by the walk's end (``api.run_end.end_run``).
 
     Args:
-        conn: The walk-finishing transaction.
-        task_id: The task.
         scope_context: The walk's intent-record context.
         status: The walk's end status.
         outcomes: The walk's step outcomes, in order.
+
+    Returns:
+        The reason shown on each row.
     """
-    own = scope_context.get(OPTION_ASSESSMENT_KEY)
-    if own is None:
-        fail_unfinished(
-            conn,
-            task_id=task_id,
-            ids=listed_assessment_ids(scope_context),
-            reason="The assessment run ended before this option was assessed.",
-        )
-        return
+    if scope_context.get(OPTION_ASSESSMENT_KEY) is None:
+        return "The assessment run ended before this option was assessed."
     failed = next((step for step in reversed(outcomes) if step.status == "failed"), None)
     if failed is not None:
-        reason = f"The {failed.component.replace('_', ' ')} step failed: {failed.reason}"
-    elif status in ("succeeded", "degraded"):
-        reason = "The option's walk ended before its page was written."
-    else:
-        reason = "The option's walk was stopped before it finished."
-    fail_unfinished(conn, task_id=task_id, ids=[uuid.UUID(str(own))], reason=reason)
+        return f"The {failed.component.replace('_', ' ')} step failed: {failed.reason}"
+    if status in ("succeeded", "degraded"):
+        return "The option's walk ended before its page was written."
+    return "The option's walk was stopped before it finished."
