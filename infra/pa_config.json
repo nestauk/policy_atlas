@@ -88,7 +88,7 @@
                 "correction_scores": false,
                 "follow_up_delay_days": 21,
                 "follow_up_window_days": 60,
-                "follow_up_release_date": "",
+                "follow_up_release_date": "2026-12-11",
                 "features_on": ["evidence_search"],
                 "waf": {"enabled": true, "mode": "block", "captcha": true}
             },
