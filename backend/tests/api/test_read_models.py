@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import event, insert, select, update
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.contract import AuthorshipOut
@@ -2058,6 +2059,67 @@ def test_findings_profile_and_source_filters(tmp_path: Path, engine: Engine) -> 
                 f"/api/v1/tasks/{task_id}/findings?profile=bogus", headers=owner
             )
             assert invalid_profile.status_code == 422
+        finally:
+            with engine.begin() as conn:
+                delete_task_data(conn, task_id)
+
+
+def test_a_findings_page_reads_in_the_same_number_of_statements_whatever_its_size(
+    tmp_path: Path, engine: Engine
+) -> None:
+    """A page of 13 findings costs the database as many statements as a page of 2.
+
+    Both pages hold both kinds of finding: the page reads each kind's rows in
+    one statement.
+    """
+    with api_client(tmp_path) as (client, owner, _other):
+        task_id = uuid.UUID(create_task(client, owner))
+        _seed_findings_filter_fixture(engine, task_id)
+        with engine.begin() as conn:
+            record_id = conn.execute(
+                select(source_extraction_record.c.extraction_record_id)
+                .where(source_extraction_record.c.task_id == task_id)
+                .limit(1)
+            ).scalar_one()
+            conn.execute(
+                insert(intervention_outcome_finding),
+                [
+                    {
+                        "finding_id": uuid.uuid4(),
+                        "task_id": task_id,
+                        "extraction_record_id": record_id,
+                        "intervention": f"Older {index}",
+                        "outcome": "Uptake",
+                        "effect_direction": "increase",
+                        "stratum_qualifiers": [],
+                        "statistics": {},
+                        "field_coverage": {},
+                        "grounding": [],
+                        "created_at": now() - timedelta(days=1, minutes=index),
+                    }
+                    for index in range(10)
+                ],
+            )
+        statements: list[str] = []
+
+        def count(*_args: object) -> None:
+            statements.append("statement")
+
+        def page_cost(page_size: int) -> int:
+            statements.clear()
+            event.listen(Engine, "before_cursor_execute", count)
+            try:
+                response = client.get(
+                    f"/api/v1/tasks/{task_id}/findings?page_size={page_size}", headers=owner
+                )
+            finally:
+                event.remove(Engine, "before_cursor_execute", count)
+            assert response.status_code == 200, response.text
+            assert len(response.json()["data"]) == page_size
+            return len(statements)
+
+        try:
+            assert page_cost(2) == page_cost(13)
         finally:
             with engine.begin() as conn:
                 delete_task_data(conn, task_id)
