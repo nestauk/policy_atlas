@@ -655,6 +655,7 @@ def test_an_option_walk_cut_off_during_a_step_stores_none_of_that_steps_writes(
     key = harness._SCOPING_STEPS["page_write"][1]
     write_when_cut_off = _until_cut_off(engine, "page_write")
     written: list[uuid.UUID] = []
+    cut_step: list[uuid.UUID] = []
 
     def page_write(conn: Any, **kwargs: Any) -> dict[str, Any]:
         # The walk passes its time limit while its page is being written.
@@ -668,6 +669,7 @@ def test_an_option_walk_cut_off_during_a_step_stores_none_of_that_steps_writes(
                     - timedelta(seconds=limits.current().assess_walk_limit_s + 60)
                 )
             )
+        cut_step.append(kwargs["run_id"])
         result = dict(write_when_cut_off(conn, **kwargs))
         written.append(uuid.UUID(result["artefact_id"]))
         return result
@@ -698,10 +700,23 @@ def test_an_option_walk_cut_off_during_a_step_stores_none_of_that_steps_writes(
                 .select_from(artefact)
                 .where(artefact.c.artefact_id.in_(written))
             ).scalar_one()
+            cut_status = conn.execute(
+                select(runs.c.status).where(runs.c.run_id.in_(cut_step))
+            ).scalars().all()
+        # What a reader sees: the option's card, as the browser asks for it.
+        card = client.get(
+            f"/api/v1/tasks/{built.task_id}/options/{row.option_id}", headers=owner.headers
+        ).json()["assessment"]
 
     assert len(written) == 1
     assert running == 0
     assert stored == 0
+    assert "succeeded" not in cut_status
+    assert card["state"] == "failed"
+    assert [card.get(name) for name in ("headline", "artefact_id", "page", "sections")] == [
+        None
+    ] * 4
+    assert "after it started, the most one option may take" in card["failure_reason"]
     assert (row.headline, row.ratings, row.artefact_id, row.sections) == (None, None, None, None)
     assert row.state == "failed"
     assert "after it started, the most one option may take" in row.failure_reason
