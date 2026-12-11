@@ -346,7 +346,7 @@ def test_a_cut_attempt_is_closed_with_its_event_and_counts_toward_no_retry(
             _appraise(engine, task_id, scope_id, walk_id)
         (dead,) = _attempts(engine, walk_id)
         with engine.begin() as conn:
-            assert step_io.cut_open_attempts(conn, capability_run_id=walk_id) == [dead.run_id]
+            assert step_io.cut_open_attempts(conn, capability_run_id=walk_id) == ["appraise"]
             slot, failed = step_io.step_slot(conn, capability_run_id=walk_id, component="appraise")
         assert (slot, failed) == (1, 0)
         with engine.connect() as conn:

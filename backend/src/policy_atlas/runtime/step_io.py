@@ -296,7 +296,7 @@ def _run_state(conn: Connection, capability_run_id: uuid.UUID) -> dict[str, Any]
     return state
 
 
-def cut_open_attempts(conn: Connection, *, capability_run_id: uuid.UUID) -> list[uuid.UUID]:
+def cut_open_attempts(conn: Connection, *, capability_run_id: uuid.UUID) -> list[str | None]:
     """Close the attempts of a walk that a dead worker left open.
 
     Each gets the status ``cut`` and the event ``component.cut`` (payload: the
@@ -310,7 +310,8 @@ def cut_open_attempts(conn: Connection, *, capability_run_id: uuid.UUID) -> list
         capability_run_id: The walk.
 
     Returns:
-        The attempts it closed.
+        The stage of each attempt it closed, as its ``component.cut`` names it
+        (``None`` when the stage is not known), in the order they started.
     """
     # Imported here: the stage vocabulary imports the API contract, which
     # the steps that import this module must not load first.
@@ -322,6 +323,7 @@ def cut_open_attempts(conn: Connection, *, capability_run_id: uuid.UUID) -> list
         .order_by(runs.c.started_at)
         .with_for_update()
     ).all()
+    stages: list[str | None] = []
     for attempt in open_attempts:
         started = conn.execute(
             select(event_log.c.payload)
@@ -347,7 +349,8 @@ def cut_open_attempts(conn: Connection, *, capability_run_id: uuid.UUID) -> list
             event_type="component.cut",
             payload={"capability_run_id": str(capability_run_id), "stage": stage},
         )
-    return [attempt.run_id for attempt in open_attempts]
+        stages.append(stage)
+    return stages
 
 
 class StepIO:

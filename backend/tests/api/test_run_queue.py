@@ -30,7 +30,7 @@ from policy_atlas.core.schema import capability_run, deploy_state, event_log, wo
 from policy_atlas.runtime import capability_registry, runner
 from policy_atlas.runtime.worker import Worker, WorkerConfig
 from tests.api.org_support import make_task, seeded, tenancy_client
-from tests.helpers import delete_task_data, now, run_queued, seed_scope, seed_walk
+from tests.helpers import delete_task_data, now, run_queued, seed_run, seed_scope, seed_walk
 
 
 @pytest.fixture(autouse=True)
@@ -417,6 +417,44 @@ def test_the_fourth_take_over_after_a_lost_worker_ends_the_run_interrupted_and_s
             ).scalars().all()
         assert {"capability_run_id": str(walk_id), "reason": "resume_limit"} in interrupted
         assert children == ["interrupted"]
+    finally:
+        taker.stop()
+        with engine.begin() as conn:
+            delete_task_data(conn, task_id)
+
+
+def test_a_take_over_says_it_resumed_at_the_stage_of_the_attempt_it_cut(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from policy_atlas.api import run_queue
+    from policy_atlas.core import events
+    from policy_atlas.runtime import option_search
+
+    task_id, walk_id, taker, clock = _lost_run(engine)
+    with engine.begin() as conn:
+        attempt = seed_run(conn, task_id, capability_run_id=walk_id)
+        events.append(
+            conn,
+            task_id=task_id,
+            run_id=attempt,
+            event_type="run.started",
+            payload={"stage": "screen"},
+        )
+    # The walk itself does not go on here; with no stored state the next step is the first.
+    monkeypatch.setattr(run_queue, "_walk", lambda *_a, **_k: None)
+    monkeypatch.setattr(run_queue, "_first_step", lambda *_a: "acquire")
+    monkeypatch.setattr(option_search, "take_children_as_found", lambda *_a, **_k: None)
+    taker.execute = lambda w, c: execute_claim(w, c, backends=None, run_resume=True)
+    taker.register()
+    try:
+        for _ in range(10):
+            clock[0] += 10
+            assert taker.heartbeat()
+        assert len(taker.scan()) == 1
+        taker.wait_idle()
+        with engine.connect() as conn:
+            resumed = events.read(conn, task_id, event_types=["run.resumed"])
+        assert [entry["payload"]["stage"] for entry in resumed] == ["screen"]
     finally:
         taker.stop()
         with engine.begin() as conn:

@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from policy_atlas.api.contract.runs import RunEndReason, WaitingReason
 from policy_atlas.api.locks import task_lock
 from policy_atlas.core import events, metrics, otel, token_day, tracing
-from policy_atlas.core.schema import capability_run, event_log, task, task_plan
+from policy_atlas.core.schema import capability_run, task, task_plan
 from policy_atlas.runtime import fencing, option_search, stops
 from policy_atlas.runtime.continuation_state import ContinuationState
 from policy_atlas.runtime.runner import WalkEnd
@@ -651,22 +651,11 @@ def _resume_from_state(engine: Engine, claim: Claim, *, backends: Any, has_state
 
     root = claim.capability_run_id
 
-    def cut(conn: Connection) -> list[str | None]:
-        """Close the open attempts; the stage of each, as its ``component.cut`` names it."""
-        closed = step_io.cut_open_attempts(conn, capability_run_id=root)
-        if not closed:
-            return []
-        return [
-            payload.get("stage")
-            for payload in conn.execute(
-                select(event_log.c.payload)
-                .where(event_log.c.task_id == claim.task_id)
-                .where(event_log.c.event_type == "component.cut")
-                .where(event_log.c.run_id.in_(closed))
-            ).scalars()
-        ]
-
-    cut_stages = fencing.fenced_write(engine, cut, name="run.cut")
+    cut_stages = fencing.fenced_write(
+        engine,
+        lambda conn: step_io.cut_open_attempts(conn, capability_run_id=root),
+        name="run.cut",
+    )
     state = (
         continuation_state.build(engine, task_id=claim.task_id, capability_run_id=root)
         if has_state

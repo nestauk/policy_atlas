@@ -7125,17 +7125,9 @@ def _write_failure_backstop(
         run_row = conn.execute(
             select(runs.c.status, runs.c.ended_at).where(runs.c.run_id == run_id)
         ).one()
-    component_failed_exists = (
-        conn.execute(
-            select(event_log.c.event_id)
-            .where(event_log.c.task_id == task_id)
-            .where(event_log.c.run_id == run_id)
-            .where(event_log.c.event_type == "component.failed")
-            .limit(1)
-        ).first()
-        is not None
-    )
-    if not component_failed_exists:
+    # Through events.read_for_run: it also sees events this transaction has not written yet.
+    written = {entry["event_type"] for entry in events.read_for_run(conn, task_id, run_id)}
+    if "component.failed" not in written:
         events.append(
             conn,
             task_id=task_id,
@@ -7144,17 +7136,7 @@ def _write_failure_backstop(
             payload={"component": registry_component, "error": error, **(stamp or {})},
         )
 
-    run_failed_exists = (
-        conn.execute(
-            select(event_log.c.event_id)
-            .where(event_log.c.task_id == task_id)
-            .where(event_log.c.run_id == run_id)
-            .where(event_log.c.event_type == "run.failed")
-            .limit(1)
-        ).first()
-        is not None
-    )
-    if not run_failed_exists and run_row.status != "succeeded":
+    if "run.failed" not in written and run_row.status != "succeeded":
         events.append(
             conn,
             task_id=task_id,
