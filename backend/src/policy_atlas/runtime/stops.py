@@ -12,6 +12,7 @@ ends at once). A worker reads it when it claims a run.
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from sqlalchemy import select, text
 from sqlalchemy.engine import Connection, Engine
@@ -83,12 +84,56 @@ def run_handed_back(engine: Engine) -> bool:
                 capability_run.c.fence,
             ).where(capability_run.c.capability_run_id == held.root_id)
         ).one_or_none()
-    return row is not None and (
+    return row is not None and _handed_back(row, held)
+
+
+def _handed_back(row: Any, held: Any) -> bool:
+    """Whether the run's row says its worker is giving it back (see :func:`run_handed_back`)."""
+    return bool(
         row.stop_reason == DEPLOY
         or row.status == "queued"
         or row.claimed_by != held.worker_id
         or row.fence != held.number
     )
+
+
+def join_look(conn: Connection, *, capability_run_id: uuid.UUID) -> str | None:
+    """Why a walk waiting on its children must stop now, in one read.
+
+    Reads the walk's row and its run's row together: the walk's own stop flag
+    (:func:`reason`), else ``deploy`` when its run is being given back
+    (:func:`run_handed_back`).
+
+    Args:
+        conn: Open database connection.
+        capability_run_id: The waiting walk.
+
+    Returns:
+        ``cancel``, ``deploy`` or ``None``.
+    """
+    from policy_atlas.runtime import fencing
+
+    held = fencing.current()
+    wanted = {capability_run_id} | ({held.root_id} if held is not None else set())
+    rows = {
+        row.capability_run_id: row
+        for row in conn.execute(
+            select(
+                capability_run.c.capability_run_id,
+                capability_run.c.status,
+                capability_run.c.stop_reason,
+                capability_run.c.claimed_by,
+                capability_run.c.fence,
+            ).where(capability_run.c.capability_run_id.in_(wanted))
+        )
+    }
+    walk = rows.get(capability_run_id)
+    if walk is not None and walk.stop_reason is not None:
+        return str(walk.stop_reason)
+    root = rows.get(held.root_id) if held is not None else None
+    if root is not None and _handed_back(root, held):
+        return DEPLOY
+    return None
 
 
 def flag_held_runs(conn: Connection, *, worker_id: uuid.UUID) -> int:

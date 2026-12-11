@@ -707,7 +707,7 @@ class _JoinLooks:
         self._changed = threading.Condition()
         read = option_search._running_since_before
 
-        def counted(*args: Any, **kwargs: Any) -> list[uuid.UUID]:
+        def counted(*args: Any, **kwargs: Any) -> dict[uuid.UUID, Any]:
             try:
                 return read(*args, **kwargs)
             finally:
@@ -720,13 +720,12 @@ class _JoinLooks:
     def wait_for_a_whole_look(self) -> bool:
         """Wait until the join has looked at the children once, from now, cuts written.
 
-        Each look reads twice (the walk limit, then the wait's ceiling): five
-        reads from now take in one whole look begun after now and the first read
-        of the next, which comes after that look's cuts. The time-out only
-        fails the test.
+        Each look reads once: three reads from now take in the look under way,
+        one whole look begun after now and the read of the next, which comes
+        after that look's cuts. The time-out only fails the test.
         """
         with self._changed:
-            target = self._reads + 5
+            target = self._reads + 3
             return self._changed.wait_for(lambda: self._reads >= target, timeout=30)
 
 

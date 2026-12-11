@@ -1051,31 +1051,39 @@ def join_option_searches(
     # The progress poll started at the fan-out ends here: from now on this
     # loop publishes the same line.
     _stop_progress_poll(parent_id)
+    limits_s = [limit_s for limit_s in (walk_timeout, wait_s) if limit_s is not None]
     while True:
-        stop = stops.reason(engine, capability_run_id=parent_id)
-        if stop is None and stops.run_handed_back(engine):
-            stop = stops.DEPLOY
-        if stop is not None:
-            log.info(
-                "option_search.join_stopped",
-                task_id=str(task_id),
-                capability_run_id=str(parent_id),
-                reason=stop,
+        # One connection and one read of each kind for each look.
+        with engine.connect() as conn:
+            stop = stops.join_look(conn, capability_run_id=parent_id)
+            if stop is not None:
+                log.info(
+                    "option_search.join_stopped",
+                    task_id=str(task_id),
+                    capability_run_id=str(parent_id),
+                    reason=stop,
+                )
+                raise stops.WalkStopped(stop)
+            statuses, sources = _publish_progress_on(
+                conn, task_id=task_id, parent_id=parent_id, child_ids=child_ids, stage=stage
             )
-            raise stops.WalkStopped(stop)
-        statuses, sources = _publish_progress(
-            engine, task_id=task_id, parent_id=parent_id, child_ids=child_ids, stage=stage
-        )
-        pending = [child for child in child_ids if not _ended(child, statuses.get(child))]
+            pending = [child for child in child_ids if not _ended(child, statuses.get(child))]
+            now = datetime.now(UTC)
+            running = (
+                _running_since_before(
+                    conn,
+                    task_id=task_id,
+                    child_ids=pending,
+                    cutoff=now - timedelta(seconds=min(limits_s)),
+                )
+                if pending and limits_s
+                else {}
+            )
         for limit_s, report in ((walk_timeout, on_walks_cut), (wait_s, None)):
             if limit_s is None or not pending:
                 continue
-            overdue = _running_since_before(
-                engine,
-                task_id=task_id,
-                child_ids=pending,
-                cutoff=datetime.now(UTC) - timedelta(seconds=limit_s),
-            )
+            cutoff = now - timedelta(seconds=limit_s)
+            overdue = [child for child in pending if child in running and running[child] < cutoff]
             if overdue:
                 cut.extend(_interrupt_children(engine, task_id=task_id, child_ids=overdue))
                 if report is not None:
@@ -1154,8 +1162,22 @@ def _publish_progress(
         The children's statuses and the sources they have acquired.
     """
     with engine.connect() as conn:
-        statuses = child_walks(conn, task_id=task_id, parent_id=parent_id)
-        sources = child_acquired_total(conn, child_ids=child_ids)
+        return _publish_progress_on(
+            conn, task_id=task_id, parent_id=parent_id, child_ids=child_ids, stage=stage
+        )
+
+
+def _publish_progress_on(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    parent_id: uuid.UUID,
+    child_ids: list[uuid.UUID],
+    stage: str,
+) -> tuple[dict[uuid.UUID, str], int]:
+    """:func:`_publish_progress` on an open connection."""
+    statuses = child_walks(conn, task_id=task_id, parent_id=parent_id)
+    sources = child_acquired_total(conn, child_ids=child_ids)
     finished = sum(1 for child in child_ids if statuses.get(child) in _FINISHED)
     unit = "searches"
     if stage == OPTION_SEARCHES_STAGE:
@@ -1267,22 +1289,22 @@ def _stop_progress_poll(parent_id: uuid.UUID) -> None:
 
 
 def _running_since_before(
-    engine: Engine, *, task_id: uuid.UUID, child_ids: list[uuid.UUID], cutoff: datetime
-) -> list[uuid.UUID]:
-    """The children that opened their row before ``cutoff`` and still run.
+    conn: Connection, *, task_id: uuid.UUID, child_ids: list[uuid.UUID], cutoff: datetime
+) -> dict[uuid.UUID, datetime]:
+    """The children that opened their row before ``cutoff`` and still run, with their start.
 
     A child still ``queued`` waits for its pool; its time has not started.
     """
-    with engine.connect() as conn:
-        return list(
-            conn.execute(
-                select(capability_run.c.capability_run_id)
-                .where(capability_run.c.task_id == task_id)
-                .where(capability_run.c.capability_run_id.in_(child_ids))
-                .where(capability_run.c.status.in_(("running", "paused")))
-                .where(capability_run.c.started_at < cutoff)
-            ).scalars()
+    return {
+        row.capability_run_id: row.started_at
+        for row in conn.execute(
+            select(capability_run.c.capability_run_id, capability_run.c.started_at)
+            .where(capability_run.c.task_id == task_id)
+            .where(capability_run.c.capability_run_id.in_(child_ids))
+            .where(capability_run.c.status.in_(("running", "paused")))
+            .where(capability_run.c.started_at < cutoff)
         )
+    }
 
 
 def walk_cut_off(engine: Engine, *, task_id: uuid.UUID, capability_run_id: uuid.UUID) -> bool:
