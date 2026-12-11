@@ -285,6 +285,42 @@ class _HeldDesigns(StubAgentBackend):
         return super().propose_option_design(words, **kwargs)
 
 
+def test_a_patch_job_is_stored_pending_before_its_design_ends(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """The job row is there, pending, with its kind and asker, while the design is held."""
+    scoping, agent = _OptionsScopingAgent(), _HeldDesigns()
+    scoping.options = ["a youth guarantee"]
+    agent.release.set()
+    with api_client(tmp_path, _overrides(scoping, agent)) as (client, owner, _other):
+        task_id = create_scoping_task(client, owner)
+        to_ready(client, owner, task_id)
+        agent.called.clear()
+        agent.release.clear()
+        try:
+            accepted = client.patch(
+                f"/api/v1/tasks/{task_id}/plan",
+                headers=owner,
+                json={"scoping": {"your_options": [{"text": "apprenticeship levy"}]}},
+            )
+            assert accepted.status_code == 202, accepted.text
+            job_id = accepted.json()["job_id"]
+            assert agent.called.wait(timeout=30)
+            with engine.connect() as conn:
+                stored = conn.execute(
+                    select(model_job.c.kind, model_job.c.status, model_job.c.caller).where(
+                        model_job.c.job_id == uuid.UUID(job_id)
+                    )
+                ).one()
+                asker = conn.execute(
+                    select(task.c.owner_user_id).where(task.c.task_id == uuid.UUID(task_id))
+                ).scalar_one()
+            assert tuple(stored) == ("plan_patch", "pending", asker)
+        finally:
+            agent.release.set()
+        assert _job_status(engine, job_id) == "completed"
+
+
 def test_a_patch_refused_after_its_design_sends_the_failure_frame_and_keeps_the_plan(
     engine: Engine, tmp_path: Path
 ) -> None:

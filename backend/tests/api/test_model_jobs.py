@@ -104,6 +104,55 @@ def test_a_free_text_compile_answers_202_before_the_model_and_its_frame_names_th
     asyncio.run(exercise())
 
 
+class _FailingAgent(StubAgentBackend):
+    """A stub agent whose compile fails as a model call would."""
+
+    def route(self, utterance: str, pause_context: dict[str, Any], **kwargs: Any) -> Any:
+        """Fail the compile."""
+        raise RuntimeError("the model gave no compile")
+
+
+def test_a_compile_whose_model_call_fails_sends_the_failure_frame(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """``checkin.compile_failed`` names the job and the check-in and carries ``model_failed``."""
+    agent = _FailingAgent()
+
+    async def exercise() -> None:
+        task_id: uuid.UUID | None = None
+        try:
+            async with _api_session(tmp_path, overrides={get_agent_backend: lambda: agent}) as api:
+                parked, _scope, _run, check_in_id = await asyncio.to_thread(_park_walk, engine)
+                task_id = parked
+                _own(engine, parked, api.owner_id)
+                stream = await api.open_stream(parked)
+                await _caught_up(stream)
+                answered = await api.client.post(
+                    f"/api/v1/tasks/{task_id}/check-ins/{check_in_id}/response",
+                    headers=api.owner_headers,
+                    json={"kind": "free_text", "text": "search again"},
+                )
+                assert answered.status_code == 202, answered.text
+                items = await stream.collect_until(
+                    lambda item: item.event in ("checkin.compiled", "checkin.compile_failed")
+                )
+                await stream.aclose()
+                assert items[-1].event == "checkin.compile_failed"
+                assert items[-1].data is not None
+                assert {
+                    key: items[-1].data[key] for key in ("job_id", "check_in_id", "code", "message")
+                } == {
+                    "job_id": answered.json()["job_id"],
+                    "check_in_id": str(check_in_id),
+                    "code": "model_failed",
+                    "message": "internal server error",
+                }
+        finally:
+            _cleanup(engine, task_id)
+
+    asyncio.run(exercise())
+
+
 def test_the_compiled_answer_is_read_by_its_caller_only(engine: Engine, tmp_path: Path) -> None:
     """The owner-only ``GET …/compile/{job_id}`` returns the render and token; others get 404."""
     agent = _HeldAgent()
@@ -295,6 +344,72 @@ def test_a_theory_review_answers_202_and_the_stream_shows_it_start_and_end(
     asyncio.run(exercise())
 
 
+class _HeldReview(StubTocBackend):
+    """A stub Theory of change backend whose review waits until the test lets it go."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.called = threading.Event()
+        self.release = threading.Event()
+
+    def review(self, **kwargs: Any) -> Any:
+        """Say the call started, wait for the test, then review as the stub does."""
+        self.called.set()
+        assert self.release.wait(timeout=30)
+        return super().review(**kwargs)
+
+
+def test_a_theory_review_answers_202_while_its_model_call_is_held(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """The 202 and the review's start frame come before the call ends; the end frame after."""
+    from policy_atlas.runtime.agent import persist_approved_plan
+    from tests.theory_of_change.test_walks import toc_plan
+
+    toc = _HeldReview()
+
+    async def exercise() -> None:
+        task_id: uuid.UUID | None = None
+        try:
+            async with _api_session(
+                tmp_path,
+                overrides={get_runner_backends: lambda: RunnerBackends(toc=toc)},
+                features_on=frozenset(FEATURE_KEYS),
+            ) as api:
+                created = await api.client.post(
+                    "/api/v1/tasks",
+                    headers=api.owner_headers,
+                    json={"name": "T", "question": "Q?", "capability": "theory_of_change"},
+                )
+                assert created.status_code == 201, created.text
+                task_id = uuid.UUID(created.json()["task_id"])
+                with engine.begin() as conn:
+                    persist_approved_plan(conn, task_id=task_id, plan=toc_plan())
+                stream = await api.open_stream(task_id)
+                await _caught_up(stream)
+                answered = await api.client.post(
+                    f"/api/v1/tasks/{task_id}/toc/review", headers=api.owner_headers
+                )
+                assert answered.status_code == 202, answered.text
+                started = await stream.collect_until(
+                    lambda item: item.event == "toc.review_changed"
+                )
+                assert started[-1].data is not None and started[-1].data["reviewing"] is True
+                assert await asyncio.to_thread(toc.called.wait, 30)
+                toc.release.set()
+                ended = await stream.collect_until(
+                    lambda item: item.event == "toc.review_changed"
+                )
+                await stream.aclose()
+                assert ended[-1].data is not None
+                assert (ended[-1].data["reviewing"], ended[-1].data["code"]) == (False, None)
+        finally:
+            toc.release.set()
+            _cleanup(engine, task_id)
+
+    asyncio.run(exercise())
+
+
 def test_a_theory_review_that_fails_ends_with_its_code(engine: Engine, tmp_path: Path) -> None:
     """The review's end frame carries the failure's code, so the page can say it did not finish."""
     from policy_atlas.runtime.agent import persist_approved_plan
@@ -388,6 +503,39 @@ def test_a_turn_is_refused_while_another_process_holds_the_tasks_turn_lock(
             held.release()
         assert refused.status_code == 409
         assert refused.json()["error"]["code"] == "task_agent_turn_in_progress"
+
+
+def test_the_sweep_ends_a_lost_plan_patch_with_lost(engine: Engine) -> None:
+    """A lost plan edit ends with ``plan.patch_failed`` carrying ``lost``."""
+    task_id: uuid.UUID | None = None
+    dead = uuid.uuid4()
+    try:
+        task_id, _scope, _run, _check_in = _park_walk(engine)
+        with engine.begin() as conn:
+            conn.execute(
+                insert(worker).values(
+                    worker_id=dead,
+                    kind="api",
+                    runs_walks=False,
+                    release=0,
+                    heartbeat_at=datetime.now(UTC) - timedelta(minutes=5),
+                )
+            )
+        lost = model_jobs.create(
+            engine, task_id=task_id, kind="plan_patch", caller="user-1", owner_process=dead
+        )
+        model_jobs.sweep_lost(engine, lease_s=60)
+        with engine.connect() as conn:
+            rows = sse._event_rows(conn, task_id=task_id, after=0, through=None)
+            frames = sse._map_rows(conn, task_id=task_id, rows=rows, through=None)
+        failed = [frame for frame in frames if frame["type"] == "plan.patch_failed"]
+        assert [(f["job_id"], f["code"], f["message"]) for f in failed] == [
+            (str(lost), model_jobs.LOST, None)
+        ]
+    finally:
+        with engine.begin() as conn:
+            conn.execute(worker.delete().where(worker.c.worker_id == dead))
+        _cleanup(engine, task_id)
 
 
 class _HeldDesign(StubAgentBackend):

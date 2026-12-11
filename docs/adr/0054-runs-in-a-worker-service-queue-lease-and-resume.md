@@ -11,6 +11,9 @@
   (one API process) · [ADR 0043](0043-queued-ingest-document-store-sql-retrieval-step-timeouts.md)
   (the step end as checkpoint; no workflow engine: both stand) ·
   [ADR 0045](0045-per-user-run-cap-task-quota-offboarding.md) decision 1 (stands).
+- **Supersedes:** the one-writer-per-task assumption of [ADR 0001](0001-walking-skeleton-foundations.md)
+  § 6, already retired for Options scoping by ADR 0039 decision 13, and that decision's "one
+  backend process per environment" (see the as-built amendment).
 - **Sister records of the same task:** ADRs 0054 (runs in a worker service), 0055 (deploys and
   scaling), 0056 (live updates across processes), 0057 (limits, retries and model quotas),
   0058 (alarms, metrics, tracing and environments).
@@ -159,3 +162,15 @@ owner's rulings). The decisions above stand except where a point below says othe
 - **Not tested:** a crash during a boundary's own writes (its steering events can then appear
   twice); a kill inside a step for steps other than acquire and screen. A child walk taken
   again gets a fresh start time, so its time limit starts over.
+- **What this record supersedes and what it leaves (added at the build's end).** It
+  supersedes [ADR 0001](0001-walking-skeleton-foundations.md) § 6's single writer for each
+  task's event numbers, which [ADR 0039](0039-options-scoping-longlist-option-searches-and-option-records.md)
+  decision 13 had already retired for Options scoping with a 32-try append retry and "one
+  backend process per environment". Now many processes walk runs, and an event gets its
+  number when its transaction commits: the commit takes the task's own lock last, numbers its
+  events "highest so far plus one" and writes them. Two writers can no longer pick the same
+  number, so the retry on a collision is gone. It does not supersede
+  [ADR 0053](0053-options-scoping-overlapping-work-shared-cache-start-flags-without-pauses.md)
+  decision 1 (the longlist that works while its searches run): that decision stays unbuilt.
+  Its own amendment named the append race as what stopped it; that race is gone, so the
+  decision can be reopened with a measurement on staging.

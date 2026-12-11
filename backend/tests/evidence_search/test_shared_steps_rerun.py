@@ -316,9 +316,9 @@ def _screened_documents(engine: Engine, task_id: uuid.UUID, stage: int = 1) -> l
         )
 
 
-def _full_screening() -> tuple[Any, Counter[str]]:
+def _full_screening(hook: Callable[[], None] = lambda: None) -> tuple[Any, Counter[str]]:
     stub = StubScreeningBackend()
-    counted = Counted(stub, lambda payload: str(payload.tss_id), lambda: None)
+    counted = Counted(stub, lambda payload: str(payload.tss_id), hook)
     stub.screen_fulltext = counted.wrap("screen_fulltext")  # type: ignore[method-assign]
     return stub, counted.calls
 
@@ -326,6 +326,15 @@ def _full_screening() -> tuple[Any, Counter[str]]:
 def _screen_full(engine: Engine, task: Any, backend: Any) -> Any:
     return _slot(engine, task, "screen_full", _backends(screening=backend),
                  directive_delta={"screening": {"stage": 2}})
+
+
+def test_full_text_screen_holds_no_connection_during_its_calls(
+    engine: Engine, held_connections: HeldConnections, tasks: Any
+) -> None:
+    task = tasks()
+    _screened(engine, task)
+    backend, _ = _full_screening(held_connections.sample)
+    assert _screen_full(held_connections.engine, task, backend).status == "succeeded"
 
 
 @pytest.mark.slow

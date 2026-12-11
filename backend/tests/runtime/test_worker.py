@@ -18,6 +18,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 
+from policy_atlas.api.settings import load_worker_settings
 from policy_atlas.core import events, tracing
 from policy_atlas.core.schema import capability_run, deploy_state, event_log, runs, worker
 from policy_atlas.runtime import fencing
@@ -190,6 +191,33 @@ def test_a_run_whose_lease_ran_out_is_taken_only_after_the_takers_own_streak(
         taker.stop()
 
 
+def test_the_lease_setting_decides_when_a_silent_workers_run_may_be_taken(
+    engine: Engine, quiet_queue: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With ``LEASE_SECONDS`` 200 a heartbeat 120 s old still holds its run; 210 s old does not."""
+    monkeypatch.setenv("LEASE_SECONDS", "200")
+    config = WorkerConfig.from_settings(load_worker_settings())
+    walk_id = _queue(engine, quiet_queue)
+    clock = Clock()
+    dead = Worker(engine, config, execute=lambda _w, _c: None, heartbeat_engine=engine)
+    taker = Worker(
+        engine, config, execute=lambda _w, _c: None, clock=clock, heartbeat_engine=engine
+    )
+    dead.register()
+    taker.register()
+    try:
+        assert dead.claim() is not None
+        _streak(taker, clock)
+        _age_heartbeat(engine, dead.worker_id, 120)
+        assert taker.claim() is None
+        _age_heartbeat(engine, dead.worker_id, 210)
+        taken = taker.claim()
+        assert taken is not None and taken.capability_run_id == walk_id
+    finally:
+        dead.stop()
+        taker.stop()
+
+
 def test_claims_after_four_pauses_raise_the_fence_and_never_the_crash_count(
     engine: Engine, quiet_queue: list[uuid.UUID]
 ) -> None:
@@ -276,6 +304,33 @@ def test_a_worker_claims_no_run_over_its_cap(
         assert made.claim() is None
     finally:
         release.set()
+        made.stop()
+
+
+def test_child_walks_do_not_count_toward_the_ceiling(
+    engine: Engine, quiet_queue: list[uuid.UUID]
+) -> None:
+    made = _worker(engine, ceiling=2)
+    try:
+        parent = _queue(engine, quiet_queue, status="running")
+        with engine.begin() as conn:
+            task_id = conn.execute(
+                select(capability_run.c.task_id).where(capability_run.c.capability_run_id == parent)
+            ).scalar_one()
+            for _ in range(4):
+                seed_walk(
+                    conn, task_id, capability="evidence_search", status="running", parent=parent
+                )
+            conn.execute(
+                update(capability_run)
+                .where(capability_run.c.task_id == task_id)
+                .values(claimed_by=made.worker_id)
+            )
+        _queue(engine, quiet_queue)
+        _queue(engine, quiet_queue)
+        assert made.claim() is not None
+        assert made.claim() is None
+    finally:
         made.stop()
 
 

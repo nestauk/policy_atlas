@@ -98,3 +98,10 @@ owner's rulings). The decisions above stand except where a point below says othe
 - **Hand actions (decision 7).** Transaction Search and the Omni space stay hand actions on
   staging: both already exist there, made by hand, and a template would collide with them.
   The `Team` tag's value is a placeholder until it is named.
+- **Production traces too (decision 4; owner, 11 December).** Production traces as staging
+  does, with prompt and answer text on model-call spans; the rule that production stays off
+  no longer holds. With the text on, users' questions and document text are stored in
+  CloudWatch. Before production's first deploy with tracing on, three actions by hand in the
+  production account: turn Transaction Search on, set the retention of the spans log group
+  (`aws/spans`), and check who can read it. The privacy notice and the data protection record
+  are the owner's to check.

@@ -34,12 +34,13 @@ TIERS: tuple[Tier, ...] = ("fast", "standard", "frontier", "embed")
 #: The widest single fan-out of each tier (the most calls one step sends at
 #: once). A process's share of a tier's limit is never below it, so one run
 #: alone runs as wide as its own code asks. The embedding figure is the route's
-#: embedding pool width; a test checks the text figures against the fan-outs.
+#: embedding pool width; a test checks that each text figure equals the widest
+#: fan-out of its tier. Every frontier step sends one call at a time.
 # shortcut: text figures kept by hand from the fan-out widths; upgrade to a registry if they drift.
 WIDEST_CALL_SITE: dict[Tier, int] = {
     "fast": 48,
     "standard": 16,
-    "frontier": 16,
+    "frontier": 1,
     "embed": route().embeddings.pool_cap,
 }
 

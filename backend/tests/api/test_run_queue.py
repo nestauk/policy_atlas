@@ -600,6 +600,28 @@ def test_nothing_updates_a_run_row_between_its_claim_and_its_end(
             delete_task_data(conn, task_id)
 
 
+def test_a_persons_child_walks_do_not_count_toward_their_run_limit(engine: Engine) -> None:
+    """A run's child walks run inside it: only top-level runs count toward the limit."""
+    owner = f"owner-{uuid.uuid4()}"
+    with seeded(engine) as conn:
+        busy = make_task(conn, owner_user_id=owner)
+        parent = seed_walk(conn, busy, capability="options_scoping", status="running").walk_id
+        for _ in range(4):
+            seed_walk(conn, busy, capability="evidence_search", status="running", parent=parent)
+        second = make_task(conn, owner_user_id=owner)
+    try:
+        with engine.begin() as conn:
+            check_user_capacity(conn, owner_user_id=owner, cap=2)
+            seed_walk(conn, second, capability="evidence_search", status="queued")
+        with engine.begin() as conn, pytest.raises(RunRefused) as refused:
+            check_user_capacity(conn, owner_user_id=owner, cap=2)
+        assert refused.value.reason == "user_capacity"
+    finally:
+        with engine.begin() as conn:
+            delete_task_data(conn, busy)
+            delete_task_data(conn, second)
+
+
 def test_two_starts_by_one_person_one_place_below_their_limit_admit_exactly_one(
     engine: Engine,
 ) -> None:

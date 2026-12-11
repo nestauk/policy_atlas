@@ -17,14 +17,20 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.run_queue import cancel_run, execute_claim, queue_run
 from policy_atlas.api.toc_start import start_scope
 from policy_atlas.core import events
 from policy_atlas.core.embeddings import EMBEDDING_DIMENSIONS, StubEmbeddingBackend
-from policy_atlas.core.schema import capability_run, event_log, toc_item_evidence
+from policy_atlas.core.schema import (
+    capability_run,
+    event_log,
+    source_snapshot,
+    task_source_snapshot,
+    toc_item_evidence,
+)
 from policy_atlas.evidence_search.sourcing import acquire as acquire_module
 from policy_atlas.runtime import harness, step_io
 from policy_atlas.runtime.runner import RunnerBackends
@@ -32,6 +38,7 @@ from policy_atlas.runtime.worker import Worker, WorkerConfig
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import StubTocBackend
 from policy_atlas.theory_of_change.check import judge as judge_module
+from policy_atlas.theory_of_change.check import selecting as selecting_module
 from tests.helpers import delete_task_data, now, run_queued
 from tests.runtime.step_checks import (
     Cut,
@@ -440,6 +447,7 @@ _CUTS = [
     ("toc_draft", _BEFORE_THE_END),
     ("toc_select", _during("pick")),
     ("toc_select", _BEFORE_THE_END),
+    ("toc_search_new", _during("pick")),
     ("toc_search_new", _BEFORE_THE_END),
     ("toc_discover", _during("discover")),
     ("toc_discover", _BEFORE_THE_END),
@@ -493,6 +501,68 @@ def test_select_cut_after_the_seminal_works_were_stored_does_not_look_them_up_ag
     assert len(cut_slot.lookups) == 1 and not rerun.lookups
     # The picks were not made before the cut, so they are made once, on the rerun.
     assert calls.counts.get("pick") == clean_calls.counts.get("pick")
+
+
+class _NoAbstracts(_Citing):
+    """Records as :class:`_Citing` gives them, each with a DOI and no abstract."""
+
+    def search(self, query: str, **kwargs: Any) -> list[dict[str, Any]]:
+        return [
+            {
+                **record,
+                "abstract_inverted_index": None,
+                "doi": f"10.1/{record['id'].rsplit('/', 1)[-1]}",
+            }
+            for record in super().search(query, **kwargs)
+        ]
+
+
+class _LiveToc(StubTocBackend):
+    """The stub, marked live: the select step then fills missing abstracts from Crossref."""
+
+    mode = "live"
+
+
+# Slow: a step that saves each item before its end; the judge's test keeps that kind fast.
+@pytest.mark.slow
+def test_select_cut_after_its_crossref_abstracts_were_saved_asks_crossref_nothing_again(
+    engine: Engine, walks: Walks, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[list[str]] = []
+
+    def crossref(dois: list[str], **_kwargs: Any) -> dict[str, str]:
+        asked.append(list(dois))
+        return {doi: "An abstract Crossref holds." for doi in dois}
+
+    monkeypatch.setattr(selecting_module, "crossref_abstracts", crossref)
+    monkeypatch.setitem(_STEPS, "toc_select", (_LiveToc, _NoAbstracts))
+    clean_calls, calls, clean, other = _cut_and_run_again(
+        engine, walks, "toc_select", _during("pick")
+    )
+    # Asked by the clean slot, then by the cut slot before its first pick; the rerun
+    # finds every abstract stored and asks Crossref for none.
+    clean_asked, cut_asked, *rerun_asked = [dois for dois in asked if dois]
+    assert clean_asked and len(cut_asked) == len(clean_asked)
+    assert rerun_asked == []
+    with engine.connect() as conn:
+        stored = [
+            conn.execute(
+                select(func.count())
+                .select_from(source_snapshot)
+                .where(source_snapshot.c.metadata["abstract_source"].astext == "crossref")
+                .where(
+                    source_snapshot.c.source_snapshot_id.in_(
+                        select(task_source_snapshot.c.source_snapshot_id).where(
+                            task_source_snapshot.c.task_id == task_id
+                        )
+                    )
+                )
+            ).scalar_one()
+            for task_id in (clean[0], other[0])
+        ]
+    assert stored[0] == stored[1] == len(clean_asked)
+    # Nothing was picked before the cut: the rerun picks once, as the run never cut did.
+    assert calls.rerun("pick") == clean_calls.counts["pick"]
 
 
 def _judge_changes(engine: Engine, task_id: uuid.UUID, step: str) -> int:

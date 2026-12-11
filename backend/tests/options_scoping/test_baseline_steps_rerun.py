@@ -26,6 +26,7 @@ from policy_atlas.core.schema import evidence_scope, runs, task_source_snapshot
 from policy_atlas.options_scoping.assess.first_read import landed_reader
 from policy_atlas.options_scoping.baseline import analysts as analysts_module
 from policy_atlas.options_scoping.baseline import ledger as ledger_module
+from policy_atlas.options_scoping.baseline.ledger_prompt import MeasuresLedgerWire
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads import first_read as first_read_module
 from policy_atlas.options_scoping.reads.reads_backend import (
@@ -36,6 +37,7 @@ from policy_atlas.runtime import step_io
 from policy_atlas.runtime.runner import RunnerBackends
 from policy_atlas.runtime.scoping_plan import BASELINE_CHAIN
 from tests.helpers import seed_walk
+from tests.options_scoping.test_baseline import _row
 from tests.options_scoping.test_longlist_steps_rerun import Watched
 from tests.runtime.step_checks import (
     Cut,
@@ -316,3 +318,36 @@ def test_a_landed_reader_cut_after_its_first_read_leaves_the_step_only_the_other
     assert walk.slot("first_read", backends).status == "succeeded"
     assert walk.rows() == rows
     assert sum(rerun.calls.values()) == calls - 1
+
+
+def _ledger_backends() -> tuple[Watched, RunnerBackends]:
+    """Reads whose every ledger part finds one measure, so the ledger has rows to merge."""
+    row = _row("Youth Guarantee", [], [])
+    reads = StubReadsBackend(
+        answers={"measures_ledger_part": lambda _m: MeasuresLedgerWire(measures=[row])}
+    )
+    backend = Watched(reads)
+    return backend, RunnerBackends(search_backends=[], reads=backend)
+
+
+@pytest.mark.slow
+def test_a_ledger_cut_after_its_last_part_asks_only_for_the_merge_again(
+    walks: Callable[[str], Walk], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # One document per ledger part, so the ledger has several parts.
+    monkeypatch.setattr(ledger_module, "LEDGER_BATCH_DOCUMENTS", 1)
+    clean_walk = walks("measures_ledger")
+    clean, clean_backends = _ledger_backends()
+    assert clean_walk.slot("measures_ledger", clean_backends).status == "succeeded"
+    walk = walks("measures_ledger")
+    cutting, cutting_backends = _ledger_backends()
+    # Every part is saved; the worker dies as the merge call is written.
+    with cut_at(ledger_module, "build_ledger_merge_messages"), pytest.raises(Cut):
+        walk.slot("measures_ledger", cutting_backends)
+    rerun, backends = _ledger_backends()
+    assert walk.slot("measures_ledger", backends).status == "succeeded"
+    assert walk.rows() == clean_walk.rows()
+    # The cut attempt asked for every part, the rerun for the merge alone.
+    parts, merges = sum(cutting.calls.values()), sum(rerun.calls.values())
+    assert parts > 1 and merges > 0
+    assert parts + merges == sum(clean.calls.values())
