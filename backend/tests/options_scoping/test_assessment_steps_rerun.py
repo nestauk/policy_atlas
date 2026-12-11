@@ -25,12 +25,14 @@ from policy_atlas.api.run_queue import cancel_run
 from policy_atlas.core import events
 from policy_atlas.core.schema import capability_run, option, option_assessment
 from policy_atlas.options_scoping.assess import analysts as analysts_module
+from policy_atlas.options_scoping.assess import options as options_module
 from policy_atlas.options_scoping.assess import screen as screen_module
 from policy_atlas.options_scoping.assess.store import (
     OPTION_ASSESSMENT_IDS_KEY,
     OPTION_ASSESSMENT_KEY,
 )
 from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend
+from policy_atlas.runtime import assessment as assessment_module
 from policy_atlas.runtime import step_io
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING
 from policy_atlas.runtime.runner import RunnerBackends
@@ -52,10 +54,16 @@ from tests.runtime.step_checks import (
     slow_but,
     task_rows,
 )
-from tests.runtime.test_option_search import _seed_option
+from tests.runtime.test_child_joins import _finish
+from tests.runtime.test_option_search import (
+    _no_progress_poll_outlives_its_test,
+    _open_row,
+    _seed_option,
+    child_run_plan,
+)
 from tests.runtime.test_runner import _cleanup
 
-__all__ = ["held_connections"]
+__all__ = ["_no_progress_poll_outlives_its_test", "child_run_plan", "held_connections"]
 
 #: The option walk's own steps that call a model. Its first read is the
 #: baseline's step (tested there): here every document was read by the baseline.
@@ -93,6 +101,7 @@ class Assessment:
         self.engine = engine
         base = LonglistWalk(engine, "add")
         self.task_id, self.plan, plan_id = base.task_id, base.plan, base.plan_id
+        self.plan_id = plan_id
         rows = [uuid.uuid4() for _ in names]
         options = [_seed_option(engine, self.task_id, name, "suggested") for name in names]
         with engine.begin() as conn:
@@ -205,7 +214,7 @@ def assessments(engine: Engine) -> Iterator[Callable[..., Assessment]]:
     made: list[uuid.UUID] = []
 
     def make(component: str) -> Assessment:
-        if component == "scoping_report":
+        if component in ("assess_options", "scoping_report"):
             built = Assessment(engine, ("Youth guarantee", "Wage subsidy"))
             for index in range(2):
                 built.up_to("", option_index=index)
@@ -222,7 +231,7 @@ def assessments(engine: Engine) -> Iterator[Callable[..., Assessment]]:
 
 def _run(built: Assessment, component: str, backends: RunnerBackends | None = None,
          engine: Engine | None = None) -> Any:
-    index = None if component == "scoping_report" else 0
+    index = None if component in ("assess_options", "scoping_report") else 0
     return built.slot(component, backends, engine, option_index=index)
 
 
@@ -329,3 +338,86 @@ def test_an_assessment_step_cut_before_its_end_runs_again_to_the_rows_of_a_run_n
     # Work saved before the cut is not asked for again.
     expected = calls if component in _SAVED_BEFORE_THE_END else 2 * calls
     assert sum(backend.calls.values()) == expected
+
+
+@pytest.mark.slow
+def test_option_analysts_cut_after_its_first_paper_was_saved_asks_only_for_the_others_again(
+    assessments: Callable[..., Assessment],
+) -> None:
+    rows, calls = _clean(assessments, "option_analysts")
+    built = assessments("option_analysts")
+    _, cutting = _backends()
+    with cut_at(analysts_module, "store_paper", after=1), pytest.raises(Cut):
+        _run(built, "option_analysts", cutting)
+    rerun, backends = _backends()
+    assert _run(built, "option_analysts", backends).status == "succeeded"
+    assert built.rows() == rows
+    # One call for each paper: the rerun asks for every paper but the one saved.
+    assert calls > 1
+    assert sum(rerun.calls.values()) == calls - 1
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "cut_point",
+    [(options_module, "listed_assessment_ids"), (step_io, "store_step_end")],
+    ids=["in_its_read", "before_the_end"],
+)
+def test_assess_options_cut_and_run_again_matches_a_run_never_cut(
+    assessments: Callable[..., Assessment], cut_point: tuple[Any, str]
+) -> None:
+    rows, _ = _clean(assessments, "assess_options")
+    built = assessments("assess_options")
+    with cut_at(*cut_point), pytest.raises(Cut):
+        _run(built, "assess_options")
+    assert _run(built, "assess_options").status == "succeeded"
+    assert built.rows() == rows
+
+
+def _assess(built: Assessment) -> Any:
+    """The assessment run's fan-out and join, as the runner runs it before ``assess_options``."""
+    return assessment_module.run_option_assessments(
+        built.engine,
+        task_id=built.task_id,
+        parent_id=built.walk_id,
+        evidence_scope_id=built.scope_id,
+        plan_row={
+            "plan_id": built.plan_id,
+            "version": 1,
+            "payload": built.plan.model_dump(mode="json"),
+        },
+        backends=RunnerBackends(search_backends=[]),
+        session_id=None,
+    )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "cut_point",
+    [(assessment_module, "_fan_out"), (assessment_module, "join_option_searches")],
+    ids=["before_the_fan_out", "in_the_join"],
+)
+def test_the_option_walks_fan_out_cut_and_run_again_starts_each_walk_once(
+    engine: Engine, child_run_plan: Callable[[Any], None], cut_point: tuple[Any, str]
+) -> None:
+    def child(*args: Any, **kwargs: Any) -> None:
+        if _open_row(engine, kwargs):
+            _finish(engine, kwargs)
+
+    child_run_plan(child)
+    names = ("Youth guarantee", "Wage subsidy")
+    made: list[uuid.UUID] = []
+    try:
+        clean = Assessment(engine, names)
+        made.append(clean.task_id)
+        cut = Assessment(engine, names)
+        made.append(cut.task_id)
+        _assess(clean)
+        with cut_at(*cut_point), pytest.raises(Cut):
+            _assess(cut)
+        # Run again, it takes the walks the cut attempt started; it starts none twice.
+        _assess(cut)
+        assert cut.rows() == clean.rows()
+    finally:
+        for task_id in made:
+            _cleanup(engine, task_id)

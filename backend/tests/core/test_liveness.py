@@ -1,7 +1,7 @@
 """The liveness hub: heartbeats, remembered state, forgetting and the context helpers.
 
 Every test drives a ``TickHub`` with a fake clock and no scheduler, calling
-``flush()`` and ``sweep()`` by hand. What a stream shows is read the way the
+``sweep()`` by hand. What a stream shows is read the way the
 product reads it: the hub's changed state copied to the tick store, then read
 by a stream (``tests.liveness_support``).
 """
@@ -17,7 +17,6 @@ import pytest
 from policy_atlas.api.contract import StageKey
 from policy_atlas.core import liveness
 from policy_atlas.core.liveness import (
-    COALESCE_SECONDS,
     DRAFT_MAX_CHARS,
     HEARTBEAT_SECONDS,
     MEMORY_TTL_SECONDS,
@@ -99,11 +98,9 @@ def test_a_hook_tick_never_overwrites_a_loop_tick_but_a_loop_tick_overwrites_a_h
     clock.now = 0.1
     hub.publish_tick(TASK, stage="classify", activity="Classifying", source="hook")
     assert stream.read() == []
-    clock.now = 0.2  # held: the hook still loses to the held loop tick
+    clock.now = 0.2  # the hook loses to the loop tick just before it
     hub.publish_tick(TASK, stage="classify", activity="4 of 9 documents")
     hub.publish_tick(TASK, stage="classify", activity="Classifying", source="hook")
-    clock.now = 2.0
-    hub.flush()
     assert [t.activity for t in _ticks(stream.read())] == ["4 of 9 documents"]
 
     hub.publish_tick(TASK, stage="screen", activity="Screening", source="hook")
@@ -123,7 +120,6 @@ def test_snapshot_gives_a_mid_stage_mid_section_client_the_last_ticks_then_the_d
     hub.publish_tick(TASK, stage="synthesise", activity="first", section="Costs")
     clock.now = 1.0
     hub.publish_tick(TASK, stage="synthesise", activity="Writing", section="Costs")
-    hub.flush()
     hub.publish_delta(TASK, index=2, text="The first ")
     hub.publish_delta(TASK, index=2, text="sentence.")
 
@@ -139,14 +135,12 @@ def test_snapshot_gives_a_mid_stage_mid_section_client_the_last_ticks_then_the_d
 
     # Later text reaches the new client as appends after its replace.
     hub.publish_delta(TASK, index=2, text=" More.")
-    clock.now = 2.0
-    hub.flush()
     later = stream.read()
     assert len(later) == 1 and isinstance(later[0], SectionDelta)
     assert (later[0].text, later[0].mode) == (" More.", "append")
 
 
-def test_the_draft_concatenates_resets_and_is_capped() -> None:
+def test_the_draft_concatenates_resets_and_is_capped_and_a_stream_sees_it_to_the_cap() -> None:
     hub, clock, store = _hub()
 
     def draft() -> SectionDelta:
@@ -165,16 +159,25 @@ def test_the_draft_concatenates_resets_and_is_capped() -> None:
     current = draft()
     assert (current.index, current.text) == (1, "Next section")
 
-    hub.publish_delta(TASK, index=3, text="x" * (DRAFT_MAX_CHARS + 500), mode="replace")
+    # A stream reading along gets the text whole up to the cap, and nothing past it.
+    stream = store.stream()
+    stream.read()
+    long_text = "".join(f"{n:07d}" for n in range(DRAFT_MAX_CHARS // 7 + 100))
+    hub.publish_delta(TASK, index=3, text=long_text, mode="replace")
+    [sent] = stream.read()
+    assert isinstance(sent, SectionDelta) and sent.text == long_text[:DRAFT_MAX_CHARS]
     assert len(draft().text) == DRAFT_MAX_CHARS
 
     clock.now = 10.0
     hub.publish_delta(TASK, index=4, text="y" * (DRAFT_MAX_CHARS + 10))
+    [sent] = stream.read()
+    assert isinstance(sent, SectionDelta) and sent.text == "y" * DRAFT_MAX_CHARS
     hub.publish_delta(TASK, index=4, text="z")
+    assert stream.read() == []
     assert len(draft().text) == DRAFT_MAX_CHARS
 
 
-def test_appends_merge_and_replace_and_revising_send_the_held_append_first() -> None:
+def test_appends_between_two_reads_arrive_as_one_and_revising_comes_after_its_text() -> None:
     hub, clock, store = _hub()
     stream = store.stream()
     for i, piece in enumerate(("One ", "two ", "three.")):
@@ -276,7 +279,6 @@ def test_memory_holds_one_tick_per_stage_and_one_draft() -> None:
         for stage in stages:
             hub.publish_tick(TASK, stage=stage, activity=f"{stage} {round_}")
         hub.publish_delta(TASK, index=round_ % 3, text="more text ")
-    hub.flush()
     snapshot = store.snapshot()
     ticks = [m for m in snapshot if isinstance(m, Tick)]
     drafts = [m for m in snapshot if isinstance(m, SectionDelta)]
@@ -285,7 +287,6 @@ def test_memory_holds_one_tick_per_stage_and_one_draft() -> None:
     assert len(drafts) == 1
     memory = hub._tasks[TASK]
     assert len(memory.stages) == 51
-    assert all(entry.pending is None for entry in memory.stages.values())
 
 
 def test_context_helpers_publish_for_the_bound_task_and_stage(
@@ -327,7 +328,7 @@ def test_context_helpers_publish_for_the_bound_task_and_stage(
     assert (None, None) not in hub._tasks[TASK].stages
 
 
-def test_a_held_tick_schedules_one_flush_per_key_and_memory_one_sweep() -> None:
+def test_memory_arms_one_sweep_and_it_re_arms_while_a_task_is_remembered() -> None:
     scheduled: list[tuple[float, Callable[[], None]]] = []
     clock = FakeClock()
     hub = TickHub(clock=clock, schedule=lambda delay, fn: scheduled.append((delay, fn)))
@@ -339,29 +340,24 @@ def test_a_held_tick_schedules_one_flush_per_key_and_memory_one_sweep() -> None:
     assert [delay for delay, _fn in scheduled] == [HEARTBEAT_SECONDS]
     clock.now = 0.1
     for i in range(5):
-        hub.publish_tick(TASK, stage="classify", activity=f"held {i}")
-        hub.publish_tick(TASK, stage="screen", activity=f"held {i}")
-    assert len(scheduled) == 3
-    assert all(delay == pytest.approx(COALESCE_SECONDS - 0.1) for delay, _fn in scheduled[1:])
-
+        hub.publish_tick(TASK, stage="classify", activity=f"next {i}")
+        hub.publish_delta(TASK, index=0, text=f"text {i} ")
     hub.call_opened(TASK, "classify")
     hub.call_opened(TASK, "screen")
-    assert len(scheduled) == 3  # the sweep is armed already
+    assert len(scheduled) == 1  # the sweep is armed already
 
-    # A due flush clears the hold; the timer's sweep re-arms while a task is remembered.
+    # The timer's sweep re-arms while a task is remembered.
     clock.now = 1.0
-    scheduled[1][1]()
-    scheduled[2][1]()
-    assert hub._tasks[TASK].stages[("classify", None)].pending is None
     scheduled[0][1]()
-    assert len(scheduled) == 4 and scheduled[3][0] == HEARTBEAT_SECONDS
+    assert len(scheduled) == 2 and scheduled[1][0] == HEARTBEAT_SECONDS
     hub.call_closed(TASK, "classify")
     hub.call_closed(TASK, "screen")
+    hub.clear_draft(TASK)
     clock.now = 1.0 + MEMORY_TTL_SECONDS
-    scheduled[3][1]()
+    scheduled[1][1]()
     # Everything went stale and was forgotten: no further sweep.
     assert TASK not in hub._tasks
-    assert len(scheduled) == 4
+    assert len(scheduled) == 2
 
 
 # --- Evidence shown live ---------------------------------------------------------------
@@ -516,7 +512,9 @@ def test_cards_are_sent_and_remembered_in_order_and_a_snapshot_sends_them_after_
 def test_a_card_for_another_section_starts_a_fresh_draft() -> None:
     hub, _clock, store = _hub()
     stream = store.stream()
-    hub.publish_delta(TASK, index=2, text="Held text.")
+    hub.publish_delta(TASK, index=2, text="Section two's text.")
+    [text] = stream.read()
+    assert isinstance(text, SectionDelta) and (text.index, text.text) == (2, "Section two's text.")
     hub.publish_card(TASK, index=1, title="Leeds", prose="Breakfast.")
     delta, card = stream.read()
     assert isinstance(delta, SectionDelta) and (delta.index, delta.text) == (1, "")
@@ -895,8 +893,6 @@ def test_a_count_never_goes_backwards_for_the_same_total() -> None:
     clock.now = 0.2
     # A worker that read 6 publishes after the one that read 7.
     publish("6 of 10", 6, 10)
-    clock.now = 1.0
-    hub.flush()
     clock.now = 2.0
     publish("4 of 10", 4, 10)
     clock.now = 3.0
@@ -935,3 +931,18 @@ def test_a_late_tick_after_its_stage_ended_is_ignored_until_the_stage_starts_aga
     hub.begin_run(TASK, uuid.uuid4())
     hub.publish_tick(TASK, stage="characterise", activity="Fresh", run_id=run)
     assert [t.activity for t in _ticks(stream.read())] == ["Fresh"]
+
+
+def test_a_quick_second_tick_and_appended_text_are_in_the_stores_next_write() -> None:
+    hub, clock, store = _hub()
+    stream = store.stream()
+    hub.publish_tick(TASK, stage="classify", activity="1 of 9 documents")
+    hub.publish_delta(TASK, index=0, text="One ")
+    assert stream.read()
+    clock.now = 0.01
+    hub.publish_tick(TASK, stage="classify", activity="2 of 9 documents")
+    hub.publish_delta(TASK, index=0, text="two.")
+    # No time passing: the next write already has both.
+    sent = stream.read()
+    assert [t.activity for t in sent if isinstance(t, Tick)] == ["2 of 9 documents"]
+    assert [(m.text, m.mode) for m in sent if isinstance(m, SectionDelta)] == [("two.", "append")]

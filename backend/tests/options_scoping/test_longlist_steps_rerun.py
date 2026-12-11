@@ -29,22 +29,28 @@ from policy_atlas.core.schema import (
     task_plan,
     task_source_snapshot,
 )
+from policy_atlas.evidence_search.extract import extract as extract_module
+from policy_atlas.evidence_search.extract.extraction_backend import StubInterventionsBackend
 from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend
 from policy_atlas.options_scoping.scoping_backend import StubLonglistBackend
-from policy_atlas.runtime import step_io
+from policy_atlas.options_scoping.status import status as status_module
+from policy_atlas.runtime import harness, step_io
 from policy_atlas.runtime.agent_backend import StubAgentBackend
 from policy_atlas.runtime.runner import RunnerBackends
 from policy_atlas.runtime.scoping_plan import BASELINE_CHAIN, LONGLIST_CHAIN
-from tests.helpers import seed_walk
+from tests.helpers import seed_scope, seed_walk
 from tests.runtime.step_checks import (
     Cut,
     HeldConnections,
     cut_at,
     held_connections,
+    open_walk,
     run_slot,
     slow_but,
     task_rows,
 )
+from tests.runtime.test_baseline_gate import scoping_plan
+from tests.runtime.test_inherit_documents import _Source, _target
 from tests.runtime.test_option_search import _longlist_plan, _seed_longlist
 from tests.runtime.test_runner import _cleanup
 
@@ -283,6 +289,23 @@ def test_a_longlist_step_cut_before_its_end_runs_again_to_the_rows_of_a_run_neve
     assert sum(backend.calls.values()) == expected
 
 
+@pytest.mark.slow
+def test_shortlist_cut_after_its_lost_picks_were_cleared_runs_again_to_the_rows_of_a_run_never_cut(
+    walks: Callable[[str], Walk],
+) -> None:
+    rows, calls = _clean(walks, "shortlist")
+    walk = walks("shortlist")
+    _, cutting = _watched("shortlist")
+    # Its first save clears the lost picks; the second, cut here, saves the picks.
+    with cut_at(step_io.StepIO, "write_item", after=1), pytest.raises(Cut):
+        walk.slot("shortlist", cutting)
+    rerun, backends = _watched("shortlist")
+    assert walk.slot("shortlist", backends).status == "succeeded"
+    assert walk.rows() == rows
+    # No pick was saved, so the rerun asks for them once, as the clean run did.
+    assert sum(rerun.calls.values()) == calls
+
+
 def test_suggest_keeps_the_user_s_own_options_when_its_call_is_cut(
     walks: Callable[[str], Walk],
 ) -> None:
@@ -334,3 +357,178 @@ def test_an_added_option_s_status_call_holds_no_connection(
             select(option.c.status).where(option.c.option_id == option_id)
         ).scalar_one()
     assert status is not None
+
+
+# --- the intervention profile ------------------------------------------------
+
+
+def _interventions() -> tuple[Watched, RunnerBackends]:
+    backend = Watched(StubInterventionsBackend())
+    return backend, RunnerBackends(search_backends=[], interventions=backend)
+
+
+#: Where the intervention profile is cut: after its first document's record,
+#: before its roll-up (every record saved), and as its end is stored.
+_PROFILE_CUTS = [
+    (extract_module, "_write_doc", 1),
+    (extract_module, "_write_rollup", 0),
+    (step_io, "store_step_end", 0),
+]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "cut_point", _PROFILE_CUTS, ids=["after_first_document", "before_the_roll_up", "before_the_end"]
+)
+def test_the_intervention_profile_cut_and_run_again_matches_a_run_never_cut(
+    walks: Callable[[str], Walk], cut_point: tuple[Any, str, int]
+) -> None:
+    clean_walk = walks("extract_interventions")
+    clean, clean_backends = _interventions()
+    assert clean_walk.slot("extract_interventions", clean_backends).status == "succeeded"
+    walk = walks("extract_interventions")
+    cutting, cutting_backends = _interventions()
+    owner, name, after = cut_point
+    with cut_at(owner, name, after=after), pytest.raises(Cut):
+        walk.slot("extract_interventions", cutting_backends)
+    rerun, backends = _interventions()
+    assert walk.slot("extract_interventions", backends).status == "succeeded"
+    assert walk.rows() == clean_walk.rows()
+    # One call per document: the documents saved before the cut are not asked again.
+    clean_calls = sum(clean.calls.values())
+    saved = 1 if name == "_write_doc" else clean_calls
+    assert clean_calls > 1
+    assert sum(rerun.calls.values()) == clean_calls - saved
+
+
+# --- inherit -----------------------------------------------------------------
+
+
+def _inheriting(
+    engine: Engine, made: list[uuid.UUID]
+) -> list[tuple[uuid.UUID, uuid.UUID, uuid.UUID]]:
+    """Two scoping tasks, each linked to one finished Evidence search with two documents."""
+    tasks = []
+    with engine.begin() as conn:
+        source = _Source(conn)
+        made.append(source.task_id)
+        source.document(conn)
+        source.document(conn)
+        for _ in range(2):
+            target_id, _run = _target(conn)
+            made.append(target_id)
+            scope_id = seed_scope(conn, target_id)
+            source.link_to(conn, target_id)
+            tasks.append((target_id, scope_id))
+    return [
+        (task_id, scope_id, open_walk(engine, task_id=task_id, scope_id=scope_id))
+        for task_id, scope_id in tasks
+    ]
+
+
+def _inherit(engine: Engine, task: tuple[uuid.UUID, uuid.UUID, uuid.UUID]) -> Any:
+    task_id, scope_id, walk_id = task
+    return run_slot(
+        engine,
+        task_id=task_id,
+        scope_id=scope_id,
+        walk_id=walk_id,
+        component="inherit",
+        plan=scoping_plan(),
+        backends=RunnerBackends(search_backends=[]),
+    )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "cut_point",
+    [(harness, "inherit_documents"), (step_io, "store_step_end")],
+    ids=["in_its_write", "before_the_end"],
+)
+def test_inherit_cut_and_run_again_matches_a_run_never_cut(
+    engine: Engine, cut_point: tuple[Any, str]
+) -> None:
+    made: list[uuid.UUID] = []
+    try:
+        clean, cut = _inheriting(engine, made)
+        assert _inherit(engine, clean).status == "succeeded"
+        assert task_rows(engine, clean[0])["task_source_snapshot"] == 2
+        with cut_at(*cut_point), pytest.raises(Cut):
+            _inherit(engine, cut)
+        assert _inherit(engine, cut).status == "succeeded"
+        assert task_rows(engine, cut[0]) == task_rows(engine, clean[0])
+    finally:
+        # The scoping tasks share their source's documents: their links to
+        # them go first, so only the source's cleanup deletes the documents.
+        with engine.begin() as conn:
+            conn.execute(
+                task_source_snapshot.delete().where(task_source_snapshot.c.task_id.in_(made[1:]))
+            )
+        for task_id in reversed(made):
+            _cleanup(engine, task_id)
+
+
+# --- the verb add's status -----------------------------------------------------
+
+
+def _added(walk: Walk) -> uuid.UUID:
+    option_id = uuid.uuid4()
+    with walk.engine.begin() as conn:
+        conn.execute(
+            option.insert().values(
+                option_id=option_id,
+                task_id=walk.task_id,
+                name="A youth guarantee",
+                description="A job or training for every young person.",
+                design={},
+                outcomes=[],
+                origin="added_by_you",
+                state="included",
+                secondary_lever_types=[],
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
+            )
+        )
+    return option_id
+
+
+def _mark(walk: Walk, option_id: uuid.UUID, backend: Any) -> None:
+    _mark_added_status(
+        walk.engine,
+        task_id=walk.task_id,
+        option_id=option_id,
+        plan_row={"payload": walk.plan.model_dump(mode="json")},
+        backends=RunnerBackends(search_backends=[], reads=backend),
+    )
+
+
+def _status(walk: Walk, option_id: uuid.UUID) -> Any:
+    with walk.engine.connect() as conn:
+        return conn.execute(
+            select(option.c.status).where(option.c.option_id == option_id)
+        ).scalar_one()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("cut_point", ["in_the_call", "before_the_write"])
+def test_an_added_option_s_status_cut_and_run_again_matches_one_never_cut(
+    walks: Callable[[str], Walk], cut_point: str
+) -> None:
+    clean_walk = walks("add")
+    clean = Watched(StubReadsBackend())
+    _mark(clean_walk, _added(clean_walk), clean)
+    walk = walks("add")
+    option_id = _added(walk)
+    if cut_point == "in_the_call":
+        with pytest.raises(Cut):
+            _mark(walk, option_id, Watched(StubReadsBackend(), _cut_every_call))
+    else:
+        with cut_at(status_module, "ids_of_labels"), pytest.raises(Cut):
+            _mark(walk, option_id, Watched(StubReadsBackend()))
+    assert _status(walk, option_id) is None
+    rerun = Watched(StubReadsBackend())
+    _mark(walk, option_id, rerun)
+    assert _status(walk, option_id) is not None
+    assert walk.rows() == clean_walk.rows()
+    # Nothing was saved before the cut: the rerun asks once, as the clean add did.
+    assert sum(rerun.calls.values()) == sum(clean.calls.values()) == 1

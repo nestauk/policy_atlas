@@ -16,11 +16,17 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.run_queue import cancel_run
 from policy_atlas.core import events
+from policy_atlas.core.embeddings import NO_EMBEDDING_KEY
+from policy_atlas.core.schema import evidence_scope, runs, task_source_snapshot
+from policy_atlas.options_scoping.assess.first_read import landed_reader
 from policy_atlas.options_scoping.baseline import analysts as analysts_module
+from policy_atlas.options_scoping.baseline import ledger as ledger_module
+from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads import first_read as first_read_module
 from policy_atlas.options_scoping.reads.reads_backend import (
     StubReadsBackend,
@@ -227,3 +233,86 @@ def test_a_baseline_step_cut_before_its_end_runs_again_to_the_rows_of_a_run_neve
     # Work saved before the cut is not asked for again.
     expected = calls if component in _SAVED_BEFORE_THE_END else 2 * calls
     assert sum(backend.calls.values()) == expected
+
+
+#: Where each step saves one finished item: cut at the second save, so the
+#: first item is saved and the others are not.
+_ITEM_SAVES: dict[str, tuple[Any, str]] = {
+    "first_read": (first_read_module, "_settle"),
+    "measures_ledger": (ledger_module, "_store_part"),
+    "baseline_analysts": (analysts_module, "store_paper"),
+}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("component", list(_ITEM_SAVES))
+def test_a_baseline_step_cut_after_its_first_item_was_saved_asks_only_for_the_others_again(
+    walks: Callable[[str], Walk], monkeypatch: pytest.MonkeyPatch, component: str
+) -> None:
+    # One document per ledger part, so the ledger has several parts.
+    monkeypatch.setattr(ledger_module, "LEDGER_BATCH_DOCUMENTS", 1)
+    clean_walk = walks(component)
+    clean, clean_backends = _backends()
+    assert clean_walk.slot(component, clean_backends).status == "succeeded"
+    walk = walks(component)
+    cutting, cutting_backends = _backends()
+    owner, name = _ITEM_SAVES[component]
+    with cut_at(owner, name, after=1), pytest.raises(Cut):
+        walk.slot(component, cutting_backends)
+    rerun, backends = _backends()
+    assert walk.slot(component, backends).status == "succeeded"
+    assert walk.rows() == clean_walk.rows()
+    # Each item is one call: the rerun asks for every item but the one saved.
+    clean_calls = sum(clean.calls.values())
+    assert clean_calls > 1
+    assert sum(rerun.calls.values()) == clean_calls - 1
+
+
+@pytest.mark.slow
+def test_a_landed_reader_cut_after_its_first_read_leaves_the_step_only_the_others(
+    walks: Callable[[str], Walk],
+) -> None:
+    rows, calls = _clean(walks, "first_read")
+    walk = walks("first_read")
+    with walk.engine.connect() as conn:
+        ingest_run = conn.execute(
+            select(runs.c.run_id)
+            .where(runs.c.capability_run_id == walk.walk_id)
+            .where(runs.c.component == "ingest_full_text")
+        ).scalar_one()
+        scope = conn.execute(
+            select(evidence_scope.c.intent, evidence_scope.c.context).where(
+                evidence_scope.c.evidence_scope_id == walk.scope_id
+            )
+        ).one()
+        documents = set(
+            conn.execute(
+                select(task_source_snapshot.c.task_source_snapshot_id).where(
+                    task_source_snapshot.c.task_id == walk.task_id
+                )
+            ).scalars()
+        )
+        landed, landed_backends = _backends()
+        reader = landed_reader(
+            conn,
+            task_id=walk.task_id,
+            run_id=ingest_run,
+            # An Options scoping walk embeds nothing: its reader starts.
+            context=ScopeContext(
+                scope_id=walk.scope_id,
+                intent=scope.intent,
+                context={**scope.context, NO_EMBEDDING_KEY: True},
+            ),
+            backend=landed_backends.reads,  # type: ignore[arg-type]
+            connect=walk.engine.begin,
+        )
+    assert reader is not None
+    # The worker dies as the reader saves its second read: the first is kept.
+    with cut_at(first_read_module, "_settle", after=1):
+        reader.hand(documents)
+        reader.finish()
+    assert sum(landed.calls.values()) == calls
+    rerun, backends = _backends()
+    assert walk.slot("first_read", backends).status == "succeeded"
+    assert walk.rows() == rows
+    assert sum(rerun.calls.values()) == calls - 1

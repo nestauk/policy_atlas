@@ -140,13 +140,19 @@ def _end_run(engine: Engine, task_id: uuid.UUID, walk_id: uuid.UUID, *, commit: 
 def test_a_run_end_is_one_event_for_the_owner_of_the_task_once_it_commits(
     engine: Engine, monkeypatch: pytest.MonkeyPatch, status: str, event: str | None
 ) -> None:
-    """Completed or failed for the task's owner, only when the end commits; an abort is neither."""
+    """Completed or failed for the task's owner, only when the end commits; an abort is neither.
+
+    With no analytics client configured, a run end sends nothing and still commits.
+    """
     recorder = _Recorder()
-    monkeypatch.setattr(analytics, "configured_client", lambda: recorder)
     task_id = _owned_task(engine, "owner-1")
     try:
         with engine.begin() as conn:
+            unsent = seed_walk(conn, task_id, capability="evidence_search", status=status).walk_id
             walk_id = seed_walk(conn, task_id, capability="evidence_search", status=status).walk_id
+        monkeypatch.setattr(analytics, "configured_client", lambda: None)
+        _end_run(engine, task_id, unsent, commit=True)
+        monkeypatch.setattr(analytics, "configured_client", lambda: recorder)
         _end_run(engine, task_id, walk_id, commit=False)
         assert recorder.sent == []
         _end_run(engine, task_id, walk_id, commit=True)

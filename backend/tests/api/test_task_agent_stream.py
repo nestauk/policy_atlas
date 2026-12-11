@@ -69,6 +69,8 @@ class GatedTaskAgent(StubTaskAgentBackend):
 
     def __init__(self) -> None:
         self.release = threading.Event()
+        #: The whole reply of the last turn.
+        self.reply = ""
 
     def turn(
         self,
@@ -82,6 +84,7 @@ class GatedTaskAgent(StubTaskAgentBackend):
         on_delta: Callable[[str], None] | None = None,
     ) -> TaskAgentTurnWire:
         turn = super().turn(profile, turns, previous_draft)
+        self.reply = turn.reply
         if on_delta is not None:
             on_delta(turn.reply[:5])
         assert self.release.wait(timeout=10), "the test never released the planner"
@@ -129,7 +132,11 @@ def test_a_turn_answers_202_before_the_planner_and_its_end_is_one_completed_fram
                 )
                 assert accepted.status_code == 202, accepted.text
                 assert accepted.json()["client_turn_id"] == body["client_turn_id"]
-                items = await stream.collect_until(lambda item: item.event == "agent_turn.delta")
+                # The first frame carries the label alone; wait for the reply's text.
+                items = await stream.collect_until(
+                    lambda item: item.event == "agent_turn.delta"
+                    and bool(item.data and item.data["text"])
+                )
                 assert items[-1].sequence is None and items[-1].data is not None
                 so_far = items[-1].data["text"]
                 listed = await api.client.get(_url(str(task_id)), headers=api.owner_headers)
@@ -143,11 +150,17 @@ def test_a_turn_answers_202_before_the_planner_and_its_end_is_one_completed_fram
                 assert ended is not None
                 assert ended["client_turn_id"] == body["client_turn_id"]
                 assert ended["turn_index"] == 0
-                assert ended["turn"]["reply"].startswith(so_far)
+                # The text so far is the reply's start; the end carries the whole reply.
+                assert so_far == agent.reply[:5]
+                assert ended["turn"]["reply"] == agent.reply
                 # N10: the planner's clarifying question reaches the client beside its chips.
                 assert ended["turn"]["question"] == (
                     "What decision should this evidence review inform?"
                 )
+                stored = await api.client.get(_url(str(task_id)), headers=api.owner_headers)
+                [turn] = stored.json()["data"]
+                assert (turn["status"], turn["reply"]) == ("completed", agent.reply)
+                assert len(turn["suggestions"]) == 3
         finally:
             agent.release.set()
             _cleanup(engine, task_id)
