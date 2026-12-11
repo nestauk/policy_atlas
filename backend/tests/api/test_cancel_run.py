@@ -13,7 +13,15 @@ import pytest
 from sqlalchemy import select, text, update
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.run_queue import cancel_run, end_cancelled, execute_claim, queue_run
+from policy_atlas.api.run_end import end_run
+from policy_atlas.api.run_queue import (
+    CRASH_RESUME_LIMIT,
+    cancel_run,
+    end_cancelled,
+    execute_claim,
+    queue_run,
+)
+from policy_atlas.core.liveness import tick_hub
 from policy_atlas.core.schema import (
     capability_run,
     deploy_state,
@@ -22,6 +30,7 @@ from policy_atlas.core.schema import (
     task_plan,
     worker,
 )
+from policy_atlas.ops.takeover import take_over
 from policy_atlas.runtime import option_search, runner, stops
 from policy_atlas.runtime.worker import Worker, WorkerConfig
 from tests.api.org_support import make_task, seeded, tenancy_client
@@ -571,3 +580,136 @@ def test_a_run_past_the_resume_limit_reads_resumes_exhausted(
         finally:
             with engine.begin() as conn:
                 delete_task_data(conn, task_id)
+
+
+# --- every way a run ends ---------------------------------------------------------
+
+
+def _take_lost_run(engine: Engine, walk_id: uuid.UUID, *, run_resume: bool, **values: Any) -> None:
+    """Mark the run as held by a dead worker, then let a live worker take it."""
+    dead = uuid.uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            worker.insert().values(
+                worker_id=dead, kind="worker", runs_walks=True, release=0,
+                heartbeat_at=text("now() - interval '120 seconds'"),
+            )
+        )
+        conn.execute(
+            update(capability_run)
+            .where(capability_run.c.capability_run_id == walk_id)
+            .values(status="running", claimed_by=dead, fence=1, **values)
+        )
+    clock = [1000.0]
+    taker = Worker(
+        engine,
+        WorkerConfig(cap=1, ceiling=100),
+        execute=lambda w, c: execute_claim(w, c, backends=None, run_resume=run_resume),
+        clock=lambda: clock[0],
+        heartbeat_engine=engine,
+    )
+    taker.register()
+    try:
+        for _ in range(10):
+            clock[0] += 10
+            assert taker.heartbeat()
+        assert len(taker.scan()) == 1
+        taker.wait_idle()
+    finally:
+        taker.stop()
+
+
+def _cancel_queued(engine: Engine, task_id: uuid.UUID, walk_id: uuid.UUID) -> None:
+    with engine.begin() as conn:
+        cancel_run(engine, conn, task_id=task_id, run_id=walk_id, actor="test")
+
+
+def _lose_worker(engine: Engine, task_id: uuid.UUID, walk_id: uuid.UUID) -> None:
+    del task_id
+    _take_lost_run(engine, walk_id, run_resume=False)
+
+
+def _pass_resume_limit(engine: Engine, task_id: uuid.UUID, walk_id: uuid.UUID) -> None:
+    del task_id
+    _take_lost_run(engine, walk_id, run_resume=True, crash_resumes=CRASH_RESUME_LIMIT + 1)
+
+
+def _take_over(engine: Engine, task_id: uuid.UUID, walk_id: uuid.UUID) -> None:
+    del task_id
+    with engine.begin() as conn:
+        conn.execute(
+            update(capability_run)
+            .where(capability_run.c.capability_run_id == walk_id)
+            .values(status="running")
+        )
+    take_over(engine)
+
+
+@pytest.mark.parametrize(
+    ("end", "status"),
+    [
+        (_cancel_queued, "aborted"),
+        (_lose_worker, "interrupted"),
+        (_pass_resume_limit, "interrupted"),
+        (_take_over, "interrupted"),
+    ],
+)
+def test_a_run_that_ends_without_finishing_ends_its_live_progress_at_once(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, end: Any, status: str
+) -> None:
+    monkeypatch.setattr(runner, "run_plan", lambda _e, **_kw: None)
+    task_id, walk_id = _owned_task_with_queued_run(engine, f"owner-{uuid.uuid4()}")
+    ended: list[tuple[uuid.UUID, uuid.UUID]] = []
+    end_live_progress = tick_hub.end_run
+
+    def record(task: uuid.UUID, run: uuid.UUID) -> None:
+        ended.append((task, run))
+        end_live_progress(task, run)
+
+    monkeypatch.setattr(tick_hub, "end_run", record)
+    tick_hub.begin_run(task_id, walk_id)
+    try:
+        end(engine, task_id, walk_id)
+        assert _row(engine, walk_id)["status"] == status
+        assert ended == [(task_id, walk_id)]
+    finally:
+        with engine.begin() as conn:
+            delete_task_data(conn, task_id)
+
+
+def test_two_enders_at_once_end_a_run_once(engine: Engine) -> None:
+    task_id, walk_id = _owned_task_with_queued_run(engine, f"owner-{uuid.uuid4()}")
+    both_ready = threading.Barrier(2, timeout=10)
+    results: list[bool] = []
+    errors: list[BaseException] = []
+
+    def ender(status: str) -> None:
+        try:
+            with engine.begin() as conn:
+                both_ready.wait()
+                results.append(
+                    end_run(conn, task_id=task_id, walk_id=walk_id, status=status)
+                )
+        except BaseException as exc:  # noqa: BLE001 - reported below
+            errors.append(exc)
+
+    try:
+        threads = [
+            threading.Thread(target=ender, args=(status,)) for status in ("aborted", "interrupted")
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+        assert errors == []
+        assert sorted(results) == [False, True]
+        with engine.connect() as conn:
+            ends = conn.execute(
+                select(event_log.c.event_type)
+                .where(event_log.c.task_id == task_id)
+                .where(event_log.c.event_type.in_(("run.finished", "run.interrupted")))
+            ).all()
+        assert len(ends) == 1
+    finally:
+        with engine.begin() as conn:
+            delete_task_data(conn, task_id)

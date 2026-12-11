@@ -20,6 +20,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.lifecycle import touch_task
 from policy_atlas.api.locks import task_lock
+from policy_atlas.api.run_end import end_run
 from policy_atlas.core import events
 from policy_atlas.core.schema import (
     capability_run,
@@ -29,14 +30,8 @@ from policy_atlas.core.schema import (
     task_plan,
 )
 from policy_atlas.core.tags import has_control_character
-from policy_atlas.options_scoping.assess.store import (
-    OPTION_ASSESSMENT_KEY,
-    STOPPED_RUN_REASON,
-    fail_unfinished,
-    listed_assessment_ids,
-)
-from policy_atlas.runtime import fencing, steering_events
 from policy_atlas.runtime import runner as runner_module
+from policy_atlas.runtime import steering_events
 from policy_atlas.runtime.agent_backend import AgentBackend
 from policy_atlas.runtime.capability_registry import (
     capability_of_task,
@@ -46,9 +41,8 @@ from policy_atlas.runtime.capability_registry import (
     lattice_for,
 )
 from policy_atlas.runtime.continuation_state import ResumeDecision, build
-from policy_atlas.runtime.conversation_lifecycle import close_task_agent_conversation
 from policy_atlas.runtime.runner import RunPlanOutcome, run_plan
-from policy_atlas.runtime.scoping_plan import ASSESSMENT_PURPOSE, LONGLIST_PURPOSE
+from policy_atlas.runtime.scoping_plan import LONGLIST_PURPOSE
 from policy_atlas.runtime.steering import (
     BASELINE_CONFIRM,
     Adjust,
@@ -565,63 +559,6 @@ def execute_continuation(
     )
 
 
-def _fail_assessment_rows(
-    conn: Connection, *, task_id: uuid.UUID, capability_run_id: uuid.UUID
-) -> None:
-    """End the assessments an interrupted assessment walk owns that are still on their way.
-
-    An option walk owns its own row; a parent walk the rows it listed. Left
-    alone, an option shows as being assessed until the next start fails it.
-    Other walks' rows are not touched: an option walk's siblings run on.
-    """
-    purpose, context = intent_record(conn, task_id=task_id, walk_id=capability_run_id)
-    if purpose != ASSESSMENT_PURPOSE:
-        return
-    own = context.get(OPTION_ASSESSMENT_KEY)
-    ids = [uuid.UUID(str(own))] if own is not None else listed_assessment_ids(context)
-    fail_unfinished(conn, task_id=task_id, ids=ids, reason=STOPPED_RUN_REASON)
-
-
-def mark_interrupted_best_effort(
-    engine: Engine, *, task_id: uuid.UUID, capability_run_id: uuid.UUID
-) -> None:
-    """Terminally mark a walk whose executor raised outside runner handling.
-
-    Called by the worker that holds the run: when the walk raised outside the
-    runner's own handling, and when it took a run whose worker's lease ran out
-    (resume off). Best effort: a failure here is logged, and the run is
-    taken again once this worker's lease runs out. The write is fenced: a
-    worker that no longer holds the run writes nothing.
-    """
-    try:
-        with fencing.fenced_begin(engine) as conn:
-            task_lock(conn, task_id)
-            updated = conn.execute(
-                update(capability_run)
-                .where(capability_run.c.task_id == task_id)
-                .where(capability_run.c.capability_run_id == capability_run_id)
-                .where(capability_run.c.status == "running")
-                .values(status="interrupted", ended_at=datetime.now(UTC))
-            )
-            if updated.rowcount:
-                events.append(
-                    conn,
-                    task_id=task_id,
-                    run_id=_latest_attachment(
-                        conn, task_id=task_id, capability_run_id=capability_run_id
-                    ),
-                    event_type="run.interrupted",
-                    payload={"capability_run_id": str(capability_run_id)},
-                )
-                _fail_assessment_rows(conn, task_id=task_id, capability_run_id=capability_run_id)
-    except Exception:
-        log.exception(
-            "continuation.interrupt_mark_failed",
-            task_id=str(task_id),
-            capability_run_id=str(capability_run_id),
-        )
-
-
 def end_walk_tree(
     conn: Connection,
     *,
@@ -633,10 +570,8 @@ def end_walk_tree(
 ) -> list[uuid.UUID]:
     """End a run and every walk under it that has not ended, in the caller's transaction.
 
-    Each walk gets today's terminal event: ``run.interrupted`` for
-    ``interrupted``, ``run.finished`` with the status for ``aborted``. The
-    assessments a walk owns that are still on their way end ``failed``. Call
-    with the task row locked.
+    Each walk ends through :func:`~policy_atlas.api.run_end.end_run`, the
+    walks under the run first. Call with the task row locked.
 
     Args:
         conn: A connection inside the caller's transaction.
@@ -653,29 +588,15 @@ def end_walk_tree(
     ended: list[uuid.UUID] = []
     under = active_descendants(conn, root_id=root_id) if children else []
     for walk_id in [*under, root_id]:
-        changed = conn.execute(
-            update(capability_run)
-            .where(capability_run.c.task_id == task_id)
-            .where(capability_run.c.capability_run_id == walk_id)
-            .where(capability_run.c.status.in_(("queued", "running", "paused")))
-            .values(status=status, ended_at=datetime.now(UTC))
-        ).rowcount
-        if not changed:
-            continue
-        ended.append(walk_id)
-        payload: dict[str, Any] = {"capability_run_id": str(walk_id)}
-        if status != "interrupted":
-            payload["status"] = status
-        if reason is not None and walk_id == root_id:
-            payload["reason"] = reason
-        events.append(
+        if end_run(
             conn,
             task_id=task_id,
-            run_id=_latest_attachment(conn, task_id=task_id, capability_run_id=walk_id),
-            event_type="run.interrupted" if status == "interrupted" else "run.finished",
-            payload=payload,
-        )
-        _fail_assessment_rows(conn, task_id=task_id, capability_run_id=walk_id)
+            walk_id=walk_id,
+            status=status,
+            reason=reason if walk_id == root_id else None,
+            event_run_id=_latest_attachment(conn, task_id=task_id, capability_run_id=walk_id),
+        ):
+            ended.append(walk_id)
     return ended
 
 
@@ -1044,10 +965,9 @@ def _persist_confirm_plan(
     with had it run out: ``succeeded``, or ``degraded`` when a step failed or
     a flag says so (the runner's own end-of-walk rule).
 
-    This path bypasses ``_finish_run``, so it keeps that function's 029
-    invariant itself: the Task Agent conversation closes with the walk, in the
-    same transaction (P3). The next Task Agent turn opens a fresh lineage
-    seeded from the approved plan, as after 044's post-baseline plan change.
+    The walk ends through :func:`~policy_atlas.api.run_end.end_run`, so the
+    Task Agent conversation closes with it, in the same transaction. The next
+    Task Agent turn opens a fresh lineage seeded from the approved plan.
 
     Args:
         conn: Open connection whose transaction this joins.
@@ -1072,31 +992,14 @@ def _persist_confirm_plan(
             **_baseline_gate_decision(pause.payload, state),
         },
     )
-    status = (
-        "degraded"
-        if any(outcome.status in {"failed", "skipped"} for outcome in state.step_outcomes)
-        or any(flag.get("status") == "degraded" for flag in state.flagged_events)
-        else "succeeded"
-    )
-    ended_at = datetime.now(UTC)
-    conn.execute(
-        update(capability_run)
-        .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.capability_run_id == pause.capability_run_id)
-        .values(status=status, ended_at=ended_at)
-    )
-    events.append(
+    end_run(
         conn,
         task_id=task_id,
-        run_id=pause.run_id,
-        event_type="run.finished",
-        payload={
-            "capability_run_id": str(pause.capability_run_id),
-            "status": status,
-            "reason": "confirm_plan",
-        },
+        walk_id=pause.capability_run_id,
+        status=runner_module.walk_end_status(state.step_outcomes, state.flagged_events),
+        reason="confirm_plan",
+        event_run_id=pause.run_id,
     )
-    close_task_agent_conversation(conn, task_id=task_id, closed_at=ended_at)
     log.info("continuation.confirm_plan", task_id=str(task_id), actor=actor)
     return AnswerResult(pause.capability_run_id, decision_id, False, follow_on=LONGLIST_PURPOSE)
 
@@ -1136,18 +1039,12 @@ def _persist_abort(
             .where(task_plan.c.task_id == task_id)
             .values(status="abandoned")
         )
-    conn.execute(
-        update(capability_run)
-        .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.capability_run_id == pause.capability_run_id)
-        .values(status="aborted", ended_at=datetime.now(UTC))
-    )
-    events.append(
+    end_run(
         conn,
         task_id=task_id,
-        run_id=pause.run_id,
-        event_type="run.finished",
-        payload={"capability_run_id": str(pause.capability_run_id), "status": "aborted"},
+        walk_id=pause.capability_run_id,
+        status="aborted",
+        event_run_id=pause.run_id,
     )
     log.info("continuation.aborted", task_id=str(task_id), actor=actor)
     return AnswerResult(pause.capability_run_id, decision_id, False)
