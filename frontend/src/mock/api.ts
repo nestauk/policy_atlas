@@ -1,9 +1,10 @@
 import { tocEvidenceFixture, tocGraphFixture } from "../views/toc/fixture";
 import type { SseFrame } from "../api/sseFrame";
-import { REPLAY_DONE_COMMENT, type UserRunStatusFrame } from "../api/streamFrames";
+import { REPLAY_DONE_COMMENT } from "../api/sse";
 import type { AuthApi } from "../auth/types";
 import type { components } from "../api/gen/types";
 import { PROJECT, TASK } from "../lib/vocabulary";
+import { isActiveStatus } from "../ui/brand/taskStatus";
 import type { EvidenceSortField } from "../views/sourcesPresentation";
 import {
   mockArtefact,
@@ -94,6 +95,7 @@ type ProjectOut = components["schemas"]["ProjectOut"];
 
 type RunOut = components["schemas"]["RunOut"];
 type TaskOut = components["schemas"]["TaskOut"];
+type UserRunStatusFrame = components["schemas"]["UserRunStatusFrame"];
 type TaskAgentTranscriptTurnOut = components["schemas"]["TaskAgentTranscriptTurnOut"];
 type EvidenceItemOut = components["schemas"]["EvidenceItemOut"];
 type ConversationOut = components["schemas"]["ConversationOut"];
@@ -283,7 +285,7 @@ function createMockUserStream(): ReadableStream<Uint8Array> {
         }
       };
       mockUserStreams.add(send);
-      const active = currentRun !== null && ["queued", "running", "paused"].includes(currentRun.status);
+      const active = currentRun !== null && isActiveStatus(currentRun.status);
       if (active && currentRun !== null) notifyUserStreams(currentRun);
     },
     cancel() {
@@ -374,7 +376,7 @@ function compareMockEvidenceSort(
 }
 
 /**
- * Scripted event-stream variants (contract strand 13 fixture requirement):
+ * Scripted event-stream variants:
  * `"default"` is the full skeleton -> writing -> filled -> succeeded flow the
  * main journey drives (the search first says it is writing its
  * queries, then sends five topic queries and one citations pass as
@@ -382,7 +384,7 @@ function compareMockEvidenceSort(
  * stage sends its four themes as `characterise.themes` before its batches); `"paused"` holds indefinitely at a mid-synthesis
  * "writing" state (a demo/screenshot fixture — the run never resolves);
  * `"failed-partial"` streams both sections then ends the run `failed`, the
- * terminal-partial banner fixture the contract names. `"reload-mid-section"`
+ * terminal-partial banner fixture. `"reload-mid-section"`
  * is what a reconnect sees mid-write: the durable replay up to
  * `artefact.section_started` for the streamed section (display index 1), one
  * `replace` delta carrying the first half of the prose, then appends for the
@@ -797,7 +799,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     return json(task, 201);
   }
 
-  // --- Project lifecycle (landing rename/archive, contract strand 8) ------
+  // --- Project lifecycle (landing rename/archive) ------
   if (method === "PATCH" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}`)) {
     const body = await requestBody(request, init);
     // i.5 — a Task's own visibility can't be set while
@@ -839,7 +841,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     return json(mockTask);
   }
 
-  // --- Durable task_agent transcript (contract strand 12) -------------------
+  // --- Durable task_agent transcript -------------------
   if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/task-agent-turns`)) {
     return json(page(taskAgentTurns));
   }
@@ -1080,7 +1082,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
       void pace(8000).then(stopNow);
       return answer;
     }
-    if (["queued", "running", "paused"].includes(currentRun.status)) stopNow();
+    if (isActiveStatus(currentRun.status)) stopNow();
     return json(currentRun, 202);
   }
   if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/runs`)) {
@@ -1808,7 +1810,7 @@ function createMockChatTurnStream(conversationId: string, clientTurnId: string, 
                 },
               ]
             : [],
-        // appraisal_label/evidence_type (030 fold): server-shape faithful —
+        // appraisal_label/evidence_type, server-shape faithful:
         // the same "moderate" label + `mockEvidence[2].evidence_type` the
         // artefact fixture's own citation onto this source carries (see
         // `mockArtefact`'s claims[0].citations[0] in fixtures.ts).
@@ -1998,8 +2000,8 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
         { activity: "screening 61 abstracts · 107 relevant" },
         { activity: "screening 23 abstracts · 112 relevant" },
       ], { relevant: 118, screened_out: 317 });
-      // The run genuinely parks at this boundary (028 pause salience: paused
-      // must read distinct from executing on every tab) — an explicit
+      // The run genuinely parks at this boundary (paused must read distinct
+      // from executing on every tab): an explicit
       // `run.status` frame, not just the pending check-in itself.
       emit(runStatus("paused", nextSequence()));
       emit({ type: "checkin.pending", check_in: mockCheckIn, occurred_at: FRAME_TIME, sequence: nextSequence() });

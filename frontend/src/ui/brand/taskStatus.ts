@@ -1,5 +1,5 @@
 /*
- * A task's status words (consolidation batch B): the one place a
+ * A task's status words: the one place a
  * task row or a run says what state it is in. The task list's row, the run
  * trace, the run status bar and the browser title all come here, and the
  * caller adds only what is live (the step in progress, its timer).
@@ -103,7 +103,33 @@ export function taskStatusWord(status: RunStatusLike, context: StatusContext = {
   }
 }
 
-const ENDED_STATUSES: ReadonlySet<string> = new Set(["succeeded", "degraded", "failed", "aborted", "interrupted"]);
+type RunStatus = components["schemas"]["LatestRun"]["status"];
+
+/** Whether each status the contract names has ended: a new status is a type error here. */
+const ENDED: Record<RunStatus, boolean> = {
+  queued: false,
+  running: false,
+  paused: false,
+  succeeded: true,
+  degraded: true,
+  failed: true,
+  aborted: true,
+  interrupted: true,
+};
+
+/**
+ * Whether a run has ended: succeeded, degraded, failed, aborted or
+ * interrupted. A status this build does not know has not.
+ *
+ * Args:
+ *   status: The run's status, or none.
+ *
+ * Returns:
+ *   Whether the run has ended.
+ */
+export function isEnded(status: RunStatusLike): boolean {
+  return status != null && Object.hasOwn(ENDED, status) && ENDED[status as RunStatus];
+}
 
 /**
  * Whether a run is in progress: it waits to start, runs or waits on a
@@ -116,7 +142,22 @@ const ENDED_STATUSES: ReadonlySet<string> = new Set(["succeeded", "degraded", "f
  *   Whether the run has not ended.
  */
 export function runInProgress(status: RunStatusLike): boolean {
-  return status !== null && status !== undefined && !ENDED_STATUSES.has(status);
+  return status != null && !isEnded(status);
+}
+
+/**
+ * Whether a run is one the server counts as active (`TaskOut.active_run`):
+ * queued, running or paused. Unlike `runInProgress`, a status this build does
+ * not know is not.
+ *
+ * Args:
+ *   status: The run's status, or none.
+ *
+ * Returns:
+ *   Whether the status is a known one that has not ended.
+ */
+export function isActiveStatus(status: RunStatusLike): boolean {
+  return status != null && Object.hasOwn(ENDED, status) && !ENDED[status as RunStatus];
 }
 
 /**

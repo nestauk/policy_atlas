@@ -59,3 +59,46 @@ export function watchFrames(subscribe: SubscribeFrames) {
     });
   return { next, stop };
 }
+
+type JobFrame = Extract<SseFrame, { job_id: string | null }>;
+type FrameOf<T extends SseFrame["type"]> = Extract<SseFrame, { type: T }>;
+
+/** A request's error, the shape `error.code` callers map: the code, and the server's message when it sent one. */
+function jobError(code: string, message?: string | null): Error {
+  return Object.assign(new Error(message ?? "Something went wrong"), { code, status: undefined });
+}
+
+/**
+ * Wait for the end of a job the server answered 202 with: the frame of type
+ * `doneType` or `failedType` that carries `jobId`.
+ *
+ * Args:
+ *   watch: The hold started before the request (`watchFrames`); the caller stops it.
+ *   jobId: The job the route answered with.
+ *   doneType: The frame that ends the job well.
+ *   failedType: The frame that ends it badly.
+ *
+ * Returns:
+ *   The done frame.
+ *
+ * Raises:
+ *   Error: with the failure frame's `code` (and its message), or `code: "lost"`
+ *     when no frame of the job came for `STREAM_RESULT_GIVE_UP_MS`.
+ */
+export async function awaitJob<D extends JobFrame["type"], F extends Extract<JobFrame, { code: string }>["type"]>(
+  watch: ReturnType<typeof watchFrames>,
+  jobId: string,
+  doneType: D,
+  failedType: F,
+): Promise<FrameOf<D>> {
+  const frame = await watch.next(
+    (candidate): candidate is JobFrame =>
+      (candidate.type === doneType || candidate.type === failedType) && (candidate as JobFrame).job_id === jobId,
+  );
+  if (frame === null) throw jobError("lost");
+  if (frame.type === failedType) {
+    const failed = frame as Extract<JobFrame, { code: string; message: string | null }>;
+    throw jobError(failed.code, failed.message);
+  }
+  return frame as FrameOf<D>;
+}

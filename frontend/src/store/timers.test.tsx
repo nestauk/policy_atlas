@@ -5,11 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useTask, useTasks, useToc } from "../api/queries";
 import { createQueryClient } from "../api/readPolicy";
-import type { UserRunStatusFrame } from "../api/streamFrames";
+import type { components } from "../api/gen/types";
 import { AuthContext } from "../auth/AuthContext";
 import type { AuthApi } from "../auth/types";
 import { setTaskStreamConnected, setUserStreamStatus } from "./streamPresence";
 import { useUserStream } from "./userStream";
+
+type UserRunStatusFrame = components["schemas"]["UserRunStatusFrame"];
 
 const sseState = vi.hoisted(() => ({
   onFrame: null as null | ((frame: unknown) => void),
@@ -153,6 +155,7 @@ describe("the user stream", () => {
     capability_run_id: taskId === TASK_ID ? RUN_ID : "44444444-4444-4444-4444-444444444444",
     capability: "theory_of_change",
     status,
+    occurred_at: "2026-12-01T10:05:00Z",
   });
 
   it("replaces the list's timer while connected, and patches a run's status into the list", async () => {

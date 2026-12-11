@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { isStale, READY_WORDS, shownStatus, taskStatusTone, taskStatusWord } from "./taskStatus";
+import {
+  isActiveStatus,
+  isEnded,
+  isStale,
+  READY_WORDS,
+  runInProgress,
+  shownStatus,
+  taskStatusTone,
+  taskStatusWord,
+} from "./taskStatus";
 
 const NOW = new Date("2026-08-17T00:00:00.000Z");
 
@@ -25,8 +34,7 @@ describe("taskStatusWord", () => {
     expect(taskStatusWord(undefined)).toBe("Not started");
   });
 
-  // Round 10 (lead rulings P2 and 4): who a paused task waits on, one
-  // separator, and the archived word.
+  // Who a paused task waits on, one separator, and the archived word.
   it("names who a paused task waits on", () => {
     expect(taskStatusWord("paused", { isOwner: true })).toBe("Paused · waiting on you");
     expect(taskStatusWord("paused", { isOwner: false, ownerName: "Grace Hopper" })).toBe("Paused · waiting on Grace");
@@ -118,5 +126,21 @@ describe("a run that waits to start", () => {
   it("says so, with the running tone", () => {
     expect(taskStatusWord("queued")).toBe("Waiting to start");
     expect(taskStatusTone("queued")).toBe("running");
+  });
+});
+
+describe("whether a run is in progress", () => {
+  it("is in progress while it waits, runs or is paused, and ended once it finishes or stops", () => {
+    for (const status of ["queued", "running", "paused"]) {
+      expect([runInProgress(status), isEnded(status), isActiveStatus(status)]).toEqual([true, false, true]);
+    }
+    for (const status of ["succeeded", "degraded", "failed", "aborted", "interrupted"]) {
+      expect([runInProgress(status), isEnded(status), isActiveStatus(status)]).toEqual([false, true, false]);
+    }
+    expect([runInProgress(null), isEnded(null), isActiveStatus(undefined)]).toEqual([false, false, false]);
+  });
+
+  it("counts a status this build does not know as in progress, but not as one the server calls active", () => {
+    expect([runInProgress("a_newer_status"), isEnded("a_newer_status"), isActiveStatus("a_newer_status")]).toEqual([true, false, false]);
   });
 });

@@ -45,7 +45,7 @@ describe("taskNameFromQuestion", () => {
   });
 });
 
-// Task 033 phase 10a: cross-family cache invalidation — a project-family
+// Cross-family cache invalidation: a project-family
 // mutation must reach the task family (and vice versa), or a scoped list
 // keeps showing pre-mutation rows until an unrelated refetch. Invalidation
 // is asserted by prefix (`["projects"]`/`["tasks"]`, not the full
@@ -81,7 +81,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe("cross-family cache invalidation (task 033 phase 10a)", () => {
+describe("cross-family cache invalidation", () => {
   it("useUpdateProject invalidates both the project and task families", async () => {
     vi.stubGlobal(
       "fetch",
@@ -113,7 +113,7 @@ describe("cross-family cache invalidation (task 033 phase 10a)", () => {
     expect(invalidatedKeys).toContainEqual(["tasks"]);
   });
 
-  it("useArchiveProject posts the archive route and refreshes the projects (round 11)", async () => {
+  it("useArchiveProject posts the archive route and refreshes the projects", async () => {
     const fetchMock = vi.fn(async (input: Request | string | URL) => {
       // The request is read back from the mock's calls below.
       void input;
@@ -146,7 +146,7 @@ describe("cross-family cache invalidation (task 033 phase 10a)", () => {
     expect(new URL(request.url).pathname).toBe("/api/v1/projects/p1/archive");
     expect(result.current.data?.archived_at).toBe("2026-11-06T10:00:00Z");
     expect(invalidateSpy.mock.calls.map((call) => call[0]?.queryKey)).toContainEqual(["projects"]);
-    // Round 14: its solo tasks were archived with it.
+    // Its solo tasks were archived with it.
     expect(invalidateSpy.mock.calls.map((call) => call[0]?.queryKey)).toContainEqual(["tasks"]);
     expect(result.current.data?.archived_task_count).toBe(1);
   });
@@ -227,13 +227,11 @@ describe("cross-family cache invalidation (task 033 phase 10a)", () => {
   });
 });
 
-// Task 044 (C10): the project assignment is no longer a follow-on PATCH — it
-// travels in the create body and is written in the same transaction. What
-// these tests pin is unchanged in substance: a refused assignment is
-// surfaced rather than silently leaving a task behind, and the opening turn
-// never fires after a refusal. The refusal now comes back on the create
-// itself, which is the point — there is no half-created state left to
-// describe.
+// The project assignment travels in the create body and is written in the
+// same transaction: a refused assignment is surfaced rather than silently
+// leaving a task behind, and the opening turn never fires after a refusal.
+// The refusal comes back on the create itself, so no half-created state is
+// left.
 describe("useCreateTask — one create request carrying projects and links", () => {
   function taskResponse(extra: Record<string, unknown> = {}) {
     return new Response(
@@ -369,7 +367,7 @@ describe("useCreateTask — one create request carrying projects and links", () 
     result.current.mutate({ question: "A question", projectId: "project-1" });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    // Task 058 (N9): the Agent tab streams the opening turn; create never posts it.
+    // The Agent tab streams the opening turn; create never posts it.
     const calledUrls = fetchMock.mock.calls.map(([req]) => (req as Request).url);
     expect(calledUrls.some((url) => url.includes("/task-agent-turns"))).toBe(false);
   });
@@ -646,6 +644,18 @@ describe("requests whose result arrives on the task stream", () => {
         send({ type: "feedback.paper_failed", job_id: "j5", feedback_event_id: "e1", code: "lookup_failed", message: "Not now.", ...stored }),
       );
       await expect(done).rejects.toThrow("Not now.");
+      expect(hook.result.current.stored).toMatchObject({ feedback_event_id: "e1" });
+    });
+
+    it("fails as lost, with the pending record kept, when no word of its lookup comes", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const { hook, done } = report();
+      const settled = done.catch((error: unknown) => error);
+      await waitFor(() => expect(hook.result.current.stored).toMatchObject({ job_id: "j5" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(STREAM_RESULT_GIVE_UP_MS + 1);
+      });
+      expect(await settled).toMatchObject({ code: "lost" });
       expect(hook.result.current.stored).toMatchObject({ feedback_event_id: "e1" });
     });
   });
