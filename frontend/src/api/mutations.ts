@@ -2,7 +2,7 @@ import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-q
 import { askForFinishAlerts } from "../lib/askForAlerts";
 import { base64Of } from "../lib/base64";
 
-import { useTaskFrames, watchFrames } from "./frameBus";
+import { awaitJob, useTaskFrames, watchFrames } from "./frameBus";
 import type { components } from "./gen/types";
 import { queryKeys, useApiClient } from "./queries";
 import type { SseFrame } from "./sseFrame";
@@ -289,13 +289,7 @@ export function usePatchPlan(taskId: string) {
         });
         if (data === undefined) raise(error, response.status);
         if (!("job_id" in data)) return;
-        const { job_id } = data;
-        const outcome = await watch.next(
-          (frame): frame is Frame<"plan.updated" | "plan.patch_failed"> =>
-            (frame.type === "plan.updated" || frame.type === "plan.patch_failed") && frame.job_id === job_id,
-        );
-        if (outcome === null) raise({ error: { code: "lost" } });
-        if (outcome.type === "plan.patch_failed") raiseFailed(outcome);
+        await awaitJob(watch, data.job_id, "plan.updated", "plan.patch_failed");
       } finally {
         watch.stop();
       }
@@ -480,13 +474,7 @@ export function useAddOption(taskId: string) {
           body,
         });
         if (data === undefined) raise(error, response.status);
-        const { job_id } = data;
-        const outcome = await watch.next(
-          (frame): frame is Frame<"option.designed" | "option.design_failed"> =>
-            (frame.type === "option.designed" || frame.type === "option.design_failed") && frame.job_id === job_id,
-        );
-        if (outcome === null) raise({ error: { code: "lost" } });
-        if (outcome.type === "option.design_failed") raiseFailed(outcome);
+        const outcome = await awaitJob(watch, data.job_id, "option.designed", "option.design_failed");
         const card = await client.GET("/api/v1/tasks/{task_id}/options/{option_id}", {
           params: { path: { task_id: taskId, option_id: outcome.option_id } },
         });
@@ -595,17 +583,20 @@ export function useAnswerCheckIn(taskId: string) {
         if (response.status !== 202 || data === undefined) return { kind: "answered" as const };
         const { job_id } = data;
         for (;;) {
-          const outcome = await watch.next(
-            (frame): frame is Frame<"checkin.compiled" | "checkin.compile_failed"> =>
-              (frame.type === "checkin.compiled" || frame.type === "checkin.compile_failed") && frame.job_id === job_id,
+          // No word of the compile is no answer yet: read the result anyway.
+          const heard = await awaitJob(watch, job_id, "checkin.compiled", "checkin.compile_failed").then(
+            () => true,
+            (error: { code?: string }) => {
+              if (error.code === "lost") return false;
+              throw error;
+            },
           );
-          if (outcome?.type === "checkin.compile_failed") raiseFailed(outcome);
           const read = await client.GET("/api/v1/tasks/{task_id}/check-ins/{check_in_id}/compile/{job_id}", {
             params: { path: { ...path, job_id } },
           });
           if (read.data !== undefined) return { kind: "compiled" as const, compiled: read.data };
           const pending = (read.error as { error?: { code?: string } } | undefined)?.error?.code === "compile_pending";
-          if (outcome !== null || !pending) raise(read.error, read.response.status);
+          if (heard || !pending) raise(read.error, read.response.status);
         }
       } finally {
         watch.stop();
@@ -682,14 +673,7 @@ export function useTocUpload(taskId: string) {
           body: { file_name: file.name, content_type: type, data_base64, message: uploadMessage(file.name, note) },
         });
         if (data === undefined) raise(error, response.status);
-        const { job_id } = data;
-        const outcome = await watch.next(
-          (frame): frame is Frame<"toc.upload_read" | "toc.upload_failed"> =>
-            (frame.type === "toc.upload_read" || frame.type === "toc.upload_failed") && frame.job_id === job_id,
-        );
-        if (outcome === null) raise({ error: { code: "lost" } });
-        if (outcome.type === "toc.upload_failed") raiseFailed(outcome);
-        read = outcome;
+        read = await awaitJob(watch, data.job_id, "toc.upload_read", "toc.upload_failed");
       } finally {
         watch.stop();
       }

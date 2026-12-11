@@ -648,5 +648,17 @@ describe("requests whose result arrives on the task stream", () => {
       await expect(done).rejects.toThrow("Not now.");
       expect(hook.result.current.stored).toMatchObject({ feedback_event_id: "e1" });
     });
+
+    it("fails as lost, with the pending record kept, when no word of its lookup comes", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const { hook, done } = report();
+      const settled = done.catch((error: unknown) => error);
+      await waitFor(() => expect(hook.result.current.stored).toMatchObject({ job_id: "j5" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(STREAM_RESULT_GIVE_UP_MS + 1);
+      });
+      expect(await settled).toMatchObject({ code: "lost" });
+      expect(hook.result.current.stored).toMatchObject({ feedback_event_id: "e1" });
+    });
   });
 });

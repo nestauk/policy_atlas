@@ -7,10 +7,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 
-import { useTaskFrames, watchFrames } from "./frameBus";
+import { awaitJob, useTaskFrames, watchFrames } from "./frameBus";
 import type { components, paths } from "./gen/types";
 import { useApiClient } from "./queries";
-import type { SseFrame } from "./sseFrame";
 
 export type FeedbackRecord = components["schemas"]["FeedbackOut"];
 export type FeedbackKind = FeedbackRecord["kind"];
@@ -116,7 +115,6 @@ export function useFeedback(taskId: string, kind: FeedbackKind, enabled = true) 
 }
 
 type MissingPaperBody = Extract<FeedbackBody, { kind: "missing_paper" }>;
-type PaperFrame = Extract<SseFrame, { type: "feedback.paper_resolved" | "feedback.paper_failed" }>;
 
 /**
  * `POST /api/v1/feedback` for a missing paper, then the answer of its lookup.
@@ -150,13 +148,7 @@ export function useReportMissingPaper(taskId: string) {
         const jobId = data.job_id;
         // A repeat of a report that already has its answer starts no lookup.
         if (jobId == null) return data;
-        const outcome = await watch.next(
-          (frame): frame is PaperFrame =>
-            (frame.type === "feedback.paper_resolved" || frame.type === "feedback.paper_failed") &&
-            frame.job_id === jobId,
-        );
-        if (outcome === null) raise({ error: { message: "lost" } });
-        if (outcome.type === "feedback.paper_failed") raise({ error: { message: outcome.message ?? outcome.code } });
+        await awaitJob(watch, jobId, "feedback.paper_resolved", "feedback.paper_failed");
         const read = await client.GET("/api/v1/feedback/{feedback_event_id}", {
           params: { path: { feedback_event_id: data.feedback_event_id } },
         });
