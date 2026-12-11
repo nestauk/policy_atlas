@@ -209,9 +209,10 @@ Ruled by the owner, 11 December (second round):
   that both may fit task 075 (the synthesis refinement task, which rebuilds Evidence search
   synthesis); offer them to that task's design, not to this one.
 
-Still waiting for the owner: items 4 (explained to the owner, answer awaited), 5, 8, 10, 14, 27;
-the wait reason on the Agent tab (wording shown to the owner, answer awaited); the task filter of
-item 2 (`child_acquired_total`).
+Ruled by the owner, 11 December (third round): item 4, staging calls Bedrock by its task role with a short-term key the app makes itself, no stored key: build it (staging only). The wait reason shows on the Agent tab, in the trace slot that "Stopping after this step." uses, with the run strip's own three sentences: build it.
+
+Still waiting for the owner: items 5, 8, 10, 14, 27; the task filter of item 2
+(`child_acquired_total`).
 
 ## What the browser now needs from the server (Phase 8 builds it)
 
