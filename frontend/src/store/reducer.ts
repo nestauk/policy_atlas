@@ -1,5 +1,5 @@
 import type { SseFrame } from "../api/sseFrame";
-import { isEnded } from "../ui/brand/taskStatus";
+import { isEnded, runInProgress } from "../ui/brand/taskStatus";
 import {
   GLOBAL_LIVENESS_KEY,
   type LiveSearchQuery,
@@ -223,7 +223,8 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
       const current = base.run;
       // A longlist walk's option searches are child walks on
       // the same task stream. A different run's frame while the tracked walk
-      // is still running or paused can only be such a child (the admission
+      // is in progress (waiting to start again after a hand-back, running or
+      // paused) can only be such a child (the admission
       // fences never open a second parentless walk beside a live one), so it
       // is recorded but never becomes the live run.
       // A child seen that way stays a child — its late
@@ -232,7 +233,7 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
       if (
         (current !== null &&
           current.id !== frame.capability_run_id &&
-          (current.status === "running" || current.status === "paused")) ||
+          runInProgress(current.status)) ||
         base.childRunIds.includes(frame.capability_run_id)
       ) {
         return {

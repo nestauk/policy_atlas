@@ -1443,6 +1443,20 @@ describe("reduceRunStreamFrame — child walks", () => {
     expect(unnamed.stages.map((entry) => entry.stage)).toEqual(["inherit", "suggest", "option_searches"]);
   });
 
+  it("keeps a walk that waits to start again as the tracked run when a child's frame arrives", () => {
+    const WALK = "fe6cd29c-e072-4e52-b518-f80c6476ffe2";
+    const CHILD = "74e8be1a-0000-4000-8000-000000000001";
+    const at = "2026-11-06T09:10:00Z";
+    const state = fold(createInitialRunStreamState(), [
+      { type: "run.status", capability_run_id: WALK, status: "running", occurred_at: at, sequence: 1 },
+      { type: "run.status", capability_run_id: WALK, status: "queued", occurred_at: at, sequence: 2 },
+      { type: "run.status", capability_run_id: CHILD, status: "running", occurred_at: at, sequence: 3 },
+    ]);
+    expect(state.run?.id).toBe(WALK);
+    expect(state.run?.status).toBe("queued");
+    expect(state.childRunIds).toEqual([CHILD]);
+  });
+
   // Round 11: a child's tick names the child; it never lands on the walk's
   // own Searching row or the run status bar.
   it("drops a tick that names a different run than the tracked one", () => {
