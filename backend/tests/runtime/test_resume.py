@@ -86,6 +86,15 @@ def test_a_run_killed_inside_a_step_goes_on_from_that_step_and_says_so(
     assert len(restarted) == 1 and len(resumed) == 1
     assert resumed[0]["stage"] == restarted[0]["stage"] is not None
     assert resumed[0]["label"]
+    with engine.connect() as conn:
+        walk_id = conn.execute(
+            select(capability_run.c.capability_run_id).where(capability_run.c.task_id == task_id)
+        ).scalar_one()
+        attempts = conn.execute(select(runs.c.status).where(runs.c.task_id == task_id)).all()
+        stages = sse.walk_stages(conn, task_id=task_id, walk_ids=[walk_id])[walk_id]
+    # No attempt is left open, and the stage list the browser reads has none started for ever.
+    assert "running" not in {status for (status,) in attempts}
+    assert [stage.stage for stage in stages if stage.status == "started"] == []
     assert walk_statuses(engine, task_id) == walk_statuses(engine, clean_task)
     assert task_rows(engine, task_id) == {
         **task_rows(engine, clean_task),

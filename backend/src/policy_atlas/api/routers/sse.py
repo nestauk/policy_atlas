@@ -386,6 +386,12 @@ def walk_stages(
                 )
             )
             continue
+        if frame["type"] == "stage.restarted":
+            # The cut attempt's entry goes; the stage's next start brings its fresh one.
+            cut = _last_started(entries, frame["stage"])
+            if cut is not None:
+                del entries[cut]
+            continue
         if frame["type"] == "stage.completed":
             ended = RunStageOut(
                 stage=frame["stage"],
@@ -404,14 +410,7 @@ def walk_stages(
                 ended_at=frame["occurred_at"],
                 summary={"reason": frame["reason"]},
             )
-        open_entry = next(
-            (
-                i
-                for i in range(len(entries) - 1, -1, -1)
-                if entries[i].stage == ended.stage and entries[i].status == "started"
-            ),
-            None,
-        )
+        open_entry = _last_started(entries, ended.stage)
         if open_entry is None:
             entries.append(ended)
         else:
@@ -419,6 +418,18 @@ def walk_stages(
                 update={"started_at": entries[open_entry].started_at}
             )
     return folded
+
+
+def _last_started(entries: list[RunStageOut], stage: str) -> int | None:
+    """The index of the stage's latest entry still ``started``, if any."""
+    return next(
+        (
+            i
+            for i in range(len(entries) - 1, -1, -1)
+            if entries[i].stage == stage and entries[i].status == "started"
+        ),
+        None,
+    )
 
 
 def _frames_for_row(
