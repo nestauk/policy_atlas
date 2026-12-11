@@ -55,8 +55,9 @@ log = structlog.get_logger()
 
 #: The Postgres channel every event notice is sent on.
 NOTIFY_CHANNEL = "policy_atlas_events"
-#: Events that change a run's status. Their notice also names the task's
-#: owner, so a stream of that person's runs needs no query to route it.
+#: Events that change a run's status. The notice of a parentless run's one
+#: also names the task's owner, so a stream of that person's runs needs no
+#: query to route it.
 RUN_STATUS_EVENTS = frozenset(
     {
         "run.queued",
@@ -67,6 +68,9 @@ RUN_STATUS_EVENTS = frozenset(
         "continuation.claimed",
     }
 )
+#: Status events that can give a worker work or free a place for a waiting
+#: run: their notice says ``"wake": true``, which wakes the workers.
+WAKE_EVENTS = frozenset({"run.queued", "run.interrupted", "run.finished"})
 
 #: The statuses a run can end with: the values of the ``RunsFinished`` metric's outcome.
 RUN_OUTCOMES = frozenset({"succeeded", "degraded", "failed", "interrupted", "aborted"})
@@ -291,6 +295,22 @@ def _write(conn: Connection, pending: list[dict[str, Any]]) -> None:
                 ),
                 {"t": task_id, "r": run_ids},
             )
+    # Which runs of the status events have no parent: only theirs name the owner.
+    status_runs = {
+        run_id
+        for r in pending
+        if r["event_type"] in RUN_STATUS_EVENTS
+        and (run_id := _run_of(r["payload"])) is not None
+    }
+    parentless: set[uuid.UUID] = set()
+    if _notify and status_runs:
+        parentless = set(
+            conn.execute(
+                select(capability_run.c.capability_run_id)
+                .where(capability_run.c.capability_run_id.in_(sorted(status_runs, key=str)))
+                .where(capability_run.c.parent_capability_run_id.is_(None))
+            ).scalars()
+        )
     # 2. The numbers: one advisory lock per task, in key order, last.
     for key in sorted({event_lock_key(task_id) for task_id in tasks}):
         conn.execute(
@@ -311,7 +331,10 @@ def _write(conn: Connection, pending: list[dict[str, Any]]) -> None:
             row["occurred_at"] = occurred_at
             notice: dict[str, Any] = {"task_id": str(task_id), "sequence": row["sequence"]}
             if row["event_type"] in RUN_STATUS_EVENTS:
-                notice["user_id"] = owners[task_id]
+                if _run_of(row["payload"]) in parentless:
+                    notice["user_id"] = owners[task_id]
+                if row["event_type"] in WAKE_EVENTS:
+                    notice["wake"] = True
             notices.append(json.dumps(notice))
         conn.execute(event_log.insert().values(rows))
     if _notify:
@@ -322,6 +345,14 @@ def _write(conn: Connection, pending: list[dict[str, Any]]) -> None:
             ),
             {"c": NOTIFY_CHANNEL, "ns": notices},
         )
+
+
+def _run_of(payload: Any) -> uuid.UUID | None:
+    """The run a status event's payload names, or ``None``."""
+    try:
+        return uuid.UUID(str(payload["capability_run_id"]))
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 # SQLAlchemy Core has no event after the database's COMMIT: its "commit" event

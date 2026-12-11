@@ -472,7 +472,7 @@ def test_no_notice_carries_content(engine: Engine) -> None:
     assert len(payloads) >= 4
     for payload in payloads:
         assert secret not in payload
-        assert set(json.loads(payload)) <= {"task_id", "sequence", "user_id", "tick"}
+        assert set(json.loads(payload)) <= {"task_id", "sequence", "user_id", "wake", "tick"}
 
 
 def test_tick_notices_are_split_under_the_size_limit() -> None:

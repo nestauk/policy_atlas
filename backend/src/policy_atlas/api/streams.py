@@ -193,7 +193,8 @@ def dispatch(registry: StreamRegistry, channel: str, payload: str) -> bool:
         payload: Its JSON text (ids only).
 
     Returns:
-        Whether it was a run's change of status (a run may wait in the queue).
+        Whether the notice asks the workers to look at the queue (a run was
+        queued or ended).
     """
     try:
         data: Any = json.loads(payload)
@@ -224,8 +225,7 @@ def dispatch(registry: StreamRegistry, channel: str, payload: str) -> bool:
         registry.wake_task(task_id, events=True)
     if isinstance(user_id, str):
         registry.wake_user(user_id, user_streams_only=True, events=True)
-        return True
-    return False
+    return data.get("wake") is True
 
 
 def _uuid(value: Any) -> uuid.UUID | None:
@@ -252,8 +252,8 @@ async def listen(
     Args:
         registry: The streams to wake.
         database_url: The database (SQLAlchemy form).
-        on_run_status: Called for each run status notice; wakes this process's
-            worker loop, as a run may wait in the queue.
+        on_run_status: Called for each notice of a run queued or ended; wakes
+            this process's worker loop, as a run may wait in the queue.
         ping_seconds: Seconds between pings.
     """
     address = conninfo(database_url)
