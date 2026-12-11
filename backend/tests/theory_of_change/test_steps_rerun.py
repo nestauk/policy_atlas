@@ -331,6 +331,8 @@ class _Calls:
     def __init__(self, cut: str | None = None, after: int = 0) -> None:
         self.cut, self.after = cut, after
         self.counts: dict[str, int] = {}
+        #: The counts when the cut was disarmed: what the cut attempt asked.
+        self.at_cut: dict[str, int] = {}
         self._lock = threading.Lock()
 
     def __call__(self, name: str) -> None:
@@ -341,6 +343,11 @@ class _Calls:
 
     def disarm(self) -> None:
         self.cut = None
+        self.at_cut = dict(self.counts)
+
+    def rerun(self, name: str) -> int:
+        """How many ``name`` calls the run after the cut made."""
+        return self.counts.get(name, 0) - self.at_cut.get(name, 0)
 
 
 def _frames_left_out(rows: dict[str, int]) -> dict[str, int]:
@@ -535,13 +542,28 @@ def test_search_again_cut_after_a_link_was_saved_judges_only_the_others_again(
 def test_figures_cut_after_a_judgement_was_saved_asks_only_for_the_others_again(
     engine: Engine, walks: Walks, clean_runs: dict[str, CleanRun]
 ) -> None:
-    clean_calls, calls, _clean, other = _cut_and_run_again(
+    clean_calls, calls, clean, other = _cut_and_run_again(
         engine, walks, "toc_figures", _at(step_io.StepIO, "write_item", after=1), clean_runs
     )
-    assert clean_calls.counts["figures"] > 1
-    # The judgement saved before the cut is not asked about again, and is counted as done.
-    assert calls.counts["figures"] < 2 * clean_calls.counts["figures"]
-    assert _summary(engine, other[0], "toc_figures")["already_done"] > 0
+    # The clean run asked once for each on-topic judgement.
+    assert clean_calls.counts["figures"] == len(_figure_stamps(engine, clean[0])) > 1
+    # After the rerun every on-topic judgement carries its stamp; the one saved
+    # before the cut is counted as done and not asked about again.
+    stamps = _figure_stamps(engine, other[0])
+    assert len(stamps) == clean_calls.counts["figures"] and None not in stamps
+    assert _summary(engine, other[0], "toc_figures")["already_done"] == 1
+    assert calls.rerun("figures") == clean_calls.counts["figures"] - 1
+
+
+def _figure_stamps(engine: Engine, task_id: uuid.UUID) -> list[Any]:
+    with engine.connect() as conn:
+        return list(
+            conn.execute(
+                select(toc_item_evidence.c.figures_checked_at)
+                .where(toc_item_evidence.c.task_id == task_id)
+                .where(toc_item_evidence.c.support != "not_about")
+            ).scalars()
+        )
 
 
 # --- a caught failure -----------------------------------------------------------
