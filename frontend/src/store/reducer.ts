@@ -1,4 +1,5 @@
 import type { SseFrame } from "../api/sseFrame";
+import { isEnded } from "../ui/brand/taskStatus";
 import {
   GLOBAL_LIVENESS_KEY,
   type LiveSearchQuery,
@@ -247,12 +248,7 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
       // queued or running: its timeline starts empty.
       const isNewRun = frame.capability_run_id !== current?.id;
       const sameRun = current !== null && current.id === frame.capability_run_id;
-      const isTerminal =
-        frame.status === "succeeded" ||
-        frame.status === "failed" ||
-        frame.status === "aborted" ||
-        frame.status === "interrupted" ||
-        frame.status === "degraded";
+      const isTerminal = isEnded(frame.status);
       // The timer counts working time: it stops at a pause, and the wait is
       // left out when the run carries on (or ends) after it.
       const pauseStart = sameRun ? current.pausedAt : undefined;

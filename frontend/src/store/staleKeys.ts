@@ -1,4 +1,5 @@
 import type { SseFrame } from "../api/sseFrame";
+import { isEnded } from "../ui/brand/taskStatus";
 
 /**
  * A query key under `["tasks", taskId]`, without that prefix. It matches
@@ -95,8 +96,6 @@ const RUN_ENDED: TaskKey[] = [
   TOC_EVIDENCE,
 ];
 
-const ENDED = new Set(["succeeded", "degraded", "failed", "aborted", "interrupted"]);
-
 /**
  * The task's read models a stored frame makes stale.
  *
@@ -115,7 +114,7 @@ export function staleKeysOf(frame: SseFrame, fromChild: boolean): TaskKey[] {
       return [...STAGE_BASE, ...(STAGE_KEYS[frame.stage] ?? UNKNOWN_STAGE)];
     case "run.status":
       if (fromChild) return OPTIONS;
-      return ENDED.has(frame.status) ? RUN_ENDED : RUN_MOVED;
+      return isEnded(frame.status) ? RUN_ENDED : RUN_MOVED;
     case "run.resumed":
     case "stage.restarted":
       return [["detail"], ["runs"]];

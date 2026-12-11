@@ -4,6 +4,7 @@ import { REPLAY_DONE_COMMENT, type UserRunStatusFrame } from "../api/streamFrame
 import type { AuthApi } from "../auth/types";
 import type { components } from "../api/gen/types";
 import { PROJECT, TASK } from "../lib/vocabulary";
+import { isActiveStatus } from "../ui/brand/taskStatus";
 import type { EvidenceSortField } from "../views/sourcesPresentation";
 import {
   mockArtefact,
@@ -283,7 +284,7 @@ function createMockUserStream(): ReadableStream<Uint8Array> {
         }
       };
       mockUserStreams.add(send);
-      const active = currentRun !== null && ["queued", "running", "paused"].includes(currentRun.status);
+      const active = currentRun !== null && isActiveStatus(currentRun.status);
       if (active && currentRun !== null) notifyUserStreams(currentRun);
     },
     cancel() {
@@ -1080,7 +1081,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
       void pace(8000).then(stopNow);
       return answer;
     }
-    if (["queued", "running", "paused"].includes(currentRun.status)) stopNow();
+    if (isActiveStatus(currentRun.status)) stopNow();
     return json(currentRun, 202);
   }
   if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/runs`)) {

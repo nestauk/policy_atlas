@@ -32,6 +32,7 @@ import { BaselineMeasures } from "./baseline/BaselineMeasures";
 import { OutputRating } from "./feedback/OutputRating";
 import { baselineDateLine, measuresMarkdown, sectionList } from "./baseline/baselinePresentation";
 import { basisLine } from "../ui/brand/measures";
+import { isEnded } from "../ui/brand/taskStatus";
 import { SearchPlan } from "./SearchPlan";
 import { track } from "../lib/analytics";
 import { formatDate } from "../lib/dates";
@@ -40,7 +41,7 @@ import { useNow } from "../lib/freshness";
 import { scrub } from "../lib/scrub";
 import { useDocumentTitle } from "../lib/title";
 import { COPY } from "../lib/vocabulary";
-import { RESULT_VIEWS, resultView } from "./lifecycle";
+import { hasResult, RESULT_VIEWS, resultView } from "./lifecycle";
 import { ReportView } from "./longlist/ReportView";
 import { hasLonglist, isBaselineArtefact, isToc, statusRun } from "./scopingActivity";
 import { useChatsEnabled } from "./taskResult";
@@ -4077,10 +4078,7 @@ function ArtefactReport() {
     // No committed artefact: show the in-progress skeleton when sections are
     // streaming (or streamed before a bad ending) — otherwise the empty state.
     if (showLive || readyHere) return liveBody;
-    const endedEarly =
-      stream.run?.status === "failed" ||
-      stream.run?.status === "aborted" ||
-      stream.run?.status === "interrupted";
+    const endedEarly = isEnded(stream.run?.status) && !hasResult(stream.run?.status);
     return <ReportToBe question={question} ended={endedEarly} onSeePlan={isPublicView ? undefined : planPanel.openPlan} />;
   }
 

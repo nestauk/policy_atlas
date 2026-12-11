@@ -11,6 +11,7 @@ import { FrameBusContext, type SubscribeFrames } from "../api/frameBus";
 import { queryKeys } from "../api/queries";
 import { connectEventStream } from "../api/sse";
 import { useAuth } from "../auth";
+import { runInProgress } from "../ui/brand/taskStatus";
 import { createInitialRunStreamState } from "./types";
 import { isOtherRunsStage, reduceRunStreamFrame } from "./reducer";
 import { keyId, staleKeysOf, TOC_GRAPH, type TaskKey } from "./staleKeys";
@@ -53,14 +54,6 @@ export const BACKLOG_WAIT_MS = 2_000;
 
 /** A stream closes after its tab was hidden this long with no run in progress. */
 export const HIDDEN_STREAM_CLOSE_MS = 5 * 60_000;
-
-/** Whether the task's tracked run waits, runs or waits on a person. */
-function runInProgress(state: RunStreamState): boolean {
-  const status = state.run?.status;
-  return status !== undefined && !RUN_ENDED_STATUSES.has(status);
-}
-
-const RUN_ENDED_STATUSES: ReadonlySet<string> = new Set(["succeeded", "degraded", "failed", "aborted", "interrupted"]);
 
 interface RunStreamContextValue {
   taskId: string;
@@ -349,7 +342,7 @@ function useRunStreamConnection(
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
     const closeIfIdle = () => {
       if (connection === null || hiddenSince === null) return;
-      if (Date.now() - hiddenSince < HIDDEN_STREAM_CLOSE_MS || runInProgress(folded)) return;
+      if (Date.now() - hiddenSince < HIDDEN_STREAM_CLOSE_MS || runInProgress(folded.run?.status)) return;
       connection.close();
       connection = null;
       endBacklog();

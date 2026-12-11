@@ -1,7 +1,7 @@
 import { LIFECYCLE_LABELS } from "../lib/vocabulary";
 import type { components } from "../api/gen/types";
 import { rememberedChoice } from "../lib/remembered";
-import { runInProgress } from "../ui/brand/taskStatus";
+import { isEnded, runInProgress } from "../ui/brand/taskStatus";
 
 /** The generated contract inlines the run-status union rather than naming it. */
 type RunStatus = components["schemas"]["LatestRun"]["status"];
@@ -63,21 +63,8 @@ export interface TabOptions {
 
 function baseTabs(status: RunStatus | null | undefined): readonly LifecycleTab[] {
   if (status === null || status === undefined) return ["agent", "share"];
-  switch (status) {
-    case "queued":
-    case "running":
-    case "paused":
-    case "succeeded":
-    case "degraded":
-      return LIFECYCLE_TABS;
-    case "failed":
-    case "aborted":
-    case "interrupted":
-      return ["agent", "sources", "share", "history"];
-    default:
-      // A status this build does not know (a newer server's) is in progress.
-      return LIFECYCLE_TABS;
-  }
+  // A run that ended with no report has no Result tab; any other has every tab.
+  return isEnded(status) && !hasResult(status) ? ["agent", "sources", "share", "history"] : LIFECYCLE_TABS;
 }
 
 /** Whether the task has a result to ask about: the run finished with a

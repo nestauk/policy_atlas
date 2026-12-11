@@ -6,12 +6,11 @@ import { queryKeys } from "../api/queries";
 import { connectEventStream } from "../api/sse";
 import type { UserRunStatusFrame } from "../api/streamFrames";
 import { useAuth } from "../auth";
+import { isActiveStatus } from "../ui/brand/taskStatus";
 import { setUserStreamStatus } from "./streamPresence";
 
 type TaskOut = components["schemas"]["TaskOut"];
 type RunStatus = UserRunStatusFrame["status"];
-
-const ACTIVE: ReadonlySet<RunStatus> = new Set<RunStatus>(["queued", "running", "paused"]);
 
 /** Collapses the burst of a connect (one frame per active run) into one list read. */
 const LIST_REFRESH_DEBOUNCE_MS = 300;
@@ -25,7 +24,7 @@ function patchTask(task: TaskOut, frame: UserRunStatusFrame): TaskOut {
     next.latest_run = { ...latest, status: frame.status };
   }
   if (active != null && active.capability_run_id === frame.capability_run_id) {
-    next.active_run = ACTIVE.has(frame.status) ? { ...active, status: frame.status } : null;
+    next.active_run = isActiveStatus(frame.status) ? { ...active, status: frame.status } : null;
   }
   return next;
 }
@@ -124,8 +123,8 @@ export function useUserStream(enabled: boolean): void {
         const before = statusOf.get(frame.capability_run_id);
         statusOf.set(frame.capability_run_id, frame.status);
         const listed = patchRunStatus(queryClient, frame);
-        const started = before === undefined && ACTIVE.has(frame.status);
-        const ended = before !== undefined && ACTIVE.has(before) && !ACTIVE.has(frame.status);
+        const started = before === undefined && isActiveStatus(frame.status);
+        const ended = before !== undefined && isActiveStatus(before) && !isActiveStatus(frame.status);
         const unknown = !listed && !listedOnce.has(frame.task_id);
         if (unknown) listedOnce.add(frame.task_id);
         if (started || ended || unknown) refreshLists();
