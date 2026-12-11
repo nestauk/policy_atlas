@@ -6569,6 +6569,8 @@ def _step_attempt(
     started = time.monotonic()
     # The step's time as its end transaction records it.
     ended_after: float | None = None
+    # The attempt's status and events as its end transaction left them.
+    ended: tuple[str, list[dict[str, Any]]] | None = None
     component_summary: dict[str, Any] | None = None
     try:
         # The step's opening writes sit inside its error handling: a write
@@ -6627,28 +6629,23 @@ def _step_attempt(
                 event_type="plan.compiled",
                 payload=plan_payload,
             )
+            # Lifecycle events bracket, rather than join, the step's own
+            # transaction: this one commits before the work, so the live stream
+            # shows the stage while it works and a rolled-back step still reads
+            # started then failed.
+            events.append(
+                conn,
+                task_id=task_id,
+                run_id=run_id,
+                event_type="component.started",
+                payload={"component": registry_component, **stamp},
+            )
             return stamped
 
         stamped = fencing.fenced_write(engine, open_attempt, name="run.started")
         stamp = {"stage": stamped} if stamped is not None else {}
         # The step's opening (its ``run.started``) is what the person sees first.
         metrics.first_event()
-
-        # Lifecycle events deliberately bracket, rather than participate in, the
-        # component transaction. This makes stage.started visible to the live SSE
-        # tail while work is in flight and leaves started->failed coherent if the
-        # component transaction is rolled back before its node can record failure.
-        fencing.fenced_write(
-            engine,
-            lambda conn: events.append(
-                conn,
-                task_id=task_id,
-                run_id=run_id,
-                event_type="component.started",
-                payload={"component": registry_component, **stamp},
-            ),
-            name="component.started",
-        )
         log.info(
             "component.started",
             component=step.component,
@@ -6684,7 +6681,7 @@ def _step_attempt(
             def step_end(conn: Connection, result: HarnessResult) -> None:
                 # The rest of the step's end transaction, after the attempt's
                 # status: its commit is the step's checkpoint.
-                nonlocal ended_after
+                nonlocal ended_after, ended
                 ended_after = time.monotonic() - started
                 summary = result["summary"]
                 if not result["error"] and isinstance(summary, dict):
@@ -6704,8 +6701,10 @@ def _step_attempt(
                 throttled = failure.get("reason") == tracing.Throttled.reason
                 closes_slot = not result["error"] or last_try or throttled
                 walk = None
+                # Kept for after the commit: the attempt's status and its events.
+                entries = events.read_for_run(conn, task_id, run_id)
+                ended = ("failed" if result["error"] else "succeeded", entries)
                 if end_state is not None:
-                    entries = events.read_for_run(conn, task_id, run_id)
                     walk = end_state(
                         _AttemptOutcome(
                             run_id=run_id,
@@ -6882,9 +6881,14 @@ def _step_attempt(
         )
     wall_clock_s = ended_after if ended_after is not None else time.monotonic() - started
 
-    with engine.connect() as conn:
-        status = conn.execute(select(runs.c.status).where(runs.c.run_id == run_id)).scalar_one()
-        log_entries = events.read_for_run(conn, task_id, run_id)
+    if ended is not None:
+        status, log_entries = ended
+    else:
+        with engine.connect() as conn:
+            status = conn.execute(
+                select(runs.c.status).where(runs.c.run_id == run_id)
+            ).scalar_one()
+            log_entries = events.read_for_run(conn, task_id, run_id)
 
     headline_counts = _headline_counts(log_entries, registry_component, run_id=run_id)
     usage_totals = _usage_totals(log_entries, registry_component, run_id=run_id)

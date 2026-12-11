@@ -35,7 +35,8 @@ from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from sqlalchemy import Column, Select, exists, false, select
+from sqlalchemy import Column, Select, exists, false, func, literal, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.core import events
@@ -260,7 +261,16 @@ def store_walk_state(
         capability_run_id: The walk.
         walk: The keys to store (see :data:`RUN_STATE_VERSION`).
     """
-    _write_run_state(conn, capability_run_id, {**_run_state(conn, capability_run_id), **walk})
+    # One statement: the stored object merged with ``walk``, no read first.
+    conn.execute(
+        capability_run.update()
+        .where(capability_run.c.capability_run_id == capability_run_id)
+        .values(
+            run_state=func.coalesce(
+                capability_run.c.run_state, literal({"slots": {}, "retries": {}}, JSONB)
+            ).op("||")(literal({**walk, "v": RUN_STATE_VERSION}, JSONB))
+        )
+    )
 
 
 def stored_run_state(conn: Connection, capability_run_id: uuid.UUID) -> dict[str, Any]:
