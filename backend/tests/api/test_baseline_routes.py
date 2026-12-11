@@ -19,7 +19,7 @@ from policy_atlas.core.schema import (
     option,
 )
 from policy_atlas.evidence_search.sourcing.search_loop import SEARCH_PLAN_KEY
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend
 from policy_atlas.options_scoping.status.status import mark_status
 from tests.api.resource_support import api_client

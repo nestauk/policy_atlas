@@ -187,10 +187,14 @@ def test_ops_lifespan_does_not_start_api_work(
     sweep.assert_called_once()
 
 
-def test_api_mode_builds_no_mailer_even_with_the_sender_settings(
+def test_api_mode_builds_a_sending_mailer_and_starts_no_announcement_sender(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The public API never builds a mailer and never starts an announcement sender."""
+    """The public API may send (problem reports); it never sends or resumes announcements.
+
+    ADR 0051, amendment of 2026-12-03. One SES client, the one that sends: the
+    API does not read the suppression list.
+    """
     del engine
     import boto3
 
@@ -209,8 +213,8 @@ def test_api_mode_builds_no_mailer_even_with_the_sender_settings(
     )
     app = create_app(settings=settings)
     with TestClient(app):
-        assert getattr(app.state, "mailer", None) is None
-    assert not any(call.args[:1] == ("sesv2",) for call in client.call_args_list)
+        assert app.state.mailer is not None
+    assert [call.args[:1] for call in client.call_args_list].count(("sesv2",)) == 1
     resume.assert_not_called()
 
 

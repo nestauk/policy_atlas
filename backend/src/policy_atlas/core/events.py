@@ -14,11 +14,14 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
+import structlog
 from sqlalchemy import func, select
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 
 from policy_atlas.core.schema import event_log
+
+log = structlog.get_logger()
 
 #: How many times one append re-reads the sequence after a collision. Each
 #: retry follows a competing writer's commit (the insert waits on the other
@@ -44,7 +47,8 @@ def append(
     collision: since 025 the walk executor and the API's task-locked
     mutations are two unserialized writer families, so concurrent appenders can
     read the same max — the ``(task_id, sequence)`` unique constraint turns
-    that into an ``IntegrityError`` we retry, never silent misordering.
+    that into an ``IntegrityError`` we retry, never silent misordering. An
+    append that needed retries logs ``event_log.append_retried`` with the count.
 
     Args:
         conn: Open database connection.
@@ -86,6 +90,13 @@ def append(
                 )
             )
             savepoint.commit()
+            if attempt:
+                log.info(
+                    "event_log.append_retried",
+                    retries=attempt,
+                    task_id=str(task_id),
+                    event_type=event_type,
+                )
             return event_id
         except IntegrityError:
             savepoint.rollback()

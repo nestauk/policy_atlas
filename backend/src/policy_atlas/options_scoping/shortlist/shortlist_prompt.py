@@ -91,14 +91,14 @@ What you weigh for each candidate, from its card:
 
 The mix the appetite asks for. The maturity rung in each card's Evidence
 section says which kind each option is ("Proposed, not yet implemented" ·
-"Implemented, not yet evaluated" · "Evaluated" · "Evaluated, including a
+"Described, not yet evaluated" · "Evaluated" · "Evaluated, including a
 review"):
 - tried_only, "Cautious: only options that have been evaluated somewhere":
   every pick is Evaluated (with or without a review); prefer options
   evaluated in a setting like the reader's.
 - mostly_tried, "Balanced: mostly evaluated, plus one or two not yet
   evaluated": three or four picks Evaluated; one or two that are
-  Implemented or Proposed but not yet evaluated, chosen from the bigger
+  Described or Proposed but not yet evaluated, chosen from the bigger
   proposals or from a lever type the evaluated picks leave uncovered.
 - open_to_untested, "Ambitious: the biggest ideas, even those never
   implemented": one Evaluated anchor; the rest chosen for ambition and

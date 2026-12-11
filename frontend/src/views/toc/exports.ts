@@ -173,9 +173,16 @@ export async function printReport(graph: TocGraph): Promise<void> {
   image.className = "toc-print-image";
   image.alt = "The theory of change canvas";
   image.src = url;
-  await image.decode();
-  area.append(image);
-  window.addEventListener("afterprint", () => image.remove(), { once: true });
+  // A picture that cannot be decoded is a picture that failed: the print
+  // dialog must open all the same, because the caller waits for it to close.
+  const decoded = await image.decode().then(
+    () => true,
+    () => false,
+  );
+  if (decoded) {
+    area.append(image);
+    window.addEventListener("afterprint", () => image.remove(), { once: true });
+  }
   window.print();
 }
 

@@ -265,6 +265,11 @@ class TaskOut(BaseModel):
         has_longlist: Whether a longlist exists for this task: a longlist
             walk has written its result (task 045). Always `false` for an
             Evidence search task.
+        awaiting_shortlist_review: Whether the shortlist waits for the
+            owner's review: an Options scoping task whose longlist walk
+            ended, with at least one option on the shortlist, no assessment
+            started and a plan that is not unattended. Always `false` for
+            an Evidence search task.
         project_ids: Projects this task belongs to. Empty means
             unassigned, which is a normal state, not an error.
         source_count: How many Included sources this task has (funnel
@@ -301,6 +306,7 @@ class TaskOut(BaseModel):
     latest_run: LatestRun | None = None
     active_run: LatestRun | None = None
     has_longlist: bool = False
+    awaiting_shortlist_review: bool = False
     project_ids: list[uuid.UUID] = Field(default_factory=list)
     source_count: int | None = None
     visibility: Visibility

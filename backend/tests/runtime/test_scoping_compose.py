@@ -22,8 +22,10 @@ from policy_atlas.evidence_search.synthesis.synthesis_tools import (
     SynthesisDirectiveError,
     parse_synthesis_directive,
 )
+from policy_atlas.options_scoping.assess.store import OPTION_ASSESSMENT_KEY
 from policy_atlas.options_scoping.reads.limits import BASELINE_ACQUIRE_PER_SOURCE
 from policy_atlas.runtime.scoping_plan import (
+    ASSESSMENT_PURPOSE,
     ScopingPlan,
     build_scoping_plan,
     compose_scoping,
@@ -69,6 +71,14 @@ def test_acquire_asks_each_source_for_its_target_and_runs_the_planned_queries() 
     search = _delta(_plan(), "acquire")["search"]
     assert search["record_cap"] == BASELINE_ACQUIRE_PER_SOURCE
     assert search["planned_queries"] is True
+
+
+def test_an_option_acquire_asks_each_source_for_150_documents() -> None:
+    chain = compose_scoping(
+        _plan(), ASSESSMENT_PURPOSE, {OPTION_ASSESSMENT_KEY: "an-option-assessment"}
+    )
+    acquire = next(step for step in chain.steps if step.component == "acquire")
+    assert acquire.directive_delta["search"]["record_cap"] == 150
 
 
 def test_the_acquire_directive_parses_under_the_search_grammar() -> None:

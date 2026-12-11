@@ -249,6 +249,8 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         switch_config = json.loads(json.dumps(PA_CONFIG))
         switch_config["policy_atlas_config"]["email"]["announcements"] = announcements
         switch_config["policy_atlas_config"]["email"]["pictures"] = pictures
+        # Problem report email from the API follows the sending switch here.
+        switch_config["policy_atlas_config"]["email"]["problem_reports"] = announcements
         EMAIL_SWITCH_APP_STACKS[(announcements, pictures)] = PolicyAtlasStack(
             APP,
             stack_id,

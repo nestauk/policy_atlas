@@ -20,11 +20,12 @@ from dataclasses import dataclass
 from typing import Annotated, Any, Literal, cast
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine, Row
 
+from policy_atlas.api.analytics import capture_event
 from policy_atlas.api.app import ApiConflict, ApiNotFound, ApiUnprocessable
 from policy_atlas.api.auth import AuthenticatedUser
 from policy_atlas.api.contract.read_models import ChunkContextOut
@@ -71,6 +72,12 @@ from policy_atlas.api.contract.toc import (
     TocUploadOut,
     TocWeightsOut,
 )
+from policy_atlas.api.correction_scores import (
+    EVIDENCE_ACTION_SCORE,
+    Correction,
+    Corrections,
+    undone_corrections,
+)
 from policy_atlas.api.deps import (
     get_conn,
     get_current_user,
@@ -81,6 +88,7 @@ from policy_atlas.api.deps import (
     get_settings,
     get_upload_store,
 )
+from policy_atlas.api.rated_outputs import evidence_version
 from policy_atlas.api.read_models.repository import (
     _authorships,
     _clamped_quote_window,
@@ -315,6 +323,7 @@ def toc_graph_out(conn: Connection, task_id: uuid.UUID, *, public: bool = False)
                 ),
                 evidence_sentence=row.evidence_sentence,
                 evidence_cites=list(row.evidence_cites or []),
+                evidence_version=evidence_version(row.evidence_sentence, row.counted_hash),
                 edited_by=names.get(row.edited_by) if row.edited_by else None,
                 edited_at=row.edited_at,
                 pending_count=len(pending.get(key, [])),
@@ -831,6 +840,7 @@ def patch_toc_box(
     box_id: uuid.UUID,
     body: TocBoxPatch,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocRevisionOut:
     """Edit a box's text, layer, description or how we'd know it happened (C41)."""
@@ -857,6 +867,7 @@ def patch_toc_box(
         expected_revision=body.expected_revision,
         fields=fields,
     )
+    corrections.append(Correction("toc_draft_edit", box_id, "toc_box"))
     return TocRevisionOut(revision=body.expected_revision + 1)
 
 
@@ -866,10 +877,20 @@ def delete_toc_box(
     box_id: uuid.UUID,
     expected_revision: Annotated[int, Query()],
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> None:
     """Delete a box and its links; Undo restores them with their evidence (C41)."""
     _editable_toc(conn, task_id, user)
+    # The box's links are deleted with it.
+    link_ids = conn.execute(
+        select(toc_link.c.link_id).where(
+            toc_link.c.task_id == task_id,
+            (toc_link.c.source_box_id == box_id) | (toc_link.c.target_box_id == box_id),
+        )
+    ).scalars()
+    corrections.append(Correction("toc_draft_edit", box_id, "toc_box"))
+    corrections.extend(Correction("toc_draft_edit", link_id, "toc_link") for link_id in link_ids)
     edits.delete_box(
         conn,
         task_id=task_id,
@@ -936,6 +957,7 @@ def patch_toc_link(
     link_id: uuid.UUID,
     body: TocLinkPatch,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocRevisionOut:
     """Edit a link's title, parts or conditions, or mark it critical (C41)."""
@@ -958,6 +980,7 @@ def patch_toc_link(
         expected_revision=body.expected_revision,
         fields=body.model_dump(exclude_unset=True, exclude={"expected_revision", "critical"}),
     )
+    corrections.append(Correction("toc_draft_edit", link_id, "toc_link"))
     return TocRevisionOut(revision=body.expected_revision + 1)
 
 
@@ -967,6 +990,7 @@ def delete_toc_link(
     link_id: uuid.UUID,
     expected_revision: Annotated[int, Query()],
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> None:
     """Delete a link; Undo restores it with its evidence (C41)."""
@@ -978,6 +1002,7 @@ def delete_toc_link(
         link_id=link_id,
         expected_revision=expected_revision,
     )
+    corrections.append(Correction("toc_draft_edit", link_id, "toc_link"))
 
 
 @router.get("/history", response_model=list[TocHistoryEntryOut])
@@ -1005,6 +1030,7 @@ def undo_toc_edit(
     task_id: uuid.UUID,
     event_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocUndoOut:
     """Put back the state before one edit; rows changed since are skipped and named (C10)."""
@@ -1015,6 +1041,7 @@ def undo_toc_edit(
         actor=user.user_id,
         event_id=event_id,
     )
+    corrections.extend(undone_corrections(conn, task_id, event_id))
     return TocUndoOut(skipped=skipped)
 
 
@@ -1041,6 +1068,7 @@ def patch_toc_evidence(
     evidence_id: uuid.UUID,
     body: TocEvidencePatch,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocRevisionOut:
     """Remove a document from its link, restore it, or set or clear the user's scores (C42)."""
@@ -1055,6 +1083,7 @@ def patch_toc_evidence(
         support=body.support,
         relevance=body.relevance,
     )
+    corrections.append(Correction(EVIDENCE_ACTION_SCORE[body.action], evidence_id))
     return TocRevisionOut(revision=body.expected_revision + 1)
 
 
@@ -1121,10 +1150,19 @@ def decide_toc_pending(
     link_id: uuid.UUID,
     body: TocDecideIn,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocCountOut:
     """Accept or reject all the new evidence Find more evidence found on one link (C44)."""
     _editable_toc(conn, task_id, user)
+    pending = conn.execute(
+        select(toc_item_evidence.c.evidence_id).where(
+            toc_item_evidence.c.task_id == task_id,
+            toc_item_evidence.c.link_id == link_id,
+            toc_item_evidence.c.status == "pending",
+        )
+    ).scalars()
+    corrections.extend(Correction("toc_evidence_decision", evidence_id) for evidence_id in pending)
     return TocCountOut(
         count=edits.decide_pending(
             conn,
@@ -1140,6 +1178,7 @@ def decide_toc_pending(
 def upload_toc_theory(
     task_id: uuid.UUID,
     body: TocUploadIn,
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
     backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
@@ -1196,6 +1235,7 @@ def upload_toc_theory(
             )
     if reply is not None:
         post_agent_message(engine, task_id=task_id, text=reply, user_message=body.message or "")
+    capture_event(request, "toc_theory_uploaded", properties={"answered": reply is not None})
     return TocUploadOut(
         answered=reply is not None,
         upload_id=saved.upload_id,
@@ -1379,6 +1419,7 @@ def decide_toc_proposal(
     proposal_id: uuid.UUID,
     body: TocProposalDecideIn,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocProblemsOut:
     """Accept or reject one suggested edit, or all; accepted edits apply as the user's (C45)."""
@@ -1392,6 +1433,7 @@ def decide_toc_proposal(
         accept=body.accept,
         group=body.group,
     )
+    corrections.append(Correction("toc_proposal_decision", proposal_id))
     return TocProblemsOut(problems=decided.problems, new_link_ids=decided.new_link_ids)
 
 

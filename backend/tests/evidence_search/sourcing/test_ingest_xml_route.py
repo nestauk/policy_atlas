@@ -182,7 +182,7 @@ def test_pmcid_document_is_served_from_europe_pmc_xml_through_live_fetcher(
 
 @pytest.mark.parametrize(
     ("xml", "attempted_xml_reason"),
-    [(None, "not_found"), (EMPTY_JATS, "empty"), (b"<article><unclosed>", "corrupt")],
+    [(None, "fetch_error"), (EMPTY_JATS, "empty"), (b"<article><unclosed>", "corrupt")],
     ids=["no-xml", "empty-xml", "corrupt-xml"],
 )
 def test_xml_missing_or_unparseable_falls_back_to_pdf(

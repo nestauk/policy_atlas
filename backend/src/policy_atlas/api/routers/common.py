@@ -43,6 +43,7 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.core.schema import feature_access as feature_setting
 from policy_atlas.evidence_search.assess.screen import effective_screen_rows
+from policy_atlas.options_scoping.assess.store import shortlist_awaits_review
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, THEORY_OF_CHANGE
 from policy_atlas.runtime.toc_plan import (
     TOC_CHECK_MODE_KEY,
@@ -876,6 +877,15 @@ def task_out(
         # question has not been asked, which is not the same as a run that
         # found nothing Included.
         source_count = included_source_count(conn, row["task_id"])
+    # One more statement, only for a scoping task whose longlist walk has
+    # ended, so a listing stays bounded.
+    awaiting_shortlist_review = (
+        has_longlist
+        and active is None
+        and latest is not None
+        and latest["status"] in ("succeeded", "degraded")
+        and shortlist_awaits_review(conn, row["task_id"])
+    )
     # The Links are a property of the row, but each source's *name* is graded
     # against this caller (a link grants no read — ADR 0037 decision 2), which
     # is why ``links_for_tasks`` takes the subject. The public leg still omits
@@ -921,6 +931,7 @@ def task_out(
             else None
         ),
         has_longlist=has_longlist,
+        awaiting_shortlist_review=awaiting_shortlist_review,
         project_ids=project_ids,
         source_count=source_count,
         visibility=row["visibility"],

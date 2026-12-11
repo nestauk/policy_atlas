@@ -4,11 +4,11 @@ import { useAuth } from "../../auth";
 import { acceptDevToken } from "../../auth/DevTokenAuthProvider";
 import { DevTokenLoginPanel } from "../../auth/DevTokenLoginPanel";
 import { AUTH_RETURN_TO_KEY } from "../../auth/OidcAuthProvider";
-import { FoldMarkAnimated } from "../../ui/brand/FoldMarkAnimated";
 import { prefersReducedMotion } from "../../ui/motion/motion";
 import { AppFooter } from "../AppFooter";
 import { SplashFeatureSteps } from "./SplashFeatureSteps";
 import { SplashField } from "./SplashField";
+import { SplashHeader } from "./SplashHeader";
 import { SPLASH_PROSE } from "./splashTypography";
 import { WaitlistForm } from "./WaitlistForm";
 
@@ -77,16 +77,7 @@ export function SplashView() {
 
   return (
     <div className="min-h-screen bg-navy text-white">
-      <header className="flex justify-center border-b border-white/15 px-6">
-        <div className="flex h-16 w-full max-w-[1180px] items-center gap-6">
-          <div className="flex min-w-0 items-center gap-1.25">
-            <FoldMarkAnimated reducedMotion={!animating} />
-            <span className="whitespace-nowrap font-display text-heading font-extrabold tracking-[-0.02em]">
-              Policy <b className="font-extrabold text-aqua">Atlas</b>
-            </span>
-          </div>
-        </div>
-      </header>
+      <SplashHeader reducedMotion={!animating} />
 
       <main>
         <section className="relative flex min-h-[calc(100vh-64px)] items-center justify-center overflow-hidden px-6 py-20 [&_:focus-visible]:outline-aqua">

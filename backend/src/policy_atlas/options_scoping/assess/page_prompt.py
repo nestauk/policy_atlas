@@ -11,6 +11,7 @@ text. Papers, ledger and chain enter as values, never as template text.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Literal
 
 from openai.types.chat import ChatCompletionMessageParam
@@ -259,6 +260,11 @@ balance of the documents for and against it):
 
 THE SIX PAPERS (data):
 {papers}
+
+SENTENCES THAT FAILED A SOURCE CHECK (data; sentences of the texts above whose
+cited lines did not support them). Do not restate one, or its figure, unless a
+passage you cite yourself supports it:
+{flagged}
 """
 
 
@@ -273,6 +279,7 @@ def build_option_page_messages(
     ledger_json: str,
     chain_json: str,
     papers: str,
+    flagged: Sequence[str],
 ) -> list[ChatCompletionMessageParam]:
     """Assemble the page writer's prompt.
 
@@ -286,6 +293,9 @@ def build_option_page_messages(
         ledger_json: The scheme ledger, as JSON text.
         chain_json: The chain with each step's balance, as JSON text.
         papers: The six working papers, each under its question.
+        flagged: The sentences of the earlier texts that failed a source
+            check, as clean text; each becomes one "- " line, or the word
+            ``none``.
 
     Returns:
         Chat messages ready for a schema-constrained completion.
@@ -304,6 +314,7 @@ def build_option_page_messages(
                 ledger_json=ledger_json,
                 chain_json=chain_json,
                 papers=papers,
+                flagged="\n".join(f"- {text}" for text in flagged) or "none",
             ),
         },
     ]

@@ -23,11 +23,14 @@ from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 
 from policy_atlas.core.schema import (
+    addressable_unit,
     annotation,
+    baseline_driver,
     block,
     event_log,
     evidence_scope,
     option,
+    runs,
     source_screening_result,
     synthesis_result,
 )
@@ -39,11 +42,13 @@ from policy_atlas.options_scoping.assess.analyst_prompt import (
     HappenedPaperWire,
 )
 from policy_atlas.options_scoping.assess.chain_repair_prompt import OptionChainRepairWire
+from policy_atlas.options_scoping.assess.inputs import held_documents
 from policy_atlas.options_scoping.assess.page import rewrite_page
 from policy_atlas.options_scoping.assess.page_prompt import OptionPageWire
 from policy_atlas.options_scoping.assess.placement_prompt import OptionPlacementWire
 from policy_atlas.options_scoping.assess.preferences_prompt import OptionPreferencesWire
 from policy_atlas.options_scoping.assess.search_plan_prompt import LANES, OptionSearchPlanWire
+from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.reads_backend import (
     StructuredResponder,
     StubReadsBackend,
@@ -53,6 +58,7 @@ from policy_atlas.options_scoping.reads.reads_backend import (
 )
 from policy_atlas.options_scoping.reads.repair_prompt import SummaryRepairWire, WrittenRepairWire
 from policy_atlas.runtime.runner import COMPONENT_RETRY_CAP
+from policy_atlas.runtime.scoping_plan import TRANSFERABILITY_DEFAULT, find_default
 from policy_atlas.theory_of_change.check.grade import (
     PERFECT,
     DocAppraisal,
@@ -67,16 +73,19 @@ from tests.api.resource_support import (  # noqa: F401 — autouse teardown
     remove_committed_tasks_after_walks,
 )
 from tests.api.test_longlist_routes import _Built
-from tests.helpers import oa_record, seed_baseline
+from tests.helpers import now, oa_record, seed_baseline
 from tests.options_scoping.test_option_assessment import (
     _Analysts,
     _assessments,
+    _baseline_documents,
     _documents,
     _paper_fields,
     _PerQuery,
     _run,
+    _screen_drops_dropped,
     _user_message,
 )
+from tests.runtime.test_baseline_gate import scoping_plan
 
 _HANDLE = re.compile(r"\bD(?!FFFFFFFF)[0-9A-F]{8}\b")
 
@@ -296,6 +305,29 @@ def test_a_placement_whose_quote_is_not_in_the_document_is_removed_and_counted(
     assert kept["line_from"] is not None and kept["line_to"] >= kept["line_from"]
 
 
+def test_a_placement_on_a_first_read_notes_quote_is_found_in_its_document(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    def read(messages: list[ChatCompletionMessageParam]) -> Any:
+        """One note over the first two lines (or the one line) of the text sent."""
+        wire, _ = StubReadsBackend().first_read(messages)
+        text = str(messages[-1]["content"]).split("THE TEXT, with line numbers (data):", 1)[-1]
+        last = min(2, len(re.findall(r"^\d+\| ", text, re.MULTILINE)))
+        notes = [note.model_copy(update={"line_to": last}) for note in wire.notes[:1]]
+        return wire.model_copy(update={"notes": notes})
+
+    built, option_id = _run(
+        engine, tmp_path, walk_executor,
+        _Chained(responder=read, answers={"option_placement": _place()}),
+    )
+
+    chain = _row(engine, option_id).chain
+    (step,) = [link for link in chain["links"] if link["key"] == "s1"]
+    assert chain["counts"]["quotes_removed"] == 0
+    assert len(step["placements"]) == 2
+    assert all(p["quote"] and p["line_from"] is not None for p in step["placements"])
+
+
 def test_a_steps_stored_balance_is_link_verdict_over_its_stored_placements(
     engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
 ) -> None:
@@ -419,6 +451,66 @@ def test_the_page_of_an_option_in_place_in_part_receives_what_exists_and_what_wo
                       if step == "page_write")
     assert "What exists: a guarantee for under-19s in Wales." in page_input
     assert "What would be new: It would cover everyone under 25." in page_input
+
+
+_FLAGGED_BLOCK = "SENTENCES THAT FAILED A SOURCE CHECK"
+
+
+def store_sentence(conn: Any, block_id: uuid.UUID, text: str, *, flagged: bool) -> None:
+    """Store one sentence of a block with its annotation, flagged or not, as a writer does."""
+    unit_id = uuid.uuid4()
+    conn.execute(
+        addressable_unit.insert().values(
+            unit_id=unit_id, block_id=block_id, unit_type="text_span",
+            locator={"start": 0, "end": len(text)}, content=text, created_at=now(),
+        )
+    )
+    conn.execute(
+        annotation.insert().values(
+            annotation_id=uuid.uuid4(), block_id=block_id, unit_id=unit_id,
+            annotation_type="citation",
+            payload={"flagged": flagged, "flags": ["judge"] if flagged else []},
+            created_at=now(),
+        )
+    )
+
+
+def test_a_flagged_baseline_sentence_reaches_the_page_writer_as_one_not_to_restate(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    flagged, checked = "Youth unemployment rose 40% in 2023.", "Youth unemployment is high."
+
+    def baseline(built: _Built, option_id: uuid.UUID) -> None:
+        with engine.begin() as conn:
+            seed_baseline(conn, task_id=built.task_id, scope_id=built.scope_id,
+                          run_id=built.run_id, key_findings=f"{checked} {flagged}")
+            specs = conn.execute(
+                select(synthesis_result.c.blocks)
+                .where(synthesis_result.c.task_id == built.task_id)
+            ).scalar_one()
+            block_id = uuid.UUID(specs[0]["block_id"])
+            store_sentence(conn, block_id, checked, flagged=False)
+            store_sentence(conn, block_id, flagged, flagged=True)
+
+    backend = _Chained()
+    _run(engine, tmp_path, walk_executor, backend, before=baseline)
+
+    page_input = next(_user_message(m) for step, m in backend.structured_calls
+                      if step == "page_write")
+    block = page_input.split(_FLAGGED_BLOCK, 1)[1]
+    assert f"- {flagged}" in block
+    assert checked not in block
+
+
+def test_with_no_flagged_sentence_the_page_writer_is_told_none(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    backend = _Chained()
+    _run(engine, tmp_path, walk_executor, backend)
+
+    page_input = next(_user_message(m) for step, m in backend.structured_calls
+                      if step == "page_write")
+    assert page_input.split(_FLAGGED_BLOCK, 1)[1].rstrip().endswith(":\nnone")
 
 
 def test_the_page_stores_no_synthesis_result_and_the_artefact_read_stays_the_baseline(
@@ -628,6 +720,30 @@ def test_a_preference_never_excludes_an_option(
     assert state == "added_by_you"
 
 
+def test_the_default_transferability_preference_is_checked_at_assessment(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    sent: list[dict[str, Any]] = []
+
+    def record(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+        sent.extend(
+            json.loads(
+                _user_message(messages).split("the preference in the user's words):", 1)[1]
+                .split("WHAT THE ASSESSMENT FOUND", 1)[0]
+            )
+        )
+        return OptionPreferencesWire.model_validate({"checks": []})
+
+    _built, option_id = _run(
+        engine, tmp_path, walk_executor, _Chained(answers={"option_preferences": record})
+    )
+
+    default = find_default(scoping_plan(), TRANSFERABILITY_DEFAULT)
+    assert default is not None
+    assert default.text in [item["preference"] for item in sent]
+    assert default.text in [c["preference"] for c in _row(engine, option_id).preference_checks]
+
+
 # --- the route ------------------------------------------------------------------------
 
 
@@ -834,3 +950,101 @@ def test_a_planned_query_the_runner_would_refuse_is_dropped_and_its_lane_kept_em
     assert groups[LANES[0]] == []
     assert all(groups[lane] for lane in LANES[1:])
     assert row.basis["searches_run"] == len(LANES) - 1
+
+
+# --- the baseline's documents on the page -----------------------------------------------
+
+
+def _baseline_citing(engine: Engine, seeded: dict[str, uuid.UUID]) -> Any:
+    """Seed the baseline's documents and a driver whose evidence cites two of them."""
+    seed_documents = _baseline_documents(engine, seeded)
+
+    def before(built: _Built, option_id: uuid.UUID) -> None:
+        seed_documents(built, option_id)
+        kept = document_handle(seeded["Baseline paper kept"])
+        dropped = document_handle(seeded["Dropped baseline paper"])
+        with engine.begin() as conn:
+            conn.execute(
+                baseline_driver.insert().values(
+                    baseline_driver_id=uuid.uuid4(),
+                    task_id=built.task_id,
+                    capability_run_id=conn.execute(
+                        select(runs.c.capability_run_id).where(runs.c.run_id == built.run_id)
+                    ).scalar_one(),
+                    name="Few jobs",
+                    evidence=f"Jobs fell [{kept} L1-1; {dropped} L1-1].",
+                    measures=[],
+                    sources=[],
+                    position=0,
+                    created_at=now(),
+                )
+            )
+
+    return before
+
+
+def test_the_page_writer_and_the_analysts_see_no_handle_the_option_does_not_hold(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    seeded: dict[str, uuid.UUID] = {}
+    backend = _Chained(answers={"option_screen": _screen_drops_dropped})
+    built, option_id = _run(
+        engine, tmp_path, walk_executor, backend, before=_baseline_citing(engine, seeded)
+    )
+
+    with engine.connect() as conn:
+        held = {
+            document_handle(tss_id)
+            for tss_id in held_documents(
+                conn, task_id=built.task_id, scope_id=_row(engine, option_id).evidence_scope_id
+            )
+        }
+    page_input = next(
+        _user_message(m) for step, m in backend.structured_calls if step == "page_write"
+    )
+    briefs = [brief for kind_briefs in backend.briefs.values() for brief in kind_briefs]
+    assert document_handle(seeded["Baseline paper kept"]) in held
+    assert document_handle(seeded["Dropped baseline paper"]) not in held
+    for text in [page_input, *briefs]:
+        assert set(_HANDLE.findall(text)) <= held
+
+
+def test_a_page_sentence_citing_a_held_baseline_document_passes_the_citation_check(
+    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+) -> None:
+    seeded: dict[str, uuid.UUID] = {}
+
+    def page(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+        wire = stub_option_page(messages)
+        assert isinstance(wire, OptionPageWire)
+        sentence = wire.sections[1].paragraphs[0].sentences[0]
+        sentence.text = "Full text."
+        sentence.kind = "sourced"
+        sentence.cites = [f"{document_handle(seeded['Baseline paper kept'])} L1-1"]
+        return wire
+
+    _built, option_id = _run(
+        engine,
+        tmp_path,
+        walk_executor,
+        _Chained(answers={"option_screen": _screen_drops_dropped, "page_write": page}),
+        before=_baseline_citing(engine, seeded),
+    )
+
+    row = _row(engine, option_id)
+    with engine.connect() as conn:
+        payloads = list(
+            conn.execute(
+                select(annotation.c.payload).where(
+                    annotation.c.block_id.in_(
+                        [uuid.UUID(section["block_id"]) for section in row.sections]
+                    )
+                )
+            ).scalars()
+        )
+    (cited,) = [payload for payload in payloads if payload.get("cites")]
+    assert [cite["task_source_snapshot_id"] for cite in cited["cites"]] == [
+        str(seeded["Baseline paper kept"])
+    ]
+    assert cited["flagged"] is False
+    assert row.basis["held_from_baseline"] == 1

@@ -3,7 +3,7 @@ type: System contract
 title: Execution & orchestration
 description: Agent and sub-agents, the tool registry + universal core, steering modes, the routing rule and durability.
 tags: [system, orchestration, execution, tools, steering, durability]
-timestamp: 2026-07-05
+timestamp: 2026-12-08
 ---
 
 # System contract — Execution & orchestration
@@ -193,7 +193,10 @@ ask* / *flag & continue* / *silently log & continue*, by **kind of decision × m
   (`decided_by: user | agent | standing_default`); the dial can move the decider,
   never the visibility. The **structural trigger floor is never suppressible** — declared
   triggers fire deterministically regardless of the watch's judgement, which can add
-  escalations but never remove one.
+  escalations but never remove one. An Options scoping walk is the one exception: it pauses
+  for none of Evidence search's floor triggers. A trigger that fires is still recorded and shown
+  as a flag. Its own two gates stay
+  ([OS capability § Check-in points](../capabilities/options-scoping/capability.md)).
 - **The Agent watch — the decider layer** *(024; discharges this spec's former
   "⏸ no first-principles runtime classifier" deferral — see below)*: one Agent
   agent, three moments (the Task Agent conversation · the free-text steering **router** at

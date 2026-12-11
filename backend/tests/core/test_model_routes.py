@@ -21,7 +21,7 @@ from policy_atlas.core.model_routes import ROUTE_FILE, Route, load_route
 # before (the provider default, probed 2026-11-02); "none" where the route knob gave
 # it to Terra; "high" where a module hard-coded it (classify and the two finding vetters
 # moved to "medium" in Phase 5 on replay evidence); "low" on the two steps still on the
-# frontier tier (longlist_shortlist, longlist_discover) because gpt-6.1-sol refuses
+# frontier tier (longlist_shortlist, longlist_discover) because gpt-6.2-sol refuses
 # "none" (owner, 2026-11-01); the other eleven former frontier steps carry the tier and
 # effort the owner chose from the frontier replay on 2026-11-02 (Phase 5 step 1b).
 # Changing a value here is a deliberate behaviour change, never a side effect.
@@ -131,12 +131,12 @@ TIER_MODELS = {
     "openai-direct": {
         "fast": "gpt-6-luna",
         "standard": "gpt-6.1-terra",
-        "frontier": "gpt-6.1-sol",
+        "frontier": "gpt-6.2-sol",
     },
     "bedrock": {
         "fast": "global.openai.gpt-6-luna",
         "standard": "global.openai.gpt-6.1-terra",
-        "frontier": "global.openai.gpt-6.1-sol",
+        "frontier": "global.openai.gpt-6.2-sol",
     },
 }
 TIER_MODELS["bedrock-claude"] = TIER_MODELS["bedrock"]
@@ -290,7 +290,7 @@ def test_bedrock_names_bedrock_models_and_cohere() -> None:
     assert route.model_for("synthesise_section_turn") == "global.openai.gpt-6.1-terra"
     assert route.model_for("task_agent_turn") == "global.openai.gpt-6.1-terra"
     assert route.model_for("task_agent_scoping_turn") == "global.openai.gpt-6.1-terra"
-    assert route.model_for("longlist_shortlist") == "global.openai.gpt-6.1-sol"
+    assert route.model_for("longlist_shortlist") == "global.openai.gpt-6.2-sol"
     assert route.model_for("longlist_assign") == "global.openai.gpt-6-luna"
     assert route.model_for("agent_decide") == "global.openai.gpt-6.1-terra"
     assert route.embeddings.backend == "cohere"
@@ -666,7 +666,7 @@ def test_every_module_constant_equals_the_default_route() -> None:
     from policy_atlas.options_scoping import scoping_backend
     from policy_atlas.runtime import agent_backend, chat_prompt, task_agent, task_agent_scoping
 
-    luna, terra, sol = "gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol"
+    luna, terra, sol = "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"
     expected = {
         (classify_prompt, "CLASSIFY_MODEL"): luna,
         (screen_prompt, "SCREEN_MODEL"): luna,

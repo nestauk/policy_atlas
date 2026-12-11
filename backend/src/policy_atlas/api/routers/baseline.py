@@ -18,6 +18,7 @@ from sqlalchemy.engine import Connection, Engine
 from policy_atlas.api.app import ApiConflict
 from policy_atlas.api.auth import AuthenticatedUser
 from policy_atlas.api.contract import BaselineMeasureOut, BaselineOut, MeasureIn, MeasurePatch
+from policy_atlas.api.correction_scores import Correction, Corrections
 from policy_atlas.api.deps import get_conn, get_current_user, get_engine, get_optional_user
 from policy_atlas.api.locks import task_lock
 from policy_atlas.api.read_models.baseline import baseline_out
@@ -112,6 +113,7 @@ def patch_measure(
     measure_id: uuid.UUID,
     payload: MeasurePatch,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     engine: Annotated[Engine, Depends(get_engine)],
 ) -> BaselineMeasureOut:
     """Correct a measure; the value before the first change is kept in `changed_from`."""
@@ -122,6 +124,7 @@ def patch_measure(
         user,
         lambda conn: change_measure(conn, task_id=task_id, measure_id=measure_id, values=values),
     )
+    corrections.append(Correction("baseline_measure_correction", measure_id))
     return _measure(engine, task_id, measure_id)
 
 
@@ -132,6 +135,7 @@ def delete_measure(
     task_id: uuid.UUID,
     measure_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     engine: Annotated[Engine, Depends(get_engine)],
 ) -> Response:
     """Remove a measure: it is marked removed and kept, and leaves every later step's input."""
@@ -141,4 +145,5 @@ def delete_measure(
         user,
         lambda conn: remove_measure(conn, task_id=task_id, measure_id=measure_id),
     )
+    corrections.append(Correction("baseline_measure_correction", measure_id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)

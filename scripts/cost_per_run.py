@@ -69,7 +69,7 @@ from typing import Any
 # (worker/src/constants/default-model-prices.json at commit 0c531be); the
 # Bedrock route charges the same first-party rates. Embedding models are
 # input-only. Cache WRITE = CACHE_WRITE_MULTIPLIER x input; reasoning = output.
-PRICES_READ_ON = "2026-10-27"
+PRICES_READ_ON = "2026-12-09"
 PRICES: dict[str, tuple[float, float, float]] = {
     "gpt-5.6-luna": (0.20, 0.02, 1.20),
     "gpt-5.6-terra": (2.00, 0.20, 12.00),
@@ -77,6 +77,7 @@ PRICES: dict[str, tuple[float, float, float]] = {
     "gpt-6-luna": (0.10, 0.01, 0.50),
     "gpt-6.1-terra": (1.00, 0.05, 5.00),
     "gpt-6.1-sol": (2.00, 0.10, 10.00),
+    "gpt-6.2-sol": (2.00, 0.10, 10.00),
     "gpt-5.4-mini": (0.75, 0.075, 4.50),
     "gpt-5.5": (5.00, 0.50, 30.00),
     "text-embedding-3-small": (0.02, 0.0, 0.0),

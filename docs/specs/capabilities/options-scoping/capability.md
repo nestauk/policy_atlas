@@ -3,7 +3,7 @@ type: Capability spec
 title: Options Scoping (OS)
 description: The declarative options-scoping spec — the second v3.0 capability, an instance of the capability framework that reuses the Evidence search's machinery in its own pipeline.
 tags: [capability, options-scoping, compile-target]
-timestamp: 2026-11-30
+timestamp: 2026-12-08
 ---
 
 # Capability spec — Options Scoping (OS)
@@ -123,8 +123,9 @@ Status legend: ✅ settled · 🟡 leaning · ❓ open · ⏸ deferred.
      per-option reading.
   2. *Assessment depth* — the **mini evidence search**, run on the **shortlist only**, at most
      ten options at a time, and only when the user says so ("Assess these N"). Per option: searches planned for the option, screened, and fetched as full text
-     where it can be had (an abstract where not; nothing is embedded); a **first read** of every
-     held document; analysts with tools write working papers over the held texts; one writer
+     where it can be had (an abstract where not; nothing is embedded); the documents the baseline
+     found that bear on the option join them, and are not fetched or read a
+     second time; a **first read** of every held document; analysts with tools write working papers over the held texts; one writer
      writes the **assessment page** (§ Output structure). Every page states its **basis**:
      searches run, documents found, read in full, read as abstract only.
   3. ⏸ *Full evidence search* — the complete ES pipeline for **one option**, user-triggered, which
@@ -322,7 +323,10 @@ plan ──confirm──▶ baseline ══PAUSE: confirm plan against baseline�
   earn places. In place of gap messages and warnings, the proposal carries a short **note on
   what it leaves out** and, at a re-proposal, what changed and why. A place is filled in one of
   two ways — **Policy Atlas's pick** with its reason, or **added by you**; Policy Atlas
-  proposes around the user's places and never removes one. A pick the user removes is **set
+  proposes around the user's places and never removes one. An option the user named at
+  planning holds an *added by you* place, and these places count towards the five. An option the
+  user adds at the review takes a place at once, beyond the five. Every *added by you* place
+  counts towards the five when Policy Atlas next proposes. A pick the user removes is **set
   aside** and not proposed again; a removed place is not refilled. **Suggest more** fills the
   open places up to five, then adds one place per press. A change of appetite proposes again at
   once. There is no ordering of options, before or after assessment; the comparison lives in
@@ -605,6 +609,10 @@ Settled by the owner on the wireframes (rulings 1, 13; source
 - ✅ **"Assess these N"** — the second gate, the only point after the longlist where the user
   commits real time and money on options other than those they chose to keep.
 - ⏸ **Full evidence search** — per option, always the user's call; deferred to a later task.
+- ✅ **No Evidence search check-ins.** An Options scoping walk pauses for none of Evidence
+  search's check-ins or floor triggers ([execution-orchestration](../../system/execution-orchestration.md));
+  a trigger that fires is still recorded and shown as a flag. The two gates above stay its own
+  pauses.
 - ✅ **The two gates and the steering mode** *(owner ruling 2026-09-09, task 044 contract)*: the
   gates pause in every attended mode. In **unattended** the run passes them on standing defaults —
   the plan confirmed against the baseline as it stands, "Assess these N" with the proposed

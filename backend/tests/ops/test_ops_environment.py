@@ -29,7 +29,13 @@ import pytest
 from sqlalchemy import insert
 from sqlalchemy.engine import Connection
 
-from policy_atlas.core.schema import announcement_recipient, app_user
+from policy_atlas.core.schema import (
+    announcement_recipient,
+    app_user,
+    feedback_event,
+    missing_paper_resolution,
+    user_profile,
+)
 from policy_atlas.ops import cli
 from policy_atlas.ops.environment import Target, resolve_target, verify_environment
 from policy_atlas.ops.errors import OpsError
@@ -68,13 +74,20 @@ def _seed_subject(conn: Connection) -> str:
 
 
 def _empty_app_user(conn: Connection) -> None:
-    """Delete every person, and first the announcement rows that point at them.
+    """Delete every person, and first the rows that point at them.
 
     Other tests commit announcement recipients, and that foreign key does not
-    cascade: a sent email's record must not vanish with an account.
+    cascade: a sent email's record must not vanish with an account. The in-app
+    feedback tables reference ``app_user`` too.
     """
-    conn.execute(announcement_recipient.delete())
-    conn.execute(app_user.delete())
+    for table in (
+        announcement_recipient,
+        missing_paper_resolution,
+        feedback_event,
+        user_profile,
+        app_user,
+    ):
+        conn.execute(table.delete())
 
 
 def test_resolve_target_requires_the_operator_supplied_account_and_pool(

@@ -197,7 +197,7 @@ api_key_env = "OPENAI_API_KEY"                  # which variable holds this rout
 [routes.openai-direct.text]
 fast = "gpt-6-luna"
 standard = "gpt-6.1-terra"
-frontier = "gpt-6.1-sol"
+frontier = "gpt-6.2-sol"
 
 [routes.openai-direct.embeddings]
 backend = "openai"
@@ -226,7 +226,7 @@ api_key_env = "AWS_BEARER_TOKEN_BEDROCK"       # the Bedrock key; boto3 reads th
 [routes.bedrock.text]
 fast = "global.openai.gpt-6-luna"
 standard = "global.openai.gpt-6.1-terra"
-frontier = "global.openai.gpt-6.1-sol"
+frontier = "global.openai.gpt-6.2-sol"
 
 [routes.bedrock.embeddings]
 backend = "cohere"
@@ -284,7 +284,7 @@ api_key_env = "AWS_BEARER_TOKEN_BEDROCK"
 [routes.bedrock-claude.text]
 fast = "global.openai.gpt-6-luna"
 standard = "global.openai.gpt-6.1-terra"
-frontier = "global.openai.gpt-6.1-sol"
+frontier = "global.openai.gpt-6.2-sol"
 
 [routes.bedrock-claude.embeddings]
 backend = "cohere"

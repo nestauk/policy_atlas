@@ -100,6 +100,9 @@ requires. Each plan checkpoint ends with a commit on `task/NNN-slug`, gated by t
 - **Full `make verify`** at the build-open baseline, at any phase touching **schema or
   ingest-adjacent code** (its table-count and metadata assertions live in
   `test_ingest_full_text.py`, which test-fast excludes), and at the **step-6 exit**.
+- Parallel lanes (agents in sibling worktrees): each lane gates with the tests of its own
+  area plus typecheck and lint; the lead runs the full suite once at each join. Never run
+  two full suites at the same time.
 - Any red is a full stop, whichever suite ran.
 
 **When building reveals a design problem**, size it:

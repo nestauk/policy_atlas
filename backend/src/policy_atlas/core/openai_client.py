@@ -24,15 +24,18 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Literal
 
 import openai
 from openai import OpenAI
 from openai.lib._parsing._completions import type_to_response_format_param
+from posthog.ai.openai import OpenAI as PostHogOpenAI
 from pydantic import BaseModel
 
 from policy_atlas.core.model_routes import live_api_key, route
+from policy_atlas.core.posthog_ai import call_kwargs, configured_client
 from policy_atlas.core.usage import (
     TokenUsage,
     UsageResult,
@@ -232,10 +235,16 @@ def resolve_openai_client(api_key: str | None, *, backend_name: str) -> OpenAI:
     resolved_key = api_key or live_api_key()
     if not resolved_key:
         raise RuntimeError(f"{backend_name} requires {route().api_key_env} or an explicit api_key.")
-    return OpenAI(
+    posthog_client = configured_client()
+    if posthog_client is None:
+        return OpenAI(api_key=resolved_key, base_url=route().openai_base_url, max_retries=0)
+    # The PostHog wrapper is the same client plus usage events: analytics that
+    # is not configured must leave the plain client and its requests unchanged.
+    return PostHogOpenAI(
         api_key=resolved_key,
         base_url=route().openai_base_url,
         max_retries=0,
+        posthog_client=posthog_client,
     )
 
 
@@ -271,6 +280,12 @@ def openai_kwargs(
     }
     if prompt_cache in ("off", "breakpoint"):
         kwargs["extra_body"] = {"prompt_cache_options": {"mode": "explicit"}}
+    ai_kwargs = call_kwargs()
+    if route().name == "bedrock-claude":
+        properties = ai_kwargs.get("posthog_properties")
+        if isinstance(properties, dict):
+            properties["$ai_provider"] = "aws-bedrock"
+    kwargs.update(ai_kwargs)
     return kwargs
 
 
@@ -548,6 +563,11 @@ _REQUEST_KEYS = frozenset(
         "response_format",
         "max_completion_tokens",
         "stream_options",
+        # Added by :func:`openai_kwargs` only when PostHog is configured, and read
+        # (then removed) by the PostHog client wrapper; the provider never sees them.
+        "posthog_distinct_id",
+        "posthog_trace_id",
+        "posthog_properties",
     }
 )
 
@@ -930,7 +950,12 @@ class TextStream:
     def close(self) -> None:
         """Cancel the underlying stream (safe from another thread)."""
         self._closed = True
-        self._stream.close()
+        # With PostHog on, the stream is PostHog's wrapper: a generator around the
+        # SDK stream. A generator that another thread is reading refuses ``close``
+        # with ValueError, but the wrapper closes the SDK stream all the same, and
+        # that is what ends the read.
+        with suppress(ValueError):
+            self._stream.close()
 
 
 def send_turn(client: Any, *, label: str, **request: Any) -> ModelTurn:

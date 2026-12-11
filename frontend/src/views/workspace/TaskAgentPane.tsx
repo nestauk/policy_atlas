@@ -1053,6 +1053,7 @@ export function TaskAgentPane({
         checkInWaiting={stream.pendingCheckIn !== null}
         onSeePlan={onReviewPlan}
         streamOpen={stream.connectionStatus === "connected"}
+        awaitingShortlistReview={taskQuery.data?.awaiting_shortlist_review === true}
       />
     );
   // The thread's block the live card stands in: its own walk's, or, for a
