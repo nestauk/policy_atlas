@@ -127,7 +127,9 @@ whether a failure was caused by load.
   `off`, and its app client must allow `ALLOW_ADMIN_USER_PASSWORD_AUTH`, or a script
   cannot sign in.
 - **Database name**: the seed and user scripts accept a database only if its name
-  starts with `<prefix>_` or its server's name with `<prefix>-`.
+  starts with `<prefix>_` or its server's name with the copy's cluster name,
+  `<prefix>-policy-atlas-v3-db-cluster`. The prefix may not be `policy` or `pa`, the
+  first words of the real names.
 - **Documents bucket**: a bucket whose name carries the prefix, readable by the
   copy's ingest function over HTTPS (through the network's S3 endpoint).
 - **The profile**: most numbers in `stub_profile.json` are placeholders (its

@@ -9,6 +9,12 @@ import re
 
 # Short, because the load balancer and target group names allow 32 characters.
 NAME_PREFIX_PATTERN = r"[a-z][a-z0-9]{0,7}"
+# The first word of the fixed names (policy-atlas-v3-..., pa-v3-...,
+# policy_atlas_db). As a prefix, a copy's names would read like staging's or
+# production's, and the load-test scripts' guards would take the real ones.
+RESERVED_PREFIXES = frozenset({"policy", "pa"})
+# The database cluster's fixed name (scripts/load/guards.py reads it here too).
+CLUSTER_IDENTIFIER = "policy-atlas-v3-db-cluster"
 
 
 def check_name_prefix(name_prefix: str) -> str:
@@ -21,11 +27,16 @@ def check_name_prefix(name_prefix: str) -> str:
         The same prefix.
 
     Raises:
-        ValueError: If the prefix is not empty and not 1 to 8 lowercase letters or digits.
+        ValueError: If the prefix is not empty and not 1 to 8 lowercase letters
+            or digits, or is a word the fixed names begin with.
     """
     if name_prefix and not re.fullmatch(NAME_PREFIX_PATTERN, name_prefix):
         raise ValueError(
             f"name_prefix must be empty or match {NAME_PREFIX_PATTERN}, got {name_prefix!r}."
+        )
+    if name_prefix in RESERVED_PREFIXES:
+        raise ValueError(
+            f"name_prefix {name_prefix!r} is a word the fixed names begin with; choose another."
         )
     return name_prefix
 

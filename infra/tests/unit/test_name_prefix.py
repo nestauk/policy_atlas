@@ -238,3 +238,10 @@ def test_prefix_rules():
     for bad in ("Load", "load-1", "toolongprefix", "1load"):
         with pytest.raises(ValueError):
             check_name_prefix(bad)
+
+
+def test_a_prefix_that_the_fixed_names_begin_with_is_refused():
+    # "policy-atlas-v3-db-cluster" would read as the copy "policy"'s cluster.
+    for bad in ("policy", "pa"):
+        with pytest.raises(ValueError, match="begin with"):
+            check_name_prefix(bad)

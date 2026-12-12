@@ -8,7 +8,8 @@ from pathlib import Path
 from infra.policy_atlas_stack import route_models
 from tests.unit.test_synth import (
     ANNOUNCEMENTS_APP_TEMPLATE, BEDROCK_APP_TEMPLATE, EMAIL_SWITCHES_OFF_APP_TEMPLATE,
-    OPENAI_APP_TEMPLATE, PROD_APP_TEMPLATE, TEMPLATES, _resources,
+    OPENAI_APP_TEMPLATE, PROD_APP_TEMPLATE, RUN_QUEUE_SETTINGS, SERVICE_MODE_APP_TEMPLATE,
+    TEMPLATES, _resources,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -187,6 +188,14 @@ def test_only_the_limits_present_in_config_reach_the_containers():
     assert (production["READ_SLOTS"], production["CLASSIFY_SLOTS"]) == ("12", "48")
     assert "INGEST_SLOTS" not in production
     assert "INGEST_SLOTS" not in _environment("policy-atlas-v3-worker", PROD_APP_TEMPLATE)
+
+
+def test_run_queue_settings_reach_both_containers_only_when_config_sets_them():
+    expected = {name.upper(): str(value) for name, value in RUN_QUEUE_SETTINGS.items()}
+    for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
+        environment = _environment(family, SERVICE_MODE_APP_TEMPLATE)
+        assert {name: environment.get(name) for name in expected} == expected
+        assert not set(expected) & set(_environment(family, PROD_APP_TEMPLATE))
 
 
 def test_each_environment_passes_its_own_token_cap_to_the_api_and_the_workers():

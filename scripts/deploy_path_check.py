@@ -6,7 +6,10 @@ deploy.sh runs this file inside the new image's migration task (as
 * 0: every migration the database has not run yet sets the module-level
   ``compatible_with_previous = True``, so the release that is running can
   keep running on the new schema: a rolling deploy.
-* 10: at least one says False or says nothing: a full-stop deploy.
+* 10: at least one says False or says nothing: a full-stop deploy. Also
+  when ``deploy_state.no_claims`` is still set: an earlier full stop failed
+  part-way, and running the full stop again finishes it (its last steps let
+  workers take runs again), whatever the migrations say.
 * 20: the database has no ``deploy_state`` table, so the running release
   predates the run queue: the first deploy (infra/DEPLOYMENT.md).
 
@@ -25,6 +28,7 @@ with create_engine(os.environ["DATABASE_URL"]).connect() as connection:
     if not inspect(connection).has_table("deploy_state"):
         print("deploy path: first (no deploy_state table)")
         sys.exit(20)
+    no_claims = bool(connection.execute(text("SELECT no_claims FROM deploy_state")).scalar())
     current = tuple(connection.execute(text("SELECT version_num FROM alembic_version")).scalars())
 new = [
     revision
@@ -34,4 +38,6 @@ new = [
 compatible = [getattr(revision.module, "compatible_with_previous", False) is True for revision in new]
 for revision, says_yes in zip(new, compatible):
     print(f"new migration {revision.revision}: compatible_with_previous={says_yes}")
-sys.exit(0 if all(compatible) else 10)
+if no_claims:
+    print("deploy path: full stop (no_claims is still set: an earlier full stop did not finish)")
+sys.exit(0 if all(compatible) and not no_claims else 10)

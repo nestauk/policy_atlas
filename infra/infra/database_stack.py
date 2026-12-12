@@ -20,10 +20,9 @@ from aws_cdk import (
 from .components.alerts import import_alarm_topic
 from .components.nesta_db_jumpbox import NestaDBJumpbox
 from .components.nesta_ssm_endpoints import SsmConnectivity
-from .naming import prefixed
+from .naming import CLUSTER_IDENTIFIER, prefixed
 
 WRITER_INSTANCE_IDENTIFIER = "policy-atlas-v3-db-writer"
-CLUSTER_IDENTIFIER = "policy-atlas-v3-db-cluster"
 # Our own parameter group for the writer: log every lock wait longer than
 # deadlock_timeout (1 s). Both are instance-level settings in Aurora PostgreSQL.
 WRITER_PARAMETERS = {"log_lock_waits": "1", "deadlock_timeout": "1000"}

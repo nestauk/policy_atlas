@@ -439,24 +439,30 @@ connection.commit()
   set -e
 }
 at_aaa=("CREATE TABLE alembic_version (version_num TEXT)" "INSERT INTO alembic_version VALUES ('aaa')")
-with_state="CREATE TABLE deploy_state (id INTEGER)"
+with_state=("CREATE TABLE deploy_state (id INTEGER, no_claims BOOLEAN)" "INSERT INTO deploy_state VALUES (1, 0)")
 
 write_revision aaa None ""
 write_revision bbb '"aaa"' "compatible_with_previous = True"
-run_check "${at_aaa[@]}" "$with_state"
+run_check "${at_aaa[@]}" "${with_state[@]}"
 [[ $check_status -eq 0 ]] || { echo "ERROR: path check: a compatible migration did not give rolling" >&2; exit 1; }
 
 write_revision ccc '"bbb"' ""
-run_check "${at_aaa[@]}" "$with_state"
+run_check "${at_aaa[@]}" "${with_state[@]}"
 [[ $check_status -eq 10 ]] || { echo "ERROR: path check: a migration with no statement did not give full stop" >&2; exit 1; }
 
 write_revision ccc '"bbb"' "compatible_with_previous = False"
-run_check "${at_aaa[@]}" "$with_state"
+run_check "${at_aaa[@]}" "${with_state[@]}"
 [[ $check_status -eq 10 ]] || { echo "ERROR: path check: a migration that says no did not give full stop" >&2; exit 1; }
 
 # The migrations already run are not asked again.
-run_check "CREATE TABLE alembic_version (version_num TEXT)" "INSERT INTO alembic_version VALUES ('ccc')" "$with_state"
+run_check "CREATE TABLE alembic_version (version_num TEXT)" "INSERT INTO alembic_version VALUES ('ccc')" "${with_state[@]}"
 [[ $check_status -eq 0 ]] || { echo "ERROR: path check: no new migration did not give rolling" >&2; exit 1; }
+
+# A full stop that failed left "no claims" set: the re-run finishes the full stop,
+# whose last steps clear it, even with no migration left to run.
+run_check "CREATE TABLE alembic_version (version_num TEXT)" "INSERT INTO alembic_version VALUES ('ccc')" \
+  "CREATE TABLE deploy_state (id INTEGER, no_claims BOOLEAN)" "INSERT INTO deploy_state VALUES (1, 1)"
+[[ $check_status -eq 10 ]] || { echo "ERROR: path check: no claims still set did not give full stop" >&2; exit 1; }
 
 run_check "${at_aaa[@]}"
 [[ $check_status -eq 20 ]] || { echo "ERROR: path check: no deploy_state table did not give the first deploy" >&2; exit 1; }

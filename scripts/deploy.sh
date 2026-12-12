@@ -816,7 +816,9 @@ check_migration_task() {
 # Which path this deploy takes, read from the new image's migrations by
 # scripts/deploy_path_check.py in a one-off task (its exit code): "rolling"
 # when every migration the database has not run says
-# compatible_with_previous = True, "full-stop" otherwise, and "first" when
+# compatible_with_previous = True, "full-stop" otherwise or while "no
+# claims" is still set (an earlier full stop failed; re-running the full stop
+# finishes it and clears the flag), and "first" when
 # the database has no deploy_state table yet (the running release predates
 # the run queue).
 choose_deploy_path() {

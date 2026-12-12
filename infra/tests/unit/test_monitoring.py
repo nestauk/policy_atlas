@@ -1,5 +1,7 @@
 """The G2 alarms, the failed-deploy rules and the scheduled function."""
+import ast
 import json
+from pathlib import Path
 
 import aws_cdk as cdk
 import pytest
@@ -14,6 +16,17 @@ from tests.unit.test_synth import (
 )
 
 APP = TEMPLATES["app"]
+METRICS_SOURCE = Path(__file__).resolve().parents[3] / "backend/src/policy_atlas/core/metrics.py"
+
+
+def _app_metric_names() -> list[str]:
+    """Every name in the backend's ``Metric`` list (core/metrics.py), read from its source."""
+    tree = ast.parse(METRICS_SOURCE.read_text())
+    (literal,) = [
+        node.value.slice for node in tree.body
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == "Metric"
+    ]
+    return [element.value for element in literal.elts]
 
 # (slug, kind) of every alarm the monitoring component makes in worker mode in_process.
 EXPECTED = {
@@ -214,12 +227,24 @@ def test_one_dashboard_shows_the_aws_and_app_metrics_with_both_percentiles():
         part for part in dashboard["Properties"]["DashboardBody"]["Fn::Join"][1] if isinstance(part, str)
     )
     for name in (
-        "RequestCount", "HTTPCode_Target_5XX_Count", "RunsFinished", "RunsWaiting",
-        "RunsPerLiveWorker", "QueueWaitSeconds", "TimeToFirstEventSeconds", "WeightedTokensDay",
-        "TokenDayAgeSeconds", "FreeableMemory", "SwapUsage", "DatabaseConnections",
-        "ApproximateAgeOfOldestMessage", "Throttles", "policy-atlas-v3-worker-service",
-        "policy-atlas-v3-ops-service",
+        "RequestCount", "HTTPCode_Target_5XX_Count", "FreeableMemory", "SwapUsage",
+        "DatabaseConnections", "ApproximateAgeOfOldestMessage", "Throttles",
+        "policy-atlas-v3-worker-service", "policy-atlas-v3-ops-service",
     ):
         assert name in body, name
-    for statistic in ("p95", "p99"):
-        assert f'"stat":"{statistic}"' in body, statistic
+    # Each line of a graph: a metric's own fields, or a search's expression.
+    lines = [
+        json.dumps(line)
+        for widget in json.loads(body)["widgets"]
+        for line in widget["properties"].get("metrics", [])
+    ]
+    names = _app_metric_names()
+    assert "provider.call_seconds" in names
+    for name in names:
+        shown = [line for line in lines if f'"{name}"' in line or f'\\"{name}\\"' in line]
+        assert shown, name
+        # Each time something took (not the token figure's age, a gauge).
+        if name.lower().endswith("seconds") and name != "TokenDayAgeSeconds":
+            for statistic in ("p95", "p99"):
+                assert any(f'"{statistic}"' in line or f"'{statistic}'" in line for line in shown), (
+                    name, statistic)

@@ -105,6 +105,14 @@ def _port_5432_ingress(template: dict) -> list[dict]:
     ]
 
 
+# Values for the optional run-queue settings (backend.limits), set only in the
+# worker-service test config; the committed config sets none of them.
+RUN_QUEUE_SETTINGS = {
+    "lease_seconds": 61, "heartbeat_seconds": 11, "claim_scan_seconds": 16,
+    "claim_streak_seconds": 91, "run_ceiling": 30, "step_end_write_wait_seconds": 901,
+}
+
+
 # Keep this setup at module scope: CDK synth is expensive and all tests below
 # reuse the same immutable template dictionaries.
 os.environ["CDK_DEFAULT_ACCOUNT"] = DUMMY_ACCOUNT
@@ -318,6 +326,8 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
     service_mode_config = json.loads(json.dumps(PA_CONFIG))
     service_mode_config["policy_atlas_config"]["worker_mode"] = "service"
     service_mode_config["policy_atlas_config"]["auto_rollback"] = True
+    # The optional run-queue settings, which the committed config leaves unset.
+    service_mode_config["policy_atlas_config"]["backend"]["limits"].update(RUN_QUEUE_SETTINGS)
     SERVICE_MODE_APP_STACK = PolicyAtlasStack(
         APP,
         "PaV3AppStackServiceMode",

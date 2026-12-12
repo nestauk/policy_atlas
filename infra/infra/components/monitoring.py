@@ -283,7 +283,8 @@ class Monitoring(Construct):
             # A function that stops altogether publishes nothing: that is stale too.
             missing=cloudwatch.TreatMissingData.BREACHING)
 
-        self._dashboard(watched, app_metric, alb, writer, token_day_config, name_prefix)
+        self._dashboard(watched, app_metric, alb, writer, token_day_config, name_prefix,
+                        metrics_namespace, metrics_environment)
 
         # --- A failed deploy: every environment emails it ---
         # ECS rolled a service back (circuit breaker), or a stack update failed.
@@ -338,10 +339,31 @@ class Monitoring(Construct):
         self.alarms[slug] = (alarm, kind)
 
     def _dashboard(self, watched: Watched, app_metric, alb: dict, writer: dict,
-                   token_day_config: dict, name_prefix: str) -> None:
-        """One dashboard: what users feel first, then services, database, queue, tokens."""
+                   token_day_config: dict, name_prefix: str, metrics_namespace: str,
+                   metrics_environment: str) -> None:
+        """One dashboard: what users feel first, then services, database, queue, tokens, calls."""
         five = Duration.minutes(5)
         minute = Duration.minutes(1)
+
+        def search(name: str, statistic: str) -> cloudwatch.MathExpression:
+            # One line per value of the metric's other dimensions (provider,
+            # step, tier, capability, outcome), whichever it carries.
+            return cloudwatch.MathExpression(
+                expression=(
+                    f"SEARCH('Namespace=\"{metrics_namespace}\" MetricName=\"{name}\" "
+                    f"Environment=\"{metrics_environment}\"', '{statistic}', 300)"
+                ),
+                using_metrics={},
+                period=five,
+                # The line's own name (its dimension values), after the statistic.
+                label=f"{statistic} ${{LABEL}}",
+            )
+
+        def searches(names: tuple[str, ...], statistic: str) -> list:
+            return [search(name, statistic) for name in names]
+
+        def search_percentiles(name: str) -> list:
+            return [search(name, statistic) for statistic in ("p95", "p99")]
 
         def aws(namespace: str, name: str, statistic: str, label: str, **dimensions: str):
             return cloudwatch.Metric(namespace=namespace, metric_name=name,
@@ -417,4 +439,26 @@ class Monitoring(Construct):
             graph("Token figure age (seconds)", [
                 app_metric("TokenDayAgeSeconds", "Maximum", five).with_(label="age"),
             ], left_annotations=[cloudwatch.HorizontalAnnotation(value=1200, label="stale")]),
+        )
+        dashboard.add_widgets(
+            graph("Runs started and resumed, by capability", searches(("RunsStarted", "RunsResumed"), "Sum")),
+            graph("Runs running", [app_metric("RunsRunning", "Maximum", minute).with_(label="running")]),
+            graph("Weighted tokens, by model tier", [search("WeightedTokens", "Sum")]),
+        )
+        dashboard.add_widgets(
+            graph("Provider calls and errors, by provider and step",
+                  searches(("provider.calls", "provider.errors"), "Sum")),
+            graph("Provider throttles and retries, by provider and step",
+                  searches(("provider.throttles", "provider.retries"), "Sum")),
+            graph("Provider call time (seconds, p95 and p99)", search_percentiles("provider.call_seconds")),
+        )
+        dashboard.add_widgets(
+            graph("Wait for a model tier's shared limit (seconds, p95 and p99)",
+                  search_percentiles("model_limit.wait_seconds")),
+            graph("Places of each tier's shared limit held", [search("model_limit.held", "Maximum")]),
+            graph("Answers stopped at the output cap, by step and tier", [search("model.calls_at_cap", "Sum")]),
+        )
+        dashboard.add_widgets(
+            graph("Wait for a pool place (seconds, p95 and p99)", search_percentiles("pool.wait_seconds")),
+            graph("Pool places held, by step", [search("pool.held", "Maximum")]),
         )

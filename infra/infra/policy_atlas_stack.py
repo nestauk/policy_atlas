@@ -80,6 +80,11 @@ LIMIT_SETTINGS = {
     # until the load test measures them: unset, the app sets no limit. Each
     # must be at least the tier's widest call site (backend core/limits.py).
     "model_calls_fast", "model_calls_standard", "model_calls_frontier", "model_calls_embed",
+    # The run queue's timings and the most runs the whole deployment holds at
+    # once (backend api/settings.py). Unset, the app's defaults apply, and
+    # run_ceiling equals one worker's cap (run_executor_max).
+    "lease_seconds", "heartbeat_seconds", "claim_scan_seconds", "claim_streak_seconds",
+    "run_ceiling", "step_end_write_wait_seconds",
 }
 # The workers scale on one metric the app publishes (as an Embedded Metric
 # Format log line): runs queued or running, divided by the live workers.

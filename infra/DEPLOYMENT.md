@@ -614,7 +614,9 @@ requests), the **workers** (they walk runs taken from the queue) and **ops**
 runs are walked: `in_process` (inside the API process; the worker service is
 held at zero) or `service` (in the worker service; the API then runs no walk
 and is smaller, 1 vCPU and 2 GiB). Both environments are `in_process` until
-production's rollout turns the worker service on.
+production's rollout turns the worker service on. Before that rollout lets an
+environment run more than one worker, set its run ceiling ("The run ceiling and
+more than one worker", in § 4 below).
 
 **Autoscaling owns the counts.** The templates set no count for the API and
 the workers (the worker service is pinned at 0 only while it is unused).
@@ -730,8 +732,9 @@ reload open tabs afterwards. Then:
 1. Stop the API and ops by count (they have no autoscaling range yet).
 2. Publish the new frontend (the old one cannot show a queued run).
 3. Run the migration, then `python -m policy_atlas.ops.takeover` in a one-off
-   task (it moves the old release's waiting work into the queue; safe to run
-   twice).
+   task (it moves the old release's waiting work into the queue). The
+   take-over runs once, in this path only. Never run it by hand after the new
+   workers are live: it would end every running run as `interrupted`.
 4. `cdk deploy --all`: creates the worker service (at 0) and the autoscaling
    ranges; the API starts at 1.
 5. Put both ranges back to config, wait, `/readyz`, then ops.
@@ -755,27 +758,41 @@ signal and being killed (the Fargate maximum); the API's target group gives an
 old process 60 s to finish its requests, and open event streams reconnect to a
 new one.
 
-**Recovery from a failed deploy.**
+**Recovery from a failed deploy.** The script stops at the first step that
+fails and prints that step's name. Fix the cause, then:
 
 - *Rolling:* nothing was stopped. If the circuit breaker rolled a service
-  back, the previous release is serving; fix and deploy again.
-- *Full stop or first deploy, failed before the services started:* the API
-  and workers are at 0 and "no claims" is set. Fix the cause and run the deploy
-  again; it finds the migrations it already ran and goes on. To bring the
-  running release back by hand without a new deploy (only if the migration
-  step had not started), put the ranges back and clear "no claims":
+  back, the previous release is serving. Run the deploy again.
+- *Full stop:* "no claims" may still be set, and the API and workers may be
+  at 0. Run the deploy again (with the same image, or with the previous image
+  if the migration step had not started). While "no claims" is set, the path
+  check always chooses the full-stop path, even when no migration is left to
+  run, so the second run goes through the whole full-stop list again: it stops
+  the runs (nothing left to stop), sets both ranges to 0 (already 0), skips
+  the migrations already run, starts the services, and its step 7
+  (`deploy_resume`) clears "no claims". Every step is safe to repeat.
+- *First deploy:* "no claims" is never set on this path. If the deploy failed
+  before its migration step, run it again: it takes the first-deploy path
+  again. If it failed after the migration finished, the next run takes the
+  rolling path, which has no take-over step. So, if the "take over" step had
+  not finished, run `python -m policy_atlas.ops.takeover` once as a one-off
+  task first (safe now, because no new process has started yet), then run the
+  deploy again.
 
-  ```bash
-  aws application-autoscaling register-scalable-target --service-namespace ecs \
-    --scalable-dimension ecs:service:DesiredCount \
-    --resource-id service/policy-atlas-v3-cluster/policy-atlas-v3-api-service \
-    --min-capacity 1 --max-capacity 1          # the API's range from config
-  # the same for policy-atlas-v3-worker-service with the workers' range
-  ```
+To bring the running release back by hand without a new deploy (only if the
+migration step had not started), put the ranges back and clear "no claims":
 
-  then run `python -m policy_atlas.ops.deploy_resume` as a one-off task (the
-  command override is in `deploy.sh`, `run_one_off`). On the first deploy the
-  API has no range yet: `aws ecs update-service --cluster policy-atlas-v3-cluster --service policy-atlas-v3-api-service --desired-count 1`.
+```bash
+aws application-autoscaling register-scalable-target --service-namespace ecs \
+  --scalable-dimension ecs:service:DesiredCount \
+  --resource-id service/policy-atlas-v3-cluster/policy-atlas-v3-api-service \
+  --min-capacity 1 --max-capacity 1          # the API's range from config
+# the same for policy-atlas-v3-worker-service with the workers' range
+```
+
+then run `python -m policy_atlas.ops.deploy_resume` as a one-off task (the
+command override is in `deploy.sh`, `run_one_off`). On the first deploy the
+API has no range yet: `aws ecs update-service --cluster policy-atlas-v3-cluster --service policy-atlas-v3-api-service --desired-count 1`.
 
 **The migration runs one at a time.** The migration command takes a Postgres
 advisory lock (a named lock held for the length of the migration), so a second
@@ -937,9 +954,12 @@ bash scripts/deploy.sh update        # migrate → scale → publish on the fres
 
 **Operational caveats (verbatim from the contract):**
 
-- Deploys interrupt executing runs — deploy in quiet windows. The hard-kill
-  is recovered cleanly: the boot sweep marks interrupted runs `interrupted` on
-  the next boot; this is not a data-loss condition.
+- A deploy stops a running run only at a step end (§ 4), so deploy in quiet
+  windows. A process killed hard is recovered too: its runs stay held until
+  their lease (60 s after the last heartbeat) runs out, then a live worker takes
+  each one again. With `run_resume` on, the run goes on from its last finished
+  step; with it off, the run ends `interrupted`. Nothing that was saved is
+  lost.
 - **Blocker preflight before the 033 migration.** The 033 migration takes
   `ACCESS EXCLUSIVE` on `task`, `project` and `conversation` with
   `lock_timeout = '5s'`, so any held lock aborts the migration rather than
@@ -1087,6 +1107,30 @@ calls it with one of two jobs, and never retries a failed call:
 Its logs are in `/policy_atlas_v3/scheduled`. To run a job by hand:
 `aws lambda invoke --function-name policy-atlas-v3-scheduled --payload '{"job": "token_day"}' --cli-binary-format raw-in-base64-out out.json`.
 
+### The run ceiling and more than one worker
+
+The **run ceiling** is the most runs the whole deployment walks at once, across
+every worker. A worker takes no new run while the deployment holds this many.
+It is `backend.limits.run_ceiling` in `pa_config.json` (the `RUN_CEILING`
+setting). Each worker's own cap is `backend.run_executor_max`.
+
+With no value, the ceiling equals one worker's cap. Then a second worker adds
+no room: the two workers share the same number of runs.
+
+**Set the ceiling before an environment's worker service runs more than one
+worker** (a `worker.max_count` above 1). Make it the worker cap times the
+largest worker count, and check that the database connections and the model
+provider's limits can carry that many runs at once. The workers' autoscaling
+rule assumes this: it adds a worker when the workers average more than 80% of
+their cap. If the ceiling equals one worker's cap, the rule adds a worker just
+when no worker may take another run.
+
+The same block may set the run queue's timings: `lease_seconds`,
+`heartbeat_seconds`, `claim_scan_seconds`, `claim_streak_seconds` and
+`step_end_write_wait_seconds`. Each reaches the API and the workers only when
+it is set; with no value, the app's default applies (`api/settings.py` lists
+them).
+
 ### The limits on model calls
 
 `backend.limits` in `pa_config.json` may set, for each environment, how many model calls
@@ -1112,6 +1156,20 @@ Two more things follow from the shares. When a process joins, the others shrink 
 share at their next recount (every 10 s), so for that moment the total can be over the
 limit by one share. When a process dies, the others keep counting it for the 60 s lease,
 so for about 70 s the total stays under the limit.
+
+### Log groups no stack owns
+
+CDK makes a few small helper functions (Lambda functions that do one set-up
+job during a deploy). AWS makes a log group for each when it first runs. No
+stack owns these, so their retention period (how long CloudWatch keeps the
+logs) is unset: forever. In each account there are three, a few KB each. Set
+a period by hand, or leave them. To find them and set 30 days:
+
+```bash
+aws logs describe-log-groups --log-group-name-prefix /aws/lambda/ \
+  --query 'logGroups[?retentionInDays==null].logGroupName' --output text
+aws logs put-retention-policy --log-group-name <name> --retention-in-days 30
+```
 
 ### Tracing
 
@@ -1245,7 +1303,8 @@ affected.
 templates are then exactly what they were before the prefix existed (a test pins
 every fixed name). A copy of the stacks for a load test can live in the staging
 account under its own environment block with a short prefix such as `load`
-(1 to 8 lowercase letters or digits). Every fixed name then changes: stack names
+(1 to 8 lowercase letters or digits; not `policy` or `pa`, the first words of
+the fixed names). Every fixed name then changes: stack names
 (`load-PaV3AppStack`), Parameter Store paths (`/load/policy_atlas_v3/...`), the
 load balancer, database, services, queues, log groups, alarms, the alarm topic
 and the Bedrock users (`load-...`).
@@ -1263,6 +1322,10 @@ names, and a sub-domain such as `load.v3.policyatlas.uk` has no hosted zone of
 its own. Removing a copy leaves what CloudFormation keeps on purpose (the user
 pool, the database's final snapshot, the uploads bucket, log groups): delete
 those by hand.
+
+The load test on a copy has its own preconditions (a counts file, the sign-in
+pool's settings, the database name, a documents bucket, the stub profile):
+`scripts/load/README.md`, "What a person must supply before the live check".
 
 ### The ingest function (task 057)
 
@@ -1858,6 +1921,7 @@ fixture corpus are intentionally omitted from the deployed task.
 | `POSTHOG_HOST` | config value: `posthog_host`, passed only when it is set (staging and production today) | `api/settings.py` |
 | `POSTHOG_PROJECT_TOKEN` | Secrets Manager field: `policy_atlas_v3/app` `POSTHOG_PROJECT_TOKEN`, passed only when `posthog_host` is set. `scripts/deploy.sh` gives the same two values to the frontend build as `VITE_POSTHOG_PROJECT_TOKEN` and `VITE_POSTHOG_HOST` | `api/settings.py`, `frontend/src/lib/analytics.ts` |
 | `RUN_EXECUTOR_MAX` | config value: `backend.run_executor_max` | `api/settings.py` |
+| `RUN_CEILING`, `LEASE_SECONDS`, `HEARTBEAT_SECONDS`, `CLAIM_SCAN_SECONDS`, `CLAIM_STREAK_SECONDS`, `STEP_END_WRITE_WAIT_SECONDS` | config value: the same names in lower case under `backend.limits`, passed only when set (neither environment sets them; the app's defaults apply) | `api/settings.py` |
 | `RUNS_PER_USER` | config value: `backend.runs_per_user` (3 in both environments; task 064a, Q7): how many runs one person may have running at once; administrators are exempt | `api/settings.py` |
 | `TASK_QUOTA_PER_YEAR` | config value: `backend.task_quota_per_year` (50 in both environments; task 064a, Q8): how many tasks one person may create in a rolling 365 days; administrators are exempt | `api/settings.py` |
 | `SSE_HEARTBEAT_SECONDS` | omitted (application default: 15) | `api/settings.py` |
@@ -1994,8 +2058,42 @@ pages show a fallback font and the console says "Failed to decode downloaded
 font", the bundle has no fonts: the ops service answered the font request with
 the page itself.
 
+**Upload the fonts as `woff2` (once per environment).** The pages ask for
+`woff2` files first (a compressed web font format), and the build adds a
+preload hint (a line that tells the browser to fetch the font early) only for
+a `woff2` file it finds. The licence covers web use. From a folder holding the
+licensed `.otf` files:
+
+```bash
+# 1. Convert the five Averta files to woff2 (fontTools, run once with uvx).
+for weight in Light Regular Semibold Bold ExtraBold; do
+  uvx --from fonttools --with brotli fonttools ttLib.woff2 compress "Averta-${weight}.otf"
+done
+# 2. Copy them into the environment's fonts bucket, beside the .otf files.
+FONTS_BUCKET="$(aws ssm get-parameter --name /policy_atlas_v3/deploy/fonts_bucket_name \
+  --query Parameter.Value --output text)"
+aws s3 cp . "s3://${FONTS_BUCKET}/" --recursive --exclude '*' --include 'Averta-*.woff2'
+```
+
+Do it with each environment's credentials (staging, then production). The next
+deploy copies the files into the build.
+
 ## 8. Rollback
 
+- **The run queue (workers, resume, notices): settings, never an older
+  image.** No image from before the run queue can run on its schema. So
+  "deploy the previous image", as older entries below say, is not a way back
+  past it. The way back is three settings in `infra/pa_config.json`, under the
+  environment's `policy_atlas_config`, then a normal deploy:
+  - `"worker_mode": "in_process"`: the API walks the runs again and the worker
+    service drops to 0.
+  - `"run_resume": false`: a run that lost its process ends `interrupted`
+    instead of going on from its last finished step.
+  - `"events_notify": false`: event streams read the table on a short timer
+    instead of being woken by the database.
+
+  Set one, two or all three, as far back as the problem needs. Anything else is
+  a fix forward.
 - **Task 033 (organisations): roll forward, not back.** The 033 migration's
   downgrade is schema-reversible but **data-destructive and chat-exposing**:
   it drops `conversation.created_by`, so every colleague's chat authorship
