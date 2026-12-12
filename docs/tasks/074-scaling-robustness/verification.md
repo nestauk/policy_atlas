@@ -363,6 +363,107 @@ One run driven through real, separate processes on a scratch database, in stub m
 | A cancel ends a run as stopped | passed | 202 with `stop_requested: true`; `aborted`, reason `cancel`, 5.3 s later |
 | The API exits cleanly on the stop signal | passed | Both open streams logged `api.sse_stopping`; `Application shutdown complete`; 0.57 s. Exit code 143: the server re-raises the signal after a complete shutdown |
 
+**The exact commands** (run from `backend/` in the task's worktree; `$E2E` is a scratch folder for the logs and the private sign-in key, `$REPO` the repository root). Every process is started with `env -i` and the settings below, so nothing else from the shell and no local settings file reaches it.
+
+```bash
+export COMPOSE_PROJECT_NAME=policy_atlas; unset VIRTUAL_ENV
+DB=postgresql+psycopg://policy_atlas:policy_atlas@localhost:5432/policy_atlas_074_e2e
+PORT=8074; API=http://127.0.0.1:$PORT/api/v1
+COMMON=(PATH="$PATH" HOME="$HOME" DATABASE_URL="$DB" PA_BACKEND_MODE=stub
+  STUB_PROFILE=$REPO/scripts/load/stub_profile.json STUB_SEED=7
+  WORKER_MODE=service RUN_RESUME=1 EVENTS_NOTIFY=1 RELEASE=1
+  POLICY_ATLAS_FEATURES_ON=evidence_search,options_scoping,theory_of_change TASK_QUOTA_PER_YEAR=100000)
+API_ENV=(OIDC_ISSUER=http://dev-issuer.local OIDC_CLIENT_ID=policy-atlas-dev
+  OIDC_JWKS_PATH="$E2E/issuer/jwks.json" APP_ORIGIN=http://localhost:5173)
+
+# The scratch database
+docker exec policy_atlas-db-1 psql -U policy_atlas -d postgres -c 'CREATE DATABASE policy_atlas_074_e2e'
+env DATABASE_URL=$DB uv run --no-env-file alembic upgrade head
+
+# Sign-in: a private dev issuer and a 4-hour token (both deleted at the end)
+env -i PATH="$PATH" HOME="$HOME" uv run --no-env-file python -m policy_atlas.api.dev_issuer init --dir $E2E/issuer
+env -i PATH="$PATH" HOME="$HOME" uv run --no-env-file python -m policy_atlas.api.dev_issuer mint \
+  --dir $E2E/issuer --sub e2e-user --client-id policy-atlas-dev --ttl 14400 2>/dev/null | tail -1 > $E2E/issuer/token
+
+# 1. The API in service mode, and worker A (each worker needs its own id on one host)
+env -i "${COMMON[@]}" "${API_ENV[@]}" uv run --no-env-file uvicorn policy_atlas.api.app:create_app \
+  --factory --host 127.0.0.1 --port $PORT --timeout-graceful-shutdown 100 > $E2E/logs/api.log 2>&1 &
+env -i "${COMMON[@]}" ECS_CONTAINER_METADATA_URI_V4=local-e2e-worker-a \
+  uv run --no-env-file python -m policy_atlas.worker > $E2E/logs/worker-a.log 2>&1 &
+
+# 2-3. A task, its event stream (curl -N, kept open), Task Agent turns until the plan is approved, Start
+bash $E2E/drive.sh run1          # the script is printed below
+
+# 4. Read the claim, then kill worker A hard while a step is in flight
+docker exec policy_atlas-db-1 psql -U policy_atlas -d policy_atlas_074_e2e -c "select status, claimed_by, fence, crash_resumes from capability_run"
+docker exec policy_atlas-db-1 psql -U policy_atlas -d policy_atlas_074_e2e -c "select component, status from runs order by started_at"
+kill -9 <worker A's python PID>
+
+# 5. Worker B takes the run over and resumes it
+env -i "${COMMON[@]}" ECS_CONTAINER_METADATA_URI_V4=local-e2e-worker-b \
+  uv run --no-env-file python -m policy_atlas.worker > $E2E/logs/worker-b.log 2>&1 &
+
+# 6. Reconnect the stream at a cursor
+curl -sN --max-time 8 -H "Authorization: Bearer $(cat $E2E/issuer/token)" "$API/tasks/<task 1>/events?cursor=805"
+
+# 7. A second run; the stop signal to worker B during a step; worker C; a third run, cancelled
+bash $E2E/drive.sh run2
+kill -TERM <worker B's python PID>
+env -i "${COMMON[@]}" ECS_CONTAINER_METADATA_URI_V4=local-e2e-worker-c \
+  uv run --no-env-file python -m policy_atlas.worker > $E2E/logs/worker-c.log 2>&1 &
+bash $E2E/drive.sh run3
+curl -s -X POST -H "Authorization: Bearer $(cat $E2E/issuer/token)" "$API/tasks/<task 3>/runs/<run 3>/cancel"
+
+# 8. The stop signal to worker C, then to the API (two event streams still open)
+kill -TERM <worker C's python PID>
+kill -TERM <the API's python PID>
+
+# Clean-up
+docker exec policy_atlas-db-1 psql -U policy_atlas -d postgres -c 'DROP DATABASE policy_atlas_074_e2e'
+rm -rf $E2E/issuer
+```
+
+`drive.sh`, the browser's sequence for one run (`vars.sh` holds the settings above):
+
+```bash
+#!/usr/bin/env bash
+# Make an Evidence search task, open its event stream, get the plan approved through
+# the Task Agent, and start the run: the browser's sequence (as scripts/load/run_load.py).
+# Usage: bash drive.sh <label>   (writes logs/<label>-*.{json,log}; prints TASK and RUN ids)
+set -euo pipefail
+source "$(dirname "$0")/vars.sh"
+L=$1
+TOKEN=$(cat "$E2E/issuer/token")
+AUTH="Authorization: Bearer $TOKEN"
+J() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)"; }
+
+TASK=$(curl -sf -H "$AUTH" -H 'Content-Type: application/json' -X POST "$API/tasks" \
+  -d "{\"name\": \"e2e $L\", \"capability\": \"evidence_search\"}" | J "['task_id']")
+echo "TASK=$TASK"
+# The event stream, as a browser holds it (kept running after this script ends).
+nohup curl -sN -H "$AUTH" "$API/tasks/$TASK/events" > "$E2E/logs/$L-stream.log" 2>&1 &
+echo "STREAM_PID=$!"
+sleep 1
+for turn in 1 2 3 4 5 6; do
+  status=$(curl -s -H "$AUTH" "$API/tasks/$TASK/plan" | python3 -c "import json,sys; print(json.load(sys.stdin).get('status'))" || true)
+  [ "$status" = approved ] && break
+  if [ $turn = 1 ]; then msg='What helps young people who are out of work find jobs?'; else msg='Yes, that is right. Go ahead.'; fi
+  ctid=$(python3 -c 'import uuid; print(uuid.uuid4())')
+  curl -sf -o /dev/null -H "$AUTH" -H 'Content-Type: application/json' -X POST "$API/tasks/$TASK/task-agent-turns" \
+    -d "{\"message\": \"$msg\", \"client_turn_id\": \"$ctid\"}"
+  for _ in $(seq 1 120); do
+    grep -q "$ctid" "$E2E/logs/$L-stream.log" && grep -A1 'agent_turn\.\(completed\|failed\)' "$E2E/logs/$L-stream.log" | grep -q "$ctid" && break
+    sleep 1
+  done
+  echo "turn $turn ended: $(grep -B1 "$ctid" "$E2E/logs/$L-stream.log" | grep -o 'agent_turn\.[a-z]*' | tail -1)"
+done
+echo "plan: $status"
+T0=$(python3 -c 'import time; print(time.time())')
+START=$(curl -s -w '\nHTTP %{http_code} in %{time_total}s' -H "$AUTH" -H 'Content-Type: application/json' -X POST "$API/tasks/$TASK/runs" -d '{}')
+echo "$START" > "$E2E/logs/$L-start.json"
+echo "START: $START"
+```
+
 Read back from the database: no step attempt left `running`; the fence rose by one at each take-over; event numbers gapless and unique for every task (1 to 1,046, 1 to 1,043, 1 to 216); the cut run and a run of the same input that was not cut have the same row counts (screening 374, classification 187, appraisal 187, extraction 50, snapshot 187, synthesis 1, artefact 1).
 
 **One fault found, in the load-test script, not the product:** `scripts/load/run_load.py` reconnected its stream with a `Last-Event-ID` header, which the stream route does not read (it reads `?cursor=`, as the browser sends). After a reconnect the script got the whole history again, so its count of resumes would have counted twice. Fixed by the lead with a test (`tests/scripts/test_load_scripts.py::test_a_dropped_stream_is_reopened_from_the_last_frame_it_read`).
@@ -621,7 +722,7 @@ A read-only `deep-reasoner` checked all 121 rubric boxes against the code at feb
 - *Needs staging or the load test:* 39 boxes (the table says what will show each).
 - *Later phase by design:* the review stack (Core 8); the V2 removal steps a person runs (I1 to I6); the targets after the load test (G9); AWS's answers on the token cap and the function-copy limit (E8, the owner asks).
 - *Records since added to this file:* the server's connection settings (J2, below); query plans before and after for the 16 indexes of revision `216c9b734c10` and for `ix_task_owner` (D9, below).
-- *Records for the close-out (step 8 writes them against the final code; the build phase may not write durable records):* `docs/deferred.md` entries from the deferred candidates in the review handoff (Core 7); a per-feature parity answer for the planned replacement of Langfuse tracing (G7; the record so far is the gitignored `research/G7-parity.md`, and the comparison needs traces from staging).
+- *Records for the close-out (step 8 writes them against the final code; the build phase may not write durable records):* `docs/deferred.md` entries from the deferred candidates in the review handoff (Core 7); for G7, the two staging measurements named in the tracing parity section below (the per-feature answer itself is in that section).
 - *Waiting for the owner:* nothing from the build phase; the rulings below are made.
 - *Known and untested:* a process that makes a model call before its first recount of live workers would size itself as if alone.
 
@@ -675,6 +776,32 @@ Measured by a `builder` on a scratch local database (dropped afterwards), 11 Dec
 - The stream's first tick read still scans `capability_run` (221 buffers) inside its join, because the planner expects few tick rows; the later reads use primary-key lookups.
 
 Not measured: what each index costs on writes; production sizes (none is recorded, so the seed is an assumption).
+
+### Tracing parity: what Langfuse shows today and what the OpenTelemetry traces as built carry (rubric G7)
+
+The per-feature answer, read from the code (`core/otel.py`, `core/tracing.py`) and the Phase 0 proofs, not from a live system. "OTel" is the traces the app sends to CloudWatch Transaction Search.
+
+Read from the code (`core/otel.py`, `core/tracing.py`) and proofs P10 and P17, not from a live
+system. "OTel" = the traces the app sends to CloudWatch Transaction Search on staging.
+
+| Langfuse feature we use | OTel traces as built | What is missing |
+|---|---|---|
+| A trace for each step of a run (`run:<component>` with a `component:` child), grouped by session (the task) | One trace for each whole run (trace id = run id): `run` → `step <name>` → `model.call`. Each API request is its own trace | No session grouping: a task's runs are separate traces, joined only by the `policy_atlas.task_id` attribute. The start request's HTTP trace is not linked to the run's trace (joined by the run id in log lines) |
+| Model input and output on each generation | On `model.call` as `gen_ai.input.messages` / `gen_ai.output.messages`, only when `TRACE_MODEL_IO=1` and only when Langfuse is also on (the text is copied from what is written to the Langfuse generation); cut at 60,000 characters | No text when Langfuse is off. Calls outside `traced_attempts` (embeddings, `traced_call` sites, theme grouping) get no `model.call` span |
+| Token counts by kind | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `policy_atlas.usage.total_tokens` on `model.call` | Cache-read and reasoning-token breakdowns (nested dicts) are not copied |
+| Cost per call and per trace (Langfuse prices from the token counts) | None | No cost: Omni would have to price tokens itself, or the app would have to send a price |
+| Scores (`score_summary`, screening, classification, ranking scores) | None | Scores are not copied to spans |
+| User id | `user.id` on `model.call` (the opaque sign-in id, from `trace_scope`) | Not on the run or step spans |
+| Sessions (by task) | None (see the first row) | Session view |
+| Prompt versions | `policy_atlas.prompt_version` on `model.call`, when the call records one in its metadata | Langfuse prompt-management links (we do not use them) |
+| Errors on an attempt | Span status ERROR with the error's class name only (a message can quote user text) | The error message |
+| Retries as separate generations with a shared call id | One `model.call` span per attempt with `policy_atlas.attempt` | The shared `logical_call_id` is not copied |
+| Environment (`langfuse.environment`) | Resource attribute `deployment.environment.name` from `OTEL_RESOURCE_ATTRIBUTES` | Nothing |
+
+Not measured here: the monthly cost with prompt text on (G7 asks for it; it needs a staging
+week of `aws/spans` volume), and whether Omni's AI features read the `gen_ai.*` attributes.
+
+So the traces as built are not yet a replacement for Langfuse: cost, scores and the session view are missing, and model text reaches a span only when Langfuse is also on. Langfuse stays on (the contract does not remove it). The two things that only staging can give, the monthly cost of the spans with prompt text on and whether CloudWatch Omni reads these attributes, are Phase 14 checks.
 
 ### The rulings at the end of the build phase
 
