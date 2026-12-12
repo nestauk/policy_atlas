@@ -209,4 +209,4 @@ Round 4 (frontend-designer, the full set of states again; mock mode, 1280 and 40
 
 ### Owner's polish pass and sign-off, 12 December
 
-The owner reviewed the screenshots of every state (mock mode, light theme, 1280 and 400 wide; the agent's four rounds and the three later changes included) and signed off: "I've taken a look at the screenshots and it looks fine". No notes. The pass was on screenshots, not on the live app; both polish passes run again at the end of the review.
+The owner reviewed the screenshots of every state (mock mode, light theme, 1280 and 400 wide; the agent's four rounds and the three later changes included) and signed off: "I've taken a look at the screenshots and it looks fine". No notes. The pass was on screenshots, not on the live app, and the owner ruled that it stands as the build phase's owner pass ("Screenshots stand"). Both polish passes run again at the end of the review, where the owner looks at the live app.
