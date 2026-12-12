@@ -188,6 +188,41 @@ describe("RunStreamProvider / useRunStream", () => {
     expect(seen).toEqual([4, 5]);
   });
 
+  it("hands a job's end and a turn's completion in the first connection's backlog to the requests waiting on them", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useTaskFrames(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>
+          <RunStreamProvider taskId={TASK_ID}>{children}</RunStreamProvider>
+        </QueryClientProvider>
+      ),
+    });
+    const seen: string[] = [];
+    result.current((frame) => seen.push(frame.type));
+    act(() => {
+      // The stream was refused at first; the option was added meanwhile and
+      // its design stored before the stream connected.
+      sseState.options?.onConnected?.();
+      sseState.onFrame?.({
+        type: "option.designed",
+        job_id: "j1",
+        occurred_at: "2026-07-21T10:00:00Z",
+        sequence: 3,
+      } as unknown as SseFrame);
+      // A turn sent before the stream connected, which finished meanwhile.
+      sseState.onFrame?.({
+        type: "agent_turn.completed",
+        client_turn_id: "c2",
+        turn_index: 3,
+        turn: { reply: "Done." },
+        occurred_at: "2026-07-21T10:00:00Z",
+        sequence: 4,
+      } as unknown as SseFrame);
+      sseState.options?.onReplayDone?.();
+    });
+    expect(seen).toEqual(["option.designed", "agent_turn.completed"]);
+  });
+
   it("a Theory of change review's frames refresh the graph, and its end the suggestions too", async () => {
     const { invalidatedKeys } = mountWithSpy();
     const review = (reviewing: boolean, sequence: number): SseFrame => ({
