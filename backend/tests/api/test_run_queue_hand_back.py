@@ -47,11 +47,21 @@ def _queued_run(engine: Engine) -> tuple[uuid.UUID, uuid.UUID]:
     return task_id, run_id
 
 
+#: Set by ``_run_once`` after its scan returns: until then the run's thread stays
+#: inside ``execute``, so the scan (cap 1) cannot take the run a second time.
+_SCAN_DONE = threading.Event()
+
+
+def _execute_then_wait(worker: Worker, claim: Any) -> None:
+    execute_claim(worker, claim, backends=None, run_resume=False)
+    assert _SCAN_DONE.wait(30)
+
+
 def _worker(engine: Engine) -> Worker:
     taker = Worker(
         engine,
-        WorkerConfig(cap=2, ceiling=10, streak_s=0.0),
-        execute=lambda w, c: execute_claim(w, c, backends=None, run_resume=False),
+        WorkerConfig(cap=1, ceiling=10, streak_s=0.0),
+        execute=_execute_then_wait,
         heartbeat_engine=engine,
     )
     taker.register()
@@ -80,7 +90,11 @@ def walk_raises_and_its_end_fails_once(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _run_once(taker: Worker) -> None:
-    assert len(taker.scan()) == 1
+    _SCAN_DONE.clear()
+    try:
+        assert len(taker.scan()) == 1
+    finally:
+        _SCAN_DONE.set()
     taker.wait_idle()
 
 

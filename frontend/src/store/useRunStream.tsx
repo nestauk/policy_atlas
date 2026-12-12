@@ -196,10 +196,11 @@ function useRunStreamConnection(
     // backlog read, within one round trip, waits for the next frame of its stage.
     let connectionStart = Date.now();
     let firstConnection = true;
-    // In the first connection's backlog, a Task Agent turn's failure may be
-    // an earlier attempt's: a Retry reuses the turn's id, so that old failure
-    // must not end it. Every other frame of any backlog goes to the requests
-    // waiting on the stream (a job's frames carry the job's own id).
+    // The first connection's backlog is the task's past. Its frames go to the
+    // listeners marked as history: a request still takes its own result (a
+    // job's frames carry the job's own id), and a listener for what happens
+    // now ignores them. A Task Agent turn's failure there may be an earlier
+    // attempt's: a Retry reuses the turn's id, so that one goes to no one.
     let firstBacklog = false;
 
     const invalidate = (keys: Iterable<TaskKey>, lists: boolean, olderThan?: number) => {
@@ -326,7 +327,7 @@ function useRunStreamConnection(
         folded = reduceRunStreamFrame(folded, frame);
         setState((previous) => reduceRunStreamFrame(previous, frame));
         const pastFailure = firstBacklog && frame.type === "agent_turn.failed";
-        if (!replayed && !pastFailure) for (const listener of listeners) listener(frame);
+        if (!replayed && !pastFailure) for (const listener of listeners) listener(frame, firstBacklog);
         if (frame.type === "stage.completed" || frame.type === "run.status") {
           note(staleKeysOf(frame, isOtherRunsStage(folded, frame.capability_run_id)));
           if (frame.type === "run.status") stream.closeIfIdle();

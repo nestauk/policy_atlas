@@ -2,8 +2,14 @@ import { createContext, useContext } from "react";
 
 import type { SseFrame } from "./sseFrame";
 
-/** Listen to the task stream's new frames (never a replay of one already seen); returns the unsubscribe. */
-export type SubscribeFrames = (listener: (frame: SseFrame) => void) => () => void;
+/**
+ * Listen to the task stream's new frames (never a replay of one already
+ * seen); returns the unsubscribe. `history` is true for a frame of the
+ * first connection's backlog: the task's past, from before this page
+ * opened. A request waiting for its own result (`watchFrames`) takes it; a
+ * listener that reacts to what happens now ignores it.
+ */
+export type SubscribeFrames = (listener: (frame: SseFrame, history?: boolean) => void) => () => void;
 
 /** The open task's stream, for a request whose result arrives on it. Outside a
  *  task shell no frame arrives, so such a request waits until it gives up. */

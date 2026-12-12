@@ -613,9 +613,11 @@ def _hand_back(engine: Engine, claim: Claim) -> None:
     """
     held = claim.held
 
+    given: list[int] = []
+
     def give_up() -> None:
         with engine.begin() as conn:
-            conn.execute(
+            result = conn.execute(
                 update(capability_run)
                 .where(capability_run.c.capability_run_id == held.root_id)
                 .where(capability_run.c.claimed_by == held.worker_id)
@@ -624,13 +626,16 @@ def _hand_back(engine: Engine, claim: Claim) -> None:
                 .where(capability_run.c.crash_resumes <= CRASH_RESUME_LIMIT)
                 .values(claimed_by=None)
             )
+            given[:] = [result.rowcount]
 
     try:
         fencing.retry_write(give_up, name="run.handed_back")
     except Exception:
         log.exception("run.hand_back_failed", capability_run_id=str(held.root_id))
     else:
-        log.warning("run.handed_back", capability_run_id=str(held.root_id))
+        # Refused: past the resume limit, or this claim no longer holds the run.
+        event = "run.handed_back" if given == [1] else "run.hand_back_refused"
+        log.warning(event, capability_run_id=str(held.root_id))
 
 
 #: How many times a run is taken again after a lost worker before it ends

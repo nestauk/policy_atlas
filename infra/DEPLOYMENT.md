@@ -783,7 +783,10 @@ fails and prints that step's name. Fix the cause, then:
   then runs again from the start, which is safe because no new process has
   started. If the deploy failed after the take-over (for example in
   `cdk deploy`), the row is there and the next run takes the rolling path,
-  which finishes the stacks and starts the services.
+  which finishes the stacks and starts the services. Deploy the **same
+  release** again in that case. A newer release whose migration needs a full
+  stop would try to set the range of a worker service that does not exist
+  yet, and fail there on every run.
 
 To bring the running release back by hand without a new deploy (full stop
 only, and only if the migration step had not started), put the ranges back,

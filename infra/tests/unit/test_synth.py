@@ -648,15 +648,20 @@ def test_the_migration_task_gets_the_lease_setting_only_when_config_sets_it():
     assert environment(Template.from_stack(stack).to_json())["LEASE_SECONDS"] == "61"
 
 
-def test_more_than_one_worker_without_a_run_ceiling_is_rejected_at_synth():
+@pytest.mark.parametrize("ceiling", [None, 0, -1], ids=["absent", "zero", "negative"])
+def test_more_than_one_worker_without_a_run_ceiling_is_rejected_at_synth(ceiling):
     config = json.loads(json.dumps(PA_CONFIG))
     config["policy_atlas_config"]["worker_mode"] = "service"
     assert config["policy_atlas_config"]["worker"]["max_count"] > 1
-    assert "run_ceiling" not in config["policy_atlas_config"]["backend"]["limits"]
+    limits = config["policy_atlas_config"]["backend"]["limits"]
+    assert "run_ceiling" not in limits
+    if ceiling is not None:
+        limits["run_ceiling"] = ceiling
     with pytest.raises(ValueError, match="backend.limits.run_ceiling"):
         with patch("aws_cdk.aws_ecr_assets.DockerImageAsset", side_effect=_stub_backend_image_asset):
             PolicyAtlasStack(
-                cdk.App(context=CDK_CONTEXT), "PaV3AppStackNoCeiling", pa_config=config,
+                cdk.App(context=CDK_CONTEXT), f"PaV3AppStackNoCeiling{ceiling}".replace("-", "m"),
+                pa_config=config,
                 certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME,
                 ops_allowlist_size=OPS_ALLOWLIST_SIZE,
             )

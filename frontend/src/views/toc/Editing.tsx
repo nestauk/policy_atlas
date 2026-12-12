@@ -56,7 +56,9 @@ export function useTocEditor(taskId: string, canEdit: boolean) {
   const frames = useTaskFrames();
   useEffect(() => {
     if (!canEdit) return;
-    return frames((frame) => {
+    // A review that ended before the page opened is history, not news.
+    return frames((frame, history) => {
+      if (history) return;
       if (frame.type === "toc.review_changed" && !frame.reviewing && frame.code != null) setError(TOC_REVIEW_NOT_FINISHED);
     });
   }, [frames, canEdit]);

@@ -1072,6 +1072,11 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   `run.queued` or `component.completed` event, or a step opening recorded as failed. Closing it
   needs a marker the transaction wrote, checked before the re-run. Condition: such a duplicate is
   seen.
+- A run whose end write fails every time is given back to the queue only up to the
+  crash-resume limit. After that it rests as `running` under a live worker, holds one place
+  of the run ceiling until that process stops, and nothing but log lines
+  (`run.interrupt_failed`, `run.hand_back_refused`) says so. A metric and an alarm on those
+  lines are not built. Condition: one such run is seen, or the load test shows a place lost.
 - `runtime/fencing.py`: A write that loses a deadlock or another conflict is tried 3 times in all
   (`CONFLICT_TRIES`), that is 2 retries. Condition: conflicts use up the tries on staging.
 - `api/run_queue.py`: A run handed back that goes on from a pause (a check-in) writes `run.resumed`
