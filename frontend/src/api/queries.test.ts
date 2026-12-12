@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthContext } from "../auth/AuthContext";
 import type { AuthApi } from "../auth/types";
-import { useChatTurns, useMe, useOptions, useProjects, useProjectsPaged, useTask, useTasksPaged } from "./queries";
+import { createQueryClient } from "./readPolicy";
+import { useChatTurns, useConversations, useMe, useOptions, useProjects, useProjectsPaged, useTask, useTasksPaged } from "./queries";
 
 const conversationId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 
@@ -298,5 +299,30 @@ describe("the Projects list pages (task 058, round 12)", () => {
     expect(result.current.data?.data).toHaveLength(27);
     const first = fetchMock.mock.calls[0][0] as Request;
     expect(new URL(first instanceof Request ? first.url : String(first)).searchParams.get("page_size")).toBe("200");
+  });
+});
+
+describe("useConversations", () => {
+  it("reads a task's chats again on mount once 30 s old: no stream carries a chat's late title", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-01T10:00:00Z") });
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ data: [], pagination: { page: 1, page_size: 50, total_items: 0, has_more: false } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const queryClient = createQueryClient();
+    const Wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(AuthContext.Provider, { value: makeAuth() }, createElement(QueryClientProvider, { client: queryClient }, children));
+    const first = renderHook(() => useConversations("task-1", { kind: "chat", status: "active" }), { wrapper: Wrapper });
+    await waitFor(() => expect(first.result.current.isSuccess).toBe(true));
+    first.unmount();
+    vi.setSystemTime(Date.parse("2026-12-01T10:00:31Z"));
+    const second = renderHook(() => useConversations("task-1", { kind: "chat", status: "active" }), { wrapper: Wrapper });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    second.unmount();
+    vi.useRealTimers();
   });
 });

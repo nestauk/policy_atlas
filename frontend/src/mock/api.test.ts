@@ -290,9 +290,13 @@ describe("mock API", () => {
       });
       expect(streamed.headers.get("Content-Type")).toBe("application/x-ndjson");
       const events = await readNdjson(streamed);
-      // Round 14: the first message's chat is titled after the answer.
-      expect(events.map((event) => event.type)).toEqual(["progress", "delta", "delta", "completed", "conversation.titled"]);
-      expect(events.at(-1)).toMatchObject({ conversation_id: conversation.id, title: "What does the evidence show" });
+      // The first message's chat is titled once the answer's text is in, while
+      // the stream is open: the server sends no title after the terminal line.
+      expect(events.map((event) => event.type)).toEqual(["progress", "delta", "delta", "conversation.titled", "completed"]);
+      expect(events.find((event) => event.type === "conversation.titled")).toMatchObject({
+        conversation_id: conversation.id,
+        title: "What does the evidence show",
+      });
       const listed = (await (await mockFetch(`http://localhost/api/v1/tasks/${MOCK_TASK_ID}/conversations`)).json()) as { data: { id: string; title: string }[] };
       expect(listed.data.find((row) => row.id === conversation.id)?.title).toBe("What does the evidence show");
       const completedTurn = events.find((event) => event.type === "completed")?.turn as MockChatTurn;

@@ -537,7 +537,10 @@ export function useTaskAgentTurns(taskId: string, query?: PageQuery) {
 
 /** `GET /api/v1/tasks/{task_id}/conversations` — the task chat and
  * task_agent-conversation library. `options.enabled` lets the public task view
- * keep the hook mounted without issuing the non-public request. */
+ * keep the hook mounted without issuing the non-public request. No stream
+ * carries a chat's changes (a title that lands after its turn's stream has
+ * closed), so the list is fresh for 30 s and read again on mount or focus
+ * after, as other data is, not held until the task's stream marks it. */
 export function useConversations(
   taskId: string,
   query?: ConversationQuery,
@@ -554,6 +557,7 @@ export function useConversations(
       return data;
     },
     enabled: Boolean(taskId) && (options?.enabled ?? true),
+    staleTime: 30_000,
   });
 }
 

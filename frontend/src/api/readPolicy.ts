@@ -72,6 +72,8 @@ export function slowWhileFailing(intervalMs: number, query: Pick<Query, "state">
  *   stream marked stale while the tab was hidden is read when it shows.)
  * - Task lists are patched by the user stream and read again on mount
  *   after 30 s, since tasks shared by others do not arrive on it.
+ * - A task's chats lists are fresh for 30 s (`useConversations`), since no
+ *   stream carries their changes.
  * - Other data is fresh for 30 s, then read again on focus or mount.
  * - Nothing is read again on a network reconnect: the streams reconnect
  *   at their place and bring what was missed.

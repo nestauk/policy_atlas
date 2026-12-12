@@ -1841,22 +1841,23 @@ function createMockChatTurnStream(conversationId: string, clientTurnId: string, 
         handoff: null,
         stopped_before_evidence_check: false,
       };
-      chatTurnsByConversation.set(conversationId, [...existing, turn]);
-      emit({ type: "completed", turn });
-      // The first message's chat is titled a second after the
-      // answer, as the server's background `chat_title` call lands.
+      // The first message's chat is titled a second after the answer's text,
+      // as the server's background `chat_title` call lands while the stream is
+      // open (the server sends no title after the terminal line).
       const conversation = chatConversations.find((candidate) => candidate.id === conversationId);
       if (existing.length === 0 && conversation !== undefined && conversation.title === "New chat") {
         await pace(MOCK_CHAT_TITLE_DELAY_MS);
         conversation.title = mockChatTitle(message);
         emit({ type: "conversation.titled", conversation_id: conversationId, title: conversation.title });
       }
+      chatTurnsByConversation.set(conversationId, [...existing, turn]);
+      emit({ type: "completed", turn });
       controller.close();
     },
   });
 }
 
-/** How long after the first answer the mock's chat title lands. */
+/** How long after the first answer's text the mock's chat title lands. */
 export const MOCK_CHAT_TITLE_DELAY_MS = 1000;
 
 /** The mock's chat title: the first few words of the first message. */

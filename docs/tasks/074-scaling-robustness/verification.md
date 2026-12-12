@@ -2629,3 +2629,27 @@ owner's word ("Open the PR") before these rulings.
 `ENV PYTHONUNBUFFERED=1` was added after the last full gate. It changes no code path that a
 test runs: the checks after it were `okf-validate`, `audit-paths` and `rules-check`, and
 the pull request's CI builds the tree.
+
+### The pull request's CI: the browser journey tests (12 December)
+
+The first CI run on pull request #174 failed its `mock-journey` job: 3 of 44 browser journey
+tests (`cd frontend && pnpm e2e`). `make verify` does not run that job, so neither the
+build's gates nor the review's saw it. All three failed already on the build's head
+(e0eec49a) and pass on `dev`; none came from a review fix.
+
+| Test | Cause | Fix |
+|---|---|---|
+| "plan through run, results, sources and history" and "keyboard: the ended trace's chevron…" | The test's helper took "any button in the trace header" for the fold. The owner's Stop button is in that header while a run is live, as the annex places it (commit 06531998) | The helper names the fold button exactly; both tests now also assert that Stop is there while the run is live, and gone when it has ended |
+| "chat: ask about the evidence base…" | The mock sent the chat's title after the stream's last event; the server never does, and the client stops reading there. The test had passed only because every stream frame re-read the whole task; the targeted re-read of this task (commit 0131b658) ended that | The mock sends the title before the last event, as the server does |
+
+A product fault showed under the third: a chat title that lands after its turn's stream
+closed was never shown until a reload, because this task marks all task data as fresh until
+the task stream says otherwise, and no stream carries chat lists. The chats list is now
+fresh for 30 seconds only, so opening the library or returning to the window reads it again
+(a unit test fails without it).
+
+After the fix: `pnpm e2e` 44 of 44, twice in a row; `make frontend-verify-fast` 2,550 tests
+in 192 files, type check clean.
+
+**A gap in the gate, for a later chore:** `make verify` does not run the browser journey
+tests, so a change can be green locally and red in CI.
