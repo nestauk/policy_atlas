@@ -1,5 +1,36 @@
 # Spec update log
 
+## 2026-12-12 (task 074, review)
+Spec sentences that the review's fixes made incomplete; each proposed in
+[the verification record](../tasks/074-scaling-robustness/verification.md) (§ Spec proposals
+from the review) and accepted by the owner on 2026-12-12.
+* **Update**: [web-api § Error envelope](system/web-api.md) — `confirm_expired` means that no
+  stored compile of the check-in holds the confirmation token.
+* **Update**: [web-api § Check-ins](system/web-api.md) — the compiled preview and its confirm
+  token are stored with the compile's job, so a confirm works on any API process and survives
+  a restart; the token is used once.
+* **Update**: [web-api § SSE](system/web-api.md) — `run.resumed` also follows a deploy
+  hand-back; `stage` is null when the run goes on from a pause; on the user stream it reads
+  as `running`.
+* **Update**: [web-api § Runs](system/web-api.md) — `stop_requested` is set by a person's
+  stop of a running run, not by a deploy's stop.
+* **Update**: [web-api § Runs, § SSE](system/web-api.md) — the cancel of a running run writes
+  `run.stop_requested`, which the task stream sends as `task.updated`.
+* **Update**: [data-flow-queued-ingest](system/data-flow-queued-ingest.md) — the process that
+  walks the run (a worker, or the API where runs are walked inside it) queues and embeds, not
+  "the web server".
+* **Update**: [execution-orchestration § Limits](system/execution-orchestration.md) — the
+  token guard holds back only a new start.
+* **Update**: [web-api § Deployment posture](system/web-api.md) — a failure frame's `code` is
+  one of the API's own codes, or `model_failed` with an empty message; a provider's error
+  text is never sent or stored.
+* **Update**: [web-api § Task Agent](system/web-api.md) — the lost-job sweep runs only on an
+  unbroken heartbeat and never on its own jobs; a turn it failed is not completed later.
+* **Update**: [web-api § Conversations](system/web-api.md) — the preview's reply snippet
+  shows only for a completed turn.
+* **Update**: [web-api § SSE](system/web-api.md) — a hidden tab closes its idle streams after
+  five minutes and sends no timed request.
+
 ## 2026-12-10 (task 074, scaling and robustness)
 Owner-accepted spec changes SC1 to SC10 of [the contract](../tasks/074-scaling-robustness/contract.md)
 (§ Spec items), accepted on 2026-12-09, written as built ([verification](../tasks/074-scaling-robustness/verification.md);
@@ -43,7 +74,8 @@ ADRs 0054 to 0058).
   Theory of change sketch reach a reconnect from the tick store in the database, not one
   process's memory; the tick loses `dropped`; `artefact.section_delta` gains `attempt` and
   `start`; `toc.review_changed` carries `code` and `message`; rows for the missing-paper
-  lookup's and the shortlist note's frames; the shortlist note answers 202 (owner, 11 December).
+  lookup's and the shortlist note's frames; the shortlist note answers 202 (owner, 11 December;
+  the review's `code` and `message` and the shortlist note's frames and 202: owner, 12 December).
 * **Update**: [web-api § Error envelope, § Conversations](system/web-api.md) — `chat_capacity`
   also caps a task at 4 chat turns in flight, beside 2 for each person; a 429 `rate_limited`
   comes from the web firewall, in the same envelope (owner, 11 December).

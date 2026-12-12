@@ -327,7 +327,8 @@ settings:
   on itself. Inside a process, the task holding the fewest places is served first. A walk
   holds no place while it waits on its child walks. The guard reads the account's tokens used
   today; above a set share of the day's cap, new runs wait (and the page says why) while runs
-  in progress finish; a figure that is missing or stale lets runs start. The model-call
+  in progress finish. Only a new start waits: a run that goes on after a check-in answer, a
+  deploy hand-back or a lost worker is still taken; a figure that is missing or stale lets runs start. The model-call
   limits and the token guard are off where their setting is unset.
 
 Each value is read once when a process starts; a value that is not valid stops the process

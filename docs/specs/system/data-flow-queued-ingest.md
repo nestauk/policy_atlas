@@ -1,7 +1,7 @@
 ---
 type: System contract
 title: Data flow of the queued full-text ingest
-description: What the queued full-text reading stage sends between the web server, the queue, the function, the document store and the publishers; what is kept where and for how long; which identifiers appear where. The input to the owner's DPIA addendum (task 057).
+description: What the queued full-text reading stage sends between the process that walks the run, the queue, the function, the document store and the publishers; what is kept where and for how long; which identifiers appear where. The input to the owner's DPIA addendum (task 057).
 tags: [system, data-flow, privacy, dpia, ingest, queue, "057"]
 timestamp: 2026-12-10
 ---
@@ -16,10 +16,10 @@ the owner's DPIA addendum gates the merge (contract G7).
 ## What changed
 
 Before task 057 the web server fetched and parsed every full-text document itself. Now, in
-the cloud (`ingest_mode = queued`, staging first), the web server puts one message per
-document on a queue and a function fetches, parses and writes that document; the web
-server embeds the text as documents land. On laptops and in tests (`ingest_mode =
-in_process`) the same per-document code runs on threads inside the web server, so the data
+the cloud (`ingest_mode = queued`, staging first), the process that walks the run (a worker, or the API where runs are
+walked inside it) puts one message per document on a queue and a function fetches, parses
+and writes that document; that process embeds the text as documents land. On laptops and in tests (`ingest_mode =
+in_process`) the same per-document code runs on threads inside the process that walks the run, so the data
 never leaves the machine.
 
 ## Services and what each sees

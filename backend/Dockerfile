@@ -55,6 +55,8 @@ COPY --from=builder --chown=app:app /app/ops-ui ./ops-ui
 RUN python -m compileall -q /app/.venv /app/src
 
 ENV PATH="/app/.venv/bin:$PATH"
+# Log and metric lines go out as they are written: none is held in a buffer when the process stops.
+ENV PYTHONUNBUFFERED=1
 
 # The release number (scripts/deploy.sh passes the deploy workflow's run
 # number, which only grows). A worker that sees a newer release running stops

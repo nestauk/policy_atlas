@@ -1091,8 +1091,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 
 ### Work to do
 
-- A review of the run queue, worker and stream code by a second model family (Codex) is owed: it
-  was at its spend cap, and a Claude reader stood in. Condition: Codex has quota again.
 - **Now** Small leftovers: `Worker.wait_idle` exists for tests only (`runtime/worker.py`); `TickHub._fan_out` keeps a `message`
   parameter it does not use (two Theory of change stream test files assert on it,
   `core/liveness.py`); `token_day.weighted_tokens(prompt=, completion=)` keeps the older words
@@ -1896,10 +1894,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - `infra/infra/policy_atlas_stack.py`: The tracing sidecar image (`TRACING_AGENT_IMAGE`, the
   CloudWatch agent) is pinned by tag, not by digest, so a re-pushed tag changes what runs.
   Condition: the next change to the sidecar; then pin the digest.
-- `backend/Dockerfile`: The image does not set `PYTHONUNBUFFERED`. Background threads that are
-  not stopped at shutdown can still write to standard output while the process exits (exit code
-  134), and the last buffered log and metric lines are lost. Condition: missing last lines are seen
-  in a stopped task's log.
 - `worker.py`: A worker's id is its container metadata address
   (`ECS_CONTAINER_METADATA_URI_V4`), or the host name where there is none, so two workers on one
   host with no such address share an id (local set-ups only). Condition: two local workers are

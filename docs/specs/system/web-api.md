@@ -154,8 +154,9 @@ owner already has `RUNS_PER_USER` runs waiting or running, counted on the
 tasks they own; administrators are exempt. There is no deployment-wide
 refusal: a start over the deployment's room waits in the queue, § Runs) | `task_quota` (the caller has created
 `TASK_QUOTA_PER_YEAR` tasks in the last 365 days; administrators are
-exempt — task 064a Q8) | `confirm_expired` (a check-in confirmation
-arrived after its window — task 064a Q15) · 422 `validation_error`
+exempt — task 064a Q8) | `confirm_expired` (no stored compile of this
+check-in holds the confirmation token: it was never compiled, or it was
+already used; compile again) · 422 `validation_error`
 (Pydantic detail list under `details`, assert on `loc`/`type` not `msg`;
 also the code for a non-admin passing `owner_email` and for a PATCH body
 carrying both `visibility` and `project_ids` — not a third semantic) ·
@@ -416,7 +417,9 @@ change its projects."
   `agent_turn.completed` or `agent_turn.failed`. A replay of a settled turn
   sends its `agent_turn.completed` again. A turn whose process stopped before
   it ended is failed by a sweep with the code `lost`, so the browser is always
-  told; the browser also stops waiting after a set time. The turn finishes and
+  told; the browser also stops waiting after a set time. A process runs the
+  sweep only while its own heartbeat has run without a gap, and never on its
+  own jobs. A turn the sweep failed is not completed later. The turn finishes and
   persists whether or not the client stays connected. A gate decision, an
   answer or a longlist action ends the same way. `TaskAgentTurnOut` (and the transcript turn) carries
   `question`, the planner's clarifying question, above its `suggestions`.
@@ -556,7 +559,7 @@ archived conversations are the same 404.
   task), both kinds, newest first, standard `{data, pagination}`
   envelope; each row carries a `latest_turn_preview` (bounded snippet of
   its most recent chat or Task Agent turn, from whichever turn table its
-  `kind` reads). Default listing excludes archived rows; `status=archived`
+  `kind` reads; the reply snippet shows only for a completed turn). Default listing excludes archived rows; `status=archived`
   is the one filter that lists the caller's own archived chats (planning
   conversations are never archived).
 - `GET /conversations/{cid}` → `ConversationOut` (`id`, `task_id`, `kind`,
@@ -664,7 +667,9 @@ archived conversations are the same 404.
   only). A waiting or paused run ends `aborted` at once; a running run ends
   `aborted` at its next step end, with its child walks. A cancelled run
   starts no follow-on. A second cancel, or a cancel of an ended run, answers
-  with the run as it is.
+  with the run as it is. The cancel of a running run writes a
+  `run.stop_requested` event. The task stream sends it as `task.updated`, so
+  the task's other open views read the run again and show it stopping.
 - `GET /api/v1/tasks/{id}/runs` → paginated list (newest first;
   standard `{data, pagination}` envelope — runs accumulate);
   `GET .../runs/{run_id}` → one. Status ∈ `queued | running | paused |
@@ -672,8 +677,8 @@ archived conversations are the same 404.
   until a worker claims it. `started_at` stays the time the start was
   accepted; `first_claimed_at` is when a worker first took it (empty while it
   waits). A waiting run carries `waiting_reason` (`no_worker`, `ceiling`,
-  `token_limit` or `deploy`); a run carries `stop_requested` once a stop is
-  asked, and an ended run names why it ended when the page says so
+  `token_limit` or `deploy`); a running run carries `stop_requested` once a
+  person asks it to stop (a deploy's stop does not set it), and an ended run names why it ended when the page says so
   (`end_reason`: `cancelled`, or `resumes_exhausted` when its worker was lost
   too often, see [execution-orchestration](execution-orchestration.md)
   § Durability).
@@ -716,8 +721,10 @@ archived conversations are the same 404.
   - `{"kind": "abort"}` — mirrors the runner's in-process abort: the plan
     flips to `abandoned` and a `run.finished{status: aborted}` event commits
     in the same transaction, so SSE/replay see the terminal transition.
-  A confirm token lost to restart/eviction → 409 `confirm_expired`
-  (recompile to proceed).
+  The compiled preview and its confirm token are stored in the database
+  with the compile's job, so a confirm works on any API process and survives
+  a restart. The token is used once. A token that no stored compile holds →
+  409 `confirm_expired` (compile again).
   Check-in kind `baseline_confirm` (task 044; Options scoping only — the
   gate after the baseline, on the scoping lattice only): the render quotes
   the plan's Settings; `options[]` are
@@ -900,14 +907,15 @@ running and paused runs as they are, then each change. Access to each task is
 checked before each frame, as on the task stream. A user may hold ten
 streams (task and user streams together) on one API process; one more is
 refused with 429 `stream_limit` and `Retry-After`, and the browser falls back to a
-slow timer.
+slow timer. A tab hidden for five minutes with no run in progress closes its
+streams and opens them again when shown; a hidden tab sends no timed request.
 
 Frame vocabulary (discriminated union, `type` names are contract):
 
 | type | payload (summary) | source |
 |---|---|---|
 | `run.status` | `{capability_run_id, status}` | walk open/park/finish/interrupt; `status: queued` when a run waits (the `run.queued` event: a new start, a paused run continuing, a run handed back by a deploy) |
-| `run.resumed` | `{capability_run_id, stage, label}` | a run that lost its worker goes on from its last finished step on another worker; `stage` names the step that runs again |
+| `run.resumed` | `{capability_run_id, stage, label}` | a run goes on from its last finished step on another worker, after its worker was lost or after a deploy handed it back; `stage` names the step that runs again, null when the run goes on from a pause. On the user stream it reads as `run.status` `running` |
 | `stage.restarted` | `{stage, capability_run_id}` | a step that was cut runs again: the client drops that stage's partial output |
 | `agent_turn.completed` · `agent_turn.failed` | `{client_turn_id, turn_index, turn}` · `{client_turn_id, turn_index, code, message}` | the end of a Task Agent turn the route accepted with 202; `code: lost` when the process that ran it stopped |
 | `plan.patch_failed` | `{job_id, code, message}` | a plan edit accepted with 202 failed (a success is `plan.updated`) |
@@ -928,7 +936,7 @@ Frame vocabulary (discriminated union, `type` names are contract):
 | `checkin.pending` | the full check-in resource | `steering.pause` |
 | `checkin.resolved` | `{check_in_id, response, decided_by}` | `steering.decision` |
 | `plan.updated` | `{plan, version}` | plan row supersession |
-| `task.updated` | `{name?, question?, status?}` | lifecycle audit events |
+| `task.updated` | `{name?, question?, status?}` | lifecycle audit events; a stop asked for a running run |
 | `tick` | `{stage?, activity, done, total, unit, section, heartbeat, ephemeral: true}` (`done`, `total`, `unit` and `section` null when absent) | **ephemeral channel** — never persisted, never state-bearing, no `id:` |
 | `artefact.section_delta` | `{index, text, mode: "append" \| "replace", attempt, start, occurred_at, ephemeral: true}` | **ephemeral**: prose appended to the section being written (task 058); display-only, never replayed; `attempt` (the section's restart counter) and `start` (where `text` begins in that attempt's draft) let the client drop a cut attempt's text and not show text twice after a reconnect |
 | `artefact.section_revising` | `{index, spans: [{start, end}], occurred_at, ephemeral: true}` | **ephemeral**: the sentences the judge failed, sent before the repair (task 058); display-only, never replayed |
@@ -1029,7 +1037,9 @@ marks other walks as dead nor re-dispatches anything: the queue and the
 leases cover runs found at start
 ([execution-orchestration](execution-orchestration.md) § Durability). A
 job of a route that answered 202, left by a process that died, is failed by
-a sweep that every API process runs, and the stream says so.
+a sweep that every API process runs, and the stream says so. In a failure
+frame, `code` is one of the API's own error codes, or `model_failed` with an
+empty message. A model provider's error text is never sent or stored.
 
 **Deploys.** Each database migration states whether the release before it
 can run on the schema it leaves. If it can, the deploy **rolls**: new

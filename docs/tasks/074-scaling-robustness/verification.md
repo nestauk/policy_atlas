@@ -2599,3 +2599,33 @@ Each was checked against the code. File names are under `docs/specs/system/`.
     turn."
 11. `web-api.md`, the user stream. Add: "A tab hidden for five minutes with no run in progress
     closes its streams and opens them again when shown; a hidden tab sends no timed request."
+
+### The owner's rulings on the review's items (12 December)
+
+The owner ruled: "I accept your recommendations", with three rulings of their own: item 8
+"fine", item 18 "not needed", item 19 "not needed". Pull request #174 was opened on the
+owner's word ("Open the PR") before these rulings.
+
+| # | Ruled | What was done |
+|---|---|---|
+| 1 to 4 | Accepted | Nothing more to build. The value of `run_ceiling` is set from the load test, before `worker_mode` goes to `service` |
+| 5 | Deferred | Entry in `docs/deferred.md`; watch for duplicate events when the load test restarts the writer |
+| 6 | A later task | Entry in `docs/deferred.md` |
+| 7 | Deferred | Entry in `docs/deferred.md` |
+| 8 | "Fine": left as it is | A deactivated person's open stream is not ended; entry in `docs/deferred.md` |
+| 9 | At the first staging deploy | Pin the sidecar image's digest then; entry in `docs/deferred.md` |
+| 10 | Accepted | Rubric G6 reworded; the fetch span stays in `docs/deferred.md` |
+| 11 | Deferred | Entry in `docs/deferred.md` |
+| 12 | Accepted | `ENV PYTHONUNBUFFERED=1` in `backend/Dockerfile`, so it goes out with the first staging deploy; its deferred entry is removed |
+| 13 | Accepted | The weakened test stands; entry in `docs/deferred.md` |
+| 14 | Accepted | Contract D5 reworded: 3 tries in all |
+| 15 | Accepted | The attribution in `docs/specs/log.md` is corrected |
+| 16 | Accepted, all eleven | Applied in `docs/specs/system/` (`web-api.md`, `data-flow-queued-ingest.md`, `execution-orchestration.md`), each with a line in `docs/specs/log.md` |
+| 17 | Confirmed | The feedback follow-ups request takes one `task_id`, by the owner's direction of 10 December, confirmed on 12 December |
+| 18 | Not needed | No second polish round: the review's frontend fixes changed behaviour only |
+| 19 | Not needed | No Codex review of this slice; its deferred entry is removed. Rubric Core 8 holds with that skip, justified in writing here |
+| 20 | Accepted | The round 3 fixes stand without a further read |
+
+`ENV PYTHONUNBUFFERED=1` was added after the last full gate. It changes no code path that a
+test runs: the checks after it were `okf-validate`, `audit-paths` and `rules-check`, and
+the pull request's CI builds the tree.
