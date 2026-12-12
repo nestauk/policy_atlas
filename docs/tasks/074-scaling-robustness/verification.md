@@ -598,7 +598,8 @@ A read-only `deep-reasoner` checked all 121 rubric boxes against the code at feb
 
 - *Needs staging or the load test:* 39 boxes (the table says what will show each).
 - *Later phase by design:* the review stack (Core 8); the V2 removal steps a person runs (I1 to I6); the targets after the load test (G9); AWS's answers on the token cap and the function-copy limit (E8, the owner asks).
-- *Records for the close-out (step 8 writes them against the final code):* `docs/deferred.md` entries for the deferred candidates in the review handoff (Core 7); the keep-alive and forwarded-headers values with `backend/Dockerfile:76` (J2); query plans before and after for the indexes of revision `216c9b734c10` and `ix_task_owner` (D9: plans are recorded for three indexes only); a per-feature parity answer for the planned replacement of Langfuse tracing (G7; the record so far is the gitignored `research/G7-parity.md`).
+- *Records since added to this file:* the server's connection settings (J2, below); query plans before and after for the 16 indexes of revision `216c9b734c10` and for `ix_task_owner` (D9, below).
+- *Records for the close-out (step 8 writes them against the final code; the build phase may not write durable records):* `docs/deferred.md` entries from the deferred candidates in the review handoff (Core 7); a per-feature parity answer for the planned replacement of Langfuse tracing (G7; the record so far is the gitignored `research/G7-parity.md`, and the comparison needs traces from staging).
 - *Waiting for the owner:* nothing from the build phase; the rulings below are made.
 - *Known and untested:* a process that makes a model call before its first recount of live workers would size itself as if alone.
 
