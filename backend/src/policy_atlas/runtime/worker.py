@@ -747,7 +747,8 @@ class Worker:
             now = self.clock()
             # A wake that comes while the heartbeat fails is dropped: the next scan looks.
             woken = self._wake.is_set()
-            self._wake.clear()
+            if woken:
+                self._wake.clear()
             # After an outage the heartbeat is the first statement sent: nothing
             # here runs until the heartbeat thread has written one again.
             beating = self._beating
@@ -789,6 +790,8 @@ class Worker:
             _local_workers.discard(self)
         # A run given up here may be another worker's now: a walk of this
         # worker still going starts no new model call (the new holder repeats its step).
+        # shortcut: this gate stays for the life of the process (which is about to
+        # exit); remove it when the given-up walks return if a process ever outlives a stop.
         tracing.set_model_call_gate(self, None if wait_for_runs else self._refuse_own_walks)
         if self.protection is not None and self._protected_until is not None:
             self.protection.release()

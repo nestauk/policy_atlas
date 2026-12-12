@@ -102,6 +102,30 @@ def test_a_run_whose_end_write_failed_is_given_back_and_the_next_claim_ends_it(
             delete_task_data(conn, task_id)
 
 
+def test_a_run_whose_end_write_fails_every_time_is_given_back_only_up_to_the_resume_limit(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_a: Any, **_k: Any) -> None:
+        raise RuntimeError("it broke")
+
+    monkeypatch.setattr(run_queue, "_walk", broken)
+    monkeypatch.setattr(continuation, "end_walk_tree", broken)
+    task_id, run_id = _queued_run(engine)
+    taker = _worker(engine)
+    try:
+        for _ in range(run_queue.CRASH_RESUME_LIMIT + 1):
+            _run_once(taker)
+            assert _row(engine, run_id)["claimed_by"] is None
+        _run_once(taker)
+        row = _row(engine, run_id)
+        assert (row["status"], row["claimed_by"]) == ("running", taker.worker_id)
+        assert taker.scan() == []
+    finally:
+        taker.stop()
+        with engine.begin() as conn:
+            delete_task_data(conn, task_id)
+
+
 @pytest.mark.usefixtures("walk_raises_and_its_end_fails_once")
 def test_a_cancel_of_a_run_given_back_ends_it_aborted(engine: Engine) -> None:
     task_id, run_id = _queued_run(engine)

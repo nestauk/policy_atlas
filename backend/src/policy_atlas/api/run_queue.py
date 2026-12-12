@@ -605,8 +605,11 @@ def _hand_back(engine: Engine, claim: Claim) -> None:
     would stay ``running`` under it for ever. Clearing ``claimed_by`` (only
     while this claim still holds the run) makes the run one with no live
     worker: the next claim takes it as a lost run, and ends or resumes it by
-    the usual rules (a cancelled run ends ``aborted``). A failure here is
-    logged; the run is then taken over when this process stops.
+    the usual rules (a cancelled run ends ``aborted``). Each such claim counts
+    one crash resume, and a run past :data:`CRASH_RESUME_LIMIT` is not given
+    back again: an end write that fails every time would otherwise be tried in
+    a loop with no pause. That run, like one whose hand-back fails (logged),
+    is taken over when this process stops.
     """
     held = claim.held
 
@@ -618,6 +621,7 @@ def _hand_back(engine: Engine, claim: Claim) -> None:
                 .where(capability_run.c.claimed_by == held.worker_id)
                 .where(capability_run.c.fence == held.number)
                 .where(capability_run.c.status == "running")
+                .where(capability_run.c.crash_resumes <= CRASH_RESUME_LIMIT)
                 .values(claimed_by=None)
             )
 
