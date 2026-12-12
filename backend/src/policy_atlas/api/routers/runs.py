@@ -38,8 +38,8 @@ from policy_atlas.api.run_queue import (
     cancel_run,
     check_user_capacity,
     queue_run,
+    token_guard_holds,
     waiting_reason,
-    wake,
 )
 from policy_atlas.api.settings import Settings
 from policy_atlas.api.titles import TitleWriter, in_background, name_task_from_question
@@ -52,6 +52,7 @@ from policy_atlas.runtime.capability_registry import (
     latest_approved_plan_row,
     validate_plan,
 )
+from policy_atlas.runtime.worker import wake_local_workers
 from policy_atlas.theory_of_change.store import has_graph
 
 log = structlog.get_logger()
@@ -143,7 +144,7 @@ def create_run(
         except RunRefused as exc:
             raise ApiConflict(exc.reason, exc.message) from None
         created = queued_run_out(conn, task_id=task_id, capability_run_id=walk_id)
-    wake()
+    wake_local_workers()
     if toc_question is not None:
         question = toc_question
 
@@ -207,7 +208,10 @@ def list_runs(
         pauses = walk_pauses(conn, task_id=task_id, walk_ids=walk_ids)
         waiting = {
             row["capability_run_id"]: waiting_reason(
-                conn, status=row["status"], stop_reason=row["stop_reason"]
+                conn,
+                status=row["status"],
+                stop_reason=row["stop_reason"],
+                token_held=token_guard_holds(row),
             )
             for row in rows
             if row["status"] == "queued"
@@ -250,7 +254,12 @@ def get_run(
         stages = _walk_stages(conn, task_id, [run_id]) if row is not None else {}
         pauses = walk_pauses(conn, task_id=task_id, walk_ids=[run_id]) if row is not None else {}
         waiting = (
-            waiting_reason(conn, status=row["status"], stop_reason=row["stop_reason"])
+            waiting_reason(
+                conn,
+                status=row["status"],
+                stop_reason=row["stop_reason"],
+                token_held=token_guard_holds(row),
+            )
             if row is not None
             else None
         )
@@ -291,7 +300,7 @@ def cancel_task_run(
             raise HTTPException(status_code=404, detail="resource not found")
         out = queued_run_out(conn, task_id=task_id, capability_run_id=run_id)
     # The checks that waited behind the run may be queued now.
-    wake()
+    wake_local_workers()
     return out
 
 
@@ -374,7 +383,7 @@ def start_toc_check(
             )
         except RunRefused as exc:
             raise ApiConflict(exc.reason, exc.message) from None
-    wake()
+    wake_local_workers()
     return walk_id
 
 
@@ -402,7 +411,10 @@ def queued_run_out(conn: Connection, *, task_id: uuid.UUID, capability_run_id: u
     return run_out(row).model_copy(
         update={
             "waiting_reason": waiting_reason(
-                conn, status=row["status"], stop_reason=row["stop_reason"]
+                conn,
+                status=row["status"],
+                stop_reason=row["stop_reason"],
+                token_held=token_guard_holds(row),
             )
         }
     )

@@ -385,7 +385,7 @@ def test_start_drafts_then_checks_and_the_thread_stays_open(
 def test_a_check_already_following_the_draft_is_not_minted_twice(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
-    from policy_atlas.api.toc_start import run_toc_sequence
+    from policy_atlas.api.toc_start import follow_draft
 
     task_id, plan_row = seed_toc(engine)
     cleanup.append(task_id)
@@ -402,8 +402,12 @@ def test_a_check_already_following_the_draft_is_not_minted_twice(
         io=NullIO(),
         session_id=task_id,
     )
-    assert run_toc_sequence(engine, task_id=task_id, first_outcome=draft)
-    assert not run_toc_sequence(engine, task_id=task_id, first_outcome=draft)
+    assert draft.capability_run_id is not None
+    for follows in (True, False):
+        with engine.begin() as conn:
+            assert follow_draft(
+                conn, task_id=task_id, walk_id=draft.capability_run_id, status=draft.status
+            ) is follows
     assert [w.context["toc_walk"] for w in _walks(engine, task_id)] == ["draft", "check"]
 
 

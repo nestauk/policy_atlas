@@ -14,9 +14,10 @@ import uuid
 from typing import Any
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.engine import Engine
 
+from policy_atlas.api.longlist_actions import add_option
 from policy_atlas.core.schema import (
     capability_run,
     evidence_scope,
@@ -50,7 +51,6 @@ from tests.runtime.test_option_search import (
     _design,
     _longlist_plan,
     _seed_longlist,
-    _seed_option,
     _seed_walk,
 )
 from tests.runtime.test_runner import _base_plan, _cleanup, _runner_backends
@@ -241,34 +241,49 @@ def test_only_a_longlist_walk_s_option_search_is_marked_acquire_only(
     """AM4: the flag rides the scope's context when the walk has a parent."""
     monkeypatch.setattr(runner_module, "run_plan", lambda *args, **kwargs: None)
     task_id: uuid.UUID | None = None
+    parent: uuid.UUID | None = None
     try:
         task_id, scope_id, plan_id = _seed_longlist(engine, _longlist_plan())
-        parent = _seed_walk(engine, task_id, scope_id, plan_id)
-        option_id = _seed_option(engine, task_id, "Own", "added_by_you")
-        plan_row = {
-            "plan_id": plan_id,
-            "version": 1,
-            "payload": _longlist_plan().model_dump(mode="json"),
-        }
-        contexts: dict[str, Any] = {}
-        for label, parent_id in (("child", parent), ("add", None)):
-            option_search.run_option_search(
-                engine,
-                task_id=task_id,
-                plan_row=plan_row,
-                design=_design("Own"),
-                option_id=option_id,
-                parent_capability_run_id=parent_id,
-                backends=_runner_backends(),
-                user_id=None,
+        added = add_option(
+            engine,
+            task_id=task_id,
+            words="own",
+            design=_design("Own"),
+            backends=_runner_backends(),
+            user_id="user-1",
+            user_cap=None,
+        )
+        # A task holds one active parentless run: the add's search ends before the walk.
+        with engine.begin() as conn:
+            conn.execute(
+                update(capability_run)
+                .where(capability_run.c.capability_run_id == added.capability_run_id)
+                .values(status="interrupted", ended_at=func.now())
             )
-            with engine.connect() as conn:
+        parent = _seed_walk(engine, task_id, scope_id, plan_id)
+        [child] = option_search.dispatch_option_searches(
+            engine,
+            task_id=task_id,
+            parent_id=parent,
+            plan_row={
+                "plan_id": plan_id,
+                "version": 1,
+                "payload": _longlist_plan().model_dump(mode="json"),
+            },
+            suggest_run_id=None,
+            backends=_runner_backends(),
+            session_id=task_id,
+        )
+        contexts: dict[str, Any] = {}
+        with engine.connect() as conn:
+            for label, walk_id in (("child", child), ("add", added.capability_run_id)):
                 contexts[label] = conn.execute(
-                    select(evidence_scope.c.context)
-                    .where(evidence_scope.c.task_id == task_id)
-                    .where(evidence_scope.c.purpose == "targeted")
-                    .order_by(evidence_scope.c.created_at.desc())
-                    .limit(1)
+                    select(evidence_scope.c.context).where(
+                        evidence_scope.c.evidence_scope_id
+                        == select(capability_run.c.evidence_scope_id)
+                        .where(capability_run.c.capability_run_id == walk_id)
+                        .scalar_subquery()
+                    )
                 ).scalar_one()
         assert contexts["child"][ACQUIRE_ONLY_KEY] is True
         assert ACQUIRE_ONLY_KEY not in contexts["add"]
@@ -279,4 +294,6 @@ def test_only_a_longlist_walk_s_option_search_is_marked_acquire_only(
             TARGETED_CHAIN
         )
     finally:
+        if parent is not None:
+            option_search._stop_progress_poll(parent)
         _cleanup(engine, task_id)

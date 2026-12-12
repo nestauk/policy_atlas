@@ -275,6 +275,7 @@ def _latest_turn_preview(
         select(
             task_agent_transcript.c.user_message,
             task_agent_transcript.c.reply,
+            task_agent_transcript.c.status,
             task_agent_transcript.c.completed_at,
         )
         .where(task_agent_transcript.c.conversation_id == row["id"])
@@ -283,9 +284,11 @@ def _latest_turn_preview(
     ).mappings().one_or_none()
     if latest is None:
         return None
+    # A pending turn's reply is the text so far, for its caller's stream only.
+    reply = latest["reply"] if latest["status"] == "completed" else None
     return LatestTurnPreviewOut(
         user_message=_preview_snippet(latest["user_message"]) or "",
-        reply_snippet=_preview_snippet(latest["reply"]),
+        reply_snippet=_preview_snippet(reply),
         at=latest["completed_at"],
     )
 

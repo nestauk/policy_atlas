@@ -46,6 +46,9 @@ from tests.runtime.step_checks import (
 
 __all__ = ["held_connections", "tasks"]
 
+#: The graph's steps this file tests.
+_STEPS = ["characterise", "select", "group", "synthesise"]
+
 # --- stubs that count their calls and run a hook inside each ---------------------------
 
 
@@ -252,7 +255,7 @@ def _until_released(started: threading.Event, release: threading.Event) -> Calla
     return hook
 
 
-@pytest.mark.parametrize("component", ["characterise", "select", "group", "synthesise"])
+@pytest.mark.parametrize("component", _STEPS)
 def test_a_stop_during_a_slow_report_step_is_not_held_up_by_it(
     engine: Engine, tasks: Any, component: str
 ) -> None:

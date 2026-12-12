@@ -7,9 +7,8 @@ A theory of change runs two walks, each under its own intent record with
   with the approved plan; Start (``POST /runs``) opens it through
   ``_dispatch_run``;
 - the **check walk** starts by itself the moment the draft walk succeeds:
-  :func:`run_toc_sequence` mints it with :func:`admit_and_mint` and runs it
-  inline on the worker that ran the draft (one hop, never twice for the same
-  draft).
+  :func:`follow_draft` stores it ``queued`` inside the transaction that ends
+  the draft (one hop, never twice for the same draft).
 
 Restart rule: Start on a task that already has a graph mints a full check
 walk instead of drafting again (:func:`start_scope`), so a check that failed
@@ -260,35 +259,6 @@ def _check_follows(conn: Connection, *, task_id: uuid.UUID, draft_run_id: uuid.U
         ).first()
         is not None
     )
-
-
-def run_toc_sequence(
-    engine: Engine,
-    *,
-    task_id: uuid.UUID,
-    first_outcome: RunPlanOutcome,
-) -> bool:
-    """Follow a finished theory-of-change walk: draft → check, one hop.
-
-    Posts the walk's chat line (:func:`post_walk_message`), then stores the
-    check that follows a successful draft (:func:`follow_draft`) in a
-    transaction of its own. A worker does the second inside the transaction
-    that ends the draft instead.
-
-    Args:
-        engine: Database engine.
-        task_id: The task.
-        first_outcome: The walk that just ended.
-
-    Returns:
-        Whether a check walk was queued.
-    """
-    post_walk_message(engine, task_id=task_id, ended=first_outcome)
-    walk_id = first_outcome.capability_run_id
-    if walk_id is None:
-        return False
-    with engine.begin() as conn:
-        return follow_draft(conn, task_id=task_id, walk_id=walk_id, status=first_outcome.status)
 
 
 def post_walk_message(engine: Engine, *, task_id: uuid.UUID, ended: RunPlanOutcome) -> None:

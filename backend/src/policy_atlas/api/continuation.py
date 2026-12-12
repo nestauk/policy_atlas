@@ -925,23 +925,15 @@ def _persist_change_plan(
             "option_id": "change_plan",
             **_baseline_gate_decision(pause.payload, state),
         },
+        touch=False,
     )
-    conn.execute(
-        update(capability_run)
-        .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.capability_run_id == pause.capability_run_id)
-        .values(status="aborted", ended_at=datetime.now(UTC))
-    )
-    events.append(
+    end_run(
         conn,
         task_id=task_id,
-        run_id=pause.run_id,
-        event_type="run.finished",
-        payload={
-            "capability_run_id": str(pause.capability_run_id),
-            "status": "aborted",
-            "reason": "change_plan",
-        },
+        walk_id=pause.capability_run_id,
+        status="aborted",
+        reason="change_plan",
+        event_run_id=pause.run_id,
     )
     log.info("continuation.change_plan", task_id=str(task_id), actor=actor)
     return AnswerResult(pause.capability_run_id, decision_id, False)

@@ -41,8 +41,8 @@ from policy_atlas.api.run_queue import (
     check_user_capacity,
     queue_run,
     run_end_facts,
+    token_guard_holds,
     waiting_reason,
-    wake,
 )
 from policy_atlas.core import run_status
 from policy_atlas.core.schema import (
@@ -68,6 +68,7 @@ from policy_atlas.runtime.scoping_plan import (
     scoping_scope_context,
     shortlist_proposal_stale,
 )
+from policy_atlas.runtime.worker import wake_local_workers
 
 log = structlog.get_logger()
 
@@ -179,7 +180,7 @@ def admit_and_mint(
             start_surface=start_surface,
             shortlist_suggest=shortlist_suggest,
         )
-    wake()
+    wake_local_workers()
     return admitted
 
 
@@ -194,7 +195,9 @@ def admit_and_mint_in(
     start_surface: str = "confirm_baseline",
     shortlist_suggest: bool | None = None,
 ) -> AdmittedLonglist:
-    """:func:`admit_and_mint` inside the caller's transaction (call :func:`wake` after it commits).
+    """:func:`admit_and_mint` inside the caller's transaction.
+
+    Call :func:`wake_local_workers` after it commits.
 
     A worker opens the unattended longlist that follows a baseline this way,
     inside the transaction that ends the baseline.
@@ -491,7 +494,12 @@ def opened_run(engine: Engine, *, task_id: uuid.UUID, capability_run_id: uuid.UU
             .where(capability_run.c.task_id == task_id)
             .where(capability_run.c.capability_run_id == capability_run_id)
         ).mappings().one()
-        waiting = waiting_reason(conn, status=row["status"], stop_reason=row["stop_reason"])
+        waiting = waiting_reason(
+            conn,
+            status=row["status"],
+            stop_reason=row["stop_reason"],
+            token_held=token_guard_holds(row),
+        )
     return LatestRun(
         capability_run_id=row["capability_run_id"],
         status=row["status"],

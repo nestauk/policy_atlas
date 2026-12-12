@@ -63,6 +63,10 @@ from tests.runtime.test_runner import _base_plan, _cleanup, _seed_task
 
 __all__ = ["held_connections"]
 
+#: The graph's steps this file tests (``screen`` covers the abstract, full-text and
+#: screen-in passes; ``appraise`` makes no slow call, so it has a cut test only).
+_STEPS = ["acquire", "screen", "classify", "appraise", "ingest_full_text", "extract"]
+
 _ABSTRACT = "Inclusionary zoning raised the supply of affordable homes in the city."
 
 

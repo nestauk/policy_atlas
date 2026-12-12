@@ -80,7 +80,6 @@ from policy_atlas.api.routers.common import (
     active_parentless_walk,
     effective_limits,
 )
-from policy_atlas.api.run_queue import wake
 from policy_atlas.api.settings import Settings
 from policy_atlas.api.stage_vocabulary import STAGE_PRESENTATION, STAGE_ROW
 from policy_atlas.api.titles import TitleWriter, in_background, name_task_from_question
@@ -143,6 +142,7 @@ from policy_atlas.runtime.task_agent_scoping import (
 )
 from policy_atlas.runtime.task_plan import TaskPlan, _enabled_components
 from policy_atlas.runtime.toc_plan import DEFAULT_PUBLISHED_AFTER, TOC_WALK_CHECK
+from policy_atlas.runtime.worker import wake_local_workers
 
 log = structlog.get_logger()
 
@@ -929,7 +929,7 @@ def _dispatch_gate_turn(
             if outcome.continue_walk is not None:
                 # The decision put the paused walk back in the queue, as the
                 # same decision taken on the card does; a worker continues it.
-                wake()
+                wake_local_workers()
             return result
 
         return finish(
@@ -1091,9 +1091,11 @@ def create_task_agent_turn(
                         engine, task_id=task_id, transcript_id=phase_one.transcript_id
                     )
                     with engine.begin() as conn:
-                        _turn_ended(
-                            conn, task_id, payload.client_turn_id, row.turn_index, code=code
-                        )
+                        # A turn the lost-job sweep ended keeps that end: no second frame.
+                        if not transcript_rows.swept(conn, phase_one.transcript_id):
+                            _turn_ended(
+                                conn, task_id, payload.client_turn_id, row.turn_index, code=code
+                            )
                 except Exception:
                     log.exception("task_agent.turn.fail_write_failed", task_id=str(task_id))
             else:

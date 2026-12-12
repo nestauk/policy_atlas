@@ -25,9 +25,8 @@ import functools
 import json
 import os
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol, TypedDict, cast
 
@@ -183,8 +182,7 @@ class LocalQueueClient:
     if any handler raised, the first error is raised after the rest have finished.
 
     With ``workers == 0`` (inline mode) each document runs on the caller's thread,
-    one after another; used with ``inline_connect`` on a test's rolled-back
-    connection.
+    one after another.
 
     Args:
         handler: The per-document handler (``make_ingest_handler``).
@@ -365,28 +363,6 @@ class SqsQueueClient:
             ))
         log.info("ingest.queue_sent", sent=len(sent), failed=len(failed), unknown=unknown)
         return SendResult(sent=sent, failed=failed)
-
-
-@contextmanager
-def _savepoint(conn: Connection) -> Iterator[Connection]:
-    with conn.begin_nested():
-        yield conn
-
-
-def inline_connect(conn: Connection) -> ConnectFactory:
-    """A connection factory that hands back ``conn`` inside a savepoint.
-
-    Pairs with the inline local client: "a short transaction that commits" is a
-    savepoint released on the caller's connection, so a test's rolled-back
-    connection still rolls everything back.
-
-    Args:
-        conn: The caller's open connection.
-
-    Returns:
-        The factory.
-    """
-    return lambda: _savepoint(conn)
 
 
 def build_queue_client(

@@ -21,7 +21,7 @@ import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
 from fastapi import HTTPException
@@ -31,6 +31,9 @@ from sqlalchemy.engine import Connection, Engine
 from policy_atlas.core import events, tracing
 from policy_atlas.core.schema import model_job, task_agent_transcript, worker
 from policy_atlas.theory_of_change.review import REVIEW_FINISHED
+
+if TYPE_CHECKING:
+    from policy_atlas.runtime.worker import Worker
 
 log = structlog.get_logger()
 
@@ -87,6 +90,40 @@ AGENT_TURN_COMPLETED = "agent_turn.completed"
 AGENT_TURN_FAILED = "agent_turn.failed"
 
 
+def _for_the_person(exc: BaseException) -> bool:
+    """Whether an exception is one of this API's own errors, written for the person.
+
+    Only these carry a ``code`` and ``message`` a failure frame may show. Any
+    other exception's attributes are not trusted: a model provider's error
+    (``openai.APIError``) carries the provider's own code and text, which can
+    name cloud roles and account ids.
+    """
+    # Imported here: these modules import this one, directly or through the app.
+    from policy_atlas.api.app import ApiCapacity, ApiConflict, ApiNotFound, ApiUnprocessable
+    from policy_atlas.api.assessment_start import AssessmentRefused
+    from policy_atlas.api.longlist_start import LonglistRefused
+    from policy_atlas.api.missing_paper import LookupUnavailable
+    from policy_atlas.api.run_queue import RunRefused
+    from policy_atlas.api.toc_start import TocRefused
+    from policy_atlas.core.uploads import UploadRefused
+    from policy_atlas.theory_of_change.edits import EditRefused
+
+    return isinstance(
+        exc,
+        ApiConflict
+        | ApiUnprocessable
+        | ApiNotFound
+        | ApiCapacity
+        | EditRefused
+        | UploadRefused
+        | RunRefused
+        | LonglistRefused
+        | TocRefused
+        | AssessmentRefused
+        | LookupUnavailable,
+    )
+
+
 def error_code(exc: BaseException) -> str:
     """The short code a failure frame carries for an exception.
 
@@ -94,12 +131,12 @@ def error_code(exc: BaseException) -> str:
         exc: What the work raised.
 
     Returns:
-        The exception's own ``code`` when it has one (the API's error classes
-        do), ``not_found`` for a missing row, ``invalid`` for a refused input,
-        else ``model_failed``.
+        The code of one of the API's own errors written for the person (see
+        :func:`_for_the_person`), ``not_found`` for a missing row, ``invalid``
+        for a refused input, else ``model_failed``.
     """
     code = getattr(exc, "code", None)
-    if isinstance(code, str) and code:
+    if _for_the_person(exc) and isinstance(code, str) and code:
         return code
     if isinstance(exc, HTTPException) and exc.status_code >= 500:
         return "model_failed"
@@ -112,25 +149,25 @@ def error_code(exc: BaseException) -> str:
     return "model_failed"
 
 
-def error_message(exc: BaseException) -> str:
+def error_message(exc: BaseException) -> str | None:
     """The message a failure frame carries: what the API's error answer says for it.
 
     Args:
         exc: What the work raised.
 
     Returns:
-        The exception's own ``message`` when it has one (the API's error
-        classes do), an HTTP exception's message as the error answer shows
-        it, else ``internal server error``.
+        The message of one of the API's own errors written for the person, an
+        HTTP exception's message as the error answer shows it, else ``None``
+        (the browser shows its own sentence).
     """
     from policy_atlas.api.app import http_error_message  # the app imports this module
 
     message = getattr(exc, "message", None)
-    if isinstance(message, str) and message:
+    if _for_the_person(exc) and isinstance(message, str) and message:
         return message
     if isinstance(exc, HTTPException):
         return http_error_message(exc)
-    return "internal server error"
+    return None
 
 
 def _event_payload(
@@ -327,24 +364,35 @@ def _process_alive(owner: Any, lease_s: float) -> Any:
     )
 
 
-def sweep_lost(engine: Engine, *, lease_s: float) -> int:
+def sweep_lost(engine: Engine, sweeper: Worker) -> int:
     """Fail the jobs and Task Agent turns whose process has no live heartbeat.
 
     A process's heartbeat is live while its ``worker`` row was written within
-    the last ``lease_s`` seconds. Each job ended here gets its kind's failure
-    event with the code ``lost``, in the same transaction.
+    the last lease (``lease_s``) seconds. The sweeping process judges others
+    only while its own heartbeats have run without a gap for the streak the
+    claim of an expired run needs (:meth:`Worker.may_claim_expired`): after a
+    database outage every process renews its heartbeat before any is judged
+    dead. It never ends its own jobs. Each job ended here gets its kind's
+    failure event with the code ``lost``, in the same transaction; each turn
+    ended here gets ``agent_turn.failed`` and loses its ``owner_process``, so a
+    late completion of it is refused (see :mod:`policy_atlas.api.transcript_rows`).
 
     Args:
         engine: Database engine.
-        lease_s: How old a heartbeat may be before its process counts as gone.
+        sweeper: This process's worker (its heartbeat, its lease and its id).
 
     Returns:
         How many jobs and turns were ended.
     """
+    if not sweeper.may_claim_expired():
+        return 0
+    lease_s = sweeper.config.lease_s
+    own = sweeper.worker_id
     with engine.begin() as conn:
         lost_jobs = conn.execute(
             select(model_job.c.job_id)
             .where(model_job.c.status == "pending")
+            .where(model_job.c.owner_process.is_distinct_from(own))
             .where(~_process_alive(model_job.c.owner_process, lease_s))
             .with_for_update(skip_locked=True)
         ).scalars().all()
@@ -353,8 +401,9 @@ def sweep_lost(engine: Engine, *, lease_s: float) -> int:
             update(task_agent_transcript)
             .where(task_agent_transcript.c.status == "pending")
             .where(task_agent_transcript.c.owner_process.is_not(None))
+            .where(task_agent_transcript.c.owner_process != own)
             .where(~_process_alive(task_agent_transcript.c.owner_process, lease_s))
-            .values(status="failed", completed_at=func.now(), reply=None)
+            .values(status="failed", completed_at=func.now(), reply=None, owner_process=None)
             .returning(
                 task_agent_transcript.c.task_id,
                 task_agent_transcript.c.client_turn_id,

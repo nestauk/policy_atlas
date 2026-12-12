@@ -961,20 +961,19 @@ def test_a_finished_child_never_closes_the_task_agent_conversation(
         plan = _longlist_plan("Own")
         task_id, scope_id, plan_id = _seed_longlist(engine, plan)
         parent = _seed_walk(engine, task_id, scope_id, plan_id)
-        option_id = _seed_option(engine, task_id, "Own", "added_by_you")
+        _seed_option(engine, task_id, "Own", "added_by_you")
         with engine.begin() as conn:
             conversation_id = ensure_active_task_agent_conversation(
                 conn, task_id=task_id, now=now()
             )
-        child = option_search.run_option_search(
+        [child] = option_search.dispatch_option_searches(
             engine,
             task_id=task_id,
+            parent_id=parent,
             plan_row={"plan_id": plan_id, "version": 1, "payload": plan.model_dump(mode="json")},
-            design=_design("Own"),
-            option_id=option_id,
-            parent_capability_run_id=parent,
+            suggest_run_id=None,
             backends=_runner_backends(),
-            user_id="user-1",
+            session_id=task_id,
         )
         joined = option_search.join_option_searches(
             engine, task_id=task_id, parent_id=parent, child_ids=[child], timeout=30
@@ -1111,7 +1110,7 @@ def test_the_classify_slots_bound_every_walk_together() -> None:
     for thread in threads:
         thread.join(timeout=30)
     assert peak == MAX_CONCURRENT_CLASSIFY
-    assert limits.slots("classify").free == MAX_CONCURRENT_CLASSIFY
+    assert limits.slots("classify").in_flight == 0
 
 
 def test_the_ingest_slots_are_all_returned() -> None:
@@ -1128,7 +1127,7 @@ def test_the_ingest_slots_are_all_returned() -> None:
     )
     assert fast["status"] == "ok"
     assert slow == {"status": "error", "reason": "timeout"}
-    assert limits.slots("ingest").free == limits.current().ingest_slots
+    assert limits.slots("ingest").in_flight == 0
 
 
 # --- the parent's end cleans up its children (A2, A6, A11) -------------------

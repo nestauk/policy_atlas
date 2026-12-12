@@ -123,6 +123,7 @@ from policy_atlas.runtime.capability_registry import (
     spec_for,
     validate_plan,
 )
+from policy_atlas.runtime.stops import STOP_REQUESTED_EVENT
 from policy_atlas.theory_of_change.review import REVIEW_FINISHED, REVIEW_STARTED
 
 log = structlog.get_logger()
@@ -609,6 +610,9 @@ def _frames_for_row(
                 **persisted,
             ).model_dump(mode="json")
         ]
+    if event_type == STOP_REQUESTED_EVENT:
+        # A stop asked for in one view: the others re-read the task.
+        return [TaskUpdatedFrame(type="task.updated", **persisted).model_dump(mode="json")]
     # Both generations: rows written before the project-to-task rename say
     # `project.*`.
     if event_type in both_generations(*LIFECYCLE_EVENT_KINDS):
@@ -651,6 +655,8 @@ _RUN_STATUS_OF = {
     # continuation — without this frame, replay and the live store show a
     # continuing walk as still paused (live-check finding).
     "continuation.claimed": "running",
+    # A run a deploy handed back runs again (read by the person's stream of runs).
+    "run.resumed": "running",
 }
 
 
@@ -1343,7 +1349,7 @@ def _user_changes(
             )
             .join(task, task.c.task_id == event_log.c.task_id)
             .where(task.c.owner_user_id == user_id)
-            .where(event_log.c.event_type.in_(events.RUN_STATUS_EVENTS))
+            .where(event_log.c.event_type.in_(events.USER_STATUS_EVENTS))
             .where(event_log.c.occurred_at > since)
             .order_by(event_log.c.occurred_at, event_log.c.sequence)
         ).all()

@@ -19,7 +19,6 @@ The longlist is the real component's, built by the longlist routes' fixture
 
 from __future__ import annotations
 
-import time
 import uuid
 from collections.abc import Callable
 from datetime import timedelta
@@ -40,6 +39,7 @@ from policy_atlas.api.deps import (
     get_runner_backends,
     get_task_agent_backend,
 )
+from policy_atlas.api.longlist_actions import add_option
 from policy_atlas.core import events
 from policy_atlas.core.embeddings import StubEmbeddingBackend
 from policy_atlas.core.schema import (
@@ -63,7 +63,6 @@ from policy_atlas.evidence_search.assess.appraise import DEFAULT_RUBRIC_VERSION
 from policy_atlas.evidence_search.synthesis.synthesis_tools import _ChunkScopeFilters
 from policy_atlas.options_scoping.assess.limits import ASSESS_LIMIT
 from policy_atlas.options_scoping.design import OptionDesign
-from policy_atlas.runtime import option_search
 from policy_atlas.runtime.agent_backend import StubAgentBackend
 from policy_atlas.runtime.chat_backend import StubChatBackend
 from policy_atlas.runtime.conversation_lifecycle import ensure_active_task_agent_conversation
@@ -90,9 +89,9 @@ from tests.runtime.test_option_search import (
     _design,
     _longlist_plan,
     _seed_longlist,
-    _seed_option,
 )
 from tests.runtime.test_runner import _cleanup, _runner_backends
+from tests.runtime.test_worker import _worker
 
 _CONFIRM = f"Confirm\n\n[confirm part={longlist_turns.ACTION_PART_ID} option=confirm]"
 _OTHER_TYPE = next(kind for kind in EVIDENCE_TYPES if kind != RCT)
@@ -900,35 +899,29 @@ def test_a_parentless_option_search_never_closes_the_conversation(engine: Engine
     """P3 for *add*: a finished walk under a ``targeted`` record leaves the thread active."""
     task_id: uuid.UUID | None = None
     try:
-        plan = _longlist_plan("Own")
-        task_id, _scope_id, plan_id = _seed_longlist(engine, plan)
-        option_id = _seed_option(engine, task_id, "Own", "added_by_you")
+        task_id, _scope_id, _plan_id = _seed_longlist(engine, _longlist_plan("Own"))
         with engine.begin() as conn:
             conversation_id = ensure_active_task_agent_conversation(
                 conn, task_id=task_id, now=now()
             )
-        walk = option_search.run_option_search(
+        walk = add_option(
             engine,
             task_id=task_id,
-            plan_row={"plan_id": plan_id, "version": 1, "payload": plan.model_dump(mode="json")},
+            words="own",
             design=_design("Own"),
-            option_id=option_id,
-            parent_capability_run_id=None,
             backends=_runner_backends(),
             user_id="user-1",
-        )
-        deadline = time.monotonic() + 60
-        status = "running"
-        while time.monotonic() < deadline:
-            with engine.connect() as conn:
-                status = conn.execute(
-                    select(capability_run.c.status).where(
-                        capability_run.c.capability_run_id == walk
-                    )
-                ).scalar_one_or_none() or "running"
-            if status not in ("running", "paused"):
-                break
-            time.sleep(0.1)
+            user_cap=None,
+        ).capability_run_id
+        made = _worker(engine)
+        try:
+            run_queued(made, task_id, backends=_runner_backends())
+        finally:
+            made.stop()
+        with engine.connect() as conn:
+            status = conn.execute(
+                select(capability_run.c.status).where(capability_run.c.capability_run_id == walk)
+            ).scalar_one()
         with engine.connect() as conn:
             thread = conn.execute(
                 select(conversation.c.status).where(conversation.c.id == conversation_id)

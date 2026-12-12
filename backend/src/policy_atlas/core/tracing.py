@@ -43,11 +43,12 @@ _ObservationType = Literal["embedding", "generation", "span", "tool"]
 
 log = structlog.get_logger()
 
-#: Attempts for one call that times out, loses its connection or meets a server
-#: error, across every layer: the call and two retries (one retry is too few: two
-#: consecutive stalls on one step can lose a whole run, and stalls measured 4 to
-#: 6% per call on Bedrock). The OpenAI clients never retry on their own
-#: (``max_retries=0``), and no caller retries these failures again.
+#: Requests the call layer sends for one call that times out, loses its
+#: connection or meets a server error: the call and two retries (one retry is
+#: too few: two consecutive stalls on one step can lose a whole run, and stalls
+#: measured 4 to 6% per call on Bedrock). The OpenAI clients never retry on
+#: their own (``max_retries=0``). The runner runs a failed step once more, so one
+#: call may be sent up to twice this number of times in all.
 MODEL_CALL_ATTEMPTS = 3
 #: The ceiling of the first random wait after a timeout or a dropped connection;
 #: each later ceiling doubles.

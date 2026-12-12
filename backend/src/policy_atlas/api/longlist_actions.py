@@ -49,7 +49,7 @@ from policy_atlas.api.read_models.repository import (
     clean_text,
 )
 from policy_atlas.api.routers.common import active_parentless_walk
-from policy_atlas.api.run_queue import RunRefused, check_user_capacity, queue_run, wake
+from policy_atlas.api.run_queue import RunRefused, check_user_capacity, queue_run
 from policy_atlas.core import events
 from policy_atlas.core.schema import event_log, evidence_scope, option
 from policy_atlas.options_scoping.design import OptionDesign
@@ -65,6 +65,7 @@ from policy_atlas.runtime.capability_registry import (
 )
 from policy_atlas.runtime.runner import RunnerBackends
 from policy_atlas.runtime.scoping_plan import TARGETED_PURPOSE, scoping_scope_context
+from policy_atlas.runtime.worker import wake_local_workers
 
 log = structlog.get_logger()
 
@@ -620,7 +621,7 @@ def add_option(
             )
         except RunRefused as exc:
             raise LonglistRefused(exc.reason, exc.message) from None
-    wake()
+    wake_local_workers()
     _mark_added_status(
         engine, task_id=task_id, option_id=option_id, plan_row=plan_row, backends=backends
     )

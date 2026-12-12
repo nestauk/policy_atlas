@@ -17,13 +17,14 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.routers.common import _active_stage, _latest_run_out
+from policy_atlas.api.routers.common import _active_stages, _latest_run_out
 from policy_atlas.api.routers.sse import walk_stages
 from policy_atlas.api.stage_vocabulary import STAGE_COUNTS, STAGE_PRESENTATION
 from policy_atlas.api.toc_start import (
     DRAFT_LANDED_MESSAGE,
     STRESS_TEST_MESSAGE,
-    run_toc_sequence,
+    follow_draft,
+    post_walk_message,
 )
 from policy_atlas.core import liveness
 from policy_atlas.core.schema import capability_run, event_log, evidence_scope, task
@@ -174,9 +175,9 @@ def test_a_check_walk_reports_each_step_with_the_server_words_and_counts(
         stages = walk_stages(
             conn, task_id=task_id, walk_ids=[draft.capability_run_id, check.capability_run_id]
         )
-        active = _active_stage(
-            conn, task_id, cast(Any, {"capability_run_id": check.capability_run_id})
-        )
+        active = _active_stages(
+            conn, {task_id: cast(Any, {"capability_run_id": check.capability_run_id})}
+        )[task_id]
         walk = (
             conn.execute(
                 select(capability_run).where(
@@ -317,7 +318,12 @@ def test_an_uploaded_theory_keeps_its_review_line(
     cleanup.append(task_id)
     _review_first(engine, plan_row)
     read = _draft(engine, task_id, plan_row)
-    assert not run_toc_sequence(engine, task_id=task_id, first_outcome=read)
+    post_walk_message(engine, task_id=task_id, ended=read)
+    assert read.capability_run_id is not None
+    with engine.begin() as conn:
+        assert not follow_draft(
+            conn, task_id=task_id, walk_id=read.capability_run_id, status=read.status
+        )
     # The reader acts here: the review line is posted and no check starts.
     assert len(_replies(engine, task_id)) == 1
     assert [w.context["toc_walk"] for w in _walks(engine, task_id)] == ["draft"]

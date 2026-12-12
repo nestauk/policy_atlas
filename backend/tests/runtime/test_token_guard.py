@@ -8,12 +8,12 @@ import uuid
 from collections.abc import Iterator
 
 import pytest
-from sqlalchemy import delete, text
+from sqlalchemy import delete, text, update
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api import run_queue
 from policy_atlas.core import limits
-from policy_atlas.core.schema import token_day
+from policy_atlas.core.schema import capability_run, token_day
 from tests.runtime.test_worker import _queue, _row, _worker, quiet_queue
 
 __all__ = ["quiet_queue"]
@@ -64,6 +64,35 @@ def test_above_the_share_a_start_stays_queued_with_the_reason_and_a_running_run_
         assert _row(engine, waiting)["status"] == "queued"
         assert _reason(engine) == "token_limit"
         assert _row(engine, running)["status"] == "running"
+    finally:
+        made.stop()
+
+
+@pytest.mark.usefixtures("capped")
+@pytest.mark.parametrize(
+    "payload", [{"v": 1, "resume": True}, {"v": 1, "continuation": {}}], ids=["deploy", "check_in"]
+)
+def test_above_the_share_a_run_that_goes_on_is_claimed_and_a_new_start_is_not(
+    engine: Engine, quiet_queue: list[uuid.UUID], payload: dict[str, object]
+) -> None:
+    made = _worker(engine)
+    try:
+        going_on = _queue(engine, quiet_queue)
+        assert made.claim() is not None
+        # Handed back by a deploy, or queued again by a check-in answer.
+        with engine.begin() as conn:
+            conn.execute(
+                update(capability_run)
+                .where(capability_run.c.capability_run_id == going_on)
+                .values(status="queued", queue_payload=payload)
+            )
+        _today(engine, int(_CAP * 0.9))
+        new_start = _queue(engine, quiet_queue)
+
+        claim = made.claim()
+        assert claim is not None and claim.capability_run_id == going_on
+        assert made.claim() is None
+        assert _row(engine, new_start)["status"] == "queued"
     finally:
         made.stop()
 

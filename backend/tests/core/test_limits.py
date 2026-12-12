@@ -31,13 +31,13 @@ class _Grants:
 
     def __init__(self, limiter: limits.FairLimiter) -> None:
         self.limiter = limiter
-        self.log: list[str] = []
-        self._holding: dict[str, list[threading.Event]] = {}
+        self.log: list[str | None] = []
+        self._holding: dict[str | None, list[threading.Event]] = {}
         self._cv = threading.Condition()
         self.threads: list[threading.Thread] = []
         self._closing = False
 
-    def call(self, task: str) -> None:
+    def call(self, task: str | None) -> None:
         """Start one caller of ``task``; it waits in line for a place."""
         release = threading.Event()
 
@@ -59,12 +59,12 @@ class _Grants:
         with self._cv:
             assert self._cv.wait_for(lambda: len(self.log) >= count, _WAIT_S), self.log
 
-    def release(self, task: str) -> None:
+    def release(self, task: str | None) -> None:
         """Free one place held by ``task``."""
         with self._cv:
             self._holding[task].pop(0).set()
 
-    def held(self, task: str) -> int:
+    def held(self, task: str | None) -> int:
         with self._cv:
             return sum(not event.is_set() for event in self._holding.get(task, []))
 
@@ -153,6 +153,22 @@ def test_with_no_more_tasks_than_places_each_task_reaches_its_share(
     grants.release_all()
 
 
+def test_calls_of_no_task_first_in_the_turn_order_get_the_next_place() -> None:
+    grants = _Grants(limits.FairLimiter(3))
+    grants.call(None)
+    grants.wait_grants(1)
+    grants.call("a")
+    grants.call("a")
+    grants.wait_grants(3)
+    grants.call(None)
+    grants.call("a")
+    _queued(grants, 2)
+    grants.release(None)
+    grants.wait_grants(4)
+    assert grants.log[-1] is None
+    grants.release_all()
+
+
 def test_with_more_tasks_than_places_none_waits_behind_two_turns_of_another() -> None:
     names = [f"t{i}" for i in range(6)]
     grants = _Grants(limits.FairLimiter(4))
@@ -163,14 +179,14 @@ def test_with_more_tasks_than_places_none_waits_behind_two_turns_of_another() ->
         for _ in range(3):
             grants.call(name)
     _queued(grants, 18)
-    order: list[str] = []
+    order: list[str | None] = []
     while len(order) < 18:
         holder = next(name for name in grants.log if grants.held(name))
         grants.release(holder)
         grants.wait_grants(4 + len(order) + 1)
         order.append(grants.log[-1])
     for name in names:
-        seen: dict[str, int] = {}
+        seen: dict[str | None, int] = {}
         for granted in order:
             if granted == name:
                 break
@@ -394,8 +410,8 @@ def test_process_slots_count_each_call_against_its_task() -> None:
         with liveness.task_liveness(task_id), shared:
             with shared._cv:
                 assert dict(shared._held) == {task_id: 1}
-            assert shared.free == 1
-        assert shared.free == 2
+            assert shared.in_flight == 1
+        assert shared.in_flight == 0
     finally:
         limits.install(limits.Limits())
 

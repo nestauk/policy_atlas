@@ -33,6 +33,7 @@ from policy_atlas.core.schema import (
     announcement_recipient,
     app_user,
     feedback_event,
+    follow_up_shown,
     missing_paper_resolution,
     user_profile,
 )
@@ -84,6 +85,7 @@ def _empty_app_user(conn: Connection) -> None:
         announcement_recipient,
         missing_paper_resolution,
         feedback_event,
+        follow_up_shown,
         user_profile,
         app_user,
     ):

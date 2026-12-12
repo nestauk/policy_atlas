@@ -22,7 +22,7 @@ from policy_atlas.api.contract import LatestRun, RunOut, StageKey, TaskLinkOut, 
 from policy_atlas.api.contract.runs import TocWalkKind, WaitingReason
 from policy_atlas.api.identity import owner_display_for
 from policy_atlas.api.routers.access import readable_task_leg
-from policy_atlas.api.run_queue import run_end_facts, waiting_reason
+from policy_atlas.api.run_queue import run_end_facts, token_guard_holds, waiting_reason
 from policy_atlas.api.settings import Settings
 from policy_atlas.api.stage_vocabulary import presentation, stage_for_payload
 from policy_atlas.core import run_status
@@ -560,11 +560,6 @@ def _latest_run_out(
     )
 
 
-def _active_stage(conn: Connection, task_id: uuid.UUID, active: RowMapping) -> StageKey | None:
-    """Return the public stage the task's active walk last started (:func:`_active_stages`)."""
-    return _active_stages(conn, {task_id: active})[task_id]
-
-
 def _active_stages(
     conn: Connection, actives: Mapping[uuid.UUID, RowMapping]
 ) -> dict[uuid.UUID, StageKey | None]:
@@ -1079,15 +1074,19 @@ def task_outs(
             and latest_runs[task_id]["status"] in run_status.WITH_RESULT
         ],
     )
-    # Why a queued run waits does not depend on the task: read it once a page.
-    queue_reason: list[WaitingReason | None] = []
+    # Why a queued run waits depends on the task only through whether the token
+    # guard holds it back: read it at most once a page for each answer.
+    queue_reasons: dict[bool, WaitingReason | None] = {}
 
     def waiting(walk: RowMapping) -> WaitingReason | None:
         if walk["status"] != "queued" or walk.get("stop_reason") == "deploy":
             return waiting_reason(conn, status=walk["status"], stop_reason=walk.get("stop_reason"))
-        if not queue_reason:
-            queue_reason.append(waiting_reason(conn, status="queued", stop_reason=None))
-        return queue_reason[0]
+        held = token_guard_holds(walk)
+        if held not in queue_reasons:
+            queue_reasons[held] = waiting_reason(
+                conn, status="queued", stop_reason=None, token_held=held
+            )
+        return queue_reasons[held]
 
     projected: list[TaskOut] = []
     for row in rows:

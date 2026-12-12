@@ -38,13 +38,13 @@ from policy_atlas.api.longlist_start import (
 )
 from policy_atlas.api.routers.access import accessible_task
 from policy_atlas.api.routers.common import effective_limits
-from policy_atlas.api.run_queue import wake
 from policy_atlas.api.settings import Settings
 from policy_atlas.core import events
 from policy_atlas.core.schema import capability_run, model_job, task
 from policy_atlas.runtime.agent_backend import AgentBackend
 from policy_atlas.runtime.scoping_plan import LONGLIST_PURPOSE
 from policy_atlas.runtime.steering_history import steering_history
+from policy_atlas.runtime.worker import wake_local_workers
 
 log = structlog.get_logger()
 
@@ -267,7 +267,7 @@ def respond_to_check_in(
             log.warning("check_in_longlist_refused", task_id=str(task_id), reason=exc.reason)
     if result.continuation_requested:
         # The answer put the paused run back in the queue; a worker continues it.
-        wake()
+        wake_local_workers()
     return Response(status_code=204)
 
 

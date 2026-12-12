@@ -24,7 +24,7 @@ from sqlalchemy import event, func, select
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api import assessment_start
-from policy_atlas.api.assessment_start import follow_on_assessment
+from policy_atlas.api.assessment_start import queue_follow_on_assessment
 from policy_atlas.api.continuation import end_walk_tree
 from policy_atlas.api.deps import get_runner_backends
 from policy_atlas.api.locks import task_lock
@@ -42,7 +42,6 @@ from policy_atlas.core.schema import (
 from policy_atlas.options_scoping.assess.store import OPTION_ASSESSMENT_KEY, STOPPED_RUN_REASON
 from policy_atlas.runtime import assessment, harness, option_search
 from policy_atlas.runtime.capability_registry import latest_approved_plan_row
-from policy_atlas.runtime.runner import RunPlanOutcome
 from tests.api.org_support import Principal, tenancy_client
 from tests.api.resource_support import (  # noqa: F401 — autouse teardown
     await_walks_ended,
@@ -545,13 +544,10 @@ def test_an_unattended_longlist_end_opens_the_assessment_of_at_most_ten_options(
                 )
             )
 
-        opened = follow_on_assessment(
-            engine,
-            task_id=built.task_id,
-            ended=RunPlanOutcome(
-                status="succeeded", steps=[], flagged_events=[], capability_run_id=built.walk_id
-            ),
-        )
+        with engine.begin() as conn:
+            opened = queue_follow_on_assessment(
+                conn, task_id=built.task_id, walk_id=built.walk_id, status="succeeded"
+            )
 
         assert opened is not None
         rows = _rows(engine, built.task_id)
@@ -1008,13 +1004,10 @@ def test_the_unattended_follow_on_is_never_refused_by_the_owners_run_limit(
             )
         assert refused.value.reason == "user_capacity"
 
-        opened = follow_on_assessment(
-            engine,
-            task_id=built.task_id,
-            ended=RunPlanOutcome(
-                status="succeeded", steps=[], flagged_events=[], capability_run_id=built.walk_id
-            ),
-        )
+        with engine.begin() as conn:
+            opened = queue_follow_on_assessment(
+                conn, task_id=built.task_id, walk_id=built.walk_id, status="succeeded"
+            )
 
         assert opened is not None
         assert [

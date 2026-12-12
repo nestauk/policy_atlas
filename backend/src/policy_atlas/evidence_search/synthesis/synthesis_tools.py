@@ -469,26 +469,10 @@ class PassThroughChunkReranker:
         return candidates
 
 
-#: Opens the connection one search reads through. Synthesis lends its own
-#: component connection (:func:`borrowed_connection`); chat passes
-#: ``engine.connect`` so every search is one short read on a fresh connection.
+#: Opens the connection one search reads through: synthesis passes its step's
+#: short reads (``io.read``) and chat ``engine.connect``, so every search is
+#: one short read.
 ConnectionFactory = Callable[[], AbstractContextManager[Connection]]
-
-
-def borrowed_connection(conn: Connection) -> ConnectionFactory:
-    """Return a connection factory that hands out ``conn`` and never closes it.
-
-    Synthesis searches inside its component transaction (same isolation as every
-    other read there), so the retriever borrows that connection rather than
-    opening its own.
-
-    Args:
-        conn: The open connection to lend.
-
-    Returns:
-        A factory whose context manager yields ``conn`` and leaves it open.
-    """
-    return lambda: nullcontext(conn)
 
 
 def reading(source: Connection | ConnectionFactory) -> AbstractContextManager[Connection]:

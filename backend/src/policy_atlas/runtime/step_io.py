@@ -189,7 +189,7 @@ def step_slot(
         .order_by(runs.c.started_at.desc())
         .limit(1)
     ).scalar_one_or_none()
-    state = _run_state(conn, capability_run_id)
+    state = stored_run_state(conn, capability_run_id)
     failed = int(state["retries"].get(component, 0))
     if open_slot is not None:
         return open_slot, failed
@@ -222,7 +222,7 @@ def store_step_end(
     """
     if slot is None:
         return
-    state = _run_state(conn, capability_run_id)
+    state = stored_run_state(conn, capability_run_id)
     slots, retries = dict(state["slots"]), dict(state["retries"])
     if closes_slot:
         slots[component] = max(int(slots.get(component, 0)), slot)
@@ -259,6 +259,14 @@ def store_walk_state(
     )
 
 
+def _write_run_state(conn: Connection, capability_run_id: uuid.UUID, state: dict[str, Any]) -> None:
+    conn.execute(
+        capability_run.update()
+        .where(capability_run.c.capability_run_id == capability_run_id)
+        .values(run_state={**state, "v": RUN_STATE_VERSION})
+    )
+
+
 def stored_run_state(conn: Connection, capability_run_id: uuid.UUID) -> dict[str, Any]:
     """The walk's stored state as it stands (empty counts when none is stored).
 
@@ -269,18 +277,6 @@ def stored_run_state(conn: Connection, capability_run_id: uuid.UUID) -> dict[str
     Returns:
         The ``run_state`` dict; ``slots`` and ``retries`` are always present.
     """
-    return _run_state(conn, capability_run_id)
-
-
-def _write_run_state(conn: Connection, capability_run_id: uuid.UUID, state: dict[str, Any]) -> None:
-    conn.execute(
-        capability_run.update()
-        .where(capability_run.c.capability_run_id == capability_run_id)
-        .values(run_state={**state, "v": RUN_STATE_VERSION})
-    )
-
-
-def _run_state(conn: Connection, capability_run_id: uuid.UUID) -> dict[str, Any]:
     stored = conn.execute(
         select(capability_run.c.run_state).where(
             capability_run.c.capability_run_id == capability_run_id

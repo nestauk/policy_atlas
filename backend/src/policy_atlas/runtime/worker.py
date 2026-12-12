@@ -7,8 +7,9 @@ the lease, nobody else touches its runs. Nothing writes a run's row between
 its claim and its end.
 
 Heartbeat, scan and claim are plain methods with an injected clock, so tests
-call them by hand; in a real process :meth:`Worker.start` runs a thin thread
-that calls them on a timer.
+call them by hand; in a real process :meth:`Worker.start` runs two thin
+threads that call them on a timer: one only heartbeats, so a slow scan or
+drain check never makes the heartbeat late.
 """
 
 from __future__ import annotations
@@ -35,12 +36,8 @@ from policy_atlas.runtime.task_protection import TaskProtection
 
 log = structlog.get_logger()
 
-#: The one advisory lock every claim takes first, so two claims never count the
-#: ceiling at the same moment.
 #: The newest ``queue_payload`` layout this code reads (key ``v``).
 QUEUE_PAYLOAD_VERSION = 1
-#: The newest ``run_state`` layout this code reads (0 is "none stored").
-RUN_STATE_VERSION = step_io.RUN_STATE_VERSION
 
 #: Picks the next run and claims it, in one statement. A run that continues
 #: after a check-in goes before new starts, then the oldest. A ``running`` run
@@ -48,7 +45,10 @@ RUN_STATE_VERSION = step_io.RUN_STATE_VERSION
 #: ``NOT EXISTS``, not a join: a join locked with the run would lock worker
 #: rows and stall their heartbeats). Taking a ``running`` run counts one crash
 #: resume, unless the run carries the deploy stop flag: a worker stopped by a
-#: deploy gave it up. ``FOR NO KEY UPDATE``: a child row being
+#: deploy gave it up. While the day's token guard is shut (``new_starts_ok``
+#: false) only the first claim of a new start is held back; a run that goes on
+#: (after a check-in, a deploy or a lost worker) is still taken.
+#: ``FOR NO KEY UPDATE``: a child row being
 #: written holds a key lock on the run that ``FOR UPDATE`` would wait for.
 _CLAIM = text(
     f"""
@@ -66,6 +66,12 @@ _CLAIM = text(
                 WHERE w.worker_id = r.claimed_by AND {claims.LIVE_WORKER}
               )
             )
+          )
+          AND (
+            CAST(:new_starts_ok AS boolean)
+            OR r.status <> 'queued'
+            OR r.first_claimed_at IS NOT NULL
+            OR (r.queue_payload -> 'continuation') IS NOT NULL
           )
           AND coalesce((r.queue_payload ->> 'v')::int, 0) <= :queue_version
           AND coalesce((r.run_state ->> 'v')::int, 0) <= :state_version
@@ -222,7 +228,7 @@ _local_lock = threading.Lock()
 
 
 def wake_local_workers() -> None:
-    """Ask every worker of this process to look for runs now."""
+    """Ask every worker of this process to look for runs now (call after the commit)."""
     with _local_lock:
         workers = list(_local_workers)
     for each in workers:
@@ -289,7 +295,10 @@ class Worker:
         self._newer_seen: float | None = None
         self._flagged = False
         self._stopping = threading.Event()
+        # The last heartbeat's result: while it failed, the scan thread sends nothing.
+        self._beating = True
         self._thread: threading.Thread | None = None
+        self._heartbeat_thread: threading.Thread | None = None
 
     # --- heartbeat ---------------------------------------------------------
 
@@ -399,6 +408,17 @@ class Worker:
         unbroken = at - self._last_ok <= self._max_gap
         return unbroken and at - self._streak_since >= self.config.streak_s
 
+    def _refuse_own_walks(self) -> bool:
+        """The model-call gate left after a stop that gave runs up: refuse this worker's walks.
+
+        Raises:
+            FenceLost: The calling thread works for a run this worker held.
+        """
+        held = fencing.current()
+        if held is not None and held.worker_id == self.worker_id:
+            raise fencing.FenceLost(str(held.root_id))
+        return True
+
     def model_calls_allowed(self) -> bool:
         """Whether new model calls may start: no heartbeat missing for longer than the lease."""
         return self._last_ok is None or self.clock() - self._last_ok <= self.config.lease_s
@@ -415,7 +435,8 @@ class Worker:
         """Take the next run, if this worker, the ceiling and the deploy state allow one.
 
         One transaction: the fixed claim lock, the deploy switch, the
-        deployment ceiling, the token guard, then the one claim statement.
+        deployment ceiling, then the one claim statement (which leaves new
+        starts waiting while the day's token guard is shut).
         A claim of a run whose lease ran out is judged again just before its
         commit, and rolled back if this worker's own heartbeat streak broke
         while the statement ran.
@@ -437,17 +458,15 @@ class Worker:
                     transaction.rollback()
                     log.info("worker.ceiling_reached", live=int(live), ceiling=self.config.ceiling)
                     return None
-                if not token_day.guard_open(conn):
-                    transaction.rollback()
-                    return None
                 row = conn.execute(
                     _CLAIM,
                     {
                         "me": self.worker_id,
                         "expired_ok": self.may_claim_expired(),
+                        "new_starts_ok": token_day.guard_open(conn),
                         "lease": self.config.lease_s,
                         "queue_version": QUEUE_PAYLOAD_VERSION,
-                        "state_version": RUN_STATE_VERSION,
+                        "state_version": step_io.RUN_STATE_VERSION,
                     },
                 ).mappings().one_or_none()
                 if row is None:
@@ -564,8 +583,8 @@ class Worker:
             and now - self._draining_since >= self.config.drain_s
             and self.held
         ):
-            self._flagged = True
             self.flag_held_runs()
+            self._flagged = True
 
     @property
     def drain_ends_at(self) -> float | None:
@@ -627,6 +646,21 @@ class Worker:
         log.info("worker.runs_flagged", worker_id=str(self.worker_id), runs=flagged)
         return flagged
 
+    def close_claims(self) -> None:
+        """Take no new run, and set the ``deploy`` stop flag on the runs held now.
+
+        The first thing the stop signal does, before the process waits for
+        anything else. Each held run stops at the end of its step and goes back
+        to the queue. Calling it again changes nothing more.
+        """
+        self._closing.set()
+        if not self.runs_walks:
+            return
+        try:
+            self.flag_held_runs()
+        except Exception:  # noqa: BLE001 - the runs are then taken over after the stop
+            log.exception("worker.flag_failed", worker_id=str(self.worker_id))
+
     def shutdown(self, *, step_end_s: float = STOP_SIGNAL_STEP_END_S) -> int:
         """Stop on the stop signal: no new run, held runs stopped at a step end, then stop.
 
@@ -642,12 +676,8 @@ class Worker:
         Returns:
             How many runs were still held when the wait ended.
         """
-        self._closing.set()
+        self.close_claims()
         if self.runs_walks and self.held:
-            try:
-                self.flag_held_runs()
-            except Exception:  # noqa: BLE001 - the runs are then taken over after the stop
-                log.exception("worker.flag_failed", worker_id=str(self.worker_id))
             with self._lock:
                 pending = set(self._futures)
             wait(pending, timeout=step_end_s)
@@ -696,54 +726,70 @@ class Worker:
         self._wake.set()
 
     def start(self) -> None:
-        """Start the thread that heartbeats and scans on a timer."""
+        """Start the heartbeat thread and the thread that checks the drain and scans on a timer."""
+        self._heartbeat_thread = threading.Thread(
+            target=self._heartbeat_loop, name="policy-atlas-heartbeat", daemon=True
+        )
+        self._heartbeat_thread.start()
         self._thread = threading.Thread(
             target=self._loop, name="policy-atlas-worker", daemon=True
         )
         self._thread.start()
 
+    def _heartbeat_loop(self) -> None:
+        while not self._stopping.is_set():
+            self._beating = self.heartbeat()
+            self._stopping.wait(self.config.heartbeat_s)
+
     def _loop(self) -> None:
-        next_heartbeat = next_scan = self.clock()
-        beating = True
+        next_look = next_scan = self.clock()
         while not self._stopping.is_set():
             now = self.clock()
-            if now >= next_heartbeat:
-                # After an outage the heartbeat is the first statement sent.
-                beating = self.heartbeat()
-                next_heartbeat = now + self.config.heartbeat_s
+            # A wake that comes while the heartbeat fails is dropped: the next scan looks.
+            woken = self._wake.is_set()
+            self._wake.clear()
+            # After an outage the heartbeat is the first statement sent: nothing
+            # here runs until the heartbeat thread has written one again.
+            beating = self._beating
+            if now >= next_look:
+                next_look = now + self.config.heartbeat_s
                 if beating:
                     try:
                         self.check_drain()
-                    except Exception:  # noqa: BLE001 - the next heartbeat looks again
+                    except Exception:  # noqa: BLE001 - the next look tries again
                         log.warning("worker.drain_check_failed", worker_id=str(self.worker_id))
                 self.keep_protection()
-            woken = self._wake.is_set()
             if beating and self.runs_walks and (woken or now >= next_scan):
-                self._wake.clear()
                 try:
                     self.scan()
                 except Exception:  # noqa: BLE001 - the next scan tries again
                     log.exception("worker.scan_failed", worker_id=str(self.worker_id))
-                next_scan = now + self.config.scan_s
                 self.keep_protection()
-            self._wake.wait(timeout=max(0.0, min(next_heartbeat, next_scan) - self.clock()))
+            if woken or now >= next_scan:
+                next_scan = now + self.config.scan_s
+            self._wake.wait(timeout=max(0.0, min(next_look, next_scan) - self.clock()))
 
     def stop(self, *, remove: bool = True, wait_for_runs: bool = True) -> None:
-        """Stop the thread; with ``remove``, wait for the runs and delete the worker's row.
+        """Stop the threads; with ``remove``, wait for the runs and delete the worker's row.
 
         Args:
             remove: Delete the worker row (a clean stop). ``False`` leaves it
                 to age out, as a dead process's row would.
             wait_for_runs: Wait for the runs this worker holds to return.
+                Without the wait, a walk of this worker that is still going is
+                refused any new model call.
         """
         self._stopping.set()
         self._wake.set()
-        if self._thread is not None:
-            self._thread.join()
+        for thread in (self._thread, self._heartbeat_thread):
+            if thread is not None:
+                thread.join()
         self._executor.shutdown(wait=wait_for_runs)
         with _local_lock:
             _local_workers.discard(self)
-        tracing.set_model_call_gate(self, None)
+        # A run given up here may be another worker's now: a walk of this
+        # worker still going starts no new model call (the new holder repeats its step).
+        tracing.set_model_call_gate(self, None if wait_for_runs else self._refuse_own_walks)
         if self.protection is not None and self._protected_until is not None:
             self.protection.release()
             self._protected_until = None

@@ -65,8 +65,6 @@ NOTICE_MAX_BYTES = 7_000
 #: A reader asks again for rows written this long before its last read, so a
 #: write that committed late is not missed (the stream drops rows it has sent).
 READ_MARGIN = timedelta(seconds=5)
-#: Runs whose ticks a reader shows. Rows of a run that ended are deleted by the
-#: writer within one pass; until then this keeps them out of a stream.
 #: The order a stream sends the kinds in, as the hub's remembered state did.
 _KIND_ORDER = {"query": 0, "themes": 1, "sketch": 2, "tick": 3, "draft": 4, "note": 5}
 

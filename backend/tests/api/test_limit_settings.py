@@ -16,9 +16,9 @@ from policy_atlas.runtime.process import build_runtime
 
 #: Each setting, a value other than its default, and how its limit is seen in force.
 _SETTINGS: list[tuple[str, str, Callable[[], Any]]] = [
-    ("READ_SLOTS", "3", lambda: limits.slots("read").free),
-    ("CLASSIFY_SLOTS", "7", lambda: limits.slots("classify").free),
-    ("INGEST_SLOTS", "2", lambda: limits.slots("ingest").free),
+    ("READ_SLOTS", "3", lambda: limits.slots("read").places),
+    ("CLASSIFY_SLOTS", "7", lambda: limits.slots("classify").places),
+    ("INGEST_SLOTS", "2", lambda: limits.slots("ingest").places),
     ("INGEST_THREADS", "4", lambda: limits.current().ingest_threads),
     ("OPTION_SEARCH_WIDTH", "3", lambda: walk_pool.option_search_pool().width),
     ("TOC_ITEM_WIDTH", "2", lambda: walk_pool.toc_item_pool().width),

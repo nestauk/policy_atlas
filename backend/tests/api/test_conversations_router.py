@@ -92,8 +92,10 @@ def _chat_turn(
     return turn_id
 
 
-def _task_agent_turn(engine: Engine, *, task_id: uuid.UUID, conversation_id: uuid.UUID) -> None:
-    """Insert one completed task_agent transcript row for a library preview."""
+def _task_agent_turn(
+    engine: Engine, *, task_id: uuid.UUID, conversation_id: uuid.UUID, status: str = "completed"
+) -> None:
+    """Insert one task_agent transcript row for a library preview (completed by default)."""
     stamp = now()
     with engine.begin() as conn:
         conn.execute(
@@ -109,11 +111,30 @@ def _task_agent_turn(engine: Engine, *, task_id: uuid.UUID, conversation_id: uui
                 response={},
                 part=None,
                 suggestions=[],
-                status="completed",
+                status=status,
                 created_at=stamp,
-                completed_at=stamp,
+                completed_at=stamp if status == "completed" else None,
             )
         )
+
+
+def test_the_preview_of_a_turn_still_being_written_carries_none_of_its_text(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """A pending turn keeps its text so far for its caller's stream; the library shows none."""
+    with api_client(tmp_path) as (client, owner, _):
+        task_id = uuid.UUID(create_task(client, owner))
+        task_agent_id = _conversation(engine, task_id=task_id, kind="task_agent")
+        _task_agent_turn(
+            engine, task_id=task_id, conversation_id=task_agent_id, status="pending"
+        )
+
+        listed = client.get(f"/api/v1/tasks/{task_id}/conversations", headers=owner)
+
+    assert listed.status_code == 200
+    [item] = [row for row in listed.json()["data"] if row["id"] == str(task_agent_id)]
+    assert item["latest_turn_preview"]["user_message"] == "Plan the evidence review"
+    assert item["latest_turn_preview"]["reply_snippet"] is None
 
 
 def test_library_lists_mixed_kinds_filters_archived_and_carries_previews(

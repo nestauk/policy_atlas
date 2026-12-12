@@ -322,10 +322,10 @@ def test_judge_failure_is_terminal_unchecked_after_one_retry(engine: Engine) -> 
         _cleanup_enrichment(engine, task_id, fixture["snapshot_id"])
 
 
-def test_judge_timeout_is_terminal_unchecked_after_one_retry(
+def test_judge_timeout_is_terminal_unchecked_with_no_second_call(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Timed-out judge workers use the same terminal honesty path as failures."""
+    """A timed-out judge is not called again beside the call still running."""
     task_id: uuid.UUID | None = None
     try:
         task_id, fixture = _completed_turn(engine)
@@ -333,7 +333,7 @@ def test_judge_timeout_is_terminal_unchecked_after_one_retry(
         judge = BlockingJudge()
         enrich_chat_turn(engine, turn_id=fixture["turn_id"], judge_backend=judge)
         payload = _payload(engine, fixture["turn_id"])
-        assert judge.calls == 2
+        assert judge.calls == 1
         assert payload["enrichment"]["status"] == "failed"
         assert payload["enrichment"]["reason"] == "judge_timeout"
         assert payload["citations"][0]["state"] == "unchecked"

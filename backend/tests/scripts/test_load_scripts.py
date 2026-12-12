@@ -301,6 +301,17 @@ def test_the_seed_refuses_a_database_without_the_prefix(monkeypatch: pytest.Monk
         seed_copy.main(["--prefix", "", "--counts", "unused.json"])
 
 
+def test_the_database_guard_takes_only_the_copy_s_cluster() -> None:
+    real = "postgresql+psycopg://u:p@policy-atlas-v3-db-cluster.cluster-x.eu-west-2.rds.amazonaws.com/policy_atlas_db"
+    copy = "postgresql+psycopg://u:p@load-policy-atlas-v3-db-cluster.cluster-x.eu-west-2.rds.amazonaws.com/policy_atlas_db"
+    guards.check_database(copy, "load")
+    with pytest.raises(guards.Refused, match="does not carry the prefix"):
+        guards.check_database("postgresql+psycopg://u:p@load-other.example/policy_atlas_db", "load")
+    # The first word of the real names is never a copy's prefix.
+    with pytest.raises(guards.Refused, match="begin with"):
+        guards.check_database(real, "policy")
+
+
 def test_the_user_script_refuses_without_the_prefix_and_never_writes_tokens_in_the_repo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

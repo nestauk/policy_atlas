@@ -13,7 +13,7 @@ from sqlalchemy.engine import Engine
 
 from policy_atlas.core import limits
 from policy_atlas.core.schema import worker
-from policy_atlas.runtime.process import refresh_shares
+from policy_atlas.runtime.process import _start_share_refresh, refresh_shares
 
 
 @pytest.fixture
@@ -63,8 +63,9 @@ def test_two_processes_hold_at_most_the_limit_and_one_share_between_them(
 ) -> None:
     """Each process sized for two live workers, every call wanting a place at once.
 
-    As built a share is never below the tier's widest call site, so the two can
-    pass the limit (20 and 16: 32 places) by at most one share.
+    Each process holds no more than its share, so the two together pass the
+    limit by at most one share (a share is never below the tier's widest call
+    site: 20 and 16 give 32 places).
     """
     places = limits.share(limit, 2, widest)
     processes = [limits.FairLimiter(places) for _ in range(2)]
@@ -86,13 +87,13 @@ def test_two_processes_hold_at_most_the_limit_and_one_share_between_them(
         while any(limiter.in_flight < limiter.places for limiter in processes):
             assert time.monotonic() < deadline, "the places were not all taken"
             time.sleep(0.01)
-        held = sum(limiter.in_flight for limiter in processes)
+        # More callers wait than there are places: none is granted past its share.
+        held = [limiter.in_flight for limiter in processes]
     finally:
         release.set()
         for caller in callers:
             caller.join(timeout=30)
-    assert held == 2 * places
-    assert held <= limit + places
+    assert held == [places, places]
 
 
 #: The lease the refreshes below count live heartbeats by.
@@ -160,4 +161,30 @@ def test_until_the_others_refresh_a_joining_worker_passes_the_limit_by_its_own_s
     refresh_shares(engine, lease_s=_LEASE_S)
     joiner = one_live_worker.places
     assert (older, joiner) == (12, 6)
-    assert older + joiner == 12 + joiner > 12
+
+
+@pytest.mark.parametrize("leaves", ["row_removed", "heartbeat_aged"])
+def test_the_refresh_thread_resizes_the_live_limiter_when_a_worker_joins_and_leaves(
+    engine: Engine, workers: list[uuid.UUID], one_live_worker: limits.FairLimiter, leaves: str
+) -> None:
+    stop = threading.Event()
+    thread = _start_share_refresh(engine, every_s=0.05, lease_s=_LEASE_S, stop=stop)
+
+    def until(places: int) -> None:
+        deadline = time.monotonic() + 10
+        while one_live_worker.places != places:
+            assert time.monotonic() < deadline, f"places stayed {one_live_worker.places}"
+            time.sleep(0.01)
+
+    try:
+        _add(engine, workers, age_s=0)
+        until(6)
+        if leaves == "row_removed":
+            with engine.begin() as conn:
+                conn.execute(delete(worker).where(worker.c.worker_id == workers[-1]))
+        else:
+            _age(engine, workers[-1], _LEASE_S + 1)
+        until(12)
+    finally:
+        stop.set()
+        thread.join(timeout=5)

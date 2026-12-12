@@ -326,9 +326,9 @@ TARGETED_CHAIN: tuple[str, ...] = (
 #: its parent.
 ACQUIRE_ONLY_CHAIN: tuple[str, ...] = ("acquire",)
 
-#: The intent-record context key that marks a longlist walk's option search
-#: . Written by ``option_search.run_option_search`` when the
-#: walk has a parent; read by :func:`compose_scoping`.
+#: The intent-record context key that marks a longlist walk's option search.
+#: Written by ``option_search.dispatch_option_searches``; read by
+#: :func:`compose_scoping`.
 ACQUIRE_ONLY_KEY = "acquire_only"
 
 #: The three steps the plan document shows. Code-supplied, never authored by

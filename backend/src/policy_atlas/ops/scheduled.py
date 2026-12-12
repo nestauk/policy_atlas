@@ -12,7 +12,8 @@ service (EventBridge Scheduler) calls with one of two jobs:
   ``token_day`` row, which the run queue reads to hold new runs back near the
   cap (``core/token_day.py``), and publishes it as a metric.
 * ``{"job": "prune_snapshots"}``, once a day. It deletes stored full texts
-  that no task has linked to for 90 days (``ops/prune_snapshots.py``).
+  that were created more than 90 days ago and that no task links to now
+  (``ops/prune_snapshots.py``).
 
 Any other job is an error. The database address comes from the database
 secret (``POLICY_ATLAS_DB_SECRET_ARN``), as for the ingest function.

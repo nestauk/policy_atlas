@@ -14,7 +14,8 @@ from collections.abc import Mapping
 from typing import Any
 
 import structlog
-from sqlalchemy import func, select, text, update
+from sqlalchemy import bindparam, func, select, text, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection, Engine, RowMapping
 from sqlalchemy.exc import IntegrityError
 
@@ -133,7 +134,7 @@ def queue_run(
     The caller has taken its admission checks (and the person's limit, with
     :func:`check_user_capacity`, unless the run follows another). The
     database allows one waiting, running or paused parentless run for each
-    task; a second is refused here as ``run_active``. Call :func:`wake`
+    task; a second is refused here as ``run_active``. Call :func:`wake_local_workers`
     after the transaction commits.
 
     Args:
@@ -267,13 +268,25 @@ def publish_load(engine: Engine, *, lease_s: float) -> None:
     metrics.gauge("RunsPerLiveWorker", load.active / max(load.walkers, 1))
 
 
-def wake() -> None:
-    """Tell this process's workers a run waits (call after the commit)."""
-    wake_local_workers()
+def token_guard_holds(row: Mapping[str, Any] | RowMapping) -> bool:
+    """Whether the day's token guard, while shut, holds this queued run back.
+
+    The guard holds back only a new start: a run never claimed that does not
+    continue after a check-in. Any other queued run is still claimed.
+
+    Args:
+        row: A ``capability_run`` row (``first_claimed_at``, ``queue_payload``).
+
+    Returns:
+        Whether the guard holds it back.
+    """
+    return row.get("first_claimed_at") is None and "continuation" not in (
+        row.get("queue_payload") or {}
+    )
 
 
 def waiting_reason(
-    conn: Connection, *, status: str, stop_reason: str | None
+    conn: Connection, *, status: str, stop_reason: str | None, token_held: bool = True
 ) -> WaitingReason | None:
     """Why a ``queued`` run still waits, read now.
 
@@ -281,10 +294,13 @@ def waiting_reason(
         conn: Open database connection.
         status: The run's status; only ``queued`` has a reason.
         stop_reason: The run's ``stop_reason``.
+        token_held: Whether the token guard would hold this run back when shut
+            (:func:`token_guard_holds`); a new start by default.
 
     Returns:
         ``deploy`` while deploys hold claims (or the run was stopped by one),
-        ``token_limit`` while the day's tokens are above the set share of the cap,
+        ``token_limit`` while the day's tokens are above the set share of the
+        cap and the guard holds this run back,
         ``ceiling`` when the deployment holds all the runs it may,
         ``no_worker`` when no live worker takes runs, else ``None``.
     """
@@ -292,7 +308,7 @@ def waiting_reason(
         return None
     if stop_reason == stops.DEPLOY or claims.claims_held(conn):
         return "deploy"
-    if not token_day.guard_open(conn):
+    if token_held and not token_day.guard_open(conn):
         return "token_limit"
     live = conn.execute(
         text(f"SELECT ({claims.LIVE_RUNS_SQL}), {claims.WALK_WORKER_SQL}"), {"lease": _lease_s}
@@ -320,6 +336,8 @@ def cancel_run(
     cancelled run starts nothing after it; the Theory of change checks that
     waited behind it are still queued, unless the run is itself a check (its
     Stop drops them, as Stop always has). A run that has ended is left as it is.
+    The cancel of a ``running`` run writes ``run.stop_requested``, so every
+    open view of the task re-reads it before the step ends.
 
     Args:
         engine: Database engine (a paused run's state is read through it).
@@ -356,6 +374,15 @@ def cancel_run(
         continuation.end_walk_tree(conn, task_id=task_id, root_id=run_id, status="aborted")
     elif row.status != "running":
         end_cancelled(conn, task_id=task_id, run_id=run_id)
+    else:
+        # It ends at its step end; other views of the task re-read it now.
+        events.append(
+            conn,
+            task_id=task_id,
+            run_id=None,
+            event_type=stops.STOP_REQUESTED_EVENT,
+            payload={"capability_run_id": str(run_id)},
+        )
     log.info(
         "run.cancelled",
         task_id=str(task_id),
@@ -467,7 +494,9 @@ def execute_claim(worker: Worker, claim: Claim, *, backends: Any, run_resume: bo
                     name="run.cancelled",
                 )
             elif claim.lease_ran_out or claim.queue_payload.get(RESUME_KEY):
-                if not (run_resume and resume_lost_run(engine, claim, backends=backends)):
+                if run_resume:
+                    resume_lost_run(engine, claim, backends=backends)
+                else:
                     _interrupt_tree(engine, claim)
             elif "continuation" in claim.queue_payload:
                 _continue_paused(engine, claim, backends=backends)
@@ -485,7 +514,7 @@ def execute_claim(worker: Worker, claim: Claim, *, backends: Any, run_resume: bo
             # The runner already stopped the children its fan-outs started.
             _interrupt_tree(engine, claim, children=False)
     # A run this one queued (a follow-on, a check that waited) is taken now.
-    wake()
+    wake_local_workers()
 
 
 def release_for_deploy(engine: Engine, claim: Claim, *, run_resume: bool) -> None:
@@ -515,11 +544,18 @@ def release_for_deploy(engine: Engine, claim: Claim, *, run_resume: bool) -> Non
             event_type="run.queued",
             payload={"capability_run_id": str(claim.capability_run_id), "status": "queued"},
         )
+        # Merged into the row's payload as it is now: a check queued behind the
+        # run since its claim is kept there.
         conn.execute(
             update(capability_run)
             .where(capability_run.c.capability_run_id == claim.capability_run_id)
             .where(capability_run.c.status == "running")
-            .values(status="queued", queue_payload={**claim.queue_payload, RESUME_KEY: True})
+            .values(
+                status="queued",
+                queue_payload=func.coalesce(
+                    capability_run.c.queue_payload, bindparam("empty", {}, type_=JSONB)
+                ).op("||")(bindparam("resume", {RESUME_KEY: True}, type_=JSONB)),
+            )
         )
 
     fencing.fenced_write(engine, requeue, name="run.requeued")
@@ -534,9 +570,9 @@ def _interrupt_tree(
     With ``children`` false the run alone ends (a walk that raised: the runner
     has already stopped the children its fan-outs started). The Theory of
     change checks that waited behind it are queued in the same transaction.
-    Best effort: a failure is logged, and the run is taken again once this
-    worker's lease runs out. The write is fenced: a worker that no
-    longer holds the run writes nothing.
+    The write is fenced: a worker that no longer holds the run writes nothing.
+    If the write fails, the worker gives the run back (:func:`_hand_back`) so
+    that the next claim ends it or goes on with it.
     """
     from policy_atlas.api import continuation
 
@@ -559,6 +595,38 @@ def _interrupt_tree(
             task_id=str(claim.task_id),
             capability_run_id=str(claim.capability_run_id),
         )
+        _hand_back(engine, claim)
+
+
+def _hand_back(engine: Engine, claim: Claim) -> None:
+    """Give up a run whose end could not be written, so that another claim takes it.
+
+    This worker stays alive, so its lease would never run out and the run
+    would stay ``running`` under it for ever. Clearing ``claimed_by`` (only
+    while this claim still holds the run) makes the run one with no live
+    worker: the next claim takes it as a lost run, and ends or resumes it by
+    the usual rules (a cancelled run ends ``aborted``). A failure here is
+    logged; the run is then taken over when this process stops.
+    """
+    held = claim.held
+
+    def give_up() -> None:
+        with engine.begin() as conn:
+            conn.execute(
+                update(capability_run)
+                .where(capability_run.c.capability_run_id == held.root_id)
+                .where(capability_run.c.claimed_by == held.worker_id)
+                .where(capability_run.c.fence == held.number)
+                .where(capability_run.c.status == "running")
+                .values(claimed_by=None)
+            )
+
+    try:
+        fencing.retry_write(give_up, name="run.handed_back")
+    except Exception:
+        log.exception("run.hand_back_failed", capability_run_id=str(held.root_id))
+    else:
+        log.warning("run.handed_back", capability_run_id=str(held.root_id))
 
 
 #: How many times a run is taken again after a lost worker before it ends
@@ -578,7 +646,7 @@ _FAN_OUTS = (
 )
 
 
-def resume_lost_run(engine: Engine, claim: Claim, *, backends: Any) -> bool:
+def resume_lost_run(engine: Engine, claim: Claim, *, backends: Any) -> None:
     """Go on with a run whose worker died, from its last finished step; the one resume path.
 
     In order: a run taken again more than :data:`CRASH_RESUME_LIMIT` times
@@ -595,10 +663,6 @@ def resume_lost_run(engine: Engine, claim: Claim, *, backends: Any) -> bool:
         engine: Database engine.
         claim: The claim of the run whose worker was lost.
         backends: The process's runner backends.
-
-    Returns:
-        Whether the run was carried on (or ended for the limit); ``False``
-        leaves it to be interrupted.
     """
     from policy_atlas.api import continuation
 
@@ -620,9 +684,10 @@ def resume_lost_run(engine: Engine, claim: Claim, *, backends: Any) -> bool:
             crash_resumes=row.crash_resumes,
         )
         _interrupt_tree(engine, claim, reason=RESUME_LIMIT_REASON)
-        return True
+        return
     has_state = isinstance(stored.get("outcomes"), list)
     if parked and (not has_state or stored.get("parked")):
+        _record_resumed(engine, claim, None)
         try:
             _execute_continuation(engine, claim, backends=backends)
         except stops.WalkStopped:
@@ -630,9 +695,27 @@ def resume_lost_run(engine: Engine, claim: Claim, *, backends: Any) -> bool:
         except Exception:
             log.exception("run.resume_failed", capability_run_id=str(claim.capability_run_id))
             _interrupt_tree(engine, claim)
-        return True
+        return
     _resume_from_state(engine, claim, backends=backends, has_state=has_state)
-    return True
+
+
+def _record_resumed(engine: Engine, claim: Claim, stage: str | None) -> None:
+    """Write ``run.resumed``: the run runs again, from ``stage`` (``None``: from its pause).
+
+    It is also the status event that tells the person's stream of runs the
+    run is ``running`` again after it waited in the queue.
+    """
+    fencing.fenced_write(
+        engine,
+        lambda conn: events.append(
+            conn,
+            task_id=claim.task_id,
+            run_id=None,
+            event_type="run.resumed",
+            payload={"capability_run_id": str(claim.capability_run_id), "stage": stage},
+        ),
+        name="run.resumed",
+    )
 
 
 def _resume_from_state(engine: Engine, claim: Claim, *, backends: Any, has_state: bool) -> None:
@@ -665,17 +748,7 @@ def _resume_from_state(engine: Engine, claim: Claim, *, backends: Any, has_state
         (each for each in cut_stages if each),
         STAGE_BY_REGISTRY.get(registry_component_for(first)) if first else None,
     )
-    fencing.fenced_write(
-        engine,
-        lambda conn: events.append(
-            conn,
-            task_id=claim.task_id,
-            run_id=None,
-            event_type="run.resumed",
-            payload={"capability_run_id": str(root), "stage": stage},
-        ),
-        name="run.resumed",
-    )
+    _record_resumed(engine, claim, stage)
     metrics.count("RunsResumed", capability=claim.capability)
     log.info(
         "run.resumed",

@@ -640,6 +640,20 @@ runs = Table(
     Index("ix_runs_capability_run", "capability_run_id"),
 )
 
+#: The event types a person's stream of run statuses reads: every event that
+#: sets a run's status, and ``run.resumed`` (a run a deploy handed back runs
+#: again). The partial index ``ix_event_log_run_status`` holds exactly these
+#: rows, so that stream's read uses it (``events.USER_STATUS_EVENTS``).
+USER_STATUS_EVENT_TYPES = (
+    "run.queued",
+    "run.opened",
+    "run.parked",
+    "run.interrupted",
+    "run.finished",
+    "continuation.claimed",
+    "run.resumed",
+)
+
 event_log = Table(
     "event_log",
     metadata,
@@ -662,14 +676,13 @@ event_log = Table(
     # Ordering key: (task_id, sequence) — not occurred_at (ties/clock skew)
     UniqueConstraint("task_id", "sequence", name="uq_event_log_task_sequence"),
     # The stream of a person's run statuses reads each task's recent run status
-    # events; the types are ``events.RUN_STATUS_EVENTS``.
+    # events; the types are ``USER_STATUS_EVENT_TYPES``.
     Index(
         "ix_event_log_run_status",
         "task_id",
         "occurred_at",
         postgresql_where=text(
-            "event_type IN ('run.queued', 'run.opened', 'run.parked', "
-            "'run.interrupted', 'run.finished', 'continuation.claimed')"
+            "event_type IN (" + ", ".join(f"'{kind}'" for kind in USER_STATUS_EVENT_TYPES) + ")"
         ),
     ),
 )

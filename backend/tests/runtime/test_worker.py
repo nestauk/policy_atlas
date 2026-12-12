@@ -504,40 +504,261 @@ def test_a_worker_whose_run_was_taken_over_cannot_end_the_run(
         new.stop()
 
 
+def test_a_worker_whose_run_was_taken_over_cannot_fail_its_option_assessments(
+    engine: Engine, quiet_queue: list[uuid.UUID]
+) -> None:
+    from policy_atlas.runtime import assessment
+
+    stale, old, new = _taken_over(engine, quiet_queue)
+    try:
+        with fencing.holding(stale.held), pytest.raises(fencing.FenceLost):
+            assessment._fail_rows_of_walks(
+                engine,
+                task_id=stale.task_id,
+                walk_ids=[stale.capability_run_id],
+                reason="a stale worker's cut",
+            )
+    finally:
+        old.stop()
+        new.stop()
+
+
+def _root(engine: Engine, task_id: uuid.UUID) -> Any:
+    with engine.connect() as conn:
+        return conn.execute(
+            select(capability_run).where(
+                capability_run.c.task_id == task_id,
+                capability_run.c.parent_capability_run_id.is_(None),
+            )
+        ).mappings().one()
+
+
+def _event_count(engine: Engine, task_id: uuid.UUID, event_type: str | None = None) -> int:
+    query = select(event_log.c.event_id).where(event_log.c.task_id == task_id)
+    if event_type is not None:
+        query = query.where(event_log.c.event_type == event_type)
+    with engine.connect() as conn:
+        return len(conn.execute(query).all())
+
+
+@pytest.mark.parametrize("fault", ["step_error", "fence_lost"])
 def test_a_worker_stops_a_run_only_when_a_fence_check_fails(
+    engine: Engine,
+    quiet_queue: list[uuid.UUID],
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+) -> None:
+    """A step that fails ends the run as the runner's own failure handling leaves it;
+    a lost fence stops the walk with nothing more written."""
+    from policy_atlas.api import run_io
+    from policy_atlas.api.run_queue import execute_claim
+    from policy_atlas.runtime import runner as runner_module
+    from tests.runtime.test_resume_parity import _evidence_search
+    from tests.runtime.test_runner import _runner_backends
+
+    task_id = _evidence_search(engine)
+    quiet_queue.append(task_id)
+    events_at_loss: list[int] = []
+    original = getattr(runner_module, "run_harness")  # noqa: B009 - patched below
+
+    def screen(*args: Any, **kwargs: Any) -> Any:
+        if kwargs["config"].component == "screen" and fault == "step_error":
+            events_at_loss.append(-1)
+            raise ValueError("a step failed")
+        if kwargs["config"].component == "screen" and not events_at_loss:
+            # Another worker takes the run while this one is inside the step.
+            with engine.begin() as conn:
+                conn.execute(
+                    update(capability_run)
+                    .where(capability_run.c.task_id == task_id)
+                    .where(capability_run.c.parent_capability_run_id.is_(None))
+                    .values(fence=99)
+                )
+            events_at_loss.append(_event_count(engine, task_id))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(run_io, "ParkIO", runner_module.NullIO)
+    monkeypatch.setattr(runner_module, "run_harness", screen)
+    made = Worker(
+        engine,
+        WorkerConfig(cap=1, ceiling=100),
+        execute=lambda w, c: execute_claim(w, c, backends=_runner_backends(), run_resume=True),
+        heartbeat_engine=engine,
+    )
+    made.register()
+    try:
+        assert len(made.scan()) == 1
+        made.wait_idle()
+        assert events_at_loss
+        root = _root(engine, task_id)
+        assert made.held == 0
+        assert root["stop_reason"] is None
+        assert _event_count(engine, task_id, "run.interrupted") == 0
+        if fault == "step_error":
+            assert (root["status"], root["fence"]) == ("failed", 1)
+        else:
+            assert (root["status"], root["fence"]) == ("running", 99)
+            assert _event_count(engine, task_id) == events_at_loss[0]
+    finally:
+        made.stop()
+
+
+# --- the threads that drive it ------------------------------------------------
+
+
+class _CountingWake(threading.Event):
+    """The worker's wake event, counting the loop's waits (one a pass)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.waits = 0
+
+    def wait(self, timeout: float | None = None) -> bool:
+        self.waits += 1
+        return super().wait(timeout)
+
+
+@pytest.mark.parametrize("idle", ["service_mode", "heartbeat_fails"])
+def test_the_worker_loop_sleeps_until_its_next_look_when_it_cannot_scan(
+    engine: Engine, quiet_queue: list[uuid.UUID], idle: str
+) -> None:
+    outage = Outage(engine)
+    made = Worker(
+        engine,
+        WorkerConfig(cap=1, ceiling=100),
+        execute=lambda _w, _c: None,
+        runs_walks=idle != "service_mode",
+        clock=Clock(),
+        heartbeat_engine=outage,  # type: ignore[arg-type]
+    )
+    made.register()
+    beats = threading.Event()
+    beat = made.heartbeat
+
+    def counted() -> bool:
+        try:
+            return beat()
+        finally:
+            beats.set()
+
+    made.heartbeat = counted  # type: ignore[method-assign]
+    made._wake = wake = _CountingWake()
+    outage.down = idle == "heartbeat_fails"
+    made.start()
+    try:
+        assert beats.wait(5)
+        threading.Event().wait(0.3)
+        assert wake.waits <= 3
+    finally:
+        made.stop()
+
+
+@pytest.mark.parametrize("blocked", ["check_drain", "scan"])
+def test_heartbeats_go_out_while_the_drain_check_or_the_scan_is_blocked(
+    engine: Engine, quiet_queue: list[uuid.UUID], blocked: str
+) -> None:
+    made = Worker(
+        engine,
+        WorkerConfig(cap=1, ceiling=100, heartbeat_s=0.01, scan_s=0.01),
+        execute=lambda _w, _c: None,
+        heartbeat_engine=engine,
+    )
+    made.register()
+    entered, release = threading.Event(), threading.Event()
+
+    def stuck() -> None:
+        entered.set()
+        release.wait(10)
+
+    setattr(made, blocked, stuck)
+    cv = threading.Condition()
+    beats = [0]
+    beat = made.heartbeat
+
+    def counted() -> bool:
+        written = beat()
+        with cv:
+            beats[0] += 1
+            cv.notify_all()
+        return written
+
+    made.heartbeat = counted  # type: ignore[method-assign]
+    made.start()
+    try:
+        assert entered.wait(5)
+        with cv:
+            at_block = beats[0]
+            assert cv.wait_for(lambda: beats[0] >= at_block + 3, 5)
+    finally:
+        release.set()
+        made.stop()
+
+
+def test_a_drain_flag_that_failed_is_tried_again_at_the_next_check(
     engine: Engine, quiet_queue: list[uuid.UUID]
 ) -> None:
     _queue(engine, quiet_queue)
-    _queue(engine, quiet_queue)
-    outcomes: dict[uuid.UUID, str] = {}
-
-    def body(_w: Worker, claim: Claim) -> None:
-        if claim.fence == 1 and len(outcomes) == 0:
-            outcomes[claim.capability_run_id] = "lost"
-            with fencing.fenced_begin(engine) as conn:
-                conn.execute(
-                    update(capability_run)
-                    .where(capability_run.c.capability_run_id == claim.capability_run_id)
-                    .values(fence=99)
-                )
-            return
-        try:
-            raise ValueError("a step failed")
-        finally:
-            outcomes[claim.capability_run_id] = "failed"
-
-    made = Worker(engine, WorkerConfig(cap=1, ceiling=100), execute=body, heartbeat_engine=engine)
+    release = threading.Event()
+    made = Worker(
+        engine,
+        WorkerConfig(cap=1, ceiling=100, drain_s=0.0),
+        execute=lambda _w, _c: None if release.wait(10) else None,
+        heartbeat_engine=engine,
+    )
     made.register()
+    flags: list[int] = []
+
+    def flag() -> int:
+        flags.append(1)
+        if len(flags) == 1:
+            raise OperationalError("flag", {}, Exception("the database is down"))
+        return 1
+
+    made.flag_held_runs = flag  # type: ignore[method-assign]
     try:
-        made.scan()
-        made.wait_idle()
-        made.scan()
-        made.wait_idle()
-        assert sorted(outcomes.values()) == ["failed", "lost"]
-        # Both runs returned their place: the fence loss and the failure alike.
-        assert made.held == 0
+        assert len(made.scan()) == 1
+        with engine.begin() as conn:
+            conn.execute(
+                worker.insert().values(
+                    worker_id=uuid.uuid4(), kind="worker", runs_walks=True, release=1
+                )
+            )
+        with pytest.raises(OperationalError):
+            made.check_drain()
+        made.check_drain()
+        assert len(flags) == 2
     finally:
+        release.set()
         made.stop()
+
+
+def test_a_walk_given_up_at_the_stop_signal_is_refused_its_next_model_call(
+    engine: Engine, quiet_queue: list[uuid.UUID]
+) -> None:
+    _queue(engine, quiet_queue)
+    entered, release, refused = threading.Event(), threading.Event(), threading.Event()
+    sent: list[str] = []
+
+    def in_step(_w: Worker, _c: Claim) -> None:
+        entered.set()
+        release.wait(10)
+        try:
+            tracing.traced_attempts(None, name="t", step="t", call=lambda: sent.append("walk"))
+        except fencing.FenceLost:
+            refused.set()
+
+    made = Worker(
+        engine, WorkerConfig(cap=1, ceiling=100), execute=in_step, heartbeat_engine=engine
+    )
+    made.register()
+    assert len(made.scan()) == 1
+    assert entered.wait(5)
+    assert made.shutdown(step_end_s=0.0) == 1
+    release.set()
+    assert refused.wait(5)
+    # A call made by no walk of this worker still goes out.
+    tracing.traced_attempts(None, name="t", step="t", call=lambda: sent.append("other"))
+    assert sent == ["other"]
 
 
 # --- the database cannot be reached ------------------------------------------

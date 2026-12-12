@@ -40,7 +40,6 @@ from policy_atlas.evidence_search.sourcing.ingest_queue import (
     SendResult,
     SqsQueueClient,
     build_queue_client,
-    inline_connect,
     new_message,
 )
 from tests.evidence_search.sourcing.test_ingest_full_text import (
@@ -695,6 +694,13 @@ def test_connection_count_stays_within_the_pool_during_a_4_worker_run(engine: En
 # --- The stage's waiting rules with a fake queue (N3), on the rolled-back conn ---
 
 
+@contextmanager
+def _savepoint(conn: Connection) -> Iterator[Connection]:
+    """A "short transaction that commits" on a test's rolled-back connection: a savepoint."""
+    with conn.begin_nested():
+        yield conn
+
+
 class _FakeQueue:
     """Records the messages; ingests the first ``ingest_first`` inline; refuses some."""
 
@@ -715,7 +721,7 @@ class _FakeQueue:
         self.messages.extend(messages)
         for message in messages[: self.ingest_first]:
             ingest_document(
-                inline_connect(self.conn), tss_id=uuid.UUID(message["link_row_id"]),
+                lambda: _savepoint(self.conn), tss_id=uuid.UUID(message["link_row_id"]),
                 run_id=uuid.UUID(message["run_id"]), fetcher=self.fetcher,
                 parse_fn=_plain_parse, deadline=None,
             )

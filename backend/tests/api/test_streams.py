@@ -643,6 +643,62 @@ def test_the_user_stream_sends_active_runs_on_connect_then_their_changes(
     asyncio.run(exercise())
 
 
+def test_the_user_stream_sends_running_when_a_run_handed_back_by_a_deploy_resumes(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """The hand-back says ``queued``; the resume's notice brings ``running`` with no timer."""
+
+    def status_is(wanted: str) -> Any:
+        return lambda item: (
+            item.event == "run.status" and (item.data or {}).get("status") == wanted
+        )
+
+    async def exercise() -> None:
+        async with _api(tmp_path, events_notify=True, stream_slow_seconds=600.0) as api:
+            await _listener_connected(api.logged)
+            with _task(engine, api.owner_id) as task_id:
+                walk = _running_walk(engine, task_id)
+                stream = await _open_user_stream(api)
+                await stream.collect_until(status_is("running"))
+                _queue(engine, task_id, walk, "run.queued", status="queued")
+                await stream.collect_until(status_is("queued"), timeout=3.0)
+                _queue(engine, task_id, walk, "run.resumed", stage="screen")
+                resumed = await stream.collect_until(status_is("running"), timeout=3.0)
+                await stream.aclose()
+                assert resumed[-1].data is not None
+                assert resumed[-1].data["capability_run_id"] == str(walk)
+
+    asyncio.run(exercise())
+
+
+def test_a_cancel_of_a_running_run_reaches_another_stream_of_the_task_and_not_history(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """The run still runs to its step end; the other view is told to re-read the task now."""
+
+    async def exercise() -> None:
+        async with _api(tmp_path, sse_poll_interval_seconds=0.1) as api:
+            with _task(engine, api.owner_id) as task_id:
+                walk = _running_walk(engine, task_id)
+                other_tab = await api.open_stream(task_id)
+                await _caught_up(other_tab)
+                history = f"/api/v1/tasks/{task_id}/decisions"
+                before = (await api.client.get(history, headers=api.headers)).json()
+                cancelled = await api.client.post(
+                    f"/api/v1/tasks/{task_id}/runs/{walk}/cancel", headers=api.headers
+                )
+                assert cancelled.status_code == 202
+                assert cancelled.json()["status"] == "running"
+                await other_tab.collect_until(
+                    lambda item: item.event == "task.updated", timeout=3.0
+                )
+                await other_tab.aclose()
+                after = (await api.client.get(history, headers=api.headers)).json()
+                assert after["data"] == before["data"]
+
+    asyncio.run(exercise())
+
+
 def test_the_user_stream_sends_nothing_of_a_task_the_user_may_not_read(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

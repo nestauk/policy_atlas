@@ -1,4 +1,4 @@
-"""OpenTelemetry traces of runs, steps, model calls and API requests (staging).
+"""OpenTelemetry traces of runs, steps, model calls and API requests (staging and production).
 
 In plain terms: a trace is a tree of timed boxes ("spans") for one piece of
 work. A run is one trace: a root span from the worker's claim to the run's end,

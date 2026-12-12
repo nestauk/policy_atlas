@@ -24,6 +24,11 @@ from policy_atlas.core.schema import capability_run
 CANCEL = "cancel"
 #: A deploy is stopping the processes.
 DEPLOY = "deploy"
+#: The event a person's cancel of a running run writes: the run still runs to
+#: its step end, but every open view of the task re-reads it at once (the task
+#: stream sends it as a bare ``task.updated``). Not a status event, and no
+#: read model shows it.
+STOP_REQUESTED_EVENT = "run.stop_requested"
 
 
 class WalkStopped(Exception):  # noqa: N818 - named for what happened

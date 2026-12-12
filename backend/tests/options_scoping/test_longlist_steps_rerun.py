@@ -376,6 +376,17 @@ _PROFILE_CUTS = [
 ]
 
 
+def test_the_intervention_profile_holds_no_connection_during_its_calls(
+    held_connections: HeldConnections, walks: Callable[[str], Walk]
+) -> None:
+    walk = walks("extract_interventions")
+    backend = Watched(StubInterventionsBackend(), held_connections.sample)
+    backends = RunnerBackends(search_backends=[], interventions=backend)
+    outcome = walk.slot("extract_interventions", backends, engine=held_connections.engine)
+    assert outcome.status == "succeeded"
+    assert sum(backend.calls.values()) > 0
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize(
     "cut_point", _PROFILE_CUTS, ids=["after_first_document", "before_the_roll_up", "before_the_end"]

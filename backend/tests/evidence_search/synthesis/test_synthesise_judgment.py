@@ -11,6 +11,7 @@ from __future__ import annotations
 import inspect
 import json
 import uuid
+from contextlib import nullcontext
 from typing import Any
 
 import pytest
@@ -57,7 +58,6 @@ from policy_atlas.evidence_search.synthesis.synthesis_tools import (
     RetrievalScope,
     SynthesisDirective,
     ToolValidationError,
-    borrowed_connection,
     build_retrieval_scope,
     make_lookup_reader,
     run_section_loop,
@@ -506,7 +506,7 @@ def test_foreign_task_scope_guard(conn: Connection) -> None:
         task_id=task_a,
         scope_id=scope_a,
         selected_tss_ids=set(),
-        connect=borrowed_connection(conn),
+        connect=lambda: nullcontext(conn),
     )
     # No document, snapshot or chunk of B is reachable from A's retrieval scope.
     assert str(tss_b) not in scope.docs
@@ -551,7 +551,7 @@ def test_screened_out_doc_unreachable(conn: Connection) -> None:
         task_id=task_id,
         scope_id=scope_id,
         selected_tss_ids=set(),
-        connect=borrowed_connection(conn),
+        connect=lambda: nullcontext(conn),
     )
     assert scope.docs == {}
     assert scope.snapshot_ids == ()
@@ -577,7 +577,7 @@ def test_demoted_doc_unreachable_in_retrieval_scope(conn: Connection) -> None:
         task_id=task_id,
         scope_id=scope_id,
         selected_tss_ids=set(),
-        connect=borrowed_connection(conn),
+        connect=lambda: nullcontext(conn),
     )
     assert scope.docs == {}
     assert scope.snapshot_ids == ()

@@ -32,7 +32,7 @@ from sqlalchemy.engine import Connection, Engine
 from policy_atlas.api.app import ApiConflict
 from policy_atlas.api.locks import task_lock
 from policy_atlas.api.routers.common import active_parentless_walk
-from policy_atlas.api.run_queue import RunRefused, check_user_capacity, queue_run, wake
+from policy_atlas.api.run_queue import RunRefused, check_user_capacity, queue_run
 from policy_atlas.core import run_status
 from policy_atlas.core.schema import capability_run, evidence_scope, option_assessment, runs
 from policy_atlas.options_scoping.assess.limits import ASSESS_LIMIT
@@ -51,13 +51,13 @@ from policy_atlas.runtime.capability_registry import (
     latest_approved_plan_row,
     validate_plan,
 )
-from policy_atlas.runtime.runner import RunPlanOutcome
 from policy_atlas.runtime.scoping_plan import (
     ASSESSMENT_PURPOSE,
     LONGLIST_PURPOSE,
     SHORTLIST_PURPOSE,
     scoping_scope_context,
 )
+from policy_atlas.runtime.worker import wake_local_workers
 
 log = structlog.get_logger()
 
@@ -159,7 +159,7 @@ def _admit(
             started_by=started_by,
             start_surface=start_surface,
         )
-    wake()
+    wake_local_workers()
     return opened
 
 
@@ -174,7 +174,10 @@ def _admit_in(
     started_by: str | None,
     start_surface: str,
 ) -> OpenedAssessment:
-    """:func:`_admit` inside the caller's transaction (call :func:`wake` after it commits)."""
+    """:func:`_admit` inside the caller's transaction.
+
+    Call :func:`wake_local_workers` after it commits.
+    """
     now = datetime.now(UTC)
     task_row = task_lock(conn, task_id)
     if task_row["capability"] != OPTIONS_SCOPING:
@@ -362,33 +365,6 @@ def open_assessment_walk(
     return opened
 
 
-def follow_on_assessment(
-    engine: Engine,
-    *,
-    task_id: uuid.UUID,
-    ended: RunPlanOutcome,
-) -> OpenedAssessment | None:
-    """:func:`queue_follow_on_assessment` in a transaction of its own.
-
-    Args:
-        engine: Database engine.
-        task_id: The task.
-        ended: The walk that just ended.
-
-    Returns:
-        The opened run, or ``None``.
-    """
-    if ended.capability_run_id is None:
-        return None
-    with engine.begin() as conn:
-        opened = queue_follow_on_assessment(
-            conn, task_id=task_id, walk_id=ended.capability_run_id, status=ended.status
-        )
-    if opened is not None:
-        wake()
-    return opened
-
-
 def queue_follow_on_assessment(
     conn: Connection, *, task_id: uuid.UUID, walk_id: uuid.UUID, status: str
 ) -> OpenedAssessment | None:
@@ -401,7 +377,7 @@ def queue_follow_on_assessment(
     records it on the walk that ended. Does nothing for an attended task, for
     any other walk, or for a walk that failed; a refusal is logged and
     stores nothing. A worker calls this inside the transaction that ends the
-    walk; call :func:`wake` after the commit.
+    walk; call :func:`wake_local_workers` after the commit.
 
     Args:
         conn: A connection inside the caller's transaction.

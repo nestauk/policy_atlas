@@ -11,16 +11,20 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
+import httpx
+import openai
 import pytest
 from sqlalchemy import insert, select, update
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api import continuation, model_jobs, turn_lock
+from policy_atlas.api.app import ApiConflict
 from policy_atlas.api.deps import get_agent_backend, get_runner_backends, get_upload_store
 from policy_atlas.api.routers import sse
 from policy_atlas.core import events
 from policy_atlas.core.schema import (
     FEATURE_KEYS,
+    event_log,
     longlist_result,
     model_job,
     option,
@@ -36,12 +40,14 @@ from policy_atlas.runtime.agent_prompt import RouterCompileWire
 from policy_atlas.runtime.option_design_prompt import OptionDesignWire
 from policy_atlas.runtime.runner import RunnerBackends
 from policy_atlas.theory_of_change.backend import StubTocBackend
+from tests.api.org_support import make_task, seeded
 from tests.api.resource_support import (
     api_client,
     create_task,
     delete_committed_tasks,
     task_agent_turn,
 )
+from tests.api.sweeper_support import sweeper
 from tests.api.test_continuation_protocol import _park_walk
 from tests.api.test_longlist_routes import _build, _design_backend
 from tests.api.test_sse import _api_session, _caught_up, _cleanup
@@ -145,12 +151,101 @@ def test_a_compile_whose_model_call_fails_sends_the_failure_frame(
                     "job_id": answered.json()["job_id"],
                     "check_in_id": str(check_in_id),
                     "code": "model_failed",
-                    "message": "internal server error",
+                    "message": None,
                 }
         finally:
             _cleanup(engine, task_id)
 
     asyncio.run(exercise())
+
+
+_ROLE_ARN = "arn:aws:iam::123456789012:role/policy-atlas-task"
+
+
+class _RefusedByProviderAgent(StubAgentBackend):
+    """A stub agent whose compile the model provider refuses, naming the cloud role."""
+
+    def route(self, utterance: str, pause_context: dict[str, Any], **kwargs: Any) -> Any:
+        """Fail the compile as a provider authorisation failure does."""
+        request = httpx.Request("POST", "https://bedrock.example.test/v1/responses")
+        raise openai.PermissionDeniedError(
+            f"User: {_ROLE_ARN} is not authorized to perform: bedrock:InvokeModel",
+            response=httpx.Response(403, request=request),
+            body={"code": "AccessDeniedException", "message": f"{_ROLE_ARN} denied"},
+        )
+
+
+def test_a_provider_failure_sends_model_failed_and_none_of_the_providers_text(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """The failure frame and the stored event carry ``model_failed`` and no message."""
+    agent = _RefusedByProviderAgent()
+
+    async def exercise() -> None:
+        task_id: uuid.UUID | None = None
+        try:
+            async with _api_session(tmp_path, overrides={get_agent_backend: lambda: agent}) as api:
+                parked, _scope, _run, check_in_id = await asyncio.to_thread(_park_walk, engine)
+                task_id = parked
+                _own(engine, parked, api.owner_id)
+                stream = await api.open_stream(parked)
+                await _caught_up(stream)
+                answered = await api.client.post(
+                    f"/api/v1/tasks/{task_id}/check-ins/{check_in_id}/response",
+                    headers=api.owner_headers,
+                    json={"kind": "free_text", "text": "search again"},
+                )
+                assert answered.status_code == 202, answered.text
+                items = await stream.collect_until(
+                    lambda item: item.event in ("checkin.compiled", "checkin.compile_failed")
+                )
+                await stream.aclose()
+                assert items[-1].data is not None
+                assert (items[-1].data["code"], items[-1].data["message"]) == (
+                    "model_failed",
+                    None,
+                )
+                with engine.connect() as conn:
+                    stored = conn.execute(
+                        select(event_log.c.payload)
+                        .where(event_log.c.task_id == task_id)
+                        .where(event_log.c.event_type == "checkin.compile_failed")
+                    ).scalar_one()
+                assert (stored["code"], stored["message"]) == ("model_failed", None)
+                assert "arn:aws" not in str(stored) and "arn:aws" not in str(items[-1].data)
+        finally:
+            _cleanup(engine, task_id)
+
+    asyncio.run(exercise())
+
+
+def test_a_job_that_raises_the_apis_own_error_carries_its_code_and_message(
+    engine: Engine,
+) -> None:
+    """An ``ApiConflict`` is written for the person: its code and message reach the frame."""
+    with seeded(engine) as conn:
+        task_id = make_task(conn, owner_user_id=f"owner-{uuid.uuid4()}")
+    try:
+        job_id = model_jobs.create(
+            engine, task_id=task_id, kind="compile", caller="user-1", owner_process=uuid.uuid4()
+        )
+
+        def work() -> None:
+            raise ApiConflict("already_answered", "this check-in is already answered")
+
+        model_jobs.run(engine, job_id, work)
+        with engine.connect() as conn:
+            stored = conn.execute(
+                select(event_log.c.payload)
+                .where(event_log.c.task_id == task_id)
+                .where(event_log.c.event_type == "checkin.compile_failed")
+            ).scalar_one()
+        assert (stored["code"], stored["message"]) == (
+            "already_answered",
+            "this check-in is already answered",
+        )
+    finally:
+        _cleanup(engine, task_id)
 
 
 def test_the_compiled_answer_is_read_by_its_caller_only(engine: Engine, tmp_path: Path) -> None:
@@ -276,7 +371,8 @@ def test_the_sweep_fails_a_job_whose_process_lost_its_heartbeat(engine: Engine) 
             owner_process=live,
             subject_id=check_in_id,
         )
-        model_jobs.sweep_lost(engine, lease_s=60)
+        with sweeper(engine) as own:
+            model_jobs.sweep_lost(engine, own)
         with engine.connect() as conn:
             statuses = {
                 row.job_id: row.status
@@ -449,7 +545,7 @@ def test_a_theory_review_that_fails_ends_with_its_code(engine: Engine, tmp_path:
                 started, ended = [item.data for item in items if item.event == "toc.review_changed"]
                 assert started is not None and ended is not None
                 assert (started["code"], ended["code"]) == (None, "model_failed")
-                assert ended["message"] == "internal server error"
+                assert ended["message"] is None
         finally:
             _cleanup(engine, task_id)
 
@@ -475,7 +571,8 @@ def test_the_sweep_ends_a_lost_theory_review_with_lost(engine: Engine) -> None:
         model_jobs.create(
             engine, task_id=task_id, kind="review", caller="user-1", owner_process=dead
         )
-        model_jobs.sweep_lost(engine, lease_s=60)
+        with sweeper(engine) as own:
+            model_jobs.sweep_lost(engine, own)
         with engine.connect() as conn:
             rows = sse._event_rows(conn, task_id=task_id, after=0, through=None)
             frames = sse._map_rows(conn, task_id=task_id, rows=rows, through=None)
@@ -524,7 +621,8 @@ def test_the_sweep_ends_a_lost_plan_patch_with_lost(engine: Engine) -> None:
         lost = model_jobs.create(
             engine, task_id=task_id, kind="plan_patch", caller="user-1", owner_process=dead
         )
-        model_jobs.sweep_lost(engine, lease_s=60)
+        with sweeper(engine) as own:
+            model_jobs.sweep_lost(engine, own)
         with engine.connect() as conn:
             rows = sse._event_rows(conn, task_id=task_id, after=0, through=None)
             frames = sse._map_rows(conn, task_id=task_id, rows=rows, through=None)
@@ -796,7 +894,8 @@ def test_the_sweep_fails_a_lost_option_design_and_a_lost_upload_read(engine: Eng
             owner_process=dead,
             subject_id=upload_id,
         )
-        model_jobs.sweep_lost(engine, lease_s=60)
+        with sweeper(engine) as own:
+            model_jobs.sweep_lost(engine, own)
         with engine.connect() as conn:
             failed = {
                 event["event_type"]: event["payload"]
@@ -847,7 +946,8 @@ def test_the_sweep_fails_a_lost_paper_lookup(engine: Engine) -> None:
             owner_process=dead,
             subject_id=feedback_event_id,
         )
-        model_jobs.sweep_lost(engine, lease_s=60)
+        with sweeper(engine) as own:
+            model_jobs.sweep_lost(engine, own)
         with engine.connect() as conn:
             failed = [
                 event["payload"]
@@ -1052,7 +1152,8 @@ def test_the_sweep_fails_a_lost_shortlist_note(engine: Engine) -> None:
         note = model_jobs.create(
             engine, task_id=task_id, kind="shortlist_note", caller="user-1", owner_process=dead
         )
-        model_jobs.sweep_lost(engine, lease_s=60)
+        with sweeper(engine) as own:
+            model_jobs.sweep_lost(engine, own)
         with engine.connect() as conn:
             failed = [
                 event["payload"]

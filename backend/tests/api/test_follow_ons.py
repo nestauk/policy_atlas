@@ -189,6 +189,55 @@ def test_a_check_that_waited_behind_a_walk_survives_the_worker_dying(
             delete_task_data(conn, task_id)
 
 
+def test_a_check_queued_behind_a_walk_after_its_claim_runs_after_a_deploy_hand_back(
+    engine: Engine, walks: dict[str, Any]
+) -> None:
+    from policy_atlas.api.run_queue import release_for_deploy
+    from tests.theory_of_change.test_walks import seed_toc
+
+    task_id, plan_row = seed_toc(engine)
+    try:
+        first = _queue_first(engine, task_id, plan_row["evidence_scope_id"], plan_row)
+        holder = Worker(
+            engine, WorkerConfig(cap=1, ceiling=100), execute=lambda _w, _c: None,
+            heartbeat_engine=engine,
+        )
+        holder.register()
+        try:
+            claim = holder.claim()
+            assert claim is not None
+            with engine.begin() as conn:
+                toc_start.queue_check(
+                    conn, task_id=task_id, walk_id=first, link_ids=["l1"], mode="new_items",
+                    studies=None, user_id="owner-1",
+                )
+            with fencing.holding(claim.held):
+                release_for_deploy(engine, claim, run_resume=True)
+        finally:
+            holder.stop()
+        # The resumed draft fails: no check follows it, but the one that waited is queued.
+        walks["status"] = "failed"
+        second = Worker(
+            engine, WorkerConfig(cap=1, ceiling=100),
+            execute=lambda w, c: execute_claim(w, c, backends=None, run_resume=True),
+            heartbeat_engine=engine,
+        )
+        second.register()
+        try:
+            run_queued(second, task_id)
+        finally:
+            second.stop()
+        runs = _runs(engine, task_id)
+        assert [(r.status, r.start_surface) for r in runs] == [
+            ("failed", "start"),
+            ("succeeded", "follow_on"),
+        ]
+        assert runs[1].capability_run_id in walks["walked"]
+    finally:
+        with engine.begin() as conn:
+            delete_task_data(conn, task_id)
+
+
 def test_the_longlist_after_a_baseline_survives_the_worker_dying(
     engine: Engine, walks: dict[str, Any]
 ) -> None:

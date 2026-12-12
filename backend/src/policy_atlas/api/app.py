@@ -53,7 +53,7 @@ from policy_atlas.ops.mail import MailSettings
 from policy_atlas.theory_of_change.edits import EditRefused
 
 if TYPE_CHECKING:
-    pass
+    from policy_atlas.runtime.worker import Worker
 
 log = structlog.get_logger()
 
@@ -764,13 +764,15 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         listener: asyncio.Task[None] | None = None
         # Jobs of a process that died are failed by every live process's sweep.
         sweeper = (
-            asyncio.create_task(_lost_job_loop(engine, settings)) if settings.worker_loop else None
+            asyncio.create_task(_lost_job_loop(engine, settings, worker))
+            if settings.worker_loop
+            else None
         )
         if settings.events_notify:
-            from policy_atlas.api import run_queue
+            from policy_atlas.runtime.worker import wake_local_workers
 
             listener = asyncio.create_task(
-                listen(streams, settings.database_url, on_run_status=run_queue.wake)
+                listen(streams, settings.database_url, on_run_status=wake_local_workers)
             )
         try:
             from policy_atlas.api.deps import warn_on_partial_live_keys
@@ -787,7 +789,10 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
                     background.cancel()
                     with suppress(asyncio.CancelledError):
                         await background
-            # The jobs finish first, while the heartbeat still runs: a sweep
+            # First no new run, and the held runs told to stop at their step
+            # end, so a long model job does not use up their time.
+            worker.close_claims()
+            # The jobs finish next, while the heartbeat still runs: a sweep
             # elsewhere must not fail a job this process is finishing.
             job_executor.shutdown(wait=True)
             # Its runs stop at their step end and go back to the queue, inside
@@ -908,14 +913,14 @@ def identity_from_issuer(issuer: str) -> Identity:
     return Identity(boto3.client("cognito-idp", region_name=region), pool_id, region)
 
 
-async def _lost_job_loop(engine: Engine, settings: Settings) -> None:
+async def _lost_job_loop(engine: Engine, settings: Settings, worker: Worker) -> None:
     """Fail, every heartbeat interval, the jobs of processes that died; a failing pass is logged."""
     from policy_atlas.api import model_jobs
 
     while True:
         await asyncio.sleep(settings.heartbeat_seconds)
         try:
-            await asyncio.to_thread(model_jobs.sweep_lost, engine, lease_s=settings.lease_seconds)
+            await asyncio.to_thread(model_jobs.sweep_lost, engine, worker)
         except Exception:
             log.exception("model_job.sweep_failed")
 

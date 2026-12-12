@@ -4,8 +4,11 @@ Run as ``python -m policy_atlas.ops.takeover``.
 
 What it does, in plain words. The release before this one kept some work in
 memory or as events; this release keeps it as rows that workers take. Run it
-once, after the migration and before the new release starts. It is safe to
-run again: a second run changes nothing. It needs only ``DATABASE_URL``, and
+once, after the migration and before the new release starts: ``deploy.sh``
+runs it in the first deploy's path only. A second run changes nothing only
+while no new process has started. Once workers are live, a run would end every
+running run as ``interrupted``, so never run it by hand then. It needs only
+``DATABASE_URL``, and
 prints the count of each step as one JSON line (``takeover.done``).
 
 The steps, in order:
@@ -41,11 +44,9 @@ from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.core.logging import configure_logging
 from policy_atlas.ops.deploy_stop import engine_from_environment
+from policy_atlas.runtime.worker import QUEUE_PAYLOAD_VERSION
 
 log = structlog.get_logger()
-
-#: The newest ``queue_payload`` layout (``policy_atlas.runtime.worker``).
-_QUEUE_PAYLOAD_VERSION = 1
 
 #: Step 1: running parentless walks whose last event is the claim of a
 #: check-in answer, with nothing written about the walk after it.
@@ -135,7 +136,7 @@ SILENT_INTERRUPTS = text(
 def _continue_payload(row: Any) -> dict[str, Any]:
     """The ``queue_payload`` of a walk that continues after a check-in answer."""
     return {
-        "v": _QUEUE_PAYLOAD_VERSION,
+        "v": QUEUE_PAYLOAD_VERSION,
         "agent": True,
         "plan_id": str(row.plan_id),
         "continuation": {

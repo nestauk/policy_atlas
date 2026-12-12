@@ -6,8 +6,9 @@ Without an index Postgres reads the whole ``event_log`` table to answer it.
 
 ``ix_event_log_run_status``
     A partial index (an index that holds only the rows matching a condition):
-    ``event_log (task_id, occurred_at)`` for the run status event types only, so
-    the read jumps straight to each task's recent status events.
+    ``event_log (task_id, occurred_at)`` for the run status event types (and
+    ``run.resumed``, a handed-back run running again) only, so the read jumps
+    straight to each task's recent status events.
 ``ix_task_owner``
     ``task (owner_user_id)``: finds the person's tasks without reading every task.
 
@@ -48,7 +49,7 @@ _INDEXES = {
         "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_event_log_run_status "
         "ON event_log (task_id, occurred_at) "
         "WHERE event_type IN ('run.queued', 'run.opened', 'run.parked', "
-        "'run.interrupted', 'run.finished', 'continuation.claimed')"
+        "'run.interrupted', 'run.finished', 'continuation.claimed', 'run.resumed')"
     ),
     "ix_task_owner": "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_task_owner ON task (owner_user_id)",
 }

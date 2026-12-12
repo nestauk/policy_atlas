@@ -50,7 +50,13 @@ from sqlalchemy.engine import Connection, Engine
 from policy_atlas.api import analytics
 from policy_atlas.core import advisory_locks, metrics, run_status
 from policy_atlas.core.run_status import parentless_walk
-from policy_atlas.core.schema import capability_run, event_log, evidence_scope, task
+from policy_atlas.core.schema import (
+    USER_STATUS_EVENT_TYPES,
+    capability_run,
+    event_log,
+    evidence_scope,
+    task,
+)
 
 log = structlog.get_logger()
 
@@ -59,21 +65,15 @@ NOTIFY_CHANNEL = "policy_atlas_events"
 #: Events that change a run's status. The notice of a parentless run's one
 #: also names the task's owner, so a stream of that person's runs needs no
 #: query to route it.
-RUN_STATUS_EVENTS = frozenset(
-    {
-        "run.queued",
-        "run.opened",
-        "run.parked",
-        "run.interrupted",
-        "run.finished",
-        "continuation.claimed",
-    }
-)
+RUN_STATUS_EVENTS = frozenset(USER_STATUS_EVENT_TYPES) - {"run.resumed"}
+#: The events a person's stream of their runs reads: the status events, and
+#: ``run.resumed``, which takes a run a deploy handed back from waiting to
+#: running. Their notice names the task's owner.
+USER_STATUS_EVENTS = frozenset(USER_STATUS_EVENT_TYPES)
 #: Status events that can give a worker work or free a place for a waiting
 #: run: their notice says ``"wake": true``, which wakes the workers.
 WAKE_EVENTS = frozenset({"run.queued", "run.interrupted", "run.finished"})
 
-#: The statuses a run can end with: the values of the ``RunsFinished`` metric's outcome.
 #: Keys in a connection's ``info``: the buffered events, the callbacks to run
 #: after commit, and one (events, callbacks) length pair per open savepoint.
 _PENDING = "policy_atlas_events_pending"
@@ -283,7 +283,7 @@ def _write(conn: Connection, pending: list[dict[str, Any]]) -> None:
     status_runs = {
         run_id
         for r in pending
-        if r["event_type"] in RUN_STATUS_EVENTS
+        if r["event_type"] in USER_STATUS_EVENTS
         and (run_id := _run_of(r["payload"])) is not None
     }
     parentless: set[uuid.UUID] = set()
@@ -315,7 +315,7 @@ def _write(conn: Connection, pending: list[dict[str, Any]]) -> None:
             row["sequence"] = current + offset
             row["occurred_at"] = occurred_at
             notice: dict[str, Any] = {"task_id": str(task_id), "sequence": row["sequence"]}
-            if row["event_type"] in RUN_STATUS_EVENTS:
+            if row["event_type"] in USER_STATUS_EVENTS:
                 if _run_of(row["payload"]) in parentless:
                     notice["user_id"] = owners[task_id]
                 if row["event_type"] in WAKE_EVENTS:

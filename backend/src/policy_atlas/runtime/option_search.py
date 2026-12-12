@@ -1,16 +1,15 @@
 """The option search: a tool whose implementation is a child walk.
 
-ADR 0039 decision 3. :func:`run_option_search` takes one entrant's specified
+ADR 0039 decision 3. One option search takes one entrant's specified
 design — **its only input**: the queries are generated inside the walk by
-the acquire component from the intent, as the Evidence search generates them —
-inserts a ``targeted`` intent record whose intent is ``design.as_intent()``,
-mints the child walk's ``capability_run_id`` and submits ``run_plan`` for it to
-the option-search pool (:mod:`policy_atlas.runtime.walk_pool`). It returns the
-id at once; nothing polls for the row (P2).
-
-Two callers: the longlist walk's runner-level fan-out after ``suggest``
-(:func:`dispatch_option_searches`, with the walk as parent) and the chat verb
-*add* (``parent_capability_run_id=None``).
+the acquire component from the intent, as the Evidence search generates them.
+The longlist walk's runner-level fan-out after ``suggest``
+(:func:`dispatch_option_searches`) inserts a ``targeted`` intent record whose
+intent is ``design.as_intent()`` for each entrant, mints each child walk's
+``capability_run_id`` and submits ``run_plan`` for it to the option-search
+pool (:mod:`policy_atlas.runtime.walk_pool`); nothing polls for the rows (P2).
+The chat verb *add* stores its option search as a ``queued`` parentless run
+instead (:func:`policy_atlas.api.longlist_actions.add_option`).
 
 The runner's two barriers live here beside the tool, because the runner holds
 the engine, the backend bundle and the walk's identity and a harness component
@@ -147,69 +146,6 @@ class JoinOutcome:
     interrupted: tuple[uuid.UUID, ...] = ()
 
 
-def run_option_search(
-    engine: Engine,
-    *,
-    task_id: uuid.UUID,
-    plan_row: Mapping[str, Any],
-    design: OptionDesign,
-    option_id: uuid.UUID,
-    parent_capability_run_id: uuid.UUID | None,
-    backends: RunnerBackends,
-    user_id: str | None,
-) -> uuid.UUID:
-    """Start one option search and return its child walk's id at once.
-
-    In one transaction, inserts the targeted intent record (``purpose =
-    'targeted'``, ``intent = design.as_intent()``, ``plan_id`` = the confirmed
-    version, ``context.option_id`` naming the option, and
-    ``context.acquire_only = true`` when the walk has a parent —
-    a longlist walk's option search only acquires) and mints the child's
-    ``capability_run_id``; then submits the child walk to the option-search
-    pool. The walk's own row is written by the runner when the pool starts it.
-
-    Args:
-        engine: Database engine.
-        task_id: The options-scoping task.
-        plan_row: The confirmed plan version: ``plan_id``, ``version`` and
-            ``payload`` (the scoping plan's dump).
-        design: The entrant's specified design — the tool's only input.
-        option_id: The option the search is for.
-        parent_capability_run_id: The longlist walk that asked, or ``None``
-            for the chat verb *add* (a child walk with no parent).
-        backends: The runner backend bundle the child walk runs with.
-        user_id: The user to attribute traces to, or ``None`` to inherit the
-            caller's trace context (the runner's fan-out).
-
-    Returns:
-        The child walk's ``capability_run_id``.
-    """
-    child_id = run_child_search(
-        engine,
-        task_id=task_id,
-        request=_option_search_request(
-            design,
-            option_id=option_id,
-            plan_row=plan_row,
-            has_parent=parent_capability_run_id is not None,
-        ),
-        plan_row=plan_row,
-        parent_capability_run_id=parent_capability_run_id,
-        backends=backends,
-        user_id=user_id,
-    )
-    log.info(
-        "option_search.dispatched",
-        task_id=str(task_id),
-        option_id=str(option_id),
-        capability_run_id=str(child_id),
-        parent_capability_run_id=(
-            str(parent_capability_run_id) if parent_capability_run_id is not None else None
-        ),
-    )
-    return child_id
-
-
 @dataclass(frozen=True)
 class ChildSearchRequest:
     """What one child search runs under: its intent record and where it runs.
@@ -333,58 +269,6 @@ def _submit_child(
         user_id=user_id,
         unattended=child.request.unattended,
     )
-
-
-def run_child_search(
-    engine: Engine,
-    *,
-    task_id: uuid.UUID,
-    request: ChildSearchRequest,
-    plan_row: Mapping[str, Any],
-    parent_capability_run_id: uuid.UUID | None,
-    backends: RunnerBackends,
-    user_id: str | None,
-) -> uuid.UUID:
-    """Start one capability-neutral child search and return its walk id at once.
-
-    Inserts the ``targeted`` intent record and, for a child of a walk, the
-    child's own row as ``queued`` (so its parent can stop it from the start),
-    in one transaction; then submits the walk to the request's pool. A
-    fan-out writes all its children and its record first (:func:`_fan_out`).
-
-    Args:
-        engine: Database engine.
-        task_id: The task.
-        request: The child's intent record and pool.
-        plan_row: The plan version: ``version`` and ``payload``.
-        parent_capability_run_id: The walk that asked, or ``None``.
-        backends: The runner backend bundle the child walk runs with.
-        user_id: The user to attribute traces to, or ``None``.
-
-    Returns:
-        The child walk's ``capability_run_id``.
-    """
-    child = fencing.fenced_write(
-        engine,
-        lambda conn: _write_child(
-            conn,
-            task_id=task_id,
-            request=request,
-            plan_row=plan_row,
-            parent_capability_run_id=parent_capability_run_id,
-        ),
-        name="child.written",
-    )
-    _submit_child(
-        engine,
-        child,
-        task_id=task_id,
-        plan_version=int(plan_row["version"]),
-        parent_capability_run_id=parent_capability_run_id,
-        backends=backends,
-        user_id=user_id,
-    )
-    return child.child_id
 
 
 def unattended_plan(payload: Mapping[str, Any]) -> ScopingPlan:

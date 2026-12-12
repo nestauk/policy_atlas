@@ -115,6 +115,9 @@ class Limits:
         }[tier]
 
 
+_NO_TASK = object()
+
+
 class FairLimiter:
     """A number of places shared fairly between tasks (one task's calls are one queue).
 
@@ -155,10 +158,13 @@ class FairLimiter:
             self._places = places
             self._cv.notify_all()
 
-    def _next_task(self) -> Hashable | None:
-        best = None
+    def _next_task(self) -> Hashable:
+        # ``None`` is a real task key (calls of no task), so "no candidate yet" is its own object.
+        best: Hashable = _NO_TASK
         for task in self._turns:
-            if self._waiting.get(task) and (best is None or self._held[task] < self._held[best]):
+            if self._waiting.get(task) and (
+                best is _NO_TASK or self._held[task] < self._held[best]
+            ):
                 best = task
         return best
 
@@ -320,12 +326,6 @@ class TaskSlots(FairLimiter):
         super().__init__(places)
         self._kind = kind
         self._entered = threading.local()
-
-    @property
-    def free(self) -> int:
-        """Places free now."""
-        with self._cv:
-            return self._places - self._in_flight
 
     def __enter__(self) -> None:
         # Imported here: liveness is a large module most limit readers never need.
