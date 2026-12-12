@@ -41,7 +41,7 @@ NOT_AN_OPTION_LABEL = "not an option"
 
 # Reasoning models: the caps cover reasoning and output.
 DISCOVERY_MAX_OUTPUT_TOKENS = 16_384
-ASSIGNMENT_MAX_OUTPUT_TOKENS = 13_000
+ASSIGNMENT_MAX_OUTPUT_TOKENS = 16_384
 
 OPTION_LABEL_MAX = 80
 # The prompt asks the model for at most 240 characters; the check allows 400 so one

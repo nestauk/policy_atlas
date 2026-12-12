@@ -41,7 +41,7 @@ ENVELOPE_VERSION = "synthesis_envelope_v2"
 JUDGE_MODEL = route().model_for("judge_grounding")
 JUDGE_EFFORT = route().effort_for("judge_grounding")
 JUDGE_CACHE = cache_mode_for("judge_grounding")
-JUDGE_MAX_OUTPUT_TOKENS = 5_800
+JUDGE_MAX_OUTPUT_TOKENS = 16_384
 
 VERDICTS = ("tier_1", "tier_2", "tier_3", "tier_4", "unsupported_mis_cited")
 

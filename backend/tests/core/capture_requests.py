@@ -859,7 +859,7 @@ ENTRIES: tuple[Entry, ...] = (
             option="Housing First.", mechanism="Homes first.", relatives_json="[]",
             documents_json='[{"id": "D00000001", "title": "Housing First evaluation"}]',
         ),
-        wire=OptionScreenWire, max_output_tokens=3_400, prompt_version="v1",
+        wire=OptionScreenWire, max_output_tokens=6_000, prompt_version="v1",
     )),
     Entry("scheme_ledger", "", lambda: _reads().structured(
         step="scheme_ledger",
@@ -904,7 +904,7 @@ ENTRIES: tuple[Entry, ...] = (
             option="Housing First.", step='{"id": "s1", "sentence": "If homes, then tenancies."}',
             documents_json='[{"id": "D00000001", "card": "An evaluation.", "notes": []}]',
         ),
-        wire=OptionPlacementWire, max_output_tokens=1_400, prompt_version="v1",
+        wire=OptionPlacementWire, max_output_tokens=8_000, prompt_version="v1",
     )),
     Entry("page_write", "", lambda: _reads().structured(
         step="page_write",

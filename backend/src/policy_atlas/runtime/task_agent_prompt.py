@@ -51,7 +51,7 @@ PLANNER_TURN_MAX = 2_000
 PLANNER_HISTORY_TURNS_MAX = 20
 
 # Reasoning model: cap covers reasoning + output tokens.
-PLANNER_MAX_OUTPUT_TOKENS = 4_100
+PLANNER_MAX_OUTPUT_TOKENS = 16_384
 
 
 class CountryGroupDraft(BaseModel):

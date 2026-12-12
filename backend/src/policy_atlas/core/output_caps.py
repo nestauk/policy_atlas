@@ -2,28 +2,23 @@
 
 In plain terms: each model call asks the provider to stop after at most so
 many output tokens (the "output cap", ``max_output_tokens`` in the Responses
-vocabulary). The provider reserves quota for the whole cap while the call
-runs, so a cap far above what a site ever writes holds quota it never uses.
-This table lists each site's cap so they can be read and compared in one
-place. A site is named by the constant its code reads (module and name, under
-``policy_atlas``).
+vocabulary). A cap is a loose safety limit: it stops a runaway answer, and it
+is set well above anything a site is known to write, so that an unusually long
+answer (hidden reasoning tokens count toward the cap) is not cut. This table
+lists each site's cap so they can be read and compared in one place. A site is
+named by the constant its code reads (module and name, under ``policy_atlas``).
 
-Most sites with enough traced calls have a cap set from measured output: at
-most twice the largest output seen at that site, reasoning tokens included.
-Three of them keep their earlier cap: the two extraction steps, because the
-stored extraction memo key includes the cap and a new cap would extract every
-stored document again, and search generation, because its one cap serves
-several steps and providers of which only one was measured. Every other site
-keeps its earlier cap. The constants in each module carry the
-values (most sit in prompt files whose text is hash-pinned); a test keeps
-every constant equal to its row here.
+A provider may reserve quota for the whole cap while a call runs; if quota
+becomes the limit under load, lower a cap with measured output as evidence, not
+before. The constants in each module carry the values (most sit in prompt files
+whose text is hash-pinned); a test keeps every constant equal to its row here.
 """
 
 from __future__ import annotations
 
 #: Site (``module.CONSTANT``, or a plain name for a site with no cap) to its cap.
 OUTPUT_CAPS: dict[str, int | None] = {
-    "evidence_search.assess.classify_prompt.CLASSIFY_MAX_OUTPUT_TOKENS": 3_500,
+    "evidence_search.assess.classify_prompt.CLASSIFY_MAX_OUTPUT_TOKENS": 8_192,
     "evidence_search.assess.screen_prompt.SCREEN_MAX_OUTPUT_TOKENS": 2_048,
     "evidence_search.extract.finding_vetter.FINDING_VETTER_MAX_OUTPUT_TOKENS": 32_768,
     "evidence_search.extract.finding_vetter.ICF_FINDING_VETTER_MAX_OUTPUT_TOKENS": 32_768,
@@ -35,11 +30,11 @@ OUTPUT_CAPS: dict[str, int | None] = {
     "options_scoping.assess.chain_repair_prompt.OPTION_CHAIN_REPAIR_MAX_OUTPUT_TOKENS": 4_000,
     "options_scoping.assess.map_prompt.OPTION_MAP_MAX_OUTPUT_TOKENS": 12_000,
     "options_scoping.assess.page_prompt.OPTION_PAGE_MAX_OUTPUT_TOKENS": 32_000,
-    "options_scoping.assess.placement_prompt.OPTION_PLACEMENT_MAX_OUTPUT_TOKENS": 1_400,
+    "options_scoping.assess.placement_prompt.OPTION_PLACEMENT_MAX_OUTPUT_TOKENS": 8_000,
     "options_scoping.assess.preferences_prompt.OPTION_PREFERENCES_MAX_OUTPUT_TOKENS": 3_000,
     "options_scoping.assess.report_prompt.SCOPING_REPORT_MAX_OUTPUT_TOKENS": 32_000,
     "options_scoping.assess.scheme_ledger_prompt.SCHEME_LEDGER_MAX_OUTPUT_TOKENS": 16_000,
-    "options_scoping.assess.screen_prompt.OPTION_SCREEN_MAX_OUTPUT_TOKENS": 3_400,
+    "options_scoping.assess.screen_prompt.OPTION_SCREEN_MAX_OUTPUT_TOKENS": 6_000,
     "options_scoping.assess.search_plan_prompt.OPTION_SEARCH_PLAN_MAX_OUTPUT_TOKENS": 8_000,
     "options_scoping.baseline.ledger_prompt.MEASURES_LEDGER_MAX_OUTPUT_TOKENS": 16_000,
     "options_scoping.baseline.search_plan_prompt.BASELINE_SEARCH_PLAN_MAX_OUTPUT_TOKENS": 6_000,
@@ -47,7 +42,7 @@ OUTPUT_CAPS: dict[str, int | None] = {
     "options_scoping.constrain.constrain_prompt.AUTHORITY_MAX_OUTPUT_TOKENS": 18_432,
     "options_scoping.constrain.constrain_prompt.CONSTRAIN_MAX_OUTPUT_TOKENS": 18_432,
     "options_scoping.constrain.constrain_prompt.DISTINCT_MAX_OUTPUT_TOKENS": 18_432,
-    "options_scoping.longlist.longlist_cluster_prompt.ASSIGNMENT_MAX_OUTPUT_TOKENS": 13_000,
+    "options_scoping.longlist.longlist_cluster_prompt.ASSIGNMENT_MAX_OUTPUT_TOKENS": 16_384,
     "options_scoping.longlist.longlist_cluster_prompt.DISCOVERY_MAX_OUTPUT_TOKENS": 16_384,
     "options_scoping.option_profile.lever_typing_prompt.LEVER_TYPING_MAX_OUTPUT_TOKENS": 16_384,
     "options_scoping.option_profile.option_profile_prompt.OPTION_PROFILE_MAX_OUTPUT_TOKENS": 18_432,
@@ -70,7 +65,7 @@ OUTPUT_CAPS: dict[str, int | None] = {
     "runtime.gate_sort_prompt.GATE_SORT_MAX_OUTPUT_TOKENS": 1_024,
     "runtime.longlist_verbs_prompt.LONGLIST_VERBS_MAX_OUTPUT_TOKENS": 1_024,
     "runtime.option_design_prompt.OPTION_DESIGN_MAX_OUTPUT_TOKENS": 4_096,
-    "runtime.task_agent_prompt.PLANNER_MAX_OUTPUT_TOKENS": 4_100,
+    "runtime.task_agent_prompt.PLANNER_MAX_OUTPUT_TOKENS": 16_384,
     "runtime.task_agent_scoping_prompt.SCOPING_MAX_OUTPUT_TOKENS": 18_432,
     "runtime.task_agent_toc_prompt.TOC_TASK_AGENT_MAX_OUTPUT_TOKENS": 16_384,
     "runtime.title_prompt.TITLE_MAX_OUTPUT_TOKENS": 64,
@@ -87,10 +82,10 @@ OUTPUT_CAPS: dict[str, int | None] = {
     "theory_of_change.plausibility_prompt.PLAUSIBILITY_MAX_OUTPUT_TOKENS": 4_000,
     "theory_of_change.report_prompt.TOC_REPORT_MAX_OUTPUT_TOKENS": 12_000,
     "theory_of_change.review_prompt.TOC_REVIEW_MAX_OUTPUT_TOKENS": 8_000,
-    "evidence_search.synthesis.synthesis_backend.SYNTHESIS_MAX_OUTPUT_TOKENS": 4_800,
-    "evidence_search.corpus.ranking.RERANK_MAX_OUTPUT_TOKENS": 6_100,
-    "evidence_search.synthesis.grounding_judge.JUDGE_MAX_OUTPUT_TOKENS": 5_800,
+    "evidence_search.synthesis.synthesis_backend.SYNTHESIS_MAX_OUTPUT_TOKENS": 16_384,
+    "evidence_search.corpus.ranking.RERANK_MAX_OUTPUT_TOKENS": 16_384,
+    "evidence_search.synthesis.grounding_judge.JUDGE_MAX_OUTPUT_TOKENS": 16_384,
     # A site that sets no cap: the provider's default applies.
     "evidence_search.group.group_clustering": None,
-    "evidence_search.corpus.theme_grouping.THEME_GROUPING_MAX_OUTPUT_TOKENS": 6_700,
+    "evidence_search.corpus.theme_grouping.THEME_GROUPING_MAX_OUTPUT_TOKENS": 16_384,
 }

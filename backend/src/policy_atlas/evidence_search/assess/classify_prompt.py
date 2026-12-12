@@ -55,7 +55,7 @@ CLASSIFY_EFFORT = route().effort_for("classify_document")
 # max 3,610; the 9-way discrimination reasons longer than the screens. Bedrock
 # reserves input + this cap against the tokens-per-minute quota before the
 # call runs, so the cap is a bound on the burst, not just on the answer.
-CLASSIFY_MAX_OUTPUT_TOKENS = 3_500
+CLASSIFY_MAX_OUTPUT_TOKENS = 8_192
 
 # Open-tag bounds (the 009 provider-tag bounds).
 TAGS_MAX_PER_DOC = 10

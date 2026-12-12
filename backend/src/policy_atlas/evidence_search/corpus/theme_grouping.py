@@ -28,7 +28,7 @@ DISCOVERY_EFFORT = route().effort_for("characterise_discover")
 # flagged in verification.md; the nano-class pin was plan-gate detail, not contract.
 ASSIGNMENT_MODEL = route().model_for("characterise_assign")
 ASSIGNMENT_EFFORT = route().effort_for("characterise_assign")
-THEME_GROUPING_MAX_OUTPUT_TOKENS = 6_700
+THEME_GROUPING_MAX_OUTPUT_TOKENS = 16_384
 BATCH_SIZE = 40
 MAX_CONCURRENT_BATCHES = 4
 DISCOVERY_RETRY_CAP = 1

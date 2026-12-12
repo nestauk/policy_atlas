@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from policy_atlas.theory_of_change.check.grade import Support
 
 OPTION_PLACEMENT_PROMPT_VERSION = "option_placement_v1"
-OPTION_PLACEMENT_MAX_OUTPUT_TOKENS = 1_400
+OPTION_PLACEMENT_MAX_OUTPUT_TOKENS = 8_000
 
 
 class Placement(BaseModel):

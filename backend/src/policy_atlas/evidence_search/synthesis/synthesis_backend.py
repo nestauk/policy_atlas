@@ -152,7 +152,7 @@ CASE_STUDIES_MODEL = route().model_for("synthesise_write_case_studies")
 MRS_NOTE_MODEL = route().model_for("synthesise_write_source_note")
 FULL_REPORT_INTRO_MODEL = route().model_for("synthesise_write_intro")
 #: The output cap every synthesis request sends, at each step.
-SYNTHESIS_MAX_OUTPUT_TOKENS = 4_800
+SYNTHESIS_MAX_OUTPUT_TOKENS = 16_384
 
 
 def _step_kwargs(step: str) -> dict[str, Any]:

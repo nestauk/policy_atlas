@@ -16,7 +16,7 @@ from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 OPTION_SCREEN_PROMPT_VERSION = "option_screen_v1"
-OPTION_SCREEN_MAX_OUTPUT_TOKENS = 3_400
+OPTION_SCREEN_MAX_OUTPUT_TOKENS = 6_000
 
 
 class ScreenDecision(BaseModel):
