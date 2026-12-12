@@ -46,7 +46,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Executor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -231,7 +231,7 @@ class ChildSearchRequest:
     context: dict[str, Any]
     plan: Any
     plan_id: uuid.UUID
-    pool: Callable[[], ThreadPoolExecutor] | None = None
+    pool: Callable[[], Executor] | None = None
     purpose: str = TARGETED_PURPOSE
     unattended: bool = False
 
@@ -1432,7 +1432,7 @@ def _interrupt_children(
 
 
 #: The pool each fan-out's children run on.
-_STAGE_POOLS: dict[str, Callable[[], ThreadPoolExecutor]] = {
+_STAGE_POOLS: dict[str, Callable[[], Executor]] = {
     OPTION_SEARCHES_STAGE: option_search_pool,
     TOC_ITEM_SEARCHES_STAGE: toc_item_pool,
     TOC_NEW_LINK_SEARCHES_STAGE: toc_item_pool,

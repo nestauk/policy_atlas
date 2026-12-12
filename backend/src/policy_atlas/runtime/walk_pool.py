@@ -23,11 +23,10 @@ measures peak connection use with four children running.
 
 from __future__ import annotations
 
-import sys
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Executor, Future
 from typing import Any, Literal
 
 from policy_atlas.core import limits, liveness, metrics
@@ -35,15 +34,16 @@ from policy_atlas.core import limits, liveness, metrics
 _PoolKind = Literal["option-search", "toc-item", "assess"]
 
 
-class WalkPool(ThreadPoolExecutor):
+class WalkPool(Executor):
     """A pool of child walks whose places are shared fairly between tasks.
 
     In plain terms: at most ``width`` walks run at once, and when a place frees
     it goes to the task (the one bound when the walk was submitted) that runs
     the fewest walks now, so one task with many children cannot keep another
     task's children waiting until it is done (:class:`limits.FairLimiter`).
-    A waiting walk holds an idle thread but no place, no database connection
-    and no model call. Publishes how long each walk waited for its place
+    Each submitted walk gets its own thread, which waits for its place and ends
+    with the walk; a waiting walk holds no place, no database connection and no
+    model call. Publishes how long each walk waited for its place
     (``pool.wait_seconds``) and how many run (``pool.held``), under the pool's kind.
 
     Args:
@@ -52,9 +52,6 @@ class WalkPool(ThreadPoolExecutor):
     """
 
     def __init__(self, kind: _PoolKind, width: int) -> None:
-        # shortcut: one thread per submitted walk, kept idle after; bound the threads if
-        # waiting walks ever reach the thousands.
-        super().__init__(max_workers=sys.maxsize, thread_name_prefix=f"policy-atlas-{kind}")
         self._kind = kind
         self._places = limits.FairLimiter(width)
 
@@ -64,19 +61,32 @@ class WalkPool(ThreadPoolExecutor):
         return self._places.places
 
     def submit[T](self, fn: Callable[..., T], /, *args: Any, **kwargs: Any) -> Future[T]:
-        """Submit ``fn`` as :meth:`ThreadPoolExecutor.submit` does; it runs on its task's turn."""
+        """Start ``fn`` on its own thread; it runs when its task's turn comes.
+
+        Returns:
+            The walk's future; its exception (a lost fence included) is kept on it.
+        """
         submitted_at = time.monotonic()
         task = liveness.current_task_id()
+        future: Future[T] = Future()
+        future.set_running_or_notify_cancel()
 
-        def fair() -> T:
-            with self._places.slot(task):
-                metrics.timing(
-                    "pool.wait_seconds", time.monotonic() - submitted_at, step=self._kind
-                )
-                metrics.gauge("pool.held", self._places.in_flight, step=self._kind)
-                return fn(*args, **kwargs)
+        def fair() -> None:
+            try:
+                with self._places.slot(task):
+                    metrics.timing(
+                        "pool.wait_seconds", time.monotonic() - submitted_at, step=self._kind
+                    )
+                    metrics.gauge("pool.held", self._places.in_flight, step=self._kind)
+                    future.set_result(fn(*args, **kwargs))
+            except BaseException as exc:  # the future carries it, as a thread pool does
+                future.set_exception(exc)
 
-        return super().submit(fair)
+        # A thread for each walk, not a ThreadPoolExecutor: that pool can count an idle
+        # thread twice and leave a submitted walk with no thread, outside the fair queue.
+        # shortcut: one thread per waiting walk; bound them if waiting walks reach thousands.
+        threading.Thread(target=fair, name=f"policy-atlas-{self._kind}").start()
+        return future
 
 
 _pools: dict[tuple[_PoolKind, int], WalkPool] = {}
