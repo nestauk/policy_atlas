@@ -1,7 +1,8 @@
 import { useState } from "react";
 
 import type { RunStreamState, StageEntry, TaskAgentThreadRun } from "../../store";
-import { isFinished, walkKind } from "./runProgress";
+import { hasResult } from "../../ui/brand/taskStatus";
+import { walkKind } from "./runProgress";
 
 type RunRef = NonNullable<RunStreamState["run"]>;
 
@@ -81,7 +82,7 @@ export function waitsForCheck(
   followed: boolean,
   nowMs: number,
 ): boolean {
-  if (run === null || followed || !isFinished(run.status)) return false;
+  if (run === null || followed || !hasResult(run.status)) return false;
   if (walkKind("theory_of_change", stages, null, tocWalk) !== "toc_draft") return false;
   const ended = endedMs(run.endedAt);
   return ended !== null && nowMs - ended < BETWEEN_WALKS_MS;
@@ -111,7 +112,7 @@ export function pendingLead(
     .sort((left, right) => left.started_at.localeCompare(right.started_at))
     .at(-1);
   if (newest === undefined || chain.joined.has(newest.capability_run_id)) return null;
-  if (newest.toc_walk !== "draft" || !isFinished(newest.status as RunRef["status"])) return null;
+  if (newest.toc_walk !== "draft" || !hasResult(newest.status)) return null;
   const ended = endedMs(newest.ended_at);
   const started = endedMs(live.startedAt);
   if (ended === null || started === null) return null;
@@ -139,7 +140,7 @@ export function useChainStart(run: RunRef | null, stages: StageEntry[]): string 
     run !== null &&
     run.endedAt !== undefined &&
     draft?.id !== run.id &&
-    isFinished(run.status) &&
+    hasResult(run.status) &&
     walkKind("theory_of_change", stages) === "toc_draft"
   ) {
     setDraft({ id: run.id, startedAt: run.startedAt, endedAt: run.endedAt });

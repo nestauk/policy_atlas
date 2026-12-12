@@ -224,11 +224,11 @@ def test_key_findings_stream_into_the_slot_and_parse_as_the_forced_call(
     assert sent["stream"] is True
     [call] = calls
     assert "tools" not in call and "tool_choice" not in call
-    schema = call["response_format"]["json_schema"]
-    assert call["response_format"]["type"] == "json_schema"
+    schema = call["text"]["format"]
+    assert schema["type"] == "json_schema"
     assert schema["name"] == "emit_section" and schema["strict"] is True
     assert schema["schema"] == SectionProseWire.model_json_schema()
-    assert call["messages"][-1]["content"] == build_key_findings_messages(_KF_SEED)[-1][
+    assert call["input"][-1]["content"] == build_key_findings_messages(_KF_SEED)[-1][
         "content"
     ]
 
@@ -298,8 +298,8 @@ def test_the_intro_streams_into_its_slot_and_parses_as_the_structured_call(
     [sent] = client.calls
     assert sent["stream"] is True
     [call] = calls
-    assert call["response_format"]["json_schema"]["name"] == "IntroWire"
-    assert call["response_format"]["json_schema"]["strict"] is True
+    assert call["text"]["format"]["name"] == "IntroWire"
+    assert call["text"]["format"]["strict"] is True
 
 
 def test_a_broken_intro_resets_the_slot_and_falls_back_once(

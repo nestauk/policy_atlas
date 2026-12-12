@@ -1,3 +1,4 @@
+import { conflictSentences } from "../../lib/errors";
 import type { ComponentProps } from "react";
 
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
@@ -5,7 +6,9 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { awaitJob, watchFrames } from "../../api/frameBus";
 import type { components } from "../../api/gen/types";
+import type { SseFrame } from "../../api/sseFrame";
 import * as mutations from "../../api/mutations";
 import * as queries from "../../api/queries";
 import { createInitialRunStreamState } from "../../store";
@@ -13,6 +16,7 @@ import type { RunStreamState, StageEntry, TaskAgentThreadDecision, TaskAgentThre
 import { ToastProvider } from "../../ui/radix/Toast";
 import { TooltipProvider } from "../../ui/radix/Tooltip";
 import { Composer, TaskAgentPane, taskAgentComposerPlaceholder, threadInputs } from "./TaskAgentPane";
+import { waitingLine, waitingReasonSentence } from "./runProgress";
 
 type CheckInOut = components["schemas"]["CheckInOut"];
 
@@ -49,6 +53,7 @@ vi.mock("../../api/mutations", async (importOriginal) => {
     useStartRun: vi.fn(),
     usePatchPlan: vi.fn(),
     useAnswerCheckIn: vi.fn(),
+    useCancelRun: vi.fn(() => ({ mutate: vi.fn(), isPending: false, isError: false, error: null })),
   };
 });
 
@@ -257,6 +262,9 @@ describe("taskAgentComposerPlaceholder", () => {
     expect(taskAgentComposerPlaceholder("running")).toBe(
       "Replanning unlocks when this run finishes.",
     );
+    expect(taskAgentComposerPlaceholder("queued")).toBe(
+      "Replanning unlocks when this run finishes.",
+    );
     expect(taskAgentComposerPlaceholder("paused")).toBe(
       "Replanning unlocks when this run finishes.",
     );
@@ -418,6 +426,36 @@ describe("TaskAgentPane — non-owner read-only (task 033 phase 10c, contract §
     expect(mutate.mock.calls[0]?.[0]).toEqual({ file, note: "For councils" });
   });
 
+  it("says its own sentence when a diagram's read failed with no message", async () => {
+    let deliver: (frame: SseFrame) => void = () => undefined;
+    const watch = watchFrames((listener) => {
+      deliver = listener;
+      return () => undefined;
+    });
+    const failed = awaitJob(watch, "j1", "toc.upload_read", "toc.upload_failed").catch((error: unknown) => error);
+    deliver({ type: "toc.upload_failed", job_id: "j1", upload_id: "u1", code: "model_failed", message: null } as unknown as SseFrame);
+    watch.stop();
+    const error = await failed;
+    vi.mocked(queries.usePlan).mockReturnValue({ data: null } as unknown as ReturnType<typeof queries.usePlan>);
+    vi.mocked(queries.useTask).mockReturnValue({ data: { capability: "theory_of_change" } } as unknown as ReturnType<typeof queries.useTask>);
+    vi.mocked(queries.useTaskAgentTurns).mockReturnValue({
+      data: { data: [] },
+      isPending: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof queries.useTaskAgentTurns>);
+    vi.mocked(mutations.useTocUpload).mockReturnValue({ mutate: vi.fn(), isPending: false, isError: true, error } as unknown as ReturnType<typeof mutations.useTocUpload>);
+    render(
+      <MemoryRouter initialEntries={[`/tasks/${TASK_ID}`]}>
+        <ToastProvider>
+          <TaskAgentPane taskId={TASK_ID} runStatus={undefined} stream={createInitialRunStreamState()} isOwner />
+        </ToastProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("The file couldn't be read. Try again.");
+  });
+
   it("uploads a handed-over file on a brand-new task, before it has a plan", () => {
     vi.mocked(queries.usePlan).mockReturnValue({ data: null } as unknown as ReturnType<typeof queries.usePlan>);
     vi.mocked(queries.useTask).mockReturnValue({ data: { capability: "theory_of_change" } } as unknown as ReturnType<typeof queries.useTask>);
@@ -562,6 +600,7 @@ describe("TaskAgentPane — the options-scoping baseline gate", () => {
         check_in_id: GATE_ID,
         capability_run_id: "run-1",
         plan_version: 2,
+        opened_run: null,
       },
       status: "completed",
       created_at: "2026-07-28T10:14:00Z",
@@ -847,14 +886,49 @@ describe("TaskAgentPane — the streaming planner turn", () => {
     );
   }
 
-  it("fills the pending turn from deltas under the action line, then the card follows", async () => {
+  it("shows the step's label under the turn before any of its text arrives", async () => {
+    mockQueries([plannerTurn()]);
+    vi.mocked(mutations.useTaskAgentTurn).mockReturnValue({
+      mutateAsync: vi.fn((input: { onLabel?: (label: string) => void; onText?: (text: string) => void }) => {
+        input.onLabel?.("Drafting the plan");
+        input.onText?.("");
+        return new Promise(() => undefined);
+      }),
+      isPending: false,
+    } as unknown as ReturnType<typeof mutations.useTaskAgentTurn>);
+    const user = userEvent.setup();
+    renderPane();
+    await user.type(screen.getByLabelText("Message the Task Agent"), "Narrow it to England");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Drafting the plan")).toHaveAttribute("role", "status");
+  });
+
+  it("shows no step line for a turn whose stream carries no label", async () => {
+    mockQueries([plannerTurn()]);
+    vi.mocked(mutations.useTaskAgentTurn).mockReturnValue({
+      mutateAsync: vi.fn((input: { onText?: (text: string) => void }) => {
+        input.onText?.("The baseline says");
+        return new Promise(() => undefined);
+      }),
+      isPending: false,
+    } as unknown as ReturnType<typeof mutations.useTaskAgentTurn>);
+    const user = userEvent.setup();
+    renderPane();
+    await user.type(screen.getByLabelText("Message the Task Agent"), "What does the baseline say?");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(document.body.textContent).toContain("The baseline says"));
+    expect(screen.queryByText("Drafting the plan")).toBeNull();
+  });
+
+  it("fills the pending turn as its text grows under the step line, then the card follows", async () => {
     mockQueries([plannerTurn()]);
     let finish: (value: unknown) => void = () => undefined;
     const mutateAsync = vi.fn(
-      (input: { onEvent?: (event: mutations.TaskAgentStreamEvent) => void }) => {
-        input.onEvent?.({ type: "progress", label: "Drafting the plan" });
-        input.onEvent?.({ type: "delta", text: "Here is the scope " });
-        input.onEvent?.({ type: "delta", text: "I would use." });
+      (input: { onLabel?: (label: string) => void; onText?: (text: string) => void }) => {
+        input.onLabel?.("Drafting the plan");
+        input.onText?.("");
+        input.onText?.("Here is the scope");
+        input.onText?.("Here is the scope I would use.");
         return new Promise((resolve) => {
           finish = resolve;
         });
@@ -1006,6 +1080,36 @@ describe("TaskAgentPane — the streaming planner turn", () => {
     expect(screen.getByTestId("part-settled")).toHaveTextContent("Refine it: Only rural areas");
   });
 
+  it("shows the conflict's own sentence and a refresh when the turn is no longer the latest", async () => {
+    mockQueries([questionCard()]);
+    // The shape an action throws: an Error carrying the envelope's code and the status.
+    const stale = Object.assign(new Error("stale"), { code: "stale_turn", status: 409 });
+    vi.mocked(mutations.useTaskAgentTurn).mockReturnValue({
+      mutateAsync: vi.fn(() => Promise.reject(stale)),
+      isPending: false,
+    } as unknown as ReturnType<typeof mutations.useTaskAgentTurn>);
+    const user = userEvent.setup();
+    renderPane();
+    await user.click(screen.getByRole("radio", { name: /That's my question/ }));
+    expect(await screen.findByText(conflictSentences.stale_turn)).toBeInTheDocument();
+    expect(screen.queryByText("That turn couldn't be processed. Your draft so far is unchanged.")).toBeNull();
+  });
+
+  it("shows a turn the server lost as a failed turn with Retry", async () => {
+    mockQueries([plannerTurn()]);
+    const lost = Object.assign(new Error("Something went wrong"), { code: "lost" });
+    vi.mocked(mutations.useTaskAgentTurn).mockReturnValue({
+      mutateAsync: vi.fn(() => Promise.reject(lost)),
+      isPending: false,
+    } as unknown as ReturnType<typeof mutations.useTaskAgentTurn>);
+    const user = userEvent.setup();
+    renderPane();
+    await user.type(screen.getByLabelText("Message the Task Agent"), "Narrow it to England");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("That turn couldn't be processed. Your draft so far is unchanged.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+  });
+
   it("opens the card again when the choice could not be sent", async () => {
     mockQueries([questionCard()]);
     const mutateAsync = vi.fn(() => Promise.reject(new Error("boom")));
@@ -1078,6 +1182,7 @@ describe("TaskAgentPane — the run trace", () => {
     vi.mocked(mutations.useStartRun).mockReturnValue({ mutate: vi.fn(), isPending: false } as unknown as ReturnType<typeof mutations.useStartRun>);
     vi.mocked(mutations.usePatchPlan).mockReturnValue({ mutate: vi.fn(), isPending: false } as unknown as ReturnType<typeof mutations.usePatchPlan>);
     vi.mocked(mutations.useAnswerCheckIn).mockReturnValue({ mutate: vi.fn(), isPending: false } as unknown as ReturnType<typeof mutations.useAnswerCheckIn>);
+    vi.mocked(mutations.useCancelRun).mockReturnValue({ mutate: vi.fn(), isPending: false, isError: false, error: null } as unknown as ReturnType<typeof mutations.useCancelRun>);
   });
 
   function liveStream(overrides: Partial<RunStreamState> = {}): RunStreamState {
@@ -1111,6 +1216,116 @@ describe("TaskAgentPane — the run trace", () => {
     expect(screen.queryByRole("button", { name: "Minimise" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Show the analysis run" })).toBeNull();
     expect(screen.queryByText("RUNNING")).toBeNull();
+  });
+
+  it("offers the owner Stop with a confirm in the pane, and stops the run on Stop run", async () => {
+    const mutate = vi.fn();
+    vi.mocked(mutations.useCancelRun).mockReturnValue({ mutate, isPending: false, isError: false, error: null } as unknown as ReturnType<typeof mutations.useCancelRun>);
+    renderPane();
+    const trace = screen.getByRole("region", { name: "Analysis run" });
+    await userEvent.click(within(trace).getByRole("button", { name: "Stop" }));
+    const confirm = within(trace).getByRole("group", { name: "Stop the run" });
+    expect(confirm).toHaveTextContent("Stop this run? Work finished so far is kept.");
+    expect(within(confirm).getByRole("button", { name: "Keep running" })).toHaveFocus();
+    await userEvent.click(within(confirm).getByRole("button", { name: "Stop run" }));
+    expect(mutate).toHaveBeenCalledWith(LIVE);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("puts the confirm away on Keep running, with Stop back", async () => {
+    renderPane();
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await userEvent.click(screen.getByRole("button", { name: "Keep running" }));
+    expect(screen.queryByRole("group", { name: "Stop the run" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop" })).toHaveFocus();
+  });
+
+  it("offers Stop for a waiting or paused run, and none to a reader who is not the owner", () => {
+    const view = renderPane({ runStatus: "queued", stream: liveStream({ run: { id: LIVE, status: "queued", startedAt: "2026-11-05T09:30:00Z" }, stages: [] }) });
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    view.unmount();
+    const paused = renderPane({ runStatus: "paused", stream: liveStream({ run: { id: LIVE, status: "paused", startedAt: "2026-11-05T09:30:00Z" } }) });
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    paused.unmount();
+    renderPane({ isOwner: false });
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  });
+
+  /** The task read, carrying the live run as its active or latest run. */
+  function taskReadOf(read: Partial<components["schemas"]["LatestRun"]>, slot: "active_run" | "latest_run") {
+    const runRead = { capability_run_id: LIVE, status: "running", started_at: "2026-11-05T09:30:00Z", ...read };
+    vi.mocked(queries.useTask).mockReturnValue({ data: { [slot]: runRead } } as unknown as ReturnType<typeof queries.useTask>);
+  }
+
+  it("says the run stops after its step, in Stop's place, when its read says a stop was asked", () => {
+    // No press in this tab: the stop was asked in another tab or before a reload.
+    taskReadOf({ stop_requested: true }, "active_run");
+    renderPane();
+    const trace = screen.getByRole("region", { name: "Analysis run" });
+    expect(within(trace).queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(trace).toHaveTextContent("Stopping after this step.");
+  });
+
+  it("says why a waiting run has not started, in the run status bar's words, and nothing once it runs", () => {
+    const waiting = (queuedAt: string) =>
+      liveStream({ run: { id: LIVE, status: "queued", startedAt: queuedAt, queuedAt }, stages: [] });
+    const reasons = [
+      ["ceiling", "Other runs are in progress."],
+      ["deploy", "Policy Atlas is being updated."],
+      ["token_limit", "Policy Atlas has reached today's usage limit; the run starts when capacity returns."],
+    ] as const;
+    for (const [reason, sentence] of reasons) {
+      taskReadOf({ status: "queued", waiting_reason: reason }, "active_run");
+      const view = renderPane({ runStatus: "queued", stream: waiting("2026-11-05T09:30:00Z") });
+      const trace = screen.getByRole("region", { name: "Analysis run" });
+      expect(trace).toHaveTextContent(sentence);
+      // A screen reader hears that the run waits, then why.
+      expect(within(trace).getByRole("status")).toHaveTextContent(`Waiting to start. ${sentence}`);
+      // One home: the run status bar's line ends with the same sentence.
+      expect(waitingLine(reason)).toBe(`Waiting to start. ${waitingReasonSentence(reason)}`);
+      expect(waitingReasonSentence(reason)).toBe(sentence);
+      view.unmount();
+    }
+    // A run that has only just begun to wait says nothing yet.
+    taskReadOf({ status: "queued", waiting_reason: "deploy" }, "active_run");
+    const fresh = renderPane({ runStatus: "queued", stream: waiting(new Date().toISOString()) });
+    expect(screen.getByRole("region", { name: "Analysis run" })).not.toHaveTextContent("being updated");
+    fresh.unmount();
+    taskReadOf({ status: "running", waiting_reason: "deploy" }, "active_run");
+    renderPane();
+    expect(screen.getByRole("region", { name: "Analysis run" })).not.toHaveTextContent("being updated");
+  });
+
+  it("says the reader stopped the run when its read says it ended cancelled", () => {
+    taskReadOf({ status: "aborted", ended_at: "2026-11-05T09:31:00Z", end_reason: "cancelled" }, "latest_run");
+    renderPane({ runStatus: "aborted", stream: liveStream({ run: { id: LIVE, status: "aborted", startedAt: "2026-11-05T09:30:00Z", endedAt: "2026-11-05T09:31:00Z" } }) });
+    const trace = screen.getByRole("region", { name: "Analysis run" });
+    expect(trace).toHaveTextContent("Stopped");
+    expect(trace).toHaveTextContent("You stopped this run.");
+  });
+
+  it("says nothing of a stop for a stopped run whose read gives no cancel", () => {
+    taskReadOf({ status: "aborted", ended_at: "2026-11-05T09:31:00Z", end_reason: null }, "latest_run");
+    renderPane({ runStatus: "aborted", stream: liveStream({ run: { id: LIVE, status: "aborted", startedAt: "2026-11-05T09:30:00Z", endedAt: "2026-11-05T09:31:00Z" } }) });
+    expect(screen.getByRole("region", { name: "Analysis run" })).not.toHaveTextContent("You stopped this run.");
+  });
+
+  it("says a run interrupted too often could not continue, and another interruption does not", () => {
+    const interrupted = liveStream({ run: { id: LIVE, status: "interrupted", startedAt: "2026-11-05T09:30:00Z", endedAt: "2026-11-05T09:31:00Z" } });
+    const line = "This run was interrupted several times and could not continue. Start it again to carry on from the plan.";
+    taskReadOf({ status: "interrupted", ended_at: "2026-11-05T09:31:00Z", end_reason: "resumes_exhausted" }, "latest_run");
+    const view = renderPane({ isOwner: false, runStatus: "interrupted", stream: interrupted });
+    expect(screen.getByRole("region", { name: "Analysis run" })).toHaveTextContent(line);
+    view.unmount();
+    taskReadOf({ status: "interrupted", ended_at: "2026-11-05T09:31:00Z", end_reason: null }, "latest_run");
+    renderPane({ runStatus: "interrupted", stream: interrupted });
+    expect(screen.getByRole("region", { name: "Analysis run" })).not.toHaveTextContent("interrupted several times");
+  });
+
+  it("says the run could not be stopped when the stop fails", () => {
+    vi.mocked(mutations.useCancelRun).mockReturnValue({ mutate: vi.fn(), isPending: false, isError: true, error: new Error("network") } as unknown as ReturnType<typeof mutations.useCancelRun>);
+    renderPane();
+    expect(screen.getByRole("alert")).toHaveTextContent("The run could not be stopped. Try again.");
   });
 
   it("folds a past run to its status word, wall time and Read it", () => {

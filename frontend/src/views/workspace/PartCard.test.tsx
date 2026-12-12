@@ -429,12 +429,12 @@ describe("planSteps (task 058, N18)", () => {
   });
 
   it("asks for words only on the planners' words options", () => {
-    expect(optionNeedsWords({ id: "refine", label: "Refine it", primary: false })).toBe(true);
-    expect(optionNeedsWords({ id: "change", label: "Change", primary: false })).toBe(true);
-    expect(optionNeedsWords({ id: "i_have_some", label: "I have some", primary: false })).toBe(true);
-    expect(optionNeedsWords({ id: "my_own_words", label: "Something else", primary: false })).toBe(true);
-    expect(optionNeedsWords({ id: "national_too", label: "Also national", primary: false })).toBe(false);
-    expect(optionNeedsWords({ id: "confirm", label: "Looks right", primary: true })).toBe(false);
+    expect(optionNeedsWords({ id: "refine", label: "Refine it", primary: false, sub: null, reason: null })).toBe(true);
+    expect(optionNeedsWords({ id: "change", label: "Change", primary: false, sub: null, reason: null })).toBe(true);
+    expect(optionNeedsWords({ id: "i_have_some", label: "I have some", primary: false, sub: null, reason: null })).toBe(true);
+    expect(optionNeedsWords({ id: "my_own_words", label: "Something else", primary: false, sub: null, reason: null })).toBe(true);
+    expect(optionNeedsWords({ id: "national_too", label: "Also national", primary: false, sub: null, reason: null })).toBe(false);
+    expect(optionNeedsWords({ id: "confirm", label: "Looks right", primary: true, sub: null, reason: null })).toBe(false);
   });
 });
 
@@ -469,9 +469,9 @@ describe("settledSummary — a settled part names the plan's outcome (owner, pol
   it("names the thoroughness preset and its band from the plan", () => {
     const part = proposal("thoroughness", {
       options: [
-        { id: "quick_look", label: "Rapid overview", sub: null, primary: false },
-        { id: "standard_review", label: "Standard report", sub: null, primary: true },
-        { id: "deep_analysis", label: "Detailed report", sub: null, primary: false },
+        { id: "quick_look", label: "Rapid overview", sub: null, primary: false, reason: null },
+        { id: "standard_review", label: "Standard report", sub: null, primary: true, reason: null },
+        { id: "deep_analysis", label: "Detailed report", sub: null, primary: false, reason: null },
       ],
     });
     const plan = { search_effort: "standard", analysis_depth: "standard", time_band: "~10-20 min" } as never;
@@ -561,8 +561,8 @@ describe("a part card settles on the choice (owner, 2026-11-05)", () => {
     // Another option: its label, until the plan says what it became.
     const thoroughness = proposal("thoroughness", {
       options: [
-        { id: "standard_review", label: "Standard report", sub: null, primary: true },
-        { id: "quick_look", label: "Rapid overview", sub: null, primary: false },
+        { id: "standard_review", label: "Standard report", sub: null, primary: true, reason: null },
+        { id: "quick_look", label: "Rapid overview", sub: null, primary: false, reason: null },
       ],
     });
     const drafted = { search_effort: "standard", analysis_depth: "standard", time_band: "~20 min" } as never;

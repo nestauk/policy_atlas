@@ -146,11 +146,12 @@ def test_table_count(conn: Connection) -> None:
     # The ops and cohort tables, the three announcement tables, the five
     # options-scoping read and baseline tables, then the option assessment
     # and the scoping report, then the feature settings and defaults,
-    # then the two invite-link tables.
+    # then the two invite-link tables, then the worker, live-tick, model-job,
+    # token-day and deploy-state tables.
     # In-app feedback adds `feedback_event`, `follow_up_shown`,
     # `missing_paper_resolution` and `user_profile`.
     # The self-signup switch adds `self_signup_setting`.
-    assert len(metadata.tables) == 75
+    assert len(metadata.tables) == 80
 
 
 def test_uq_chunk_embedding_unit_rejects_duplicate(conn: Connection) -> None:

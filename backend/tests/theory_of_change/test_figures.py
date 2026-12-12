@@ -121,13 +121,10 @@ class _Figures(StubTocBackend):
         ), None
 
 
-def _check_walk(
-    engine: Engine, cleanup: list[uuid.UUID], backend: StubTocBackend, runs: int
-) -> Any:
+def _check_walk(engine: Engine, cleanup: list[uuid.UUID], backend: StubTocBackend) -> Any:
     task_id, plan_row = seed_toc(engine)
     cleanup.append(task_id)
-    for _ in range(runs):
-        _start(engine, task_id, plan_row, RunnerBackends(search_backends=[Records(2)], toc=backend))
+    _start(engine, task_id, plan_row, RunnerBackends(search_backends=[Records(2)], toc=backend))
     return task_id
 
 
@@ -135,7 +132,7 @@ def test_the_step_stores_checked_figures_and_the_read_attaches_them_to_the_box(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
     backend = _Figures()
-    task_id = _check_walk(engine, cleanup, backend, runs=1)
+    task_id = _check_walk(engine, cleanup, backend)
     summary = _summary(engine, task_id, "toc_figures")
     calls = backend.calls["figures"]
     assert calls > 0 and summary["calls"] == calls and summary["failed_calls"] == 0
@@ -169,21 +166,3 @@ def test_the_step_stores_checked_figures_and_the_read_attaches_them_to_the_box(
         )
         evidence = toc_evidence_out(conn, task_id)
     assert not [figure for box in evidence.boxes for figure in box.figures]
-
-
-def test_a_judgement_already_done_is_not_asked_again(
-    engine: Engine, cleanup: list[uuid.UUID]
-) -> None:
-    backend = _Figures()
-    task_id = _check_walk(engine, cleanup, backend, runs=2)
-    with engine.connect() as conn:
-        on_topic = conn.execute(
-            select(toc_item_evidence.c.figures_checked_at).where(
-                toc_item_evidence.c.task_id == task_id,
-                toc_item_evidence.c.support != "not_about",
-            )
-        ).scalars().all()
-    # Every on-topic judgement asked once: the second walk asked only about new ones.
-    assert on_topic and all(stamp is not None for stamp in on_topic)
-    assert backend.calls["figures"] == len(on_topic)
-    assert _summary(engine, task_id, "toc_figures")["already_done"] > 0

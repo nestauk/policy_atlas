@@ -14,7 +14,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .common import StageKey, reject_explicit_nulls
-from .runs import RunStatus
+from .runs import RunEndReason, RunStatus, WaitingReason
 from .tenancy import Visibility
 
 #: Task lifecycle status. Contract (spec § Tasks; soft-delete only).
@@ -34,7 +34,7 @@ Capability = Literal["evidence_search", "options_scoping", "theory_of_change"]
 class TaskCreate(BaseModel):
     """Inbound body for `POST /api/v1/tasks`.
 
-    Everything a task needs to exist arrives in **one** request (C10). Before
+    Everything a task needs to exist arrives in **one** request. Before
     task 044 the frontend created the task and then patched its projects,
     which cannot be atomic: a failed patch left a real, unassigned task, and
     "Starts from" would have had the same shape with a worse failure — a
@@ -185,15 +185,23 @@ class LatestRun(BaseModel):
 
     Args:
         capability_run_id: Identity of the task's most recent run.
-        status: That run's current status.
-        started_at: When that run started executing.
+        status: That run's current status. `queued` while it waits for a
+            worker.
+        started_at: When that run's start was accepted.
+        first_claimed_at: When a worker first took that run, or `None` while
+            it is `queued`.
+        waiting_reason: Why a `queued` run still waits, or `None`.
+        stop_requested: Whether a person asked that run to stop while it
+            runs and it has not ended yet.
+        end_reason: For an ended run, why, when it is one the page names
+            (`cancelled`, `resumes_exhausted`); `None` otherwise.
         ended_at: When that run reached a terminal status, or `None` while
             still running or paused.
         paused_seconds: On `TaskOut.active_run` only: seconds that run spent
             in finished pauses at check-ins; its timer leaves them out.
         stage: On `TaskOut.active_run` only: the public stage the task's
             parentless active walk last started, so a scoping task shows the
-            parent's stage rather than a child's (task 058, N15). `None` before
+            parent's stage rather than a child's. `None` before
             the walk starts a stage, and on every other use of this shape.
         stage_label: The server's label for `stage` (the stage vocabulary),
             or `None` with it.
@@ -202,6 +210,10 @@ class LatestRun(BaseModel):
     capability_run_id: uuid.UUID
     status: RunStatus
     started_at: datetime
+    first_claimed_at: datetime | None = None
+    waiting_reason: WaitingReason | None = None
+    stop_requested: bool = Field(default_factory=bool)
+    end_reason: RunEndReason | None = None
     ended_at: datetime | None = None
     # A factory, as for a list field: the generated front-end type then has
     # the field as optional, so a client object without it is still valid.
@@ -222,10 +234,10 @@ class TaskLinkOut(BaseModel):
             read (ADR 0037 decision 2), so a colleague reading a task whose
             source has since become private sees the link, flagged, without
             its name.
-        source_capability_run_id: The **pinned** walk of the source (C11).
+        source_capability_run_id: The **pinned** walk of the source.
             What the target inherited cannot change under it when the source
             runs again.
-        flagged: Whether the two tasks currently share no project (C12).
+        flagged: Whether the two tasks currently share no project.
             Derived at read time, not stored: the link is never broken by a
             membership change, only marked, because the inheritance already
             happened and deleting it would silently rewrite the target's

@@ -27,13 +27,12 @@ import threading
 import uuid
 from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import structlog
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.engine import Connection
@@ -67,6 +66,7 @@ from policy_atlas.options_scoping.reads.handles import document_handle, resolve_
 from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -413,7 +413,7 @@ def _calls[W: BaseModel](
     backend: ReadsBackend,
     step: str,
     wire: type[W],
-    jobs: Sequence[list[ChatCompletionMessageParam]],
+    jobs: Sequence[list[EasyInputMessageParam]],
     usage: UsageAccumulator,
     on_done: Callable[[int, W], None] | None = None,
 ) -> list[W]:
@@ -423,7 +423,7 @@ def _calls[W: BaseModel](
     so a finished answer can be kept before another call fails.
     """
 
-    def one(index: int, messages: list[ChatCompletionMessageParam]) -> Any:
+    def one(index: int, messages: list[EasyInputMessageParam]) -> Any:
         outcome = call_with_retry(
             step,
             lambda: backend.structured(
@@ -636,7 +636,7 @@ def _store_part(
 
 
 def measures_ledger_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -647,17 +647,18 @@ def measures_ledger_scope(
     """Build and store the walk's measures ledger from the first-read notes.
 
     A walk whose ledger is already stored makes no call; a part stored by an
-    earlier attempt of the step is reused, not asked for again.
+    earlier attempt of the step is reused, not asked for again. No database
+    connection is held through a call: each part and then the ledger are
+    written in short transactions of their own.
 
     Args:
-        conn: The component's connection; the ledger is written on it.
+        io: The step's database access.
         task_id: The scoping task.
         run_id: This component run.
         context: The walk's intent record (the scope).
         backend: The reads model seam.
-        connect: Opens one short committed transaction. Given, each finished
-            part commits on its own, so it outlasts a failure of the step.
-            ``None`` writes everything on ``conn``.
+        connect: Opens one short committed transaction for each finished
+            part; ``None`` uses the step's own short writes.
 
     Returns:
         Counts: ``documents`` (with measures notes or schemes), ``parts``,
@@ -669,16 +670,20 @@ def measures_ledger_scope(
     Raises:
         RuntimeError: If a part or merge call fails after its retry.
     """
-    walk = capability_run_of(conn, run_id)
-    stored = load_ledger(conn, task_id=task_id, capability_run_id=walk, include_removed=True)
-    if stored:
-        log.info("measures_ledger.already_built", measures=len(stored))
-        return {"measures": len(stored), "already_built": True}
-    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    held = chosen_documents(
-        conn, task_id=task_id, scope_id=context.scope_id, limit=BASELINE_READ_LIMIT
-    )
-    items = _notes(conn, task_id=task_id, documents=held)
+    with io.read() as conn:
+        walk = capability_run_of(conn, run_id)
+        stored = load_ledger(
+            conn, task_id=task_id, capability_run_id=walk, include_removed=True
+        )
+        if stored:
+            log.info("measures_ledger.already_built", measures=len(stored))
+            return {"measures": len(stored), "already_built": True}
+        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        held = chosen_documents(
+            conn, task_id=task_id, scope_id=context.scope_id, limit=BASELINE_READ_LIMIT
+        )
+        items = _notes(conn, task_id=task_id, documents=held)
+        parts = _stored_parts(conn, task_id=task_id, capability_run_id=walk)
     today = date.today().isoformat()
     usage = UsageAccumulator()
     batches = [
@@ -686,16 +691,23 @@ def measures_ledger_scope(
         for start in range(0, len(items), LEDGER_BATCH_DOCUMENTS)
     ]
     keys = [tuple(str(item["id"]) for item in batch) for batch in batches]
-    parts = _stored_parts(conn, task_id=task_id, capability_run_id=walk)
     todo = [index for index, key in enumerate(keys) if key not in parts]
     lock = threading.Lock()
 
     def keep(index: int, answer: MeasuresLedgerWire) -> None:
         key = keys[todo[index]]
-        with lock, (connect() if connect is not None else nullcontext(conn)) as db:
+
+        def store(db: Connection) -> None:
             _store_part(
                 db, task_id=task_id, capability_run_id=walk, documents=key, rows=answer.measures
             )
+
+        with lock:
+            if connect is not None:
+                with connect() as db:
+                    store(db)
+            else:
+                io.write_item(store)
             parts[key] = answer.measures
 
     _calls(
@@ -743,7 +755,14 @@ def measures_ledger_scope(
         return merged
 
     rows = merge(part_rows) if part_rows else []
-    totals = insert_measures(conn, rows, task_id=task_id, capability_run_id=walk, held=held)
+
+    def save_measures(conn: Connection) -> dict[str, int]:
+        totals = insert_measures(
+            conn, rows, task_id=task_id, capability_run_id=walk, held=held
+        )
+        return totals
+
+    totals = io.write_item(save_measures)
     summary = {
         "documents": len(items),
         "parts": len(batches),

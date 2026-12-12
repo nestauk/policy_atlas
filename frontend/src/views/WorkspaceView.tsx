@@ -7,7 +7,6 @@ import { LIFECYCLE_LABELS } from "../lib/vocabulary";
 import { useRunStream } from "../store";
 import { usePlanEdits } from "../store/planEdits";
 import { cn } from "../ui/brand/cn";
-import { NotFoundView } from "../ui/feedback/NotFoundView";
 import { AppFooter } from "./AppFooter";
 import { usePlanPanel } from "./planPanel";
 import { isScoping } from "./scopingActivity";
@@ -18,6 +17,7 @@ import { ConversationSidebar } from "./workspace/chat/ConversationSidebar";
 import { DRAFT_CHAT_ID, isTaskAgentConversation, taskAgentConversationId, useActiveConversation } from "./workspace/chat/conversationState";
 import { PlanDocument } from "./workspace/PlanDocument";
 import { TaskAgentPane } from "./workspace/TaskAgentPane";
+import { runInProgress } from "../ui/brand/taskStatus";
 import { TrackEvent } from "./feedback/TrackEvent";
 
 /**
@@ -72,7 +72,7 @@ export function WorkspaceView() {
   const openChatTitle = rows.find((row) => row.id === chatId)?.title ?? "";
   useDocumentTitle(task.data?.name, openChatTitle !== "" && chatId !== null && chatId !== DRAFT_CHAT_ID ? openChatTitle : LIFECYCLE_LABELS.agent);
 
-  const runActive = stream.run?.status === "running" || stream.run?.status === "paused";
+  const runActive = runInProgress(stream.run?.status);
   // The Plan route (this
   // view) hosts every owner-only mutation surface and is never gated by
   // `LifecycleRoute` (it's open at every run state), so `is_owner` is the
@@ -112,14 +112,6 @@ export function WorkspaceView() {
       onOverlayChange={setPlanOverlay}
     />
   );
-
-  // useTask now throws a plain Error carrying
-  // `status`, not the API's `{error:{code}}` envelope — read the status
-  // directly rather than a `code` field that no longer exists.
-  const taskErrorStatus = (task.error as { status?: number } | null)?.status;
-  if (task.isError && taskErrorStatus === 404) {
-    return <NotFoundView />;
-  }
 
   // The rail belongs to the plan; a chat in the main column never carries it.
   const railOpen = chatId === null && planOpen;

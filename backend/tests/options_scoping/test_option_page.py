@@ -2,7 +2,8 @@
 
 Each test assesses "Youth guarantee" through the route on a built longlist
 task with the stub reads backend (see ``test_option_assessment.py``), then
-reads the stored rows or the assessment route.
+reads the stored rows or the assessment route. The tests that only read share
+one assessment (``walked``); a test with its own input runs its own.
 """
 
 from __future__ import annotations
@@ -11,13 +12,12 @@ import json
 import re
 import uuid
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
@@ -69,6 +69,8 @@ from policy_atlas.theory_of_change.check.grade import (
 from policy_atlas.theory_of_change.graph import chain_from_json, check_graph
 from policy_atlas.theory_of_change.import_prompt import ImportResponse
 from tests.api.resource_support import (  # noqa: F401 — autouse teardown
+    await_walks_ended,
+    delete_committed_tasks,
     end_walks,
     remove_committed_tasks_after_walks,
 )
@@ -140,7 +142,7 @@ class _Chained(_Analysts):
 def _place(bad_quote_for: str | None = None) -> StructuredResponder:
     """Each document with notes is placed ``strong`` on its first note's quote."""
 
-    def answer(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def answer(messages: list[EasyInputMessageParam]) -> BaseModel:
         documents = _data_after(messages, "and its notes with quotes and line numbers):")
         return OptionPlacementWire.model_validate(
             {
@@ -164,28 +166,72 @@ def _place(bad_quote_for: str | None = None) -> StructuredResponder:
     return answer
 
 
-@pytest.fixture
-def walk_executor() -> Iterator[ThreadPoolExecutor]:
-    """A real walk executor: the parent walk runs on it, as in the product."""
-    executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="test-walks")
-    yield executor
-    executor.shutdown(wait=True)
-
-
 def _row(engine: Engine, option_id: uuid.UUID) -> Any:
     return _assessments(engine, option_id)[-1]
+
+
+def _page_with_a_scheme(messages: list[EasyInputMessageParam]) -> BaseModel:
+    """The stub page (no sentence cites anything) with one scheme row citing a held document."""
+    wire = stub_option_page(messages)
+    handle = sorted(set(_HANDLE.findall(_user_message(messages))))[0]
+    return OptionPageWire.model_validate(
+        {
+            **wire.model_dump(),
+            "schemes": [
+                {
+                    "scheme": "A scheme", "place": "Wales", "period": "2019",
+                    "what_was_done": "A guarantee.", "state_now": "In force",
+                    "evaluated_by": "Not evaluated", "comparable_because": None,
+                    "cites": [f"{handle} L1-1", "DFFFFFFFF L1-2"],
+                }
+            ]
+        }
+    )
+
+
+@dataclass
+class _Walked:
+    """One finished assessment: the build, the option, the stub and the route's answer."""
+
+    built: _Built
+    option_id: uuid.UUID
+    backend: _Chained
+    body: dict[str, Any] = field(default_factory=dict)
+
+
+@pytest.fixture(scope="module")
+def walked(engine: Engine, tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Walked]:
+    """One assessment with placements and a scheme row, for the tests that only read it.
+
+    No test that uses it writes: a test that needs another input or changes a
+    row runs its own assessment.
+    """
+    backend = _Chained(answers={"option_placement": _place(), "page_write": _page_with_a_scheme})
+    body: dict[str, Any] = {}
+
+    def read(client: Any, owner: Any, built: _Built, option_id: uuid.UUID) -> None:
+        response = client.get(
+            f"/api/v1/tasks/{built.task_id}/options/{option_id}/assessment",
+            headers=owner.headers,
+        )
+        assert response.status_code == 200, response.text
+        body.update(response.json())
+
+    built, option_id = _run(engine, tmp_path_factory.mktemp("walked"), backend, after=read)
+    yield _Walked(built, option_id, backend, body)
+    await_walks_ended(engine, [built.task_id])
+    delete_committed_tasks(engine, [built.task_id])
 
 
 # --- the chain ------------------------------------------------------------------------
 
 
 def test_the_stored_chain_passes_the_theory_of_change_check_and_loads_as_its_import_form(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, walked: _Walked
 ) -> None:
-    backend = _Chained(answers={"option_placement": _place()})
-    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+    backend = walked.backend
 
-    chain = _row(engine, option_id).chain
+    chain = _row(engine, walked.option_id).chain
     graph = chain_from_json(chain)
     assert check_graph(graph, as_drawn=True) == []
     assert [p.kind for p in graph.pathways] == ["success"]
@@ -219,18 +265,18 @@ def test_the_stored_chain_passes_the_theory_of_change_check_and_loads_as_its_imp
 
 
 def test_a_chain_that_fails_its_check_gets_one_repair_and_failing_again_fails_the_step(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     broken = _chain([])
     broken["links"][1]["target"] = "b9"  # a box the chain does not have
 
-    def still_broken(_messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def still_broken(_messages: list[EasyInputMessageParam]) -> BaseModel:
         return OptionChainRepairWire.model_validate(
             {"boxes": broken["boxes"], "links": broken["links"], "leap": "s3"}
         )
 
     backend = _Chained(chain=broken, answers={"option_chain_repair": still_broken})
-    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+    _built, option_id = _run(engine, tmp_path, backend)
 
     row = _row(engine, option_id)
     assert row.state == "failed"
@@ -244,19 +290,19 @@ def test_a_chain_that_fails_its_check_gets_one_repair_and_failing_again_fails_th
 
 
 def test_a_repair_that_moves_the_critical_link_stores_no_reason_for_it(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     broken = _chain([])
     broken["links"][1]["target"] = "b9"  # a box the chain does not have
     fixed = _chain([])
 
-    def moved(_messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def moved(_messages: list[EasyInputMessageParam]) -> BaseModel:
         return OptionChainRepairWire.model_validate(
             {"boxes": fixed["boxes"], "links": fixed["links"], "leap": "s2"}
         )
 
     backend = _Chained(chain=broken, answers={"option_chain_repair": moved})
-    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+    _built, option_id = _run(engine, tmp_path, backend)
 
     chain = _row(engine, option_id).chain
     assert chain["critical_link"] == "s2"
@@ -264,20 +310,20 @@ def test_a_repair_that_moves_the_critical_link_stores_no_reason_for_it(
 
 
 def test_a_chain_left_with_only_form_problems_is_stored_with_them(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     skips = _chain([])
     skips["boxes"] = [skips["boxes"][0], skips["boxes"][4]]
     skips["links"] = [{**skips["links"][0], "target": "b5", "documents": []}]
     skips["leap"] = "s1"
 
-    def unchanged(_messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def unchanged(_messages: list[EasyInputMessageParam]) -> BaseModel:
         return OptionChainRepairWire.model_validate(
             {"boxes": skips["boxes"], "links": skips["links"], "leap": "s1"}
         )
 
     backend = _Chained(chain=skips, answers={"option_chain_repair": unchanged})
-    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+    _built, option_id = _run(engine, tmp_path, backend)
 
     row = _row(engine, option_id)
     assert row.state == "assessed"
@@ -286,14 +332,14 @@ def test_a_chain_left_with_only_form_problems_is_stored_with_them(
 
 
 def test_a_placement_whose_quote_is_not_in_the_document_is_removed_and_counted(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    def placer(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def placer(messages: list[EasyInputMessageParam]) -> BaseModel:
         first = _data_after(messages, "and its notes with quotes and line numbers):")[0]["id"]
         return _place(bad_quote_for=first)(messages)
 
     built, option_id = _run(
-        engine, tmp_path, walk_executor, _Chained(answers={"option_placement": placer})
+        engine, tmp_path, _Chained(answers={"option_placement": placer})
     )
 
     chain = _row(engine, option_id).chain
@@ -306,9 +352,9 @@ def test_a_placement_whose_quote_is_not_in_the_document_is_removed_and_counted(
 
 
 def test_a_placement_on_a_first_read_notes_quote_is_found_in_its_document(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    def read(messages: list[ChatCompletionMessageParam]) -> Any:
+    def read(messages: list[EasyInputMessageParam]) -> Any:
         """One note over the first two lines (or the one line) of the text sent."""
         wire, _ = StubReadsBackend().first_read(messages)
         text = str(messages[-1]["content"]).split("THE TEXT, with line numbers (data):", 1)[-1]
@@ -317,7 +363,7 @@ def test_a_placement_on_a_first_read_notes_quote_is_found_in_its_document(
         return wire.model_copy(update={"notes": notes})
 
     built, option_id = _run(
-        engine, tmp_path, walk_executor,
+        engine, tmp_path,
         _Chained(responder=read, answers={"option_placement": _place()}),
     )
 
@@ -329,11 +375,9 @@ def test_a_placement_on_a_first_read_notes_quote_is_found_in_its_document(
 
 
 def test_a_steps_stored_balance_is_link_verdict_over_its_stored_placements(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, walked: _Walked
 ) -> None:
-    _built, option_id = _run(
-        engine, tmp_path, walk_executor, _Chained(answers={"option_placement": _place()})
-    )
+    option_id = walked.option_id
 
     for step in _row(engine, option_id).chain["links"]:
         placements = step["placements"]
@@ -350,13 +394,9 @@ def test_a_steps_stored_balance_is_link_verdict_over_its_stored_placements(
 
 
 def test_the_count_by_scheme_counts_two_documents_of_one_scheme_once(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, walked: _Walked
 ) -> None:
-    _built, option_id = _run(
-        engine, tmp_path, walk_executor, _Chained(answers={"option_placement": _place()})
-    )
-
-    s1 = next(link for link in _row(engine, option_id).chain["links"] if link["key"] == "s1")
+    s1 = next(link for link in _row(engine, walked.option_id).chain["links"] if link["key"] == "s1")
     assert len(s1["placements"]) == 2
     assert s1["by_scheme"] == {"supporting": 1, "mixed": 0, "refuting": 0, "no_scheme": 0}
 
@@ -365,11 +405,9 @@ def test_the_count_by_scheme_counts_two_documents_of_one_scheme_once(
 
 
 def test_every_chain_step_has_an_evidence_paragraph_that_stores_its_step(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, walked: _Walked
 ) -> None:
-    _built, option_id = _run(engine, tmp_path, walk_executor, _Chained())
-
-    row = _row(engine, option_id)
+    row = _row(engine, walked.option_id)
     (evidence,) = [section for section in row.sections if section["key"] == "evidence"]
     steps = [paragraph["step"] for paragraph in evidence["paragraphs"]]
     assert sorted(steps) == sorted(link["key"] for link in row.chain["links"])
@@ -377,9 +415,9 @@ def test_every_chain_step_has_an_evidence_paragraph_that_stores_its_step(
 
 
 def test_a_step_paragraph_emptied_by_repair_goes_and_the_later_paragraphs_keep_their_steps(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    def page(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def page(messages: list[EasyInputMessageParam]) -> BaseModel:
         wire = stub_option_page(messages)
         assert isinstance(wire, OptionPageWire)
         (evidence,) = [section for section in wire.sections if section.key == "evidence"]
@@ -387,7 +425,7 @@ def test_a_step_paragraph_emptied_by_repair_goes_and_the_later_paragraphs_keep_t
         failing.sentences[0].kind = "sourced"  # no citation: it fails and goes to repair
         return wire
 
-    def repair(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def repair(messages: list[EasyInputMessageParam]) -> BaseModel:
         return WrittenRepairWire.model_validate(
             {
                 "repaired": [
@@ -398,7 +436,7 @@ def test_a_step_paragraph_emptied_by_repair_goes_and_the_later_paragraphs_keep_t
         )
 
     backend = _Chained(answers={"page_write": page, "page_write_repair": repair})
-    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+    _built, option_id = _run(engine, tmp_path, backend)
 
     row = _row(engine, option_id)
     (evidence,) = [section for section in row.sections if section["key"] == "evidence"]
@@ -414,13 +452,13 @@ def test_a_step_paragraph_emptied_by_repair_goes_and_the_later_paragraphs_keep_t
 
 
 def test_a_page_that_misses_a_step_is_refused(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    def misses(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def misses(messages: list[EasyInputMessageParam]) -> BaseModel:
         return stub_option_page(messages, skip_step="s2")
 
     backend = _Chained(answers={"page_write": misses})
-    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+    _built, option_id = _run(engine, tmp_path, backend)
 
     row = _row(engine, option_id)
     assert row.state == "failed"
@@ -430,7 +468,7 @@ def test_a_page_that_misses_a_step_is_refused(
 
 
 def test_the_page_of_an_option_in_place_in_part_receives_what_exists_and_what_would_be_new(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     def in_part(built: _Built, option_id: uuid.UUID) -> None:
         with engine.begin() as conn:
@@ -445,7 +483,7 @@ def test_the_page_of_an_option_in_place_in_part_receives_what_exists_and_what_wo
             )
 
     backend = _Chained()
-    _run(engine, tmp_path, walk_executor, backend, before=in_part)
+    _run(engine, tmp_path, backend, before=in_part)
 
     page_input = next(_user_message(m) for step, m in backend.structured_calls
                       if step == "page_write")
@@ -476,7 +514,7 @@ def store_sentence(conn: Any, block_id: uuid.UUID, text: str, *, flagged: bool) 
 
 
 def test_a_flagged_baseline_sentence_reaches_the_page_writer_as_one_not_to_restate(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     flagged, checked = "Youth unemployment rose 40% in 2023.", "Youth unemployment is high."
 
@@ -493,7 +531,7 @@ def test_a_flagged_baseline_sentence_reaches_the_page_writer_as_one_not_to_resta
             store_sentence(conn, block_id, flagged, flagged=True)
 
     backend = _Chained()
-    _run(engine, tmp_path, walk_executor, backend, before=baseline)
+    _run(engine, tmp_path, backend, before=baseline)
 
     page_input = next(_user_message(m) for step, m in backend.structured_calls
                       if step == "page_write")
@@ -502,19 +540,14 @@ def test_a_flagged_baseline_sentence_reaches_the_page_writer_as_one_not_to_resta
     assert checked not in block
 
 
-def test_with_no_flagged_sentence_the_page_writer_is_told_none(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
-) -> None:
-    backend = _Chained()
-    _run(engine, tmp_path, walk_executor, backend)
-
-    page_input = next(_user_message(m) for step, m in backend.structured_calls
+def test_with_no_flagged_sentence_the_page_writer_is_told_none(walked: _Walked) -> None:
+    page_input = next(_user_message(m) for step, m in walked.backend.structured_calls
                       if step == "page_write")
     assert page_input.split(_FLAGGED_BLOCK, 1)[1].rstrip().endswith(":\nnone")
 
 
 def test_the_page_stores_no_synthesis_result_and_the_artefact_read_stays_the_baseline(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     seeded: dict[str, Any] = {}
 
@@ -537,7 +570,7 @@ def test_the_page_stores_no_synthesis_result_and_the_artefact_read_stays_the_bas
         seeded["read"] = response.json()["artefact_id"]
 
     built, option_id = _run(
-        engine, tmp_path, walk_executor, _Chained(), before=baseline, after=read
+        engine, tmp_path, _Chained(), before=baseline, after=read
     )
 
     assert _row(engine, option_id).artefact_id is not None
@@ -562,9 +595,9 @@ class _HeadlineJudge(StubSynthesisBackend):
 
 
 def test_a_headline_that_fails_as_a_summary_of_the_key_findings_after_repair_is_not_shown(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    def repair(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def repair(messages: list[EasyInputMessageParam]) -> BaseModel:
         items = _data_after(messages, "the section's sentences):")
         return SummaryRepairWire.model_validate(
             {
@@ -581,7 +614,7 @@ def test_a_headline_that_fails_as_a_summary_of_the_key_findings_after_repair_is_
 
     backend = _Chained(answers={"page_write_summary_repair": repair})
     built, option_id = _run(
-        engine, tmp_path, walk_executor, backend, synthesis=_HeadlineJudge()
+        engine, tmp_path, backend, synthesis=_HeadlineJudge()
     )
 
     (messages,) = [
@@ -617,11 +650,11 @@ class _RecordingJudge(StubGroundingJudgeBackend):
 
 
 def test_an_own_sentence_that_states_a_fact_is_not_judged_and_not_flagged(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     fact = "Youth unemployment rose by 99 percent last year."
 
-    def page(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def page(messages: list[EasyInputMessageParam]) -> BaseModel:
         wire = stub_option_page(messages)
         assert isinstance(wire, OptionPageWire)
         wire.sections[1].paragraphs[0].sentences[0].text = fact
@@ -629,7 +662,7 @@ def test_an_own_sentence_that_states_a_fact_is_not_judged_and_not_flagged(
 
     judge = _RecordingJudge()
     _built, option_id = _run(
-        engine, tmp_path, walk_executor, _Chained(answers={"page_write": page}),
+        engine, tmp_path, _Chained(answers={"page_write": page}),
         grounding_judge=judge,
     )
 
@@ -651,10 +684,10 @@ def test_an_own_sentence_that_states_a_fact_is_not_judged_and_not_flagged(
 
 
 def test_a_page_rewrite_makes_no_search_read_or_analyst_call(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     search = _Counting()
-    built, option_id = _run(engine, tmp_path, walk_executor, _Chained(), search=search)
+    built, option_id = _run(engine, tmp_path, _Chained(), search=search)
     before = _row(engine, option_id)
     searched = search.calls
 
@@ -681,11 +714,11 @@ def test_a_page_rewrite_makes_no_search_read_or_analyst_call(
 
 
 def test_a_preference_never_excludes_an_option(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     sent: list[dict[str, Any]] = []
 
-    def not_met(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def not_met(messages: list[EasyInputMessageParam]) -> BaseModel:
         sent.extend(
             json.loads(
                 _user_message(messages).split("the preference in the user's words):", 1)[1]
@@ -702,7 +735,7 @@ def test_a_preference_never_excludes_an_option(
         )
 
     _built, option_id = _run(
-        engine, tmp_path, walk_executor, _Chained(answers={"option_preferences": not_met})
+        engine, tmp_path, _Chained(answers={"option_preferences": not_met})
     )
 
     row = _row(engine, option_id)
@@ -721,22 +754,17 @@ def test_a_preference_never_excludes_an_option(
 
 
 def test_the_default_transferability_preference_is_checked_at_assessment(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, walked: _Walked
 ) -> None:
-    sent: list[dict[str, Any]] = []
-
-    def record(messages: list[ChatCompletionMessageParam]) -> BaseModel:
-        sent.extend(
-            json.loads(
-                _user_message(messages).split("the preference in the user's words):", 1)[1]
-                .split("WHAT THE ASSESSMENT FOUND", 1)[0]
-            )
-        )
-        return OptionPreferencesWire.model_validate({"checks": []})
-
-    _built, option_id = _run(
-        engine, tmp_path, walk_executor, _Chained(answers={"option_preferences": record})
+    (message,) = [
+        _user_message(m) for step, m in walked.backend.structured_calls
+        if step == "option_preferences"
+    ]
+    sent = json.loads(
+        message.split("the preference in the user's words):", 1)[1]
+        .split("WHAT THE ASSESSMENT FOUND", 1)[0]
     )
+    option_id = walked.option_id
 
     default = find_default(scoping_plan(), TRANSFERABILITY_DEFAULT)
     assert default is not None
@@ -747,43 +775,10 @@ def test_the_default_transferability_preference_is_checked_at_assessment(
 # --- the route ------------------------------------------------------------------------
 
 
-def _page_with_a_scheme(messages: list[ChatCompletionMessageParam]) -> BaseModel:
-    """The stub page (no sentence cites anything) with one scheme row citing a held document."""
-    wire = stub_option_page(messages)
-    handle = sorted(set(_HANDLE.findall(_user_message(messages))))[0]
-    return OptionPageWire.model_validate(
-        {
-            **wire.model_dump(),
-            "schemes": [
-                {
-                    "scheme": "A scheme", "place": "Wales", "period": "2019",
-                    "what_was_done": "A guarantee.", "state_now": "In force",
-                    "evaluated_by": "Not evaluated", "comparable_because": None,
-                    "cites": [f"{handle} L1-1", "DFFFFFFFF L1-2"],
-                }
-            ]
-        }
-    )
-
-
 def test_the_route_returns_the_page_in_the_artefact_shape_with_its_chain_and_tables(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    walked: _Walked,
 ) -> None:
-    body: dict[str, Any] = {}
-
-    def read(client: Any, owner: Any, built: _Built, option_id: uuid.UUID) -> None:
-        response = client.get(
-            f"/api/v1/tasks/{built.task_id}/options/{option_id}/assessment",
-            headers=owner.headers,
-        )
-        assert response.status_code == 200, response.text
-        body.update(response.json())
-
-    _built, option_id = _run(
-        engine, tmp_path, walk_executor,
-        _Chained(answers={"option_placement": _place(), "page_write": _page_with_a_scheme}),
-        after=read,
-    )
+    body = walked.body
 
     assert body["state"] == "assessed"
     assert body["headline"] == "The option may help."
@@ -806,24 +801,9 @@ def test_the_route_returns_the_page_in_the_artefact_shape_with_its_chain_and_tab
 
 
 def test_a_document_only_a_table_row_cites_is_in_the_references_by_its_id(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    walked: _Walked,
 ) -> None:
-    body: dict[str, Any] = {}
-
-    def read(client: Any, owner: Any, built: _Built, option_id: uuid.UUID) -> None:
-        response = client.get(
-            f"/api/v1/tasks/{built.task_id}/options/{option_id}/assessment",
-            headers=owner.headers,
-        )
-        assert response.status_code == 200, response.text
-        body.update(response.json())
-
-    _run(
-        engine, tmp_path, walk_executor,
-        _Chained(answers={"option_placement": _place(), "page_write": _page_with_a_scheme}),
-        after=read,
-    )
-
+    body = walked.body
     (cite,) = body["schemes"][0]["cites"]
     (reference,) = body["page"]["references"]
     assert reference["source_id"] == cite["task_source_snapshot_id"]
@@ -832,22 +812,9 @@ def test_a_document_only_a_table_row_cites_is_in_the_references_by_its_id(
 
 
 def test_a_placement_on_the_route_weighs_quality_times_relevance_over_nine(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, walked: _Walked
 ) -> None:
-    body: dict[str, Any] = {}
-
-    def read(client: Any, owner: Any, built: _Built, option_id: uuid.UUID) -> None:
-        response = client.get(
-            f"/api/v1/tasks/{built.task_id}/options/{option_id}/assessment",
-            headers=owner.headers,
-        )
-        assert response.status_code == 200, response.text
-        body.update(response.json())
-
-    _built, option_id = _run(
-        engine, tmp_path, walk_executor, _Chained(answers={"option_placement": _place()}),
-        after=read,
-    )
+    body, option_id = walked.body, walked.option_id
 
     stored = {
         (link["key"], p["document_id"]): p
@@ -879,36 +846,11 @@ class _Counting(_PerQuery):
         return super().search(query, **kwargs)
 
 
-def test_a_rerun_of_a_failed_option_makes_no_search_and_keeps_its_documents(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
-) -> None:
-    search = _Counting()
-    backend = _Chained(failing="views")
-    counted: dict[str, int] = {}
-
-    def heal() -> None:
-        backend.failing = None
-        counted["searches"] = search.calls
-
-    _built, option_id = _run(
-        engine, tmp_path, walk_executor, backend, runs=2, between=heal, search=search
-    )
-
-    first, second = _assessments(engine, option_id)
-    assert counted["searches"] > 0
-    assert search.calls == counted["searches"]
-    assert second.state == "assessed"
-    assert (second.basis["documents_found"], second.basis["held"]) == (
-        first.basis["documents_found"], first.basis["held"]
-    )
-    assert second.basis["searches_run"] == first.basis["searches_run"]
-
-
 def test_the_option_screen_excludes_a_retracted_document_without_a_call(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     backend = _Chained()
-    built, option_id = _run(engine, tmp_path, walk_executor, backend, search=_Counting())
+    built, option_id = _run(engine, tmp_path, backend, search=_Counting())
 
     retracted = _documents(engine, built.task_id)["Retracted paper"]
     row = _row(engine, option_id)
@@ -926,9 +868,9 @@ def test_the_option_screen_excludes_a_retracted_document_without_a_call(
 
 
 def test_a_planned_query_the_runner_would_refuse_is_dropped_and_its_lane_kept_empty(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    def plan(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def plan(messages: list[EasyInputMessageParam]) -> BaseModel:
         wire = _stub_option_step("option_search_plan", messages)
         assert isinstance(wire, OptionSearchPlanWire)
         dumped = wire.model_dump(mode="json")
@@ -936,7 +878,7 @@ def test_a_planned_query_the_runner_would_refuse_is_dropped_and_its_lane_kept_em
         return OptionSearchPlanWire.model_validate(dumped)
 
     _built, option_id = _run(
-        engine, tmp_path, walk_executor, _Chained(answers={"option_search_plan": plan})
+        engine, tmp_path, _Chained(answers={"option_search_plan": plan})
     )
 
     row = _row(engine, option_id)
@@ -984,12 +926,12 @@ def _baseline_citing(engine: Engine, seeded: dict[str, uuid.UUID]) -> Any:
 
 
 def test_the_page_writer_and_the_analysts_see_no_handle_the_option_does_not_hold(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     seeded: dict[str, uuid.UUID] = {}
     backend = _Chained(answers={"option_screen": _screen_drops_dropped})
     built, option_id = _run(
-        engine, tmp_path, walk_executor, backend, before=_baseline_citing(engine, seeded)
+        engine, tmp_path, backend, before=_baseline_citing(engine, seeded)
     )
 
     with engine.connect() as conn:
@@ -1010,11 +952,11 @@ def test_the_page_writer_and_the_analysts_see_no_handle_the_option_does_not_hold
 
 
 def test_a_page_sentence_citing_a_held_baseline_document_passes_the_citation_check(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     seeded: dict[str, uuid.UUID] = {}
 
-    def page(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def page(messages: list[EasyInputMessageParam]) -> BaseModel:
         wire = stub_option_page(messages)
         assert isinstance(wire, OptionPageWire)
         sentence = wire.sections[1].paragraphs[0].sentences[0]
@@ -1026,7 +968,6 @@ def test_a_page_sentence_citing_a_held_baseline_document_passes_the_citation_che
     _built, option_id = _run(
         engine,
         tmp_path,
-        walk_executor,
         _Chained(answers={"option_screen": _screen_drops_dropped, "page_write": page}),
         before=_baseline_citing(engine, seeded),
     )

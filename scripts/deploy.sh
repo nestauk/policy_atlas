@@ -9,8 +9,11 @@ readonly CERTIFICATE_REGION="us-east-1"
 readonly ENV_NAME="${PA_DEPLOY_ENV_NAME:-staging}"
 readonly ECS_SERVICE_NAME="policy-atlas-v3-api-service"
 readonly OPS_SERVICE_NAME="policy-atlas-v3-ops-service"
+readonly WORKER_SERVICE_NAME="policy-atlas-v3-worker-service"
+readonly MIGRATE_STACK_NAME="PaV3MigrateStack"
 readonly SERVICE_STOP_TIMEOUT_SECONDS=600
 readonly SERVICE_STOP_POLL_SECONDS=5
+readonly SERVICE_START_TIMEOUT_SECONDS=900
 # The migration task is polled every 15 s for at most MIGRATION_WAIT_MAX_S seconds
 # (default 5,400 = 90 minutes). `aws ecs wait tasks-stopped` gave up after about 10
 # minutes, too short for a migration that backfills a large table.
@@ -216,6 +219,30 @@ ops_desired_count = ops.get("desired_count")
 if ops_desired_count not in (0, 1):
     raise SystemExit("FAIL: ops.desired_count must be 0 or 1")
 
+# The worker mode decides each service's smallest and largest count, which
+# the deploy puts back after a full stop: "in_process" is the API at 1 to 1
+# and the workers at 0 to 0; "service" is each block's min_count to max_count.
+worker_mode = app.get("worker_mode")
+if worker_mode not in ("in_process", "service"):
+    raise SystemExit("FAIL: worker_mode must be in_process or service")
+worker = app.get("worker", {})
+ranges = {"backend": backend, "worker": worker}
+for name, block in ranges.items():
+    low, high = block.get("min_count"), block.get("max_count")
+    if type(low) is not int or type(high) is not int or not 0 <= low <= high:
+        raise SystemExit(f"FAIL: {name}.min_count and max_count must be whole numbers, min <= max")
+if worker_mode == "service":
+    api_range = (backend["min_count"], backend["max_count"])
+    worker_range = (worker["min_count"], worker["max_count"])
+else:
+    api_range, worker_range = (1, 1), (0, 0)
+drain_seconds = app.get("drain_seconds")
+if type(drain_seconds) is not int or drain_seconds <= 0:
+    raise SystemExit("FAIL: drain_seconds must be a positive whole number")
+for flag in ("auto_rollback", "run_resume"):
+    if type(app.get(flag)) is not bool:
+        raise SystemExit(f"FAIL: {flag} must be a JSON boolean")
+
 # PostHog (product analytics) is on when the environment names its host.
 posthog_host = app.get("posthog_host", "-")
 if not isinstance(posthog_host, str) or not posthog_host:
@@ -233,21 +260,27 @@ values = [
     ops_allowlist_parameter,
     str(ops_desired_count),
     posthog_host,
+    worker_mode,
+    f"{api_range[0]} {api_range[1]}",
+    f"{worker_range[0]} {worker_range[1]}",
+    str(drain_seconds),
+    "1" if app["auto_rollback"] else "0",
+    "1" if app["run_resume"] else "0",
 ]
 if any("\t" in value or "\n" in value for value in values):
     raise SystemExit("FAIL: deployment config values may not contain tabs or newlines")
 print("\t".join(values))
 PY
 )"
-IFS=$'\t' read -r DEPLOY_REGION PUBLIC_DOMAIN BACKEND_SUBDOMAIN APP_SECRET_NAME METABASE_ALLOWLIST_PARAMETER METABASE_DOMAIN WAF_CAPTCHA OPS_SUBDOMAIN OPS_ALLOWLIST_PARAMETER OPS_DESIRED_COUNT POSTHOG_HOST <<< "$deploy_config"
-readonly DEPLOY_REGION PUBLIC_DOMAIN BACKEND_SUBDOMAIN APP_SECRET_NAME METABASE_ALLOWLIST_PARAMETER METABASE_DOMAIN OPS_SUBDOMAIN OPS_ALLOWLIST_PARAMETER OPS_DESIRED_COUNT
+IFS=$'\t' read -r DEPLOY_REGION PUBLIC_DOMAIN BACKEND_SUBDOMAIN APP_SECRET_NAME METABASE_ALLOWLIST_PARAMETER METABASE_DOMAIN WAF_CAPTCHA OPS_SUBDOMAIN OPS_ALLOWLIST_PARAMETER OPS_DESIRED_COUNT POSTHOG_HOST WORKER_MODE API_RANGE WORKER_RANGE DRAIN_SECONDS AUTO_ROLLBACK RUN_RESUME <<< "$deploy_config"
+readonly DEPLOY_REGION PUBLIC_DOMAIN BACKEND_SUBDOMAIN APP_SECRET_NAME METABASE_ALLOWLIST_PARAMETER METABASE_DOMAIN OPS_SUBDOMAIN OPS_ALLOWLIST_PARAMETER OPS_DESIRED_COUNT WORKER_MODE API_RANGE WORKER_RANGE DRAIN_SECONDS AUTO_ROLLBACK RUN_RESUME
 readonly API_BASE_URL="https://${BACKEND_SUBDOMAIN}.${PUBLIC_DOMAIN}"
 readonly OPS_DOMAIN="${OPS_SUBDOMAIN}.${PUBLIC_DOMAIN}"
 
 readonly SSM_CLUSTER_ARN="/policy_atlas_v3/deploy/cluster_arn"
 readonly SSM_PRIVATE_SUBNET_IDS="/policy_atlas_v3/deploy/private_subnet_ids"
 readonly SSM_MIGRATION_SG_ID="/policy_atlas_v3/deploy/migration_sg_id"
-readonly SSM_MIGRATION_TASK_DEF_ARN="/policy_atlas_v3/deploy/migration_task_def_arn"
+readonly SSM_MIGRATION_TASK_DEF_ARN="/policy_atlas_v3/deploy/migrate_task_def_arn"
 readonly SSM_FRONTEND_BUCKET_NAME="/policy_atlas_v3/deploy/frontend_bucket_name"
 readonly SSM_FONTS_BUCKET_NAME="/policy_atlas_v3/deploy/fonts_bucket_name"
 readonly SSM_DISTRIBUTION_ID="/policy_atlas_v3/deploy/distribution_id"
@@ -259,7 +292,8 @@ readonly SSM_OPS_TARGET_GROUP_ARN="/policy_atlas_v3/deploy/ops_target_group_arn"
 readonly SSM_OPS_DB_SECRET_ARN="/policy_atlas_v3/deploy/ops_db_secret_arn"
 
 usage() {
-    echo "Usage: $0 {bootstrap|update|check}" >&2
+    echo "Usage: $0 {bootstrap|update|check|resume}" >&2
+    echo "  resume: only let workers take runs again (the full stop's last step), as a one-off task" >&2
 }
 
 fail() {
@@ -524,7 +558,8 @@ pa_version() {
     git -C "$REPO_ROOT" describe --tags --always --dirty
 }
 
-deploy_all_stacks() {
+# Deploy the given stacks (cdk deploy arguments) with stage=all's context.
+cdk_deploy_stacks() {
     local analytics_context=() ops_context
     if [[ "$METABASE_ALLOWLIST_PARAMETER" != "-" ]]; then
         local allowlist_size
@@ -532,7 +567,6 @@ deploy_all_stacks() {
         analytics_context=(-c "metabase_allowlist_size=${allowlist_size}")
     fi
     ops_context=(-c "ops_allowlist_size=$(ops_allowlist_size)")
-    deploy_step "cdk deploy"
     (
         cd "$REPO_ROOT/infra"
         # app.py requires env_name; stage=all is explicit for reproducible deploys.
@@ -541,9 +575,21 @@ deploy_all_stacks() {
         run_cdk deploy -c "env_name=${ENV_NAME}" -c stage=all \
             -c "pa_version=$(pa_version)" \
             ${analytics_context[@]+"${analytics_context[@]}"} \
-            ${ops_context[@]+"${ops_context[@]}"} --all
+            ${ops_context[@]+"${ops_context[@]}"} "$@"
     )
+}
+
+deploy_all_stacks() {
+    deploy_step "cdk deploy"
+    cdk_deploy_stacks --all
     verify_metabase_allowlist_applied
+}
+
+# The migration stack alone (its dependency, the app stack, is left as it
+# is): the new image's migration task, in place before any service changes.
+deploy_migrate_stack() {
+    deploy_step "cdk deploy migrate stack"
+    cdk_deploy_stacks --exclusively "$MIGRATE_STACK_NAME"
 }
 
 # Removing an address from the allowlist only takes effect once a deploy has
@@ -578,10 +624,9 @@ bootstrap() {
     bootstrap_postconditions
 }
 
-# The template pins DesiredCount=0, but CloudFormation only re-asserts it when
-# the stack actually changes — a no-change deploy (e.g. frontend-only) leaves
-# the scaled-up service running and the stop-wait times out. Explicitly aligning to the template value is idempotent and
-# keeps stop-old-before-migrate deterministic on every path.
+# Stop a service that has no autoscaling range: ops (its template pins
+# DesiredCount 0, which CloudFormation re-asserts only when the stack
+# changes), and the API on the first deploy, before its range exists.
 scale_down_service() {
     local service_name="$1"
     aws ecs update-service \
@@ -591,26 +636,42 @@ scale_down_service() {
         --desired-count 0 >/dev/null
 }
 
+# How many of a service's tasks have not reached STOPPED. A task that is
+# stopping already has the desired status STOPPED and no longer counts in
+# runningCount, so both lists are read and each task's own status is asked.
+# shortcut: describe-tasks takes at most 100 tasks; enough for these services.
+live_task_count() {
+    local service_name="$1" task_arns
+    task_arns="$(
+        for desired_status in RUNNING STOPPED; do
+            aws ecs list-tasks \
+                --region "$DEPLOY_REGION" \
+                --cluster "$CLUSTER_ARN" \
+                --service-name "$service_name" \
+                --desired-status "$desired_status" \
+                --query 'taskArns' \
+                --output text
+        done | tr '\t' '\n' | grep -v -e '^None$' -e '^$' || true
+    )"
+    if [[ -z "$task_arns" ]]; then
+        echo 0
+        return
+    fi
+    aws ecs describe-tasks \
+        --region "$DEPLOY_REGION" \
+        --cluster "$CLUSTER_ARN" \
+        --tasks $task_arns \
+        --query 'length(tasks[?lastStatus!=`STOPPED`])' \
+        --output text
+}
+
 wait_for_service_to_stop() {
-    local service_name="$1" service_label="$2" deadline running_count running_tasks
+    local service_name="$1" service_label="$2" deadline live_tasks
     deadline=$((SECONDS + SERVICE_STOP_TIMEOUT_SECONDS))
 
     while true; do
-        running_count="$(aws ecs describe-services \
-            --region "$DEPLOY_REGION" \
-            --cluster "$CLUSTER_ARN" \
-            --services "$service_name" \
-            --query 'services[0].runningCount' \
-            --output text)"
-        running_tasks="$(aws ecs list-tasks \
-            --region "$DEPLOY_REGION" \
-            --cluster "$CLUSTER_ARN" \
-            --service-name "$service_name" \
-            --desired-status RUNNING \
-            --query 'length(taskArns)' \
-            --output text)"
-
-        if [[ "$running_count" == "0" && "$running_tasks" == "0" ]]; then
+        live_tasks="$(live_task_count "$service_name")"
+        if [[ "$live_tasks" == "0" ]]; then
             echo "PASS: ${service_label} service has no running tasks"
             return
         fi
@@ -698,50 +759,152 @@ run_migrations() {
     check_migration_task
 }
 
+# The --overrides argument that runs COMMAND... in the migration container.
+one_off_command() {
+    python3 -c '
+import json
+import sys
+
+print(json.dumps({"containerOverrides": [
+    {"name": "policy-atlas-migration-container", "command": sys.argv[1:]}
+]}, separators=(",", ":")))
+' "$@"
+}
+
+# Start a one-off task from the migration task definition with another
+# command, wait for it, and fail loudly unless it exited 0.
+run_one_off() {
+    ONE_OFF_LABEL="$1"
+    shift
+    start_one_off_task --overrides "$(one_off_command "$@")"
+    check_migration_task
+}
+
 # A real sign-in as the ops database login, before the ops service starts:
 # the migration container's login sync never fails the task (a public outage
 # must not follow an ops-only step), so this is where a broken login stops
 # the ops phase. Runs `db_role check` in the migration task definition.
 check_ops_db_login() {
-    ONE_OFF_LABEL="ops login check"
-    start_one_off_task --overrides '{"containerOverrides":[{"name":"policy-atlas-migration-container","command":["python","-m","policy_atlas.ops.db_role","check"]}]}'
-    check_migration_task
+    run_one_off "ops login check" python -m policy_atlas.ops.db_role check
 }
 
-# Wait for the migration task to stop, then fail loudly unless it exited 0.
-check_migration_task() {
-    local exit_code stopped_reason
-
+# Wait for the one-off task to stop and read its exit code into ONE_OFF_EXIT_CODE.
+finish_one_off_task() {
     wait_for_migration_task
 
-    exit_code="$(aws ecs describe-tasks \
+    ONE_OFF_EXIT_CODE="$(aws ecs describe-tasks \
         --region "$DEPLOY_REGION" \
         --cluster "$CLUSTER_ARN" \
         --tasks "$MIGRATION_TASK_ARN" \
         --query 'tasks[0].containers[0].exitCode' \
         --output text)"
-    if [[ "$exit_code" != "0" ]]; then
+}
+
+# Wait for the migration task to stop, then fail loudly unless it exited 0.
+check_migration_task() {
+    local stopped_reason
+
+    finish_one_off_task
+    if [[ "$ONE_OFF_EXIT_CODE" != "0" ]]; then
         stopped_reason="$(migration_stopped_reason)"
-        echo "ERROR: ${ONE_OFF_LABEL} task failed with exit code ${exit_code}; stoppedReason: ${stopped_reason:-unavailable}" >&2
+        echo "ERROR: ${ONE_OFF_LABEL} task failed with exit code ${ONE_OFF_EXIT_CODE}; stoppedReason: ${stopped_reason:-unavailable}" >&2
         exit 1
     fi
 
     echo "PASS: ${ONE_OFF_LABEL} task completed successfully"
 }
 
-scale_up_service() {
-    aws ecs update-service \
+# Which path this deploy takes, read from the new image's migrations by
+# scripts/deploy_path_check.py in a one-off task (its exit code): "rolling"
+# when every migration the database has not run says
+# compatible_with_previous = True, "full-stop" otherwise or while "no
+# claims" is still set (an earlier full stop failed; re-running the full stop
+# finishes it and clears the flag), and "first" when the database has no
+# deploy_state table yet (the running release predates the run queue) or no
+# row in it (the first deploy's take-over has not finished).
+choose_deploy_path() {
+    ONE_OFF_LABEL="deploy path check"
+    start_one_off_task --overrides \
+        "$(one_off_command python -c "$(cat "$REPO_ROOT/scripts/deploy_path_check.py")")"
+    finish_one_off_task
+    case "$ONE_OFF_EXIT_CODE" in
+        0) DEPLOY_PATH="rolling" ;;
+        10) DEPLOY_PATH="full-stop" ;;
+        20) DEPLOY_PATH="first" ;;
+        *) fail "deploy path check task failed with exit code ${ONE_OFF_EXIT_CODE}; stoppedReason: $(migration_stopped_reason)" ;;
+    esac
+    echo "PASS: deploy path is ${DEPLOY_PATH}"
+}
+
+# Set a service's autoscaling range. The rule then moves the count into it.
+set_range() {
+    local service_name="$1" min_count="$2" max_count="$3"
+    aws application-autoscaling register-scalable-target \
         --region "$DEPLOY_REGION" \
-        --cluster "$CLUSTER_ARN" \
-        --service "$ECS_SERVICE_NAME" \
-        --desired-count 1 >/dev/null
-    aws ecs wait services-stable \
-        --region "$DEPLOY_REGION" \
-        --cluster "$CLUSTER_ARN" \
-        --services "$ECS_SERVICE_NAME"
-    # The load balancer now checks /healthz (is the process up?), which no
-    # longer proves the database secret works. /readyz opens a database
-    # connection, so ask it directly: up to 10 tries, 15 s apart.
+        --service-namespace ecs \
+        --scalable-dimension ecs:service:DesiredCount \
+        --resource-id "service/${CLUSTER_ARN##*/}/${service_name}" \
+        --min-capacity "$min_count" \
+        --max-capacity "$max_count" >/dev/null
+}
+
+# Put both ranges back to what config and the worker mode say. CloudFormation
+# re-registers a range only when the template's values change, so after a
+# full stop (both at 0) the script has to.
+restore_ranges() {
+    deploy_step "restore ranges"
+    # Unquoted: each range is "min max", two arguments.
+    set_range "$ECS_SERVICE_NAME" $API_RANGE
+    set_range "$WORKER_SERVICE_NAME" $WORKER_RANGE
+    echo "PASS: ranges restored: API ${API_RANGE/ / to }, workers ${WORKER_RANGE/ / to }"
+}
+
+# Wait until a service's latest deployment has succeeded, autoscaling wants
+# at least the range's smallest count, and as many tasks run as it wants. Not `aws ecs wait services-stable`: while an old worker
+# drains under task protection the service never reports steady, although
+# the deployment met its success criteria long before.
+wait_for_service_deployment() {
+    local service_name="$1" service_label="$2" min_count="$3" deadline status counts running desired
+    deadline=$((SECONDS + SERVICE_START_TIMEOUT_SECONDS))
+
+    while true; do
+        status="$(aws ecs list-service-deployments \
+            --region "$DEPLOY_REGION" \
+            --cluster "$CLUSTER_ARN" \
+            --service "$service_name" \
+            --query 'sort_by(serviceDeployments, &createdAt)[-1].status' \
+            --output text)"
+        counts="$(aws ecs describe-services \
+            --region "$DEPLOY_REGION" \
+            --cluster "$CLUSTER_ARN" \
+            --services "$service_name" \
+            --query 'services[0].[runningCount, desiredCount]' \
+            --output text)"
+        case "$status" in
+            ROLLBACK_*|STOPPED|STOP_REQUESTED)
+                fail "the ${service_label} deployment ended ${status}; the previous release is back"
+                ;;
+        esac
+        read -r running desired <<< "$counts"
+        if [[ "$status" == "SUCCESSFUL" || "$status" == "None" ]] && \
+            (( desired >= min_count && running >= desired )); then
+            echo "PASS: ${service_label} deployment succeeded (${running} of ${desired} tasks running)"
+            return
+        fi
+        if (( SECONDS >= deadline )); then
+            fail "timed out waiting for the ${service_label} deployment (last status ${status})"
+        fi
+        sleep "$SERVICE_STOP_POLL_SECONDS"
+    done
+}
+
+# The API and the workers run the new release: their deployments succeeded
+# and /readyz opens a database connection. The load balancer checks /healthz
+# (is the process up?), which does not prove the database secret works.
+wait_for_new_release() {
+    deploy_step "wait for services"
+    wait_for_service_deployment "$ECS_SERVICE_NAME" "API" "${API_RANGE%% *}"
+    wait_for_service_deployment "$WORKER_SERVICE_NAME" "worker" "${WORKER_RANGE%% *}"
     local attempt
     for attempt in 1 2 3 4 5 6 7 8 9 10; do
         if curl --fail --silent --output /dev/null "$API_BASE_URL/readyz"; then
@@ -753,7 +916,41 @@ scale_up_service() {
         fi
         sleep 15
     done
-    echo "PASS: API service scaled to one task and /readyz answers 200"
+    echo "PASS: API /readyz answers 200"
+}
+
+# At most two releases of workers run side by side: before a rolling deploy
+# starts a third, wait (up to the drain time and 5 minutes) until the worker
+# tasks all run one task definition.
+wait_for_one_worker_release() {
+    local deadline task_arns releases
+    deploy_step "wait for one worker release"
+    deadline=$((SECONDS + DRAIN_SECONDS + 300))
+    while true; do
+        task_arns="$(aws ecs list-tasks \
+            --region "$DEPLOY_REGION" \
+            --cluster "$CLUSTER_ARN" \
+            --service-name "$WORKER_SERVICE_NAME" \
+            --query 'taskArns' \
+            --output text | tr '\t' '\n' | grep -v -e '^None$' -e '^$' || true)"
+        releases=0
+        if [[ -n "$task_arns" ]]; then
+            releases="$(aws ecs describe-tasks \
+                --region "$DEPLOY_REGION" \
+                --cluster "$CLUSTER_ARN" \
+                --tasks $task_arns \
+                --query 'tasks[].taskDefinitionArn' \
+                --output text | tr '\t' '\n' | sort -u | grep -c . || true)"
+        fi
+        if (( releases <= 1 )); then
+            echo "PASS: workers of at most one release are running"
+            return
+        fi
+        if (( SECONDS >= deadline )); then
+            fail "workers of ${releases} releases are still running after ${DRAIN_SECONDS} s and 5 minutes"
+        fi
+        sleep "$SERVICE_STOP_POLL_SECONDS"
+    done
 }
 
 scale_up_ops_service() {
@@ -873,7 +1070,7 @@ print(json.load(sys.stdin).get("POSTHOG_PROJECT_TOKEN") or "")
 }
 
 # Resolve and validate everything publish_frontend needs. Called from
-# common_tail BEFORE the outage-inducing steps: a
+# read_deploy_exports BEFORE the outage-inducing steps: a
 # publish-config problem discovered after stop→migrate would strand a stale
 # SPA on a freshly migrated backend.
 resolve_frontend_publish_config() {
@@ -925,7 +1122,9 @@ publish_frontend() {
     (
         cd "$REPO_ROOT/frontend"
         pnpm install --frozen-lockfile
-        pnpm build
+        # The bundle carries the release the backend images carry (RELEASE),
+        # so a tab sees a newer X-Release header and reloads itself.
+        VITE_RELEASE="$RELEASE" pnpm build
     )
 
     # Publish without --delete first: an edge still serving the previous cached
@@ -988,7 +1187,16 @@ prepare_ops_deploy() {
     gate_check "ops pages bundle exists" check_ops_pages_bundle
 }
 
-common_tail() {
+# Read the exports a one-off task needs, and the frontend's publish settings.
+read_deploy_exports() {
+    read_one_off_exports
+    # Re-resolved here so a bootstrap (which skipped the ops build) still has
+    # the publish settings; on an update this repeats the earlier reads.
+    resolve_frontend_publish_config
+}
+
+# The exports a one-off task from the migration task definition needs.
+read_one_off_exports() {
     CLUSTER_ARN="$(ssm_value "$SSM_CLUSTER_ARN")"
     PRIVATE_SUBNET_IDS="$(ssm_value "$SSM_PRIVATE_SUBNET_IDS")"
     MIGRATION_SG_ID="$(ssm_value "$SSM_MIGRATION_SG_ID")"
@@ -998,40 +1206,110 @@ common_tail() {
     require_value "private subnet IDs SSM export" "$PRIVATE_SUBNET_IDS"
     require_value "migration security-group ID SSM export" "$MIGRATION_SG_ID"
     require_value "migration task-definition ARN SSM export" "$MIGRATION_TASK_DEF_ARN"
+}
 
-    # Re-resolved here so a bootstrap (which skipped the ops build) still has
-    # the publish settings; on an update this repeats the earlier reads.
-    resolve_frontend_publish_config
-
+check_ops_gates() {
     deploy_step "check ops secret"
     gate_check "ops database secret exists" check_ops_secret
     deploy_step "check ops service"
     gate_check "ops ECS service is ACTIVE" check_ops_service
     gate_check "ops target-group ARN SSM export is present" check_ops_target_group_export
     verify_ops_allowlist_applied
+}
 
-    # The same stop → migrate → start order applies to a downgrade: stop both
-    # services, run the downgrade, start the API, then start the ops service.
-    deploy_step "stop api"
-    scale_down_service "$ECS_SERVICE_NAME"
-    wait_for_service_to_stop "$ECS_SERVICE_NAME" "API"
-    deploy_step "stop ops"
-    scale_down_service "$OPS_SERVICE_NAME"
-    wait_for_service_to_stop "$OPS_SERVICE_NAME" "ops"
-    deploy_step "migrate"
-    run_migrations
-    deploy_step "start api"
-    scale_up_service
-    deploy_step "publish frontend"
-    publish_frontend
-    # The ops service starts last, after the public service and its pages are
-    # back, so an ops-only failure (a login sync, an unhealthy ops task) never
-    # stops the public deploy.
+# The ops service starts last, after the public service and its pages are
+# back, so an ops-only failure (a login sync, an unhealthy ops task) never
+# stops the public deploy.
+start_ops() {
     gate_check "ops database secret carries db_connection_string" check_ops_db_connection_string
     deploy_step "check ops login"
     check_ops_db_login
     deploy_step "start ops"
     scale_up_ops_service
+}
+
+migrate() {
+    deploy_step "migrate"
+    run_migrations
+}
+
+publish() {
+    deploy_step "publish frontend"
+    publish_frontend
+}
+
+stop_ops() {
+    deploy_step "stop ops"
+    scale_down_service "$OPS_SERVICE_NAME"
+    wait_for_service_to_stop "$OPS_SERVICE_NAME" "ops"
+}
+
+# Rolling: every new migration works with the release that is running, so
+# that release keeps serving while the schema changes. The migration runs
+# first, then CloudFormation rolls the API (new processes before old ones
+# stop) and the workers (old ones drain under task protection).
+deploy_rolling() {
+    wait_for_one_worker_release
+    migrate
+    deploy_all_stacks
+    check_ops_gates
+    restore_ranges
+    wait_for_new_release
+    publish
+    start_ops
+}
+
+# Full stop: no process of the old release runs while the schema changes.
+# Workers stop claiming runs ("no claims") and running runs are told to stop
+# at a step end; both ranges go to 0; then the frontend, the migration and
+# the new services; the ranges come back and claiming starts again.
+deploy_full_stop() {
+    deploy_step "stop runs"
+    run_one_off "deploy stop" \
+        python -m policy_atlas.ops.deploy_stop --wait "$DRAIN_SECONDS"
+    deploy_step "stop services"
+    set_range "$ECS_SERVICE_NAME" 0 0
+    set_range "$WORKER_SERVICE_NAME" 0 0
+    wait_for_service_to_stop "$ECS_SERVICE_NAME" "API"
+    wait_for_service_to_stop "$WORKER_SERVICE_NAME" "worker"
+    stop_ops
+    publish
+    migrate
+    deploy_all_stacks
+    check_ops_gates
+    restore_ranges
+    wait_for_new_release
+    deploy_step "clear no claims"
+    run_one_off "deploy resume" python -m policy_atlas.ops.deploy_resume
+    start_ops
+}
+
+# The first deploy of the run queue: the running release has no deploy_state
+# table and cannot be asked to stop its runs, and it has no autoscaling
+# range, so the API and ops are stopped by count, as before. The new frontend
+# goes out first; after the migration a one-off take-over moves the old
+# release's runs into the queue; its last write is the deploy_state row, so
+# a first deploy that failed before that runs this path again from the start.
+# Config must hold the safe settings: worker
+# mode in_process, resume off, automatic rollback off (no older image can
+# run on the new schema).
+deploy_first() {
+    if [[ "$WORKER_MODE" != "in_process" || "$RUN_RESUME" != "0" || "$AUTO_ROLLBACK" != "0" ]]; then
+        fail "the first deploy needs worker_mode in_process, run_resume false and auto_rollback false in pa_config.json"
+    fi
+    deploy_step "stop api"
+    scale_down_service "$ECS_SERVICE_NAME"
+    wait_for_service_to_stop "$ECS_SERVICE_NAME" "API"
+    stop_ops
+    publish
+    migrate
+    deploy_step "take over"
+    run_one_off "take-over" python -m policy_atlas.ops.takeover
+    deploy_all_stacks
+    check_ops_gates
+    restore_ranges
+    wait_for_new_release
+    start_ops
 }
 
 if (( $# != 1 )); then
@@ -1040,7 +1318,7 @@ if (( $# != 1 )); then
 fi
 
 case "$1" in
-    bootstrap|update|check)
+    bootstrap|update|check|resume)
         mode="$1"
         ;;
     *)
@@ -1117,6 +1395,16 @@ if [[ "${PA_DEPLOY_OPS_LOGIN_CHECK_ONLY:-}" == "1" ]]; then
     exit 0
 fi
 
+# Only the full stop's last step, "clear no claims", for when that step alone
+# failed: a whole deploy again would stop the site a second time.
+if [[ "$mode" == "resume" ]]; then
+    read_one_off_exports
+    deploy_step "clear no claims"
+    run_one_off "deploy resume" python -m policy_atlas.ops.deploy_resume
+    echo "PASS: workers take runs again"
+    exit 0
+fi
+
 if [[ "$METABASE_ALLOWLIST_PARAMETER" != "-" ]]; then
     gate_check \
         "Metabase allowlist SSM parameter contains one to eight valid IPv4 CIDRs" \
@@ -1130,10 +1418,23 @@ apply_waf_captcha_values
 apply_posthog_values
 prepare_ops_deploy
 
+# The release number the image carries: the deploy workflow's run number,
+# which only grows. A deploy from a laptop must pass a number above the one
+# running (infra/DEPLOYMENT.md).
+if [[ ! "${RELEASE:-}" =~ ^[0-9]+$ ]]; then
+    fail "set RELEASE to the release number (a whole number above the one deployed)"
+fi
+export RELEASE
+
 if [[ "$mode" == "bootstrap" ]]; then
     bootstrap
-else
-    deploy_all_stacks
 fi
 
-common_tail
+deploy_migrate_stack
+read_deploy_exports
+choose_deploy_path
+case "$DEPLOY_PATH" in
+    rolling) deploy_rolling ;;
+    full-stop) deploy_full_stop ;;
+    first) deploy_first ;;
+esac

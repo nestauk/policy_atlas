@@ -167,8 +167,22 @@ CheckInResponse = Annotated[
 ]
 
 
+class JobAcceptedOut(BaseModel):
+    """The 202 body of a route whose model call runs after the answer.
+
+    Args:
+        job_id: The stored job. Its result or its failure arrives on the
+            task's event stream as a frame that names this id.
+    """
+
+    job_id: uuid.UUID
+
+
 class FreeTextCompileOut(BaseModel):
-    """The 202 body returned for a `free_text` check-in response.
+    """A compiled `free_text` check-in response, for the person who asked.
+
+    Read from `GET …/check-ins/{check_in_id}/compile/{job_id}` once the
+    `checkin.compiled` frame names the job.
 
     Args:
         render: The compiled fan-out render — the confirm-gate content of

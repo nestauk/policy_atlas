@@ -28,18 +28,18 @@ import queue as queue_module
 import threading
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
 import structlog
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.stage_vocabulary import activity
-from policy_atlas.core import liveness, tracing
+from policy_atlas.core import limits, liveness, tracing
 from policy_atlas.core.embeddings import ConnectFactory
 from policy_atlas.core.prompt_fields import scrub_nul_deep
 from policy_atlas.core.schema import (
@@ -62,7 +62,6 @@ from policy_atlas.options_scoping.reads.limits import (
     BASELINE_READ_LIMIT,
     FIRST_READ_MAX_LINES,
     FIRST_READ_WIDTH,
-    READ_SLOTS,
 )
 from policy_atlas.options_scoping.reads.lines import (
     LINE_POLICY,
@@ -75,6 +74,7 @@ from policy_atlas.options_scoping.reads.lines import (
 from policy_atlas.options_scoping.reads.reads_backend import FIRST_READ_STEP, ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import ScopingPlan
+from policy_atlas.runtime.step_io import ItemWrite, StepIO, item_writes
 
 log = structlog.get_logger()
 
@@ -94,7 +94,7 @@ class _Job:
     title: str
     document: DocumentText
     sent: int
-    messages: list[ChatCompletionMessageParam]
+    messages: list[EasyInputMessageParam]
 
 
 @dataclass
@@ -187,10 +187,10 @@ def _text(value: Any, absent: str) -> str:
 
 
 def _call(
-    backend: ReadsBackend, messages: list[ChatCompletionMessageParam]
+    backend: ReadsBackend, messages: list[EasyInputMessageParam]
 ) -> CallOutcome[FirstReadWire]:
     def once() -> UsageResult[FirstReadWire]:
-        with READ_SLOTS:
+        with limits.slots("read"):
             return backend.first_read(messages)
 
     return call_with_retry(FIRST_READ_STEP, once, lambda wire: wire, event="first_read")
@@ -215,7 +215,7 @@ def _content(job: _Job, wire: FirstReadWire) -> dict[str, Any]:
 
 
 def first_read_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -228,8 +228,8 @@ def first_read_scope(
     """Give every document of the scope that passed the screen one first read.
 
     Args:
-        conn: The component's connection; every write happens on it unless
-            ``connect`` is given.
+        io: The step's database access. It
+            reads in a short transaction; no connection is held through a call.
         task_id: The scoping task.
         run_id: This component run.
         context: The walk's intent record (the scope).
@@ -237,9 +237,9 @@ def first_read_scope(
         limit: The most documents read, best screen result first (documents
             already read count toward it).
         focus: What the analyst is working on, for the prompt.
-        connect: Opens one short committed transaction. Given, each read and
-            its card commit on their own, so they outlast a failure of the
-            step. ``None`` writes everything on ``conn``.
+        connect: Opens one short committed transaction for each read and its
+            card, so they outlast a failure of the step; ``None`` uses the
+            step's own short writes.
 
     Returns:
         Counts: ``documents`` (the chosen set), ``read`` (new reads stored),
@@ -252,22 +252,23 @@ def first_read_scope(
         ``notes_out_of_range`` (notes dropped because their line range is
         outside the text sent or runs backwards), and ``usage_totals``.
     """
-    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    capability_run_id = _capability_run_id(conn, run_id)
-    chosen = chosen_documents(conn, task_id=task_id, scope_id=context.scope_id, limit=limit)
-    done = _already_read(conn, task_id=task_id, ids=chosen)
-    failed_early = _failed_early(conn, task_id=task_id, capability_run_id=capability_run_id)
     tally = _Tally()
     todo: list[uuid.UUID] = []
-    for tss_id in chosen:
-        if tss_id in done:
-            continue
-        if tss_id in failed_early:
-            # Its read failed while the fetch stage ran: no second try in this walk.
-            tally.failed_documents[tss_id] = failed_early[tss_id]
-            continue
-        todo.append(tss_id)
-    jobs = _jobs(conn, task_id=task_id, todo=todo, plan=plan, focus=focus, tally=tally)
+    with io.read() as conn:
+        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        capability_run_id = _capability_run_id(conn, run_id)
+        chosen = chosen_documents(conn, task_id=task_id, scope_id=context.scope_id, limit=limit)
+        done = _already_read(conn, task_id=task_id, ids=chosen)
+        failed_early = _failed_early(conn, task_id=task_id, capability_run_id=capability_run_id)
+        for tss_id in chosen:
+            if tss_id in done:
+                continue
+            if tss_id in failed_early:
+                # Its read failed while the fetch stage ran: no second try in this walk.
+                tally.failed_documents[tss_id] = failed_early[tss_id]
+                continue
+            todo.append(tss_id)
+        jobs = _jobs(conn, task_id=task_id, todo=todo, plan=plan, focus=focus, tally=tally)
     early = tally.failed
 
     def progress() -> None:
@@ -280,23 +281,37 @@ def first_read_scope(
         )
 
     progress()
+    lock = threading.Lock()
+    store_turn: AbstractContextManager[Any] = (
+        threading.Lock() if connect is None else nullcontext()
+    )
+
+    def read_one(job: _Job) -> None:
+        # The read is stored by the worker that made the call, once it returned;
+        # over one caller's connection the stores take turns.
+        own = _Tally()
+        outcome = _call(backend, job.messages)
+        with store_turn:
+            _settle(
+                job,
+                outcome,
+                own,
+                task_id=task_id,
+                capability_run_id=capability_run_id,
+                store=item_writes(connect) if connect is not None else io.write_item,
+            )
+        with lock:
+            tally.merge(own)
+            progress()
+
     with ThreadPoolExecutor(
         max_workers=FIRST_READ_WIDTH, thread_name_prefix="policy-atlas-first-read"
     ) as executor:
-        futures: dict[Future[CallOutcome[FirstReadWire]], _Job] = {
-            tracing.submit_with_context(executor, _call, backend, job.messages): job
-            for job in jobs
-        }
+        futures: list[Future[None]] = [
+            tracing.submit_with_context(executor, read_one, job) for job in jobs
+        ]
         for future in as_completed(futures):
-            _settle(
-                futures[future],
-                future.result(),
-                tally,
-                task_id=task_id,
-                capability_run_id=capability_run_id,
-                store=connect if connect is not None else lambda: nullcontext(conn),
-            )
-            progress()
+            future.result()
 
     summary = {
         "documents": len(chosen),
@@ -391,7 +406,7 @@ def _settle(
     *,
     task_id: uuid.UUID,
     capability_run_id: uuid.UUID | None,
-    store: ConnectFactory,
+    store: ItemWrite,
 ) -> None:
     """Count one finished call and store its read, unless another walk stored one."""
     for call_usage in outcome.usages:
@@ -403,7 +418,9 @@ def _settle(
     content = _content(job, outcome.value)
     tally.notes_out_of_range += content["notes_out_of_range"]
     now = datetime.now(UTC)
-    with store() as db:
+    read_id = uuid.uuid4()
+
+    def save(db: Connection) -> bool:
         # Another walk on the task may have read it meanwhile: the
         # document's row lock orders the two stores, then the check.
         db.execute(
@@ -413,11 +430,10 @@ def _settle(
             .with_for_update()
         )
         if _already_read(db, task_id=task_id, ids=[job.tss_id]):
-            tally.raced += 1
-            return
+            return False
         db.execute(
             document_read.insert().values(
-                document_read_id=uuid.uuid4(),
+                document_read_id=read_id,
                 task_id=task_id,
                 task_source_snapshot_id=job.tss_id,
                 purpose="first_read",
@@ -437,7 +453,12 @@ def _settle(
             .where(task_source_snapshot.c.task_source_snapshot_id == job.tss_id)
             .values(card=content["card"])
         )
-    tally.read += 1
+        return True
+
+    if store(save):
+        tally.read += 1
+    else:
+        tally.raced += 1
 
 
 class LandedFirstReader:
@@ -523,7 +544,7 @@ class LandedFirstReader:
             outcome = _call(self._backend, job.messages)
             _settle(
                 job, outcome, tally, task_id=self._task_id,
-                capability_run_id=self._capability_run_id, store=self._connect,
+                capability_run_id=self._capability_run_id, store=item_writes(self._connect),
             )
         except Exception:  # noqa: BLE001 - a store failure leaves it to the step
             log.warning(

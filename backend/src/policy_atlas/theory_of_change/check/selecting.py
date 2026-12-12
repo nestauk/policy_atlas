@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import uuid
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from itertools import zip_longest
@@ -35,6 +36,7 @@ from policy_atlas.core.schema import (
     event_log,
     evidence_scope,
     runs,
+    source_screening_result,
     source_snapshot,
     task_source_snapshot,
     toc_item_evidence,
@@ -51,6 +53,7 @@ from policy_atlas.evidence_search.sourcing.search_live import crossref_abstracts
 from policy_atlas.evidence_search.sourcing.search_loop import RCT_CLAUSE, SR_CLAUSE
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.runtime.toc_plan import (
     TOC_CHECK_MODE_KEY,
     TOC_FIND_MORE_PER_LINK,
@@ -68,10 +71,12 @@ from policy_atlas.theory_of_change.check.shared import (
     _link_item_text,
     _map_traced,
     _outcome_value,
+    already_saved,
     appraisals_for,
     counted_judgements,
     link_verdict_of,
     links_to_check,
+    saved_by_slot,
     walk_of_run,
 )
 from policy_atlas.theory_of_change.draft import walk_toc_plan
@@ -273,12 +278,14 @@ def _link_candidates(
 
 
 def _fill_abstracts(
-    conn: Connection, candidates: dict[str, list[LinkCandidate]]
+    io: StepIO, candidates: dict[str, list[LinkCandidate]]
 ) -> dict[str, list[LinkCandidate]]:
     """Store Crossref abstracts on the snapshots of candidates that lack one.
 
     The abstract goes on the snapshot's metadata with ``abstract_source``
     ``crossref``, so the pick, classify, appraise and the judge all read it.
+    Crossref is asked holding no connection; the abstracts are then stored in
+    one short transaction.
 
     Returns:
         The candidates, with the found abstracts filled in.
@@ -292,32 +299,38 @@ def _fill_abstracts(
     found = crossref_abstracts(sorted(wanted))
     if not found:
         return candidates
-    stored: set[uuid.UUID] = set()
+    stored: dict[uuid.UUID, str] = {}
     out: dict[str, list[LinkCandidate]] = {}
     for link_id, docs in candidates.items():
         filled = []
         for c in docs:
             text = found.get(c.doi or "") if not c.has_abstract else None
             if text and c.snapshot_id is not None:
-                if c.snapshot_id not in stored:
-                    conn.execute(
-                        source_snapshot.update()
-                        .where(source_snapshot.c.source_snapshot_id == c.snapshot_id)
-                        .values(
-                            metadata=source_snapshot.c.metadata.op("||")(
-                                {"abstract": text, "abstract_source": "crossref"}
-                            )
-                        )
-                    )
-                    stored.add(c.snapshot_id)
+                stored.setdefault(c.snapshot_id, text)
                 c = replace(c, abstract=text)
             filled.append(c)
         out[link_id] = filled
+    if not stored:
+        return out
+
+    def save_abstracts(conn: Connection) -> None:
+        for snapshot_id, text in stored.items():
+            conn.execute(
+                source_snapshot.update()
+                .where(source_snapshot.c.source_snapshot_id == snapshot_id)
+                .values(
+                    metadata=source_snapshot.c.metadata.op("||")(
+                        {"abstract": text, "abstract_source": "crossref"}
+                    )
+                )
+            )
+
+    io.write_item(save_abstracts)
     return out
 
 
 def toc_select_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -354,8 +367,14 @@ def toc_select_scope(
     screen generation, and the seminal works the first select looked up are
     offered again, not looked up again.
 
+    The step reads in short transactions and holds no connection through the
+    seminal lookup, Crossref, the query embeddings or the pick calls. The
+    picks event and the screen rows are saved together in one short
+    transaction at the end; run again in the same slot after that, the step
+    saves nothing more.
+
     Args:
-        conn: Open connection inside the component transaction.
+        io: The step's database access.
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -370,14 +389,22 @@ def toc_select_scope(
         Screen counts, pick call counts, the pick usage and the seminal works
         counts (``seminal_*``).
     """
-    walk_id = walk_of_run(conn, task_id=task_id, run_id=run_id)
-    candidates = _link_candidates(conn, task_id=task_id, walk_id=walk_id)
-    plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+    with io.read() as conn:
+        walk_id = walk_of_run(conn, task_id=task_id, run_id=run_id)
+        saved = saved_by_slot(conn, io, PICKED_EVENT)
+        if saved is not None:
+            return _saved_select(conn, io, picks=saved, backend=backend)
+        candidates = _link_candidates(conn, task_id=task_id, walk_id=walk_id)
+        plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        whole = (
+            _link_candidates(conn, task_id=task_id, walk_id=walk_id, programme=True)
+            if only is None
+            else {}
+        )
     seminal_counts: dict[str, Any] = {}
     if only is None:
-        whole = _link_candidates(conn, task_id=task_id, walk_id=walk_id, programme=True)
         seminal_counts = fetch_seminal_works(
-            conn,
+            io,
             task_id=task_id,
             run_id=run_id,
             context=context,
@@ -386,47 +413,49 @@ def toc_select_scope(
             searchers=searchers or [],
             embedder=embedder,
         )
-    seminal = _link_candidates(conn, task_id=task_id, walk_id=walk_id, seminal=True).get(
-        SEMINAL_ORIGIN, []
-    )
     targets = set(candidates) if only is None else only & set(candidates)
-    # A named check: studies the user added are picked as given; Check
-    # again also re-judges the documents already judged for the link.
-    studies = (
-        _studies_by_link(conn, task_id, context.context.get(TOC_STUDIES_KEY) or {})
-        if only is None
-        else {}
-    )
-    again = (
-        _judged_documents(conn, task_id, context.context.get(TOC_LINKS_KEY) or [])
-        if only is None and context.context.get(TOC_CHECK_MODE_KEY) == "check_again"
-        else {}
-    )
-    for key in [*studies, *again]:
-        candidates.setdefault(key, [])
-        targets.add(key)
     # Find more evidence: the documents already judged for a link make way for new ones.
     exclude_judged = exclude_judged or (
         only is None and context.context.get(TOC_CHECK_MODE_KEY) == "find_more"
     )
-    if exclude_judged:
-        judged = _judged_documents(conn, task_id, sorted(targets))
-        for key in targets:
-            seen = set(judged.get(key, []))
-            candidates[key] = [c for c in candidates[key] if c.tss_id not in seen]
+    with io.read() as conn:
+        seminal = _link_candidates(conn, task_id=task_id, walk_id=walk_id, seminal=True).get(
+            SEMINAL_ORIGIN, []
+        )
+        # A named check: studies the user added are picked as given; Check
+        # again also re-judges the documents already judged for the link.
+        studies = (
+            _studies_by_link(conn, task_id, context.context.get(TOC_STUDIES_KEY) or {})
+            if only is None
+            else {}
+        )
+        again = (
+            _judged_documents(conn, task_id, context.context.get(TOC_LINKS_KEY) or [])
+            if only is None and context.context.get(TOC_CHECK_MODE_KEY) == "check_again"
+            else {}
+        )
+        for key in [*studies, *again]:
+            candidates.setdefault(key, [])
+            targets.add(key)
+        if exclude_judged:
+            judged = _judged_documents(conn, task_id, sorted(targets))
+            for key in targets:
+                seen = set(judged.get(key, []))
+                candidates[key] = [c for c in candidates[key] if c.tss_id not in seen]
     if backend.mode == "live":
-        candidates.update(_fill_abstracts(conn, {k: candidates[k] for k in targets}))
-        seminal = _fill_abstracts(conn, {SEMINAL_ORIGIN: seminal})[SEMINAL_ORIGIN]
-    graph, _ = store.load_graph(conn, task_id)
-    texts = {key: _link_item_text(graph, key, plan) for key in targets if key in graph.links}
-    already: dict[str, set[uuid.UUID]] = (
-        {k: set(v) for k, v in _judged_documents(conn, task_id, sorted(texts)).items()}
-        if exclude_judged
-        else {}
-    )
-    # The shared pool: the walk's other documents closest to each link.
-    walk_pool = list({c.tss_id: c for docs in candidates.values() for c in docs}.values())
-    vectors = _document_vectors(conn, [c.tss_id for c in walk_pool]) if texts else {}
+        candidates.update(_fill_abstracts(io, {k: candidates[k] for k in targets}))
+        seminal = _fill_abstracts(io, {SEMINAL_ORIGIN: seminal})[SEMINAL_ORIGIN]
+    with io.read() as conn:
+        graph, _ = store.load_graph(conn, task_id)
+        texts = {key: _link_item_text(graph, key, plan) for key in targets if key in graph.links}
+        already: dict[str, set[uuid.UUID]] = (
+            {k: set(v) for k, v in _judged_documents(conn, task_id, sorted(texts)).items()}
+            if exclude_judged
+            else {}
+        )
+        # The shared pool: the walk's other documents closest to each link.
+        walk_pool = list({c.tss_id: c for docs in candidates.values() for c in docs}.values())
+        vectors = _document_vectors(conn, [c.tss_id for c in walk_pool]) if texts else {}
     shared = 0
     seminal_offered = 0
     # Find more evidence picks, and so judges, more documents per link.
@@ -513,45 +542,51 @@ def toc_select_scope(
         elif key in again:
             per_link[key] = list(dict.fromkeys([*again[key], *per_link[key]]))
     picked = {tss for chosen in per_link.values() for tss in chosen}
-    if only is None or per_link:
-        earlier = _walk_picks(conn, task_id=task_id, walk_id=walk_id) if only is not None else {}
-        events.append(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            event_type=PICKED_EVENT,
-            payload={
-                **{key: sorted(str(tss) for tss in chosen) for key, chosen in earlier.items()},
-                **{key: [str(tss) for tss in chosen] for key, chosen in per_link.items()},
-            },
-        )
     everything = {c.tss_id for key in targets for c in candidates[key]}
     if only is None:
         # The whole programme's documents: the round-robin rule's 10, no pick call.
-        whole = _link_candidates(conn, task_id=task_id, walk_id=walk_id, programme=True)
         picked = picked | set(select_for_link(whole.get(PROGRAMME_KEY, [])))
     screen = ScreenContext(
         scope_id=context.scope_id, intent=context.intent, context=context.context
     )
-    kept = screen_in(
-        conn,
-        task_id=task_id,
-        run_id=run_id,
-        context=screen,
-        tss_ids=picked,
-        status="relevant",
-        reason=SELECTED_REASON,
-        rescreen=only is not None,
-    )
-    dropped = screen_in(
-        conn,
-        task_id=task_id,
-        run_id=run_id,
-        context=screen,
-        tss_ids=everything - picked,
-        status="not_relevant",
-        reason=NOT_SELECTED_REASON,
-    )
+    # The picks and the screen rows they decide are saved together.
+    def save_picks(conn: Connection) -> tuple[dict[str, Any], dict[str, Any]]:
+        if only is None or per_link:
+            earlier = (
+                _walk_picks(conn, task_id=task_id, walk_id=walk_id) if only is not None else {}
+            )
+            events.append(
+                conn,
+                task_id=task_id,
+                run_id=run_id,
+                event_type=PICKED_EVENT,
+                payload={
+                    **{key: sorted(str(tss) for tss in chosen) for key, chosen in earlier.items()},
+                    **{key: [str(tss) for tss in chosen] for key, chosen in per_link.items()},
+                },
+            )
+        kept = screen_in(
+            conn,
+            task_id=task_id,
+            run_id=run_id,
+            context=screen,
+            tss_ids=picked,
+            status="relevant",
+            reason=SELECTED_REASON,
+            rescreen=only is not None,
+        )
+        dropped = screen_in(
+            conn,
+            task_id=task_id,
+            run_id=run_id,
+            context=screen,
+            tss_ids=everything - picked,
+            status="not_relevant",
+            reason=NOT_SELECTED_REASON,
+        )
+        return kept, dropped
+
+    kept, dropped = io.write_item(save_picks)
     return {
         "screened": kept["screened"] + dropped["screened"],
         "relevant": kept["relevant"],
@@ -566,6 +601,26 @@ def toc_select_scope(
         "seminal_offered": seminal_offered,
         "backend_mode": backend.mode,
         "usage_totals": usage.payload(),
+    }
+
+
+def _saved_select(
+    conn: Connection, io: StepIO, *, picks: dict[str, Any], backend: TocBackend
+) -> dict[str, Any]:
+    """The summary of a select whose slot had already saved its picks and screen rows."""
+    statuses = Counter(
+        conn.execute(
+            select(source_screening_result.c.status)
+            .where(source_screening_result.c.task_id == io.task_id)
+            .where(source_screening_result.c.screened_by_run_id.in_(io.slot_runs()))
+        ).scalars()
+    )
+    return {
+        **already_saved(backend),
+        "screened": sum(statuses.values()),
+        "relevant": statuses["relevant"],
+        "not_relevant": statuses["not_relevant"],
+        "links": len(picks),
     }
 
 
@@ -753,7 +808,7 @@ def links_without_search(conn: Connection, *, task_id: uuid.UUID, walk_id: uuid.
 
 
 def toc_search_new_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -771,7 +826,7 @@ def toc_search_new_scope(
     picks, and the judge falls back to the nearest pool documents.
 
     Args:
-        conn: Open connection inside the component transaction.
+        io: The step's database access.
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -781,11 +836,12 @@ def toc_search_new_scope(
     Returns:
         The same counts as :func:`toc_select_scope`.
     """
-    walk_id = walk_of_run(conn, task_id=task_id, run_id=run_id)
-    picks = _walk_picks(conn, task_id=task_id, walk_id=walk_id)
-    new = set(_child_links(conn, task_id=task_id, walk_id=walk_id).values()) - set(picks)
+    with io.read() as conn:
+        walk_id = walk_of_run(conn, task_id=task_id, run_id=run_id)
+        picks = _walk_picks(conn, task_id=task_id, walk_id=walk_id)
+        new = set(_child_links(conn, task_id=task_id, walk_id=walk_id).values()) - set(picks)
     return toc_select_scope(
-        conn,
+        io,
         task_id=task_id,
         run_id=run_id,
         context=context,

@@ -169,12 +169,22 @@ describe("the longlist and the scoping readers (task 045)", () => {
     status: "succeeded" as const,
     started_at: "2026-09-02T00:00:00Z",
     ended_at: "2026-09-02T00:20:00Z",
+    first_claimed_at: null,
+    stage: null,
+    stage_label: null,
+    waiting_reason: null,
+    end_reason: null,
   };
   const CHILD = {
     capability_run_id: "run-child",
     status: "running" as const,
     started_at: "2026-09-03T00:00:00Z",
     ended_at: null,
+    first_claimed_at: null,
+    stage: null,
+    stage_label: null,
+    waiting_reason: null,
+    end_reason: null,
   };
 
   it("a longlist opens Result whatever the walk's ending, like a baseline", () => {
@@ -285,5 +295,14 @@ describe("sourcesLanding (annex, owner round after the trace, item 8)", () => {
     );
     expect(items[0]).toEqual({ tab: "result", to: "/tasks/t/result?chat=c1" });
     expect(items[1]).toEqual({ tab: "sources", to: "/tasks/t/sources/all?chat=c1", activePrefix: "/tasks/t/sources" });
+  });
+});
+
+describe("tabs for a run status this build does not know", () => {
+  it("opens the tabs of a run in progress, with no error", () => {
+    const unknown = "a_newer_status" as unknown as Parameters<typeof isTabOpen>[1];
+    expect(() => isTabOpen("result", unknown)).not.toThrow();
+    expect(isTabOpen("sources", unknown)).toBe(isTabOpen("sources", "running"));
+    expect(isTabOpen("result", unknown)).toBe(isTabOpen("result", "running"));
   });
 });

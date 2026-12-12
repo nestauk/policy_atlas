@@ -1,11 +1,15 @@
 """Assertions for the Policy Atlas API and migration task wiring."""
 import json
+
+import pytest
 import tomllib
 from pathlib import Path
 
+from infra.policy_atlas_stack import route_models
 from tests.unit.test_synth import (
     ANNOUNCEMENTS_APP_TEMPLATE, BEDROCK_APP_TEMPLATE, EMAIL_SWITCHES_OFF_APP_TEMPLATE,
-    OPENAI_APP_TEMPLATE, PROD_APP_TEMPLATE, TEMPLATES, _resources,
+    OPENAI_APP_TEMPLATE, PROD_APP_TEMPLATE, RUN_QUEUE_SETTINGS, SERVICE_MODE_APP_TEMPLATE,
+    TEMPLATES, _resources,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -46,6 +50,41 @@ API_ENVIRONMENT_NAMES = {
     "POLICY_ATLAS_INGEST_MODE",
     "POLICY_ATLAS_INGEST_QUEUE_URL",
     "POSTHOG_HOST",
+    "WORKER_MODE",
+    "DRAIN_SECONDS",
+    "RUN_RESUME",
+    "EVENTS_NOTIFY",
+    "TOKEN_DAY_CAP",
+    "TOKEN_DAY_SHARE",
+    "METRICS_NAMESPACE",
+    "METRICS_ENVIRONMENT",
+    # The limits block of the config: every key staging sets (not INGEST_SLOTS,
+    # which defaults by processor count).
+    "READ_SLOTS",
+    "CLASSIFY_SLOTS",
+    "INGEST_THREADS",
+    "OPTION_SEARCH_WIDTH",
+    "TOC_ITEM_WIDTH",
+    "ASSESS_WIDTH",
+    "OPTION_SEARCH_JOIN_TIMEOUT_S",
+    "TOC_JOIN_FLOOR_S",
+    "TOC_JOIN_ROUND_S",
+    "ASSESS_WALK_LIMIT_S",
+    "ASSESS_WAIT_CEILING_S",
+    # Tracing (on in staging's config).
+    "TRACE_MODEL_IO",
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_PROTOCOL",
+    "OTEL_SERVICE_NAME",
+    "OTEL_RESOURCE_ATTRIBUTES",
+}
+# The worker walks runs as the API does, so it gets the API's map without the
+# names that only serve web requests (in-app feedback is read by API routes only).
+WORKER_ENVIRONMENT_NAMES = API_ENVIRONMENT_NAMES - {
+    "OIDC_ISSUER", "OIDC_JWKS_URL", "OIDC_CLIENT_ID", "APP_ORIGIN", "FORWARDED_ALLOW_IPS",
+    "POLICY_ATLAS_FEEDBACK", "POLICY_ATLAS_CORRECTION_SCORES",
+    "POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS", "POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS",
+    "POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE", "POLICY_ATLAS_VERSION",
 }
 APP_SECRET_NAMES = {
     "OPENAI_API_KEY",
@@ -87,8 +126,11 @@ def _task_definition(family: str, template: dict | None = None) -> dict:
 
 
 def _container(task_definition: dict) -> dict:
-    """Return the only application container in a task definition."""
-    containers = task_definition["ContainerDefinitions"]
+    """Return the only application container in a task definition (not the tracing agent)."""
+    containers = [
+        container for container in task_definition["ContainerDefinitions"]
+        if container["Name"] != "cloudwatch-agent"
+    ]
     assert len(containers) == 1
     return containers[0]
 
@@ -123,12 +165,101 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     assert environment["POLICY_ATLAS_INGEST_MODE"] == "queued"
     assert "IngestQueue" in json.dumps(environment["POLICY_ATLAS_INGEST_QUEUE_URL"])
     assert environment["POLICY_ATLAS_UPLOAD_BUCKET"] == {"Ref": _uploads_bucket_id()}
+    assert environment["WORKER_MODE"] == "in_process"
+    assert environment["DRAIN_SECONDS"] == "300"
+    assert environment["RUN_RESUME"] == "0"
+    assert environment["EVENTS_NOTIFY"] == "0"
+    assert environment["TOKEN_DAY_CAP"] == "600000000"
+    assert environment["TOKEN_DAY_SHARE"] == "0.85"
+    assert environment["METRICS_NAMESPACE"] == "PolicyAtlas"
+    assert environment["METRICS_ENVIRONMENT"] == "staging"
+    assert environment["READ_SLOTS"] == "6"
+    assert environment["ASSESS_WAIT_CEILING_S"] == "43200"
     assert environment["POLICY_ATLAS_FEEDBACK"] == STAGING_FEEDBACK
     assert environment["POLICY_ATLAS_CORRECTION_SCORES"] == "0"
     assert environment["POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS"] == "21"
     assert environment["POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS"] == "180"
     assert environment["POLICY_ATLAS_FOLLOW_UP_RELEASE_DATE"] == "2026-12-09"
     assert environment["POLICY_ATLAS_VERSION"] == ""
+
+
+def test_only_the_limits_present_in_config_reach_the_containers():
+    production = _environment("policy-atlas-v3-api", PROD_APP_TEMPLATE)
+    assert (production["READ_SLOTS"], production["CLASSIFY_SLOTS"]) == ("12", "48")
+    assert "INGEST_SLOTS" not in production
+    assert "INGEST_SLOTS" not in _environment("policy-atlas-v3-worker", PROD_APP_TEMPLATE)
+
+
+def test_run_queue_settings_reach_both_containers_only_when_config_sets_them():
+    expected = {name.upper(): str(value) for name, value in RUN_QUEUE_SETTINGS.items()}
+    for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
+        environment = _environment(family, SERVICE_MODE_APP_TEMPLATE)
+        assert {name: environment.get(name) for name in expected} == expected
+        assert not set(expected) & set(_environment(family, PROD_APP_TEMPLATE))
+
+
+def test_each_environment_passes_its_own_token_cap_to_the_api_and_the_workers():
+    for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
+        production = _environment(family, PROD_APP_TEMPLATE)
+        assert (production["TOKEN_DAY_CAP"], production["TOKEN_DAY_SHARE"]) == (
+            "310000000", "0.85",
+        )
+
+
+# Each tier's widest single call site (backend core/limits.py WIDEST_CALL_SITE):
+# a model-call limit is never set under it.
+WIDEST_CALL_SITE = {
+    "model_calls_fast": 48, "model_calls_standard": 16,
+    "model_calls_frontier": 16, "model_calls_embed": 8,
+}
+
+
+def test_staging_limits_are_half_of_production_never_under_the_floor():
+    environments = json.loads((REPO_ROOT / "infra" / "pa_config.json").read_text())
+    staging, production = (
+        environments[name]["policy_atlas_config"]["backend"]["limits"] for name in ("staging", "prod")
+    )
+    assert set(staging) == set(production)
+    for name, value in production.items():
+        if name.endswith("_s"):
+            assert staging[name] == value, name
+        else:
+            floor = WIDEST_CALL_SITE.get(name, 1 if name == "ingest_threads" else 4)
+            assert staging[name] == max(value // 2, floor), name
+
+
+def test_worker_container_walks_runs_with_the_api_settings_and_its_own_pool():
+    worker = _task_definition("policy-atlas-v3-worker", OPENAI_APP_TEMPLATE)
+    assert (worker["Cpu"], worker["Memory"]) == ("2048", "8192")
+    container = _container(worker)
+    assert container["Command"] == ["python", "-m", "policy_atlas.worker"]
+    assert "PortMappings" not in container
+    assert container["StopTimeout"] == 120
+    assert container["HealthCheck"]["Command"] == [
+        "CMD", "python", "-m", "policy_atlas.worker", "--healthy",
+    ]
+    environment = {item["Name"]: item["Value"] for item in container["Environment"]}
+    assert set(environment) == WORKER_ENVIRONMENT_NAMES
+    assert (environment["DB_POOL_SIZE"], environment["DB_MAX_OVERFLOW"]) == ("10", "5")
+    api = _environment("policy-atlas-v3-api", OPENAI_APP_TEMPLATE)
+    shared = WORKER_ENVIRONMENT_NAMES - {"DB_POOL_SIZE", "DB_MAX_OVERFLOW", "OTEL_SERVICE_NAME"}
+    assert {name: environment[name] for name in shared} == {name: api[name] for name in shared}
+    assert set(_secret_map(container)) == set(_secret_map(_container(
+        _task_definition("policy-atlas-v3-api", OPENAI_APP_TEMPLATE))))
+
+
+def test_worker_task_role_may_protect_only_tasks_in_its_cluster():
+    role = _task_definition("policy-atlas-v3-worker")["TaskRoleArn"]["Fn::GetAtt"][0]
+    statements = [
+        statement
+        for _, policy in _resources(TEMPLATES["app"], "AWS::IAM::Policy")
+        if policy["Properties"]["Roles"] == [{"Ref": role}]
+        for statement in policy["Properties"]["PolicyDocument"]["Statement"]
+    ]
+    (protection,) = [s for s in statements if any(a.startswith("ecs:") for a in s["Action"])]
+    assert sorted(protection["Action"]) == ["ecs:GetTaskProtection", "ecs:UpdateTaskProtection"]
+    rendered = json.dumps(protection["Resource"])
+    assert ":task/" in rendered and "PolicyAtlasCluster" in rendered
 
 
 def test_feedback_is_on_for_staging_and_for_prod():
@@ -216,7 +347,7 @@ def test_the_uploads_bucket_is_private_encrypted_https_only_and_retained():
     )
 
 
-def test_only_the_api_task_role_may_use_the_uploads_bucket_under_tasks():
+def test_only_the_api_and_worker_task_roles_may_use_the_uploads_bucket_under_tasks():
     template = TEMPLATES["app"]
     bucket_id = _uploads_bucket_id()
     granted = [
@@ -224,14 +355,17 @@ def test_only_the_api_task_role_may_use_the_uploads_bucket_under_tasks():
         for _, resource in _resources(template, "AWS::IAM::Policy")
         if bucket_id in str(resource["Properties"]["PolicyDocument"])
     ]
-    assert len(granted) == 1
-    roles = granted[0]["Properties"]["Roles"]
-    api = _task_definition("policy-atlas-v3-api")
-    role_id = api["TaskRoleArn"]["Fn::GetAtt"][0]
-    assert roles == [{"Ref": role_id}]
-    statements = granted[0]["Properties"]["PolicyDocument"]["Statement"]
-    objects = [s for s in statements if "s3:PutObject" in s["Action"]]
-    assert objects and all("/tasks/*" in str(s["Resource"]) for s in objects)
+    assert len(granted) == 2
+    walkers = {
+        _task_definition(family)["TaskRoleArn"]["Fn::GetAtt"][0]
+        for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker")
+    }
+    assert {policy["Properties"]["Roles"][0]["Ref"] for policy in granted} == walkers
+    assert all(len(policy["Properties"]["Roles"]) == 1 for policy in granted)
+    for policy in granted:
+        statements = policy["Properties"]["PolicyDocument"]["Statement"]
+        objects = [s for s in statements if "s3:PutObject" in s["Action"]]
+        assert objects and all("/tasks/*" in str(s["Resource"]) for s in objects)
 
 
 def test_api_container_references_database_and_app_secrets_without_values():
@@ -374,6 +508,86 @@ def test_bedrock_route_adds_only_the_bedrock_key_from_the_app_secret():
     assert "policy_atlas_v3/app" in reference
 
 
+BEDROCK_ACTIONS = {
+    "bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "bedrock:CallWithBearerToken",
+}
+
+
+def _role_statements(template: dict, family: str) -> list[dict]:
+    """Every policy statement on the task role of ``family``."""
+    role = _task_definition(family, template)["TaskRoleArn"]["Fn::GetAtt"][0]
+    return [
+        statement
+        for _, policy in _resources(template, "AWS::IAM::Policy")
+        if {"Ref": role} in policy["Properties"]["Roles"]
+        for statement in policy["Properties"]["PolicyDocument"]["Statement"]
+    ]
+
+
+def _bedrock_statements(template: dict, family: str) -> list[dict]:
+    return [
+        statement
+        for statement in _role_statements(template, family)
+        if any(str(action).startswith("bedrock") for action in (
+            [statement["Action"]] if isinstance(statement["Action"], str) else statement["Action"]
+        ))
+    ]
+
+
+def _assert_key_from_role(template: dict) -> None:
+    """The API and worker make their Bedrock key from the task role, with the route's rights only."""
+    models = route_models("bedrock")
+    for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
+        container = _container(_task_definition(family, template))
+        environment = {item["Name"]: item["Value"] for item in container["Environment"]}
+        assert environment["POLICY_ATLAS_BEDROCK_KEY_SOURCE"] == "role"
+        assert "AWS_BEARER_TOKEN_BEDROCK" not in _secret_map(container)
+
+        statements = _bedrock_statements(template, family)
+        actions = {
+            action
+            for statement in statements
+            for action in ([statement["Action"]] if isinstance(statement["Action"], str) else statement["Action"])
+        }
+        assert actions == BEDROCK_ACTIONS
+        rendered = json.dumps(statements)
+        for model in models:
+            assert f"inference-profile/{model}" in rendered
+        for statement in statements:
+            if statement["Action"] == "bedrock:CallWithBearerToken":
+                continue  # this action takes no resource but "*"
+            assert "*" not in json.dumps(statement["Resource"]).replace("arn:aws:bedrock:*::", "")
+        (through_profiles,) = [s for s in statements if "Condition" in s]
+        assert "bedrock:InferenceProfileArn" in through_profiles["Condition"]["StringEquals"]
+    ops = _container(_task_definition("policy-atlas-v3-ops", template))
+    assert "POLICY_ATLAS_BEDROCK_KEY_SOURCE" not in {item["Name"] for item in ops["Environment"]}
+    assert not _bedrock_statements(template, "policy-atlas-v3-ops")
+
+
+def test_staging_makes_its_bedrock_key_from_the_task_role():
+    _assert_key_from_role(TEMPLATES["app"])
+
+
+def test_production_makes_its_bedrock_key_from_the_task_role():
+    _assert_key_from_role(PROD_APP_TEMPLATE)
+
+
+def test_an_environment_that_names_no_key_source_keeps_the_stored_key():
+    """No bedrock_key_source: the stored key from the app secret, no setting, no Bedrock rights."""
+    for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
+        container = _container(_task_definition(family, BEDROCK_APP_TEMPLATE))
+        assert "POLICY_ATLAS_BEDROCK_KEY_SOURCE" not in {item["Name"] for item in container["Environment"]}
+        reference = json.dumps(_secret_map(container)["AWS_BEARER_TOKEN_BEDROCK"])
+        assert "AWS_BEARER_TOKEN_BEDROCK" in reference and "policy_atlas_v3/app" in reference
+        assert not _bedrock_statements(BEDROCK_APP_TEMPLATE, family)
+
+
+def test_task_role_models_are_the_staging_deployment_users_models():
+    """The task roles and staging's deployment user may call the same models."""
+    staging = json.loads((REPO_ROOT / "infra/pa_config.json").read_text())["staging"]
+    assert sorted(route_models("bedrock")) == sorted(staging["bedrock_identities"]["deployment_models"])
+
+
 def test_posthog_reaches_the_api_in_each_environment_that_names_its_host():
     """Staging and production both name posthog_host, so each API gets the host and the token."""
     for template in (TEMPLATES["app"], PROD_APP_TEMPLATE):
@@ -395,7 +609,7 @@ def test_every_configured_model_route_exists_in_the_backend_route_file():
 
 
 def test_migration_task_is_one_shot_and_has_only_the_database_secret():
-    migration = _task_definition("policy-atlas-v3-migrate")
+    migration = _task_definition("policy-atlas-v3-migrate", TEMPLATES["migrate"])
     assert migration["Cpu"] == "512"
     assert migration["Memory"] == "1024"
 
@@ -403,21 +617,32 @@ def test_migration_task_is_one_shot_and_has_only_the_database_secret():
     assert container["Command"][:2] == ["sh", "-c"]
     assert container["Command"][2].startswith("alembic upgrade head && (python -m policy_atlas.ops.db_role sync || echo")
     assert [item["Name"] for item in container["Environment"]] == ["OPS_DB_SECRET_ARN"]
-    assert "OpsDbSecret" in json.dumps(container["Environment"])
+    # Read from the app stack's Parameter Store export, not a cross-stack reference.
+    assert "policyatlasv3deployopsdbsecretarn" in json.dumps(container["Environment"])
+    assert "Fn::ImportValue" not in json.dumps(TEMPLATES["migrate"])
+    assert all(
+        resource["Properties"]["Family"] != "policy-atlas-v3-migrate"
+        for _, resource in _resources(TEMPLATES["app"], "AWS::ECS::TaskDefinition")
+    )
     secrets = _secret_map(container)
     assert set(secrets) == {"DATABASE_URL"}
     assert "db_connection_string" in json.dumps(secrets["DATABASE_URL"])
 
-    services = _resources(TEMPLATES["app"], "AWS::ECS::Service")
-    assert len(services) == 2
-    assert all(service["Properties"]["DesiredCount"] == 0 for _, service in services)
+    services = {
+        service["Properties"]["ServiceName"]
+        for _, service in _resources(TEMPLATES["app"], "AWS::ECS::Service")
+    }
+    assert services == {
+        "policy-atlas-v3-api-service", "policy-atlas-v3-worker-service", "policy-atlas-v3-ops-service",
+    }
 
 
 def test_migration_task_role_can_read_and_update_only_the_ops_database_secret():
-    migration_role = _task_definition("policy-atlas-v3-migrate")["TaskRoleArn"]["Fn::GetAtt"][0]
+    migration_role = _task_definition(
+        "policy-atlas-v3-migrate", TEMPLATES["migrate"])["TaskRoleArn"]["Fn::GetAtt"][0]
     policies = [
         policy["Properties"]["PolicyDocument"]["Statement"]
-        for _, policy in _resources(TEMPLATES["app"], "AWS::IAM::Policy")
+        for _, policy in _resources(TEMPLATES["migrate"], "AWS::IAM::Policy")
         if policy["Properties"]["Roles"] == [{"Ref": migration_role}]
     ]
     actions = {
@@ -428,23 +653,51 @@ def test_migration_task_role_can_read_and_update_only_the_ops_database_secret():
         if action.startswith("secretsmanager:")
     }
     assert actions == {"secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue"}
-    assert all("OpsDbSecret" in json.dumps(statement["Resource"]) for statements in policies for statement in statements)
+    assert all(
+        "policyatlasv3deployopsdbsecretarn" in json.dumps(statement["Resource"])
+        for statements in policies for statement in statements
+    )
 
 
-def test_alb_timeout_and_migration_deploy_export_are_present_without_autoscaling():
+def test_alb_timeout_and_migration_deploy_export_are_present():
     _, alb = _resources(TEMPLATES["network"], "AWS::ElasticLoadBalancingV2::LoadBalancer")[0]
     attributes = alb["Properties"]["LoadBalancerAttributes"]
     assert {item["Key"]: item["Value"] for item in attributes}["idle_timeout.timeout_seconds"] == "120"
 
     parameter_names = {
         resource["Properties"]["Name"]
-        for _, resource in _resources(TEMPLATES["app"], "AWS::SSM::Parameter")
+        for _, resource in _resources(TEMPLATES["migrate"], "AWS::SSM::Parameter")
     }
-    assert "/policy_atlas_v3/deploy/migration_task_def_arn" in parameter_names
+    assert parameter_names == {"/policy_atlas_v3/deploy/migrate_task_def_arn"}
 
-    resource_types = {
-        resource["Type"]
-        for template in TEMPLATES.values()
-        for resource in template["Resources"].values()
-    }
-    assert not any(name.startswith("AWS::ApplicationAutoScaling::") for name in resource_types)
+
+@pytest.mark.parametrize("environment_name", ["staging", "prod"])
+def test_each_environment_traces_through_a_cloudwatch_agent_beside_the_api_and_the_workers(
+    environment_name,
+):
+    template = TEMPLATES["app"] if environment_name == "staging" else PROD_APP_TEMPLATE
+    for family, service in (("policy-atlas-v3-api", "api"), ("policy-atlas-v3-worker", "worker")):
+        task = _task_definition(family, template)
+        agent = next(c for c in task["ContainerDefinitions"] if c["Name"] == "cloudwatch-agent")
+        assert agent["Image"].startswith("public.ecr.aws/cloudwatch-agent/cloudwatch-agent:")
+        assert not agent["Image"].endswith(":latest")
+        assert agent["Essential"] is False
+        config = json.loads({e["Name"]: e["Value"] for e in agent["Environment"]}["CW_CONFIG_CONTENT"])
+        assert config["traces"]["traces_collected"]["otlp"]["http_endpoint"] == "127.0.0.1:4318"
+        app = _container(task)
+        assert app["DependsOn"] == [{"Condition": "START", "ContainerName": "cloudwatch-agent"}]
+        # The containers' memory fits the task's.
+        assert app["Memory"] + agent["Memory"] == int(task["Memory"])
+        environment = _environment(family, template)
+        assert environment["OTEL_SERVICE_NAME"] == f"policy-atlas-{service}"
+        assert environment["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://localhost:4318"
+        assert "deployment.environment.name=" in environment["OTEL_RESOURCE_ATTRIBUTES"]
+        assert environment["TRACE_MODEL_IO"] == "1"
+        role = task["TaskRoleArn"]["Fn::GetAtt"][0]
+        managed = json.dumps(template["Resources"][role]["Properties"].get("ManagedPolicyArns", []))
+        assert "AWSXrayWriteOnlyAccess" in managed
+    function = next(
+        resource["Properties"] for _, resource in _resources(template, "AWS::Lambda::Function")
+        if resource["Properties"].get("FunctionName") == "policy-atlas-v3-ingest"
+    )
+    assert function["TracingConfig"] == {"Mode": "Active"}

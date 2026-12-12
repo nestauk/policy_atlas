@@ -19,12 +19,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, insert, select, text
+from sqlalchemy import delete, insert, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.routers.common import feature_defaults, feature_order
 from policy_atlas.api.settings import Settings
+from policy_atlas.core import advisory_locks
 from policy_atlas.core.schema import (
     FEATURE_KEYS,
     app_user,
@@ -156,7 +157,7 @@ def set_features(
 def _lock_defaults(conn: Connection) -> None:
     """Wait for any other write to the defaults or order to commit first."""
     # So the value read as "before" for the audit row is the one this write replaces.
-    conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('feature_default'))"))
+    advisory_locks.take(conn, advisory_locks.feature_defaults())
 
 
 def set_default(

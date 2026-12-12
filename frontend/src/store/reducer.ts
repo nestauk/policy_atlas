@@ -1,4 +1,5 @@
 import type { SseFrame } from "../api/sseFrame";
+import { isEnded, runInProgress } from "../ui/brand/taskStatus";
 import {
   GLOBAL_LIVENESS_KEY,
   type LiveSearchQuery,
@@ -56,7 +57,6 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
     const entry: StageLiveness = {
       activity: frame.activity,
       heartbeat: frame.heartbeat,
-      dropped: frame.dropped,
       occurredAt: frame.occurred_at,
     };
     // Null on the wire means "no such value for this tick"; leave it out.
@@ -68,6 +68,8 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
   }
 
   if (frame.type === "artefact.section_delta") {
+    const { attempt, start } = frame;
+    if (attempt !== null && start !== null) return foldPositionedDelta(state, frame.index, attempt, start, frame.text);
     const section = state.liveSections[frame.index];
     if (section === undefined) {
       // No skeleton yet: hold the text until the skeleton arrives.
@@ -183,6 +185,10 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
     };
   }
 
+  // A Task Agent reply's text so far: the request that sent the turn
+  // follows it (`useTaskAgentTurn`), so the run's state holds none of it.
+  if (frame.type === "agent_turn.delta") return state;
+
   if (frame.type === "artefact.section_revising") {
     const section = state.liveSections[frame.index];
     if (section === undefined || section.state === "filled") return state;
@@ -217,7 +223,8 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
       const current = base.run;
       // A longlist walk's option searches are child walks on
       // the same task stream. A different run's frame while the tracked walk
-      // is still running or paused can only be such a child (the admission
+      // is in progress (waiting to start again after a hand-back, running or
+      // paused) can only be such a child (the admission
       // fences never open a second parentless walk beside a live one), so it
       // is recorded but never becomes the live run.
       // A child seen that way stays a child — its late
@@ -226,7 +233,7 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
       if (
         (current !== null &&
           current.id !== frame.capability_run_id &&
-          (current.status === "running" || current.status === "paused")) ||
+          runInProgress(current.status)) ||
         base.childRunIds.includes(frame.capability_run_id)
       ) {
         return {
@@ -237,14 +244,11 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
             : [...base.childRunIds, frame.capability_run_id],
         };
       }
-      const isNewRun = frame.status === "running" && frame.capability_run_id !== current?.id;
+      // A new parentless run (children returned above), whether it starts
+      // queued or running: its timeline starts empty.
+      const isNewRun = frame.capability_run_id !== current?.id;
       const sameRun = current !== null && current.id === frame.capability_run_id;
-      const isTerminal =
-        frame.status === "succeeded" ||
-        frame.status === "failed" ||
-        frame.status === "aborted" ||
-        frame.status === "interrupted" ||
-        frame.status === "degraded";
+      const isTerminal = isEnded(frame.status);
       // The timer counts working time: it stops at a pause, and the wait is
       // left out when the run carries on (or ends) after it.
       const pauseStart = sameRun ? current.pausedAt : undefined;
@@ -267,12 +271,18 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
               : {}),
           ...(pausedAt !== undefined ? { pausedAt } : {}),
           ...(pausedMs > 0 ? { pausedMs } : {}),
+          ...(frame.status === "queued"
+            ? { queuedAt: sameRun && current.status === "queued" && current.queuedAt !== undefined ? current.queuedAt : frame.occurred_at }
+            : {}),
+          // Where the run continued from stays in its trace through a pause and its end.
+          ...(sameRun && current.resumes !== undefined ? { resumes: current.resumes } : {}),
         },
         runs: { ...base.runs, [frame.capability_run_id]: frame.status },
         stages: isNewRun ? [] : base.stages,
         liveness: isNewRun ? {} : base.liveness,
         liveSections: isNewRun ? {} : base.liveSections,
         pendingDrafts: isNewRun ? {} : base.pendingDrafts,
+        pendingDraftAttempts: isNewRun ? {} : base.pendingDraftAttempts,
       };
       // A new run's notes, queries and themes start empty.
       if (isNewRun) {
@@ -284,6 +294,45 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
         delete next.liveSketch;
       }
       return next;
+    }
+
+    case "run.resumed": {
+      // A run whose worker was lost goes on: it is running again.
+      const runs = { ...base.runs, [frame.capability_run_id]: "running" as const };
+      if (base.run?.id !== frame.capability_run_id) return { ...base, runs };
+      const run = { ...base.run, status: "running" as const, resumes: [...(base.run.resumes ?? []), { stage: frame.stage ?? null, label: frame.label ?? null }] };
+      delete run.endedAt;
+      return { ...base, run, runs };
+    }
+
+    case "stage.restarted": {
+      // The stage's cut attempt goes with everything it showed live; the
+      // stage's next `stage.started` brings its fresh entry.
+      if (isOtherRunsStage(base, frame.capability_run_id)) return base;
+      const cut = base.stages.findLastIndex((entry) => entry.stage === frame.stage && entry.status === "started");
+      const liveness = { ...base.liveness };
+      delete liveness[frame.stage];
+      const liveSections = Object.fromEntries(
+        Object.entries(base.liveSections).map(([index, section]) => {
+          if (section.state === "filled") return [index, section];
+          const fresh: LiveSection = { ...section };
+          delete fresh.draft;
+          delete fresh.draftAttempt;
+          delete fresh.revising;
+          delete fresh.sources;
+          delete fresh.claims;
+          delete fresh.cards;
+          return [index, fresh];
+        }),
+      );
+      return {
+        ...base,
+        stages: cut === -1 ? base.stages : base.stages.filter((_, index) => index !== cut),
+        liveness,
+        liveSections,
+        pendingDrafts: {},
+        pendingDraftAttempts: {},
+      };
     }
 
     case "stage.started":
@@ -349,6 +398,7 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
         liveSections: Object.fromEntries(
           frame.sections.map((section) => {
             const held = base.pendingDrafts[section.index];
+            const heldAttempt = base.pendingDraftAttempts?.[section.index];
             const live: LiveSection = {
               index: section.index,
               title: section.title,
@@ -357,10 +407,12 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
               state: "planned",
             };
             if (held !== undefined) live.draft = held;
+            if (heldAttempt !== undefined) live.draftAttempt = heldAttempt;
             return [section.index, live];
           }),
         ),
         pendingDrafts: {},
+        pendingDraftAttempts: {},
       };
 
     case "artefact.section_started": {
@@ -469,9 +521,71 @@ export function reduceRunStreamFrame(state: RunStreamState, frame: SseFrame): Ru
         },
       };
 
+    // The end of a request's job: the request that waits on it reads the
+    // frame itself (`watchFrames`), and the read models it changes refresh.
+    case "agent_turn.completed":
+    case "agent_turn.failed":
+    case "checkin.compiled":
+    case "checkin.compile_failed":
+    case "plan.patch_failed":
+    case "toc.review_changed":
+    case "option.designed":
+    case "option.design_failed":
+    case "toc.upload_read":
+    case "toc.upload_failed":
+    case "feedback.paper_resolved":
+    case "feedback.paper_failed":
+    case "shortlist.note_written":
+    case "shortlist.note_failed":
+      return base;
+
     default:
       return assertNever(frame);
   }
+}
+
+/**
+ * Fold a section delta that says where its text sits: its draft's restart
+ * counter and the offset its text starts at. A higher attempt starting at
+ * 0 replaces the draft (a step cut and run again); a lower attempt is a cut
+ * attempt's late text and is dropped; text that starts past the end of the
+ * held draft leaves a gap and is dropped (the next snapshot fills it); text
+ * already held is not added twice.
+ */
+function foldPositionedDelta(state: RunStreamState, index: number, attempt: number, start: number, text: string): RunStreamState {
+  const section = state.liveSections[index];
+  if (section?.state === "filled") return state;
+  const draft = section === undefined ? state.pendingDrafts[index] : section.draft;
+  const heldAttempt = section === undefined ? state.pendingDraftAttempts?.[index] : section.draftAttempt;
+  const held = draft === undefined ? undefined : { attempt: heldAttempt ?? 0, draft };
+
+  let next: string;
+  let replaced = false;
+  if (held === undefined || attempt > held.attempt) {
+    if (start !== 0) return state;
+    next = text;
+    replaced = held !== undefined;
+  } else if (attempt < held.attempt || start > held.draft.length || start + text.length <= held.draft.length) {
+    return state;
+  } else {
+    next = held.draft + text.slice(held.draft.length - start);
+  }
+
+  if (section === undefined) {
+    return {
+      ...state,
+      pendingDrafts: { ...state.pendingDrafts, [index]: next },
+      pendingDraftAttempts: { ...state.pendingDraftAttempts, [index]: attempt },
+    };
+  }
+  const live: LiveSection = { ...section, draft: next, draftAttempt: attempt };
+  // A new attempt is new text: citations bound to the old one, and cards
+  // from the old reply, go.
+  if (replaced) {
+    delete live.claims;
+    delete live.cards;
+  }
+  return { ...state, liveSections: { ...state.liveSections, [index]: live } };
 }
 
 /** The wire's `{source_id, title}` pairs as the store keeps them. */

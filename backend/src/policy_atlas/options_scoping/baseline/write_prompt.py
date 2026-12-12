@@ -10,7 +10,7 @@ text. Papers and ledger enter as values, never as template text.
 
 from __future__ import annotations
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.reads.written_prompt import WRITING_RULES, Section
@@ -128,7 +128,7 @@ def build_baseline_write_messages(
     papers: str,
     drivers_json: str,
     ledger_json: str,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the baseline writer's prompt.
 
     Args:
@@ -140,7 +140,7 @@ def build_baseline_write_messages(
         ledger_json: The corrected measures ledger, as JSON text with row ids.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": BASELINE_WRITE_SYSTEM_PROMPT},

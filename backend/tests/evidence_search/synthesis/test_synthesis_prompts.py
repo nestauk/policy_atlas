@@ -71,7 +71,7 @@ def test_prompt_versions_are_distinct_constants() -> None:
 
 
 def test_query_findings_schema_is_kind_typed_and_pattern_payload_knows_icf() -> None:
-    schema = QUERY_FINDINGS_TOOL_SCHEMA["function"]
+    schema = QUERY_FINDINGS_TOOL_SCHEMA
     params = schema["parameters"]["properties"]
     assert "iof_findings" in schema["description"]
     assert "icf_findings" in schema["description"]
@@ -182,18 +182,15 @@ def test_section_prompt_negative_rules() -> None:
 
 
 def test_section_tool_schemas_are_the_closed_set_plus_emission() -> None:
-    names = [schema["function"]["name"] for schema in SECTION_TOOL_SCHEMAS]
+    names = [schema["name"] for schema in SECTION_TOOL_SCHEMAS]
     assert names == [*SECTION_TOOL_NAMES, "emit_section", "write_section"]
     for schema in SECTION_TOOL_SCHEMAS[:3]:
-        params = schema["function"]["parameters"]
+        params = schema["parameters"]
         assert params["additionalProperties"] is False
 
 
 def test_emit_section_schema_is_the_prose_wire_schema() -> None:
-    assert (
-        EMIT_SECTION_TOOL_SCHEMA["function"]["parameters"]
-        == SectionProseWire.model_json_schema()
-    )
+    assert EMIT_SECTION_TOOL_SCHEMA["parameters"] == SectionProseWire.model_json_schema()
 
 
 def test_section_messages_rebuild_transcript_deterministically() -> None:
@@ -210,11 +207,9 @@ def test_section_messages_rebuild_transcript_deterministically() -> None:
     assert a == b
     assert a[1]["role"] == "user"
     assert a[2]["role"] == "user"
-    assert a[3]["role"] == "assistant"
-    assert a[4]["role"] == "tool"
-    assert json.loads(a[3]["tool_calls"][0]["function"]["arguments"]) == {
-        "query": "housing"
-    }
+    assert a[3]["type"] == "function_call"
+    assert a[4]["type"] == "function_call_output"
+    assert json.loads(a[3]["arguments"]) == {"query": "housing"}
     forced = build_section_messages(seed, transcript, force_emit=True)
     assert forced[-1]["role"] == "user"
     assert "final turn" in forced[-1]["content"]

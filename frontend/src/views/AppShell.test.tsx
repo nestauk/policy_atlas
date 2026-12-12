@@ -49,6 +49,8 @@ const taskState = vi.hoisted(() => ({
   hasLonglist: false,
   // Round 12: the header's "Add to project" reads the task's projects.
   projectIds: [] as string[],
+  // Access ended: the task's read, read again, answers 404 and keeps its last data.
+  gone: false,
 }));
 
 // Round 12: the projects the header's "Add to project" offers, and its change.
@@ -97,6 +99,8 @@ vi.mock("../api/queries", () => ({
           project_ids: taskState.projectIds,
         }
       : undefined,
+    isError: taskState.gone,
+    error: taskState.gone ? { status: 404 } : null,
   }),
   useProjects: () => ({ data: { data: projectsState.rows } }),
   // Round 14: the capability line names the task's first project.
@@ -146,6 +150,9 @@ vi.mock("../auth", () => ({
 vi.mock("../api/sse", () => ({
   connectEventStream: sseState.connect,
 }));
+
+// The user's own stream has its own tests; here only the task's stream is watched.
+vi.mock("../store/userStream", () => ({ useUserStream: () => undefined }));
 
 /** A task page that sets its title the way every task view does. */
 function TitledTask() {
@@ -203,6 +210,23 @@ describe("AppShell — pending check-in nav badge (027 strand 14)", () => {
   });
 });
 
+describe("AppShell when access to the task ends", () => {
+  afterEach(() => {
+    taskState.gone = false;
+  });
+
+  it("shows the unavailable view with no task name or tabs, as a reload does", () => {
+    taskState.gone = true;
+    renderShell(`/tasks/${TASK_ID}/sources`);
+    expect(screen.getByRole("heading", { name: "This task is unavailable" })).toBeInTheDocument();
+    expect(screen.queryByText("Acme task")).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Task stages" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Agent" })).not.toBeInTheDocument();
+    // The tab's own view is not shown under it.
+    expect(screen.queryByText("task")).not.toBeInTheDocument();
+  });
+});
+
 describe("AppShell — the report's expand state (round 12)", () => {
   it("hands the route's task to the hook that forgets it on leaving, and nothing off a task", () => {
     forgetOnLeave.mockClear();
@@ -256,7 +280,7 @@ const tickFrame = (stage: string, activity: string): SseFrame =>
     unit: null,
     section: null,
     heartbeat: false,
-    dropped: 0,
+    capability_run_id: null,
     ephemeral: true,
     occurred_at: now(),
   }) as SseFrame;

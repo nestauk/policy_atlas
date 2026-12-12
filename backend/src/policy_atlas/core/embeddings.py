@@ -299,53 +299,37 @@ class OpenAIEmbeddingBackend:
         return vectors
 
     def _create_embeddings_with_backoff(self, texts: list[str]) -> Any:
-        for attempt in range(EMBEDDING_RATE_LIMIT_MAX_ATTEMPTS):
+        # The one retry layer (``core/tracing.py``) sends the request again after
+        # a timeout, a dropped connection or a server error. Imported here: the
+        # tracing module imports this one.
+        from policy_atlas.core import tracing
+
+        retries = tracing.Retries(name="embedding", provider="embedding")
+        while True:
             try:
-                return self._client.embeddings.create(
-                    model=EMBEDDING_MODEL,
-                    input=texts,
-                    dimensions=EMBEDDING_DIMENSIONS,
-                    timeout=OPENAI_EMBEDDING_TIMEOUT_S,
-                    **call_kwargs(),
-                )
+                with tracing.model_place("embed", tier="embed"):
+                    return self._client.embeddings.create(
+                        model=EMBEDDING_MODEL,
+                        input=texts,
+                        dimensions=EMBEDDING_DIMENSIONS,
+                        timeout=OPENAI_EMBEDDING_TIMEOUT_S,
+                        **call_kwargs(),
+                    )
             except RateLimitError as exc:
                 # "Too many requests" is the caller's to wait out.
-                raise Throttled(provider="openai", retry_after_s=_retry_after_s(exc)) from exc
-            except (APITimeoutError, APIConnectionError, APIStatusError) as exc:
-                # Retry a timeout, a dropped connection and a server error (5xx)
-                # with the same backoff. The client no longer retries on its own
-                # , so this loop covers them.
-                if isinstance(exc, APIStatusError) and exc.status_code < 500:
+                raise Throttled(
+                    provider="openai", retry_after_s=tracing.retry_after_s(exc)
+                ) from exc
+            except Exception as exc:
+                delay_s = retries.wait_after(exc)
+                if delay_s is None:
                     raise
-                if attempt == EMBEDDING_RATE_LIMIT_MAX_ATTEMPTS - 1:
-                    raise
-                delay_s = _embedding_rate_limit_delay_s(attempt)
                 log.warning(
                     "embedding.openai_retry",
                     error=type(exc).__name__,
-                    attempt=attempt + 1,
-                    max_attempts=EMBEDDING_RATE_LIMIT_MAX_ATTEMPTS,
                     sleep_s=delay_s,
                 )
                 _sleep(delay_s)
-
-        raise RuntimeError("unreachable embedding retry state")
-
-
-def _retry_after_s(exc: Exception) -> float | None:
-    """The ``Retry-After`` seconds on a provider error's response, if it gave one."""
-    response = getattr(exc, "response", None)
-    headers = getattr(response, "headers", None)
-    if headers is None:
-        return None
-    value = headers.get("retry-after")
-    try:
-        seconds = float(value) if value is not None else None
-    except (TypeError, ValueError):
-        return None
-    if seconds is None or not math.isfinite(seconds) or seconds < 0:
-        return None
-    return seconds
 
 
 class CohereEmbeddingBackend:
@@ -417,23 +401,26 @@ class CohereEmbeddingBackend:
     def _invoke_model_with_backoff(
         self, texts: list[str], *, kind: Literal["document", "query"]
     ) -> Any:
+        from policy_atlas.core import tracing  # tracing imports this module
+
         try:
-            return self._client.invoke_model(
-                modelId=EMBEDDING_MODEL,
-                contentType="application/json",
-                accept="application/json",
-                body=json.dumps(
-                    {
-                        "texts": texts,
-                        "input_type": (
-                            "search_query" if kind == "query" else "search_document"
-                        ),
-                        "embedding_types": ["float"],
-                        "output_dimension": EMBEDDING_DIMENSIONS,
-                        "truncate": "NONE",
-                    }
-                ),
-            )
+            with tracing.model_place("embed", tier="embed"):
+                return self._client.invoke_model(
+                    modelId=EMBEDDING_MODEL,
+                    contentType="application/json",
+                    accept="application/json",
+                    body=json.dumps(
+                        {
+                            "texts": texts,
+                            "input_type": (
+                                "search_query" if kind == "query" else "search_document"
+                            ),
+                            "embedding_types": ["float"],
+                            "output_dimension": EMBEDDING_DIMENSIONS,
+                            "truncate": "NONE",
+                        }
+                    ),
+                )
         except ClientError as error:
             if _is_bedrock_throttle(error):
                 # Waiting is the caller's: one attempt here.
@@ -1102,7 +1089,9 @@ def embed_pending_chunks(
     result-table idempotency pattern.
 
     The requests go through an :class:`AdaptivePool`, several at
-    a time; the database writes stay on the calling thread.
+    a time; the database writes stay on the calling thread. With ``connect``
+    no connection is held while a request is in flight: the vectors are
+    written after the pass's calls, one short transaction a batch.
 
     Args:
         conn: Open database connection; reads and inserts use its active
@@ -1192,17 +1181,19 @@ def embed_pending_chunks(
     if pool is None:
         pool = AdaptivePool()
 
+    # With ``connect``, each batch's rows are written once every call of the
+    # pass has returned, one short transaction a batch: no connection is open
+    # while a request is in flight, and a stop part way leaves whole batches.
+    held_batches: list[list[dict[str, object]]] = []
+
     def insert(rows: list[dict[str, object]]) -> None:
         # ON CONFLICT DO NOTHING keeps an overlapping embed pass (two runs
         # racing the same anti-join) from failing the whole component on the
         # unit unique constraint; the loser's duplicate rows are discarded.
-        statement = pg_insert(chunk_embedding).values(rows).on_conflict_do_nothing()
         if conn is not None:
-            conn.execute(statement)
+            conn.execute(pg_insert(chunk_embedding).values(rows).on_conflict_do_nothing())
         else:
-            assert connect is not None
-            with connect() as write_conn:
-                write_conn.execute(statement)
+            held_batches.append(rows)
 
     def embed_batch(
         units: list[_UnitWork],
@@ -1265,6 +1256,12 @@ def embed_pending_chunks(
             units_embedded += len(state.units)
         if batch_rows:
             insert(batch_rows)
+    for rows in held_batches:
+        assert connect is not None
+        with connect() as write_conn:
+            write_conn.execute(
+                pg_insert(chunk_embedding).values(rows).on_conflict_do_nothing()
+            )
 
     failed = sum(1 for state in states.values() if state.failed)
     deferred = sum(1 for state in states.values() if state.deferred and not state.failed)

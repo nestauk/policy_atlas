@@ -7,7 +7,7 @@ import re
 from typing import Protocol, TypedDict
 
 import structlog
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict
 
 from policy_atlas.core.model_routes import route
@@ -28,6 +28,7 @@ DISCOVERY_EFFORT = route().effort_for("characterise_discover")
 # flagged in verification.md; the nano-class pin was plan-gate detail, not contract.
 ASSIGNMENT_MODEL = route().model_for("characterise_assign")
 ASSIGNMENT_EFFORT = route().effort_for("characterise_assign")
+THEME_GROUPING_MAX_OUTPUT_TOKENS = 16_384
 BATCH_SIZE = 40
 MAX_CONCURRENT_BATCHES = 4
 DISCOVERY_RETRY_CAP = 1
@@ -365,20 +366,21 @@ class OpenAIThemeGroupingBackend:
             ),
             guidance,
         )
-        messages: list[ChatCompletionMessageParam] = [
+        messages: list[EasyInputMessageParam] = [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ]
         parsed, usage = parse_structured(
             self._client,
-            messages=messages,
-            response_format=_ThemeSetModel,
+            input=messages,
+            text_format=_ThemeSetModel,
             usage_event="grouping.discover.usage",
             label="discovery",
             model=DISCOVERY_MODEL,
-            reasoning_effort=DISCOVERY_EFFORT,
+            effort=DISCOVERY_EFFORT,
             prompt_cache=cache_mode_for("characterise_discover"),
             timeout_s=route().timeout_for("characterise_discover"),
+            max_output_tokens=THEME_GROUPING_MAX_OUTPUT_TOKENS,
         )
         return (
             [
@@ -405,7 +407,7 @@ class OpenAIThemeGroupingBackend:
         Raises:
             RuntimeError: If the response cannot be parsed into the expected shape.
         """
-        messages: list[ChatCompletionMessageParam] = [
+        messages: list[EasyInputMessageParam] = [
             {"role": "system", "content": ASSIGNMENT_SYSTEM_PROMPT},
             {
                 "role": "user",
@@ -417,14 +419,15 @@ class OpenAIThemeGroupingBackend:
         ]
         parsed, usage = parse_structured(
             self._client,
-            messages=messages,
-            response_format=_AssignmentsModel,
+            input=messages,
+            text_format=_AssignmentsModel,
             usage_event="grouping.assign.usage",
             label="assignment",
             model=ASSIGNMENT_MODEL,
-            reasoning_effort=ASSIGNMENT_EFFORT,
+            effort=ASSIGNMENT_EFFORT,
             prompt_cache=cache_mode_for("characterise_assign"),
             timeout_s=route().timeout_for("characterise_assign"),
+            max_output_tokens=THEME_GROUPING_MAX_OUTPUT_TOKENS,
         )
 
         assignments: dict[str, str] = {}

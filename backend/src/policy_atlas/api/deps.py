@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import uuid
 from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -45,6 +46,7 @@ from policy_atlas.runtime.task_agent import (
     StubTaskAgentBackend,
     TaskAgentTurnBackend,
 )
+from policy_atlas.stubs.load import load_test_backends
 
 log = structlog.get_logger()
 
@@ -288,16 +290,28 @@ def get_conn(request: Request) -> Generator[Connection, None, None]:
         conn.close()
 
 
-def get_executor(request: Request) -> ThreadPoolExecutor:
-    """Return the bounded executor used exclusively for walk execution.
+def get_job_executor(request: Request) -> ThreadPoolExecutor:
+    """Return the API process's pool for model jobs a route answered 202 for.
 
     Args:
-        request: Incoming request whose application owns the executor.
+        request: Incoming request whose application owns the pool.
 
     Returns:
-        The lifespan-owned walk executor.
+        The lifespan-owned pool.
     """
-    return cast(ThreadPoolExecutor, request.app.state.run_executor)
+    return cast(ThreadPoolExecutor, request.app.state.job_executor)
+
+
+def get_process_id(request: Request) -> uuid.UUID:
+    """Return the id of this API process's ``worker`` row, which owns the jobs it runs.
+
+    Args:
+        request: Incoming request whose application registered the row.
+
+    Returns:
+        The process's worker id.
+    """
+    return cast(uuid.UUID, request.app.state.worker.worker_id)
 
 
 def get_task_agent_backend() -> TaskAgentTurnBackend:
@@ -326,8 +340,8 @@ def runner_backends_for(
 ) -> RunnerBackends:
     """Build the runner backend bundle, key-driven exactly like `agent`.
 
-    Shared by the request path (:func:`get_runner_backends`) and the startup
-    re-execution of interrupted walks (``app._claim_and_execute``).
+    Shared by the request path (:func:`get_runner_backends`) and each
+    process's walk runtime (``runtime.process.build_runtime``).
 
     Args:
         engine: The process engine; the full-text ingest queue's workers take
@@ -344,7 +358,8 @@ def runner_backends_for(
     if _live():
         _, backends = live_task_agent_and_backends(tracing.get_langfuse())
     else:
-        backends = RunnerBackends()
+        # STUB_PROFILE set: stubs that take recorded time (load tests).
+        backends = load_test_backends() or RunnerBackends()
     return with_ingest_queue(
         backends, engine, ingest_mode=ingest_mode, queue_url=ingest_queue_url
     )
@@ -426,7 +441,6 @@ __all__ = [
     "get_current_user",
     "get_optional_user",
     "get_engine",
-    "get_executor",
     "get_langfuse_client",
     "get_paper_lookup",
     "get_grounding_judge_backend",

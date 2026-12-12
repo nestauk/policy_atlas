@@ -935,14 +935,14 @@ class Models:
 
         parsed, usage = parse_structured(
             self.client,
-            messages=messages,
-            response_format=wire,
+            input=messages,
+            text_format=wire,
             usage_event=f"{label}.usage",
             label=label,
-            max_completion_tokens=4000,
+            max_output_tokens=4000,
             model=model,
             # Terra at "none", the provider default elsewhere.
-            reasoning_effort="none" if "terra" in model else "medium",
+            effort="none" if "terra" in model else "medium",
             prompt_cache="off",
             timeout_s=300.0,
         )

@@ -41,6 +41,7 @@ ENVELOPE_VERSION = "synthesis_envelope_v2"
 JUDGE_MODEL = route().model_for("judge_grounding")
 JUDGE_EFFORT = route().effort_for("judge_grounding")
 JUDGE_CACHE = cache_mode_for("judge_grounding")
+JUDGE_MAX_OUTPUT_TOKENS = 16_384
 
 VERDICTS = ("tier_1", "tier_2", "tier_3", "tier_4", "unsupported_mis_cited")
 
@@ -235,7 +236,7 @@ def build_judge_messages(envelope: dict[str, Any]) -> list[dict[str, Any]]:
         envelope: The ``synthesis_envelope_v1`` payload from :func:`build_envelope`.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
@@ -328,14 +329,15 @@ class OpenAIGroundingJudgeBackend:
     ) -> UsageResult[JudgeResponseWire]:
         return parse_structured(
             self._client,
-            messages=messages,
-            response_format=JudgeResponseWire,
+            input=messages,
+            text_format=JudgeResponseWire,
             usage_event="grounding_judge.judge.usage",
             label="grounding judge",
             model=JUDGE_MODEL,
-            reasoning_effort=JUDGE_EFFORT,
+            effort=JUDGE_EFFORT,
             prompt_cache=JUDGE_CACHE,
             timeout_s=route().timeout_for("judge_grounding"),
+            max_output_tokens=JUDGE_MAX_OUTPUT_TOKENS,
         )
 
     def judge_block(self, envelope: dict[str, Any]) -> UsageResult[JudgeResponseWire]:

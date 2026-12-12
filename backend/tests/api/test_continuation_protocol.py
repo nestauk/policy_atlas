@@ -11,23 +11,27 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api import continuation
+from policy_atlas.api import continuation, model_jobs
 from policy_atlas.api.continuation import (
     AlreadyAnsweredError,
     InvalidResponseError,
     answer_check_in,
-    claim_continuation,
     compile_free_text,
     confirm_free_text,
-    execute_continuation,
-    startup_sweep,
+    record_claim,
 )
 from policy_atlas.core import events
-from policy_atlas.core.schema import capability_run, characterisation_result, event_log
+from policy_atlas.core.schema import (
+    capability_run,
+    characterisation_result,
+    event_log,
+    model_job,
+)
 from policy_atlas.runtime.agent_backend import StubAgentBackend
 from policy_atlas.runtime.agent_prompt import RouterCompileWire, RouterFragmentWire
 from policy_atlas.runtime.runner import NullIO, WalkParked, run_plan
 from policy_atlas.runtime.steering import SteeringAdjustmentError
+from tests.helpers import run_queued, take_over_lost_runs
 from tests.runtime.test_runner import _base_plan, _cleanup, _runner_backends, _seed_task
 from tests.runtime.test_steering import _insert_plan_row
 
@@ -117,9 +121,40 @@ def _continue_response() -> dict[str, Any]:
     return {"kind": "option", "option_id": "continue"}
 
 
+@pytest.fixture(autouse=True)
+def _continue_every_later_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A worker walks on with the IO that continues every later pause, as these tests did."""
+    from policy_atlas.api import run_io
+
+    monkeypatch.setattr(run_io, "ParkIO", NullIO)
+
+
+def _status(engine: Engine, capability_run_id: uuid.UUID) -> str:
+    with engine.connect() as conn:
+        return str(
+            conn.execute(
+                select(capability_run.c.status).where(
+                    capability_run.c.capability_run_id == capability_run_id
+                )
+            ).scalar_one()
+        )
+
+
+def _worker(engine: Engine) -> Any:
+    from policy_atlas.runtime.worker import Worker, WorkerConfig
+
+    made = Worker(
+        engine, WorkerConfig(cap=2, ceiling=100), execute=lambda _w, _c: None,
+        heartbeat_engine=engine,
+    )
+    made.register()
+    return made
+
+
 def test_steering_round_trip_through_real_continuation_seam(engine: Engine) -> None:
-    """A durable answer/claim/resume completes the original capability walk."""
+    """An answer queues the paused walk again; a worker's claim continues it to its end."""
     task_id: uuid.UUID | None = None
+    worker = _worker(engine)
     try:
         task_id, _scope_id, capability_run_id, check_in_id = _park_walk(engine)
         answer = answer_check_in(
@@ -130,25 +165,10 @@ def test_steering_round_trip_through_real_continuation_seam(engine: Engine) -> N
             actor="user-1",
         )
         assert answer.continuation_requested is True
-        claim = claim_continuation(
-            engine, task_id=task_id, capability_run_id=capability_run_id
-        )
-        assert claim is not None
-        outcome = execute_continuation(
-            engine,
-            task_id=task_id,
-            capability_run_id=capability_run_id,
-            backends=_runner_backends(),
-            io=NullIO(),
-        )
-        assert outcome.status == "succeeded"
+        assert _status(engine, capability_run_id) == "queued"
+        run_queued(worker, task_id, backends=_runner_backends())
         with engine.connect() as conn:
             log = events.read(conn, task_id)
-            status = conn.execute(
-                select(capability_run.c.status).where(
-                    capability_run.c.capability_run_id == capability_run_id
-                )
-            ).scalar_one()
         decision = next(entry for entry in log if entry["event_id"] == answer.decision_event_id)
         assert decision["event_type"] == "steering.decision"
         assert decision["run_id"] == next(
@@ -156,8 +176,9 @@ def test_steering_round_trip_through_real_continuation_seam(engine: Engine) -> N
         )
         assert [entry["event_type"] for entry in log].count("continuation.requested") == 1
         assert [entry["event_type"] for entry in log].count("continuation.claimed") == 1
-        assert status == "succeeded"
+        assert _status(engine, capability_run_id) == "succeeded"
     finally:
+        worker.stop()
         _cleanup(engine, task_id)
 
 
@@ -195,9 +216,10 @@ def test_double_answer_barrier_allows_exactly_one_decision(engine: Engine) -> No
         _cleanup(engine, task_id)
 
 
-def test_crash_before_claim_drains_then_resumes(engine: Engine) -> None:
-    """An answer committed before a crash remains redispatchable on startup."""
+def test_an_answer_committed_before_a_crash_stays_queued_and_resumes(engine: Engine) -> None:
+    """The queued row is the request: no process start is needed to find it."""
     task_id: uuid.UUID | None = None
+    worker = _worker(engine)
     try:
         task_id, _scope_id, capability_run_id, check_in_id = _park_walk(engine)
         answer_check_in(
@@ -207,155 +229,70 @@ def test_crash_before_claim_drains_then_resumes(engine: Engine) -> None:
             response=_continue_response(),
             actor="user-1",
         )
-        report = startup_sweep(engine)
-        assert [claim.capability_run_id for claim in report.redispatch] == [capability_run_id]
-        assert claim_continuation(
-            engine, task_id=task_id, capability_run_id=capability_run_id
-        ) is not None
-        outcome = execute_continuation(
-            engine,
-            task_id=task_id,
-            capability_run_id=capability_run_id,
-            backends=_runner_backends(),
-            io=NullIO(),
-        )
-        assert outcome.status == "succeeded"
+        assert _status(engine, capability_run_id) == "queued"
+        run_queued(worker, task_id, backends=_runner_backends())
+        assert _status(engine, capability_run_id) == "succeeded"
     finally:
+        worker.stop()
         _cleanup(engine, task_id)
 
 
-def test_crash_after_claim_is_reexecuted_not_interrupted(engine: Engine) -> None:
-    """A claimed-but-unexecuted walk is recovered on the next boot, never discarded.
+def _claimed_then_lost(engine: Engine) -> tuple[uuid.UUID, uuid.UUID]:
+    """A continued walk claimed by a worker that then died before walking on."""
+    task_id, _scope_id, capability_run_id, check_in_id = _park_walk(engine)
+    answer_check_in(
+        engine,
+        task_id=task_id,
+        check_in_id=check_in_id,
+        response=_continue_response(),
+        actor="user-1",
+    )
+    dead = _worker(engine)
+    claim = dead.claim()
+    assert claim is not None and claim.capability_run_id == capability_run_id
+    pointer = claim.queue_payload["continuation"]
+    with engine.begin() as conn:
+        record_claim(
+            conn,
+            task_id=task_id,
+            capability_run_id=capability_run_id,
+            requested_event_id=uuid.UUID(pointer["requested_event_id"]),
+            decision_event_id=uuid.UUID(pointer["decision_event_id"]),
+        )
+    dead.stop(remove=True)
+    return task_id, capability_run_id
 
-    Deliberate behaviour change (review finding adv-M1, adjudicated 2026-07-21):
-    the sweep previously interrupted this walk — discarding a just-answered park
-    even though the claim is durable and no component ever ran. The sweep now
-    classifies it for direct re-execution; the contract's "a crash between
-    answer and execution loses nothing" covers the claim→execute window too.
-    """
+
+def test_with_resume_on_a_claimed_continuation_whose_worker_died_walks_on(
+    engine: Engine,
+) -> None:
+    """The pause snapshot and the claimed decision are durable: the walk carries on."""
     task_id: uuid.UUID | None = None
     try:
-        task_id, _scope_id, capability_run_id, check_in_id = _park_walk(engine)
-        answer_check_in(
-            engine,
-            task_id=task_id,
-            check_in_id=check_in_id,
-            response=_continue_response(),
-            actor="user-1",
-        )
-        assert claim_continuation(
-            engine, task_id=task_id, capability_run_id=capability_run_id
-        ) is not None
-        report = startup_sweep(engine)
-        assert report.interrupted_capability_run_ids == ()
-        assert report.redispatch == ()
-        assert [claim.capability_run_id for claim in report.reexecute] == [capability_run_id]
+        task_id, capability_run_id = _claimed_then_lost(engine)
+        take_over_lost_runs(engine, task_id, backends=_runner_backends(), resume=True)
         with engine.connect() as conn:
             log = events.read(conn, task_id)
-            status = conn.execute(
-                select(capability_run.c.status).where(
-                    capability_run.c.capability_run_id == capability_run_id
-                )
-            ).scalar_one()
-        # Still claimed/running, no interruption event — the walk executes next.
-        assert status == "running"
         assert [entry["event_type"] for entry in log].count("run.interrupted") == 0
-        outcome = execute_continuation(
-            engine,
-            task_id=task_id,
-            capability_run_id=capability_run_id,
-            backends=_runner_backends(),
-            io=NullIO(),
-        )
-        assert outcome.status == "succeeded"
+        assert _status(engine, capability_run_id) == "succeeded"
     finally:
         _cleanup(engine, task_id)
 
 
-def test_crash_mid_execution_after_claim_is_interrupted(engine: Engine) -> None:
-    """Post-claim component progress means mid-execution death → honest interruption."""
+def test_with_resume_off_a_run_whose_worker_died_is_interrupted_once(engine: Engine) -> None:
+    """The claim that follows the lost lease ends it; a second scan adds nothing."""
     task_id: uuid.UUID | None = None
     try:
-        task_id, _scope_id, capability_run_id, check_in_id = _park_walk(engine)
-        answer_check_in(
-            engine,
-            task_id=task_id,
-            check_in_id=check_in_id,
-            response=_continue_response(),
-            actor="user-1",
-        )
-        assert claim_continuation(
-            engine, task_id=task_id, capability_run_id=capability_run_id
-        ) is not None
-        # Simulate the executor having started a component before dying: any
-        # run-attached non-continuation event after the claim counts as progress
-        # (reuse the walk's real attachment — event_log.run_id is a real FK).
-        with engine.begin() as conn:
-            attachment = next(
-                row["run_id"]
-                for row in reversed(events.read(conn, task_id))
-                if row["run_id"] is not None
-            )
-            events.append(
-                conn,
-                task_id=task_id,
-                run_id=attachment,
-                event_type="run.started",
-                payload={"component": "acquire"},
-            )
-        report = startup_sweep(engine)
-        assert report.interrupted_capability_run_ids == (capability_run_id,)
-        assert report.reexecute == ()
-        with engine.connect() as conn:
-            status = conn.execute(
-                select(capability_run.c.status).where(
-                    capability_run.c.capability_run_id == capability_run_id
-                )
-            ).scalar_one()
-        assert status == "interrupted"
-    finally:
-        _cleanup(engine, task_id)
-
-
-def test_orphan_sweep_double_boot_is_idempotent(engine: Engine) -> None:
-    """The second startup sweep appends no additional interruption event."""
-    task_id: uuid.UUID | None = None
-    try:
-        task_id, _scope_id, capability_run_id, check_in_id = _park_walk(engine)
-        answer_check_in(
-            engine,
-            task_id=task_id,
-            check_in_id=check_in_id,
-            response=_continue_response(),
-            actor="user-1",
-        )
-        assert claim_continuation(
-            engine, task_id=task_id, capability_run_id=capability_run_id
-        ) is not None
-        # Mark real progress so both boots see a mid-execution death.
-        with engine.begin() as conn:
-            attachment = next(
-                row["run_id"]
-                for row in reversed(events.read(conn, task_id))
-                if row["run_id"] is not None
-            )
-            events.append(
-                conn,
-                task_id=task_id,
-                run_id=attachment,
-                event_type="run.started",
-                payload={"component": "acquire"},
-            )
-        first = startup_sweep(engine)
+        task_id, capability_run_id = _claimed_then_lost(engine)
+        take_over_lost_runs(engine, task_id)
+        assert _status(engine, capability_run_id) == "interrupted"
         with engine.connect() as conn:
             first_count = len(events.read(conn, task_id))
-        second = startup_sweep(engine)
+        take_over_lost_runs(engine, task_id)
         with engine.connect() as conn:
-            second_count = len(events.read(conn, task_id))
-        assert first.interrupted_capability_run_ids == (capability_run_id,)
-        assert second.interrupted_capability_run_ids == ()
-        assert second.reexecute == ()
-        assert first_count == second_count
+            log = events.read(conn, task_id)
+        assert len(log) == first_count
+        assert [entry["event_type"] for entry in log].count("run.interrupted") == 1
     finally:
         _cleanup(engine, task_id)
 
@@ -572,19 +509,35 @@ def test_disallowed_segment_reentry_fails_closed_at_confirmation(engine: Engine)
                 summary="Add another search pass.",
             )
         )
-        compiled = compile_free_text(
+        job_id = model_jobs.create(
             engine,
-            agent,
             task_id=task_id,
-            check_in_id=pause["event_id"],
-            text="search again",
+            kind="compile",
+            caller="user-1",
+            owner_process=uuid.uuid4(),
+            subject_id=pause["event_id"],
         )
+        model_jobs.run(
+            engine,
+            job_id,
+            lambda: compile_free_text(
+                engine,
+                agent,
+                task_id=task_id,
+                check_in_id=pause["event_id"],
+                text="search again",
+            ).stored,
+        )
+        with engine.connect() as conn:
+            stored = conn.execute(
+                select(model_job.c.result).where(model_job.c.job_id == job_id)
+            ).scalar_one()
         with pytest.raises(InvalidResponseError):
             confirm_free_text(
                 engine,
                 task_id=task_id,
                 check_in_id=pause["event_id"],
-                confirm_token=compiled.confirm_token,
+                confirm_token=stored["confirm_token"],
                 apply=True,
                 actor="user-1",
             )
@@ -592,13 +545,8 @@ def test_disallowed_segment_reentry_fails_closed_at_confirmation(engine: Engine)
         _cleanup(engine, task_id)
 
 
-def test_sweep_survives_running_walk_with_no_attachment(engine: Engine) -> None:
-    """Death between run.opened and the first component must not brick boot.
-
-    The sweep previously raised LookupError inside the lifespan — every
-    subsequent API start failed until manual DB surgery (review finding
-    backend-M3, 2026-07-21). It now interrupts with a null attachment.
-    """
+def test_a_lost_run_with_no_attachment_is_interrupted(engine: Engine) -> None:
+    """Death between run.opened and the first component: interrupted with a null attachment."""
     task_id: uuid.UUID | None = None
     try:
         task_id, scope_id = _seed_task(engine)
@@ -625,8 +573,7 @@ def test_sweep_survives_running_walk_with_no_attachment(engine: Engine) -> None:
                 event_type="run.opened",
                 payload={"capability_run_id": str(orphan_id)},
             )
-        report = startup_sweep(engine)
-        assert orphan_id in report.interrupted_capability_run_ids
+        take_over_lost_runs(engine, task_id)
         with engine.connect() as conn:
             status = conn.execute(
                 select(capability_run.c.status).where(
@@ -802,24 +749,19 @@ def test_a_run_and_its_check_in_answer_touch_the_task(engine: Engine) -> None:
                 if entry["event_id"] == answer.decision_event_id
             )
         assert decision["payload"]["option_id"] == "continue"
-        assert claim_continuation(
-            engine, task_id=task_id, capability_run_id=outcome.capability_run_id
-        )
         backdate(task_id)
-        finished = execute_continuation(
-            engine,
-            task_id=task_id,
-            capability_run_id=outcome.capability_run_id,
-            backends=_runner_backends(),
-            io=NullIO(),
-        )
-        assert finished.status == "succeeded"
+        worker = _worker(engine)
+        try:
+            run_queued(worker, task_id, backends=_runner_backends())
+        finally:
+            worker.stop()
+        assert _status(engine, outcome.capability_run_id) == "succeeded"
         assert touched(task_id)  # the run's end
     finally:
         _cleanup(engine, task_id)
 
 
-def test_sweep_fails_the_assessments_an_interrupted_assessment_walk_left_on_their_way(
+def test_an_interrupted_assessment_walk_fails_the_assessments_it_left_on_their_way(
     engine: Engine,
 ) -> None:
     from policy_atlas.core.schema import option, option_assessment
@@ -867,7 +809,7 @@ def test_sweep_fails_the_assessments_an_interrupted_assessment_walk_left_on_thei
                 )
             )
 
-        startup_sweep(engine)
+        take_over_lost_runs(engine, task_id)
 
         with engine.connect() as conn:
             state = conn.execute(

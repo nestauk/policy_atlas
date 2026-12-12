@@ -62,10 +62,11 @@ describe("Frequently asked questions", () => {
 });
 
 describe("A signed-out reader", () => {
-  it("sees an information page between the site header, with a link to the home page, and the site footer", () => {
+  it("sees an information page between the site header, with a link to the home page, and the site footer", async () => {
     const router = createMemoryRouter(publicRouter.routes, { initialEntries: ["/faq"] });
     render(<RouterProvider router={router} />);
-    expect(screen.getByRole("heading", { name: "Frequently asked questions" })).toHaveFocus();
+    // The page loads when opened.
+    expect(await screen.findByRole("heading", { name: "Frequently asked questions" })).toHaveFocus();
     expect(screen.getByRole("link", { name: "Policy Atlas" })).toHaveAttribute("href", "/");
     expect(within(screen.getByRole("contentinfo")).getByRole("link", { name: "What's new" })).toHaveAttribute("href", "/whats-new");
   });

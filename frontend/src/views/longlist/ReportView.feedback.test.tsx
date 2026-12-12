@@ -160,7 +160,7 @@ describe("the use-intent question on an options report", () => {
 
     expect(dialog()).not.toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Did you use this options report in your work?" })).toBeInTheDocument();
-    expect(state.shown).toHaveBeenCalledWith([{ target_type: "report", target_id: artefactId }]);
+    expect(state.shown).toHaveBeenCalledWith(TASK_ID);
     await user.click(screen.getByRole("button", { name: "Yes, as it was" }));
     expect(state.submit).toHaveBeenCalledWith({
       kind: "use_outcome",

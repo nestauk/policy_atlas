@@ -37,6 +37,19 @@ interface RunRef {
   /** Milliseconds this run has spent paused in earlier check-ins. The timer
    *  leaves them out: it counts the time the run worked. */
   pausedMs?: number;
+  /** When the run last began to wait to start (`queued`): set only while it
+   *  waits, so a wait that started before a reload is still measured from
+   *  its start. */
+  queuedAt?: string;
+  /** Where each resume of this run continued from (`run.resumed`), in order. */
+  resumes?: Resume[];
+}
+
+/** One `run.resumed`: the stage the run continued from and the server's
+ *  label for it, each `null` when the frame did not carry it. */
+export interface Resume {
+  stage: string | null;
+  label: string | null;
 }
 
 /** One entry in the resolved-decisions log (a `checkin.resolved` frame,
@@ -85,8 +98,6 @@ export interface StageLiveness {
   /** True when the server repeated the tick because a model call is still
    *  running, not because anything changed. */
   heartbeat: boolean;
-  /** The server's dropped-tick counter for this task. */
-  dropped: number;
   occurredAt: string;
 }
 
@@ -109,6 +120,8 @@ export interface LiveSection {
    *  ephemeral `artefact.section_delta` frames. Kept apart from `prose`
    *  (the durable record) and cleared when the section completes.*/
   draft?: string;
+  /** The draft's restart counter, when the server says it (the attempt its text belongs to). */
+  draftAttempt?: number;
   /** Character spans of `draft` the checker failed and the writer is now
    *  revising (`artefact.section_revising`); cleared on completion. */
   revising?: { start: number; end: number }[];
@@ -236,6 +249,9 @@ export interface RunStreamState {
    *  is the pre-first-connection state (never shown as a reconnect banner);
    *  `"reconnecting"` is a lapsed live connection. */
   connectionStatus: "connecting" | "connected" | "reconnecting";
+  /** True once the server has sent the task's history up to now (its
+   *  end-of-backlog comment); what follows is live. */
+  backlogDone: boolean;
   /** Highest applied frame `sequence` — the replay-idempotence gate. */
   lastSequence: number;
   /** Frame `type`s already applied at `lastSequence` — lets two frames that
@@ -261,6 +277,8 @@ export interface RunStreamState {
    *  skeleton for yet. The next `artefact.skeleton` folds them into its
    *  sections, so no streamed prose is lost. */
   pendingDrafts: Record<number, string>;
+  /** The restart counter of each held draft, when the server says it. */
+  pendingDraftAttempts?: Record<number, number>;
   /** The run's source notes as each is written, in order, one per source
    *  (`artefact.source_note`; a reconnect's repeat replaces, never doubles).
    *  Absent until the first note; cleared when a new run starts.*/
@@ -296,6 +314,7 @@ export interface RunStreamState {
 export function createInitialRunStreamState(): RunStreamState {
   return {
     connectionStatus: "connecting",
+    backlogDone: false,
     lastSequence: 0,
     appliedTypesAtLastSequence: [],
     run: null,

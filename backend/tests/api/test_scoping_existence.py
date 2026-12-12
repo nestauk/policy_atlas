@@ -364,7 +364,7 @@ def test_a_running_child_does_not_fence_a_task_agent_turn(
                 "client_turn_id": str(uuid.uuid4()),
             },
         )
-        assert response.status_code == 200, response.text
+        assert response.status_code == 202, response.text
 
 
 def test_a_running_child_does_not_fence_confirm_baseline(

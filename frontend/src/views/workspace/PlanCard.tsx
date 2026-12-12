@@ -13,6 +13,7 @@ import type { PlanOverlay } from "./planOverlay";
 import { usePlanStart, useScopingPlanStart } from "./planStart";
 import { researchApproachLabel, scopingPlanSummary } from "./planVocabulary";
 import { LINK_CLASS } from "../../ui/brand/inlineActions";
+import { actionFailedNotice } from "../../lib/errors";
 
 type PlanDraft = components["schemas"]["PlanDraft"];
 
@@ -117,7 +118,7 @@ export function PlanCard({
           </div>
           {startToc.isError && (
             <p role="alert" className="mt-3 text-body text-red">
-              The draft couldn't start. Try again.
+              {actionFailedNotice(startToc.error, "The draft couldn't start. Try again.")}
             </p>
           )}
         </PlanReadyBox>

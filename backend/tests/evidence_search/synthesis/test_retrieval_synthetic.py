@@ -20,6 +20,7 @@ import hashlib
 import json
 import math
 import os
+from contextlib import nullcontext
 from typing import Any, Literal
 
 import pytest
@@ -32,7 +33,6 @@ from policy_atlas.evidence_search.synthesis.synthesis_tools import (
     ChunkSearchResult,
     SynthesisDirective,
     _ChunkScopeFilters,
-    borrowed_connection,
     build_retrieval_scope,
     parse_synthesis_directive,
 )
@@ -152,7 +152,7 @@ def _run_case(
             scope_id=scopes[0],
             selected_tss_ids={loaded.tss_ids[name] for name in selection},
             extra_scope_ids=scopes[1:],
-            connect=borrowed_connection(conn),
+            connect=lambda: nullcontext(conn),
         )
         retriever = ChunkRetriever(
             scope,

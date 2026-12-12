@@ -1,10 +1,10 @@
-"""``_write_docs`` takes the memo keys' locks in one stable order (task 045, L7).
+"""``_write_docs`` writes each document in a short transaction under its memo lock.
 
 Two option-search child walks profiling overlapping documents write their memo
-rows concurrently. Each takes one advisory lock per memo key, in sorted key
-order, before its first write, so the two can never wait on each other's
-unique-index entries in opposite orders. The writes themselves keep
-selected-set order (the Evidence search's pinned write order).
+rows concurrently. Each document's transaction takes that document's one
+advisory lock, writes, and commits, so the two can never wait on each other's
+locks in opposite orders. The writes keep selected-set order (the Evidence
+search's pinned write order).
 """
 
 from __future__ import annotations
@@ -16,9 +16,10 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 import pytest
-from sqlalchemy.engine import Connection
 
+from policy_atlas.core import advisory_locks
 from policy_atlas.evidence_search.extract import extract as extract_module
+from policy_atlas.runtime.step_io import item_writes
 
 
 class _Conn:
@@ -50,10 +51,16 @@ def _doc(snapshot: uuid.UUID, *, reused: bool = False) -> Any:
     return doc
 
 
-def test_memo_keys_are_locked_in_sorted_order_before_the_first_write(
+def test_each_document_is_written_in_its_own_transaction_under_its_memo_lock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     log: list[tuple[str, Any]] = []
+
+    @contextmanager
+    def connect() -> Iterator[_Conn]:
+        log.append(("begin", None))
+        yield _Conn(log)
+        log.append(("commit", None))
 
     def record(conn: Any, **kwargs: Any) -> None:
         log.append(("write", kwargs["doc"].record_snapshot_id))
@@ -62,7 +69,7 @@ def test_memo_keys_are_locked_in_sorted_order_before_the_first_write(
     task_id = uuid.uuid4()
     docs = [_doc(uuid.uuid4(), reused=(i == 2)) for i in range(5)]
     extract_module._write_docs(
-        cast(Connection, _Conn(log)),
+        item_writes(cast(Any, connect)),
         task_id=task_id,
         run_id=uuid.uuid4(),
         fingerprint="fp",
@@ -71,10 +78,14 @@ def test_memo_keys_are_locked_in_sorted_order_before_the_first_write(
         profile=cast(Any, None),
     )
     written = [doc for i, doc in enumerate(docs) if i != 2]
-    keys = sorted(
-        extract_module._memo_lock_key(task_id, doc.record_snapshot_id, "fp") for doc in written
-    )
+    # One transaction a document, holding one lock: two walks cannot deadlock.
     assert log == [
-        *(("lock", key) for key in keys),
-        *(("write", doc.record_snapshot_id) for doc in written),
+        entry
+        for doc in written
+        for entry in (
+            ("begin", None),
+            ("lock", advisory_locks.memo(task_id, doc.record_snapshot_id, "fp")),
+            ("write", doc.record_snapshot_id),
+            ("commit", None),
+        )
     ]

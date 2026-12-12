@@ -5,8 +5,9 @@
  * feedback element stays one small unit behind its feature flag.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
+import { awaitJob, useTaskFrames, watchFrames } from "./frameBus";
 import type { components, paths } from "./gen/types";
 import { useApiClient } from "./queries";
 
@@ -22,14 +23,17 @@ export type UserProfileAnswers = components["schemas"]["UserProfileIn"];
 const PROFILE_KEY = ["me", "profile"] as const;
 
 /**
- * Throw an API error body as an `Error`, so a caller can show one message.
+ * Throw an API error body as an `Error`, so a caller can show one message,
+ * with the envelope's code and the response's status, so a caller can tell
+ * busy or blocked (`actionFailedNotice`).
  *
  * Args:
  *   error: The error envelope from the API client.
+ *   status: The response's HTTP status, when the caller has it.
  */
-function raise(error: unknown): never {
-  const body = error as { error?: { message?: string } } | undefined;
-  throw new Error(body?.error?.message ?? "Something went wrong");
+function raise(error: unknown, status?: number): never {
+  const body = error as { error?: { code?: string; message?: string } } | undefined;
+  throw Object.assign(new Error(body?.error?.message ?? "Something went wrong"), { code: body?.error?.code, status });
 }
 
 /**
@@ -113,53 +117,61 @@ export function useFeedback(taskId: string, kind: FeedbackKind, enabled = true) 
   });
 }
 
-/** How often a pending missing-paper resolution is read again, in milliseconds. */
-const RESOLUTION_POLL_MS = 2000;
-/**
- * How long a pending resolution is read again before the page stops, in
- * milliseconds. The server leaves a record pending when OpenAlex is down, so
- * without this limit the reads would not end.
- */
-const RESOLUTION_GIVE_UP_MS = 30_000;
+type MissingPaperBody = Extract<FeedbackBody, { kind: "missing_paper" }>;
 
 /**
- * `GET /api/v1/feedback/{id}`: one record, read again while the resolution of
- * a missing paper is pending.
+ * `POST /api/v1/feedback` for a missing paper, then the answer of its lookup.
+ *
+ * The route answers at once with the pending record and the lookup's job.
+ * The lookup's end arrives on the task's stream (`feedback.paper_resolved`
+ * or `feedback.paper_failed`); the answer is then read from
+ * `GET /api/v1/feedback/{id}`, because it is for the reporter alone.
  *
  * Args:
- *   feedbackEventId: The record.
- *   initial: The record as the submit returned it. No request is made when
- *     its resolution is already known.
+ *   taskId: The task, whose stream carries the lookup's end.
  *
  * Returns:
- *   The query, with `gaveUp`. Its data is the newest read of the record.
- *   `gaveUp` is true when the resolution was still pending after
- *   `RESOLUTION_GIVE_UP_MS` and the reads stopped.
+ *   The mutation, with `stored`: the pending record as soon as the route
+ *   answers. The mutation's data is the record with its answer. It fails when
+ *   the lookup failed, or when no word of it came for
+ *   `STREAM_RESULT_GIVE_UP_MS`; the report is saved either way.
  */
-export function useFeedbackRecord(feedbackEventId: string, initial: FeedbackRecord) {
+export function useReportMissingPaper(taskId: string) {
   const client = useApiClient();
-  const pending = (record: FeedbackRecord | undefined) =>
-    record?.resolution != null && record.resolution.failure_stage == null;
-  const [timedOut, setTimedOut] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setTimedOut(true), RESOLUTION_GIVE_UP_MS);
-    return () => clearTimeout(timer);
-  }, [feedbackEventId]);
-  const query = useQuery({
-    queryKey: ["feedback", "record", feedbackEventId] as const,
-    queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/feedback/{feedback_event_id}", {
-        params: { path: { feedback_event_id: feedbackEventId } },
-      });
-      if (error) raise(error);
-      return data;
+  const frames = useTaskFrames();
+  const queryClient = useQueryClient();
+  const [stored, setStored] = useState<FeedbackRecord>();
+  const mutation = useMutation({
+    mutationFn: async (body: MissingPaperBody): Promise<FeedbackRecord> => {
+      const watch = watchFrames(frames);
+      try {
+        const { data, error, response } = await client.POST("/api/v1/feedback", { body });
+        if (error) raise(error, response.status);
+        setStored(data);
+        const jobId = data.job_id;
+        // A repeat of a report that already has its answer starts no lookup.
+        if (jobId == null) return data;
+        await awaitJob(watch, jobId, "feedback.paper_resolved", "feedback.paper_failed");
+        const read = await client.GET("/api/v1/feedback/{feedback_event_id}", {
+          params: { path: { feedback_event_id: data.feedback_event_id } },
+        });
+        if (read.error) raise(read.error, read.response.status);
+        return read.data;
+      } finally {
+        watch.stop();
+      }
     },
-    initialData: initial,
-    enabled: pending(initial),
-    refetchInterval: (active) =>
-      pending(active.state.data) && !timedOut ? RESOLUTION_POLL_MS : false,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: feedbackKey(taskId, "missing_paper") }),
   });
-  return { ...query, gaveUp: timedOut && pending(query.data) };
+  const { reset } = mutation;
+  return {
+    ...mutation,
+    stored,
+    reset: useCallback(() => {
+      setStored(undefined);
+      reset();
+    }, [reset]),
+  };
 }
 
 /**
@@ -209,46 +221,41 @@ export function useRetractFeedback(taskId: string, kind: FeedbackKind) {
 export type FollowUp = components["schemas"]["FollowUpOut"];
 
 /**
- * `GET /api/v1/feedback/follow-ups`: the follow-up questions ("Did you use
- * this in your work?") that are due for the caller.
+ * `GET /api/v1/feedback/follow-ups`: the follow-up question ("Did you use
+ * this in your work?") of one task, for its output page. It is returned while
+ * it is due, answered or not.
  *
  * Args:
- *   taskId: Read one task only, for its output page. The follow-up of the
- *     task is then returned while it is due, answered or not. Absent for the
- *     tasks list: every due follow-up that has no answer, newest output first.
+ *   taskId: The task.
  *
  * Returns:
- *   The query. Its data is the list of due follow-ups.
+ *   The query. Its data is the due follow-up as a list of one row, or empty.
  */
-export function useFollowUps(taskId?: string) {
+export function useFollowUps(taskId: string) {
   const client = useApiClient();
   return useQuery({
-    queryKey: ["follow-ups", taskId ?? "all"] as const,
+    queryKey: ["follow-ups", taskId] as const,
     queryFn: async () => {
       const { data, error } = await client.GET("/api/v1/feedback/follow-ups", {
-        params: { query: taskId === undefined ? {} : { task_id: taskId } },
+        params: { query: { task_id: taskId } },
       });
       if (error) raise(error);
       return data.data;
     },
-    // The list of the tasks list is read once for each visit and not again:
-    // a new read leaves out an answered row, and the row must stay while its
-    // second step is open. No cache, so the next visit reads the list again.
-    ...(taskId === undefined ? { staleTime: Infinity, gcTime: 0 } : {}),
   });
 }
 
 /**
- * `POST /api/v1/feedback/follow-ups/shown`: store that follow-up questions
- * were shown. The API keeps the first show of each one. A failure is not
- * shown to the user: the answer stores its own show.
+ * `POST /api/v1/feedback/follow-ups/shown`: store that a task's follow-up
+ * question was shown. The API keeps the first show. A failure is not shown to
+ * the user: the answer stores its own show.
  */
 export function useMarkFollowUpsShown() {
   const client = useApiClient();
   return useMutation({
-    mutationFn: async (targets: Pick<FollowUp, "target_type" | "target_id">[]) => {
+    mutationFn: async (taskId: string) => {
       const { error } = await client.POST("/api/v1/feedback/follow-ups/shown", {
-        body: { targets },
+        body: { task_id: taskId },
       });
       if (error) raise(error);
     },

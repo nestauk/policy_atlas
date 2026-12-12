@@ -40,7 +40,6 @@ from policy_atlas.evidence_search.sourcing.ingest_queue import (
     SendResult,
     SqsQueueClient,
     build_queue_client,
-    inline_connect,
     new_message,
 )
 from tests.evidence_search.sourcing.test_ingest_full_text import (
@@ -170,11 +169,17 @@ def _fetcher_for(url: str, body: bytes) -> _ScriptedFetcher:
 # --- The stage on the committed fixture corpus: worker counts and modes ---
 
 
+# Slow: parses the corpus three times. Fast: test_ingest_corpus.py keeps its statuses, and
+# test_connection_count_stays_within_the_pool_during_a_4_worker_run a 4-worker run.
+@pytest.mark.slow
 def test_fixture_corpus_same_statuses_inline_and_at_workers_1_and_4(engine: Engine) -> None:
-    """N6: the committed fixture corpus gives today's statuses and reasons, and
+    """N6: the fixture corpus gives today's statuses and reasons, and
     byte-identical chunks, on the in-process thread pool at 1 and 4 workers and in
     the inline mode on a rolled-back connection. Each committed leg's snapshots are
-    deleted before the next leg, so every leg really parses (no store hits)."""
+    deleted before the next leg, so every leg really parses (no store hits). The
+    long PDFs are cut to two pages: the legs differ in threads and connections,
+    not in what the parser does with a long document (``run_ingest`` and
+    ``local_queue`` fetch from the light corpus)."""
     legs: dict[str, tuple[dict[str, Any], list[tuple[Any, ...]]]] = {}
     for workers in (1, 4):
         with engine.connect() as c:
@@ -689,6 +694,13 @@ def test_connection_count_stays_within_the_pool_during_a_4_worker_run(engine: En
 # --- The stage's waiting rules with a fake queue (N3), on the rolled-back conn ---
 
 
+@contextmanager
+def _savepoint(conn: Connection) -> Iterator[Connection]:
+    """A "short transaction that commits" on a test's rolled-back connection: a savepoint."""
+    with conn.begin_nested():
+        yield conn
+
+
 class _FakeQueue:
     """Records the messages; ingests the first ``ingest_first`` inline; refuses some."""
 
@@ -702,11 +714,14 @@ class _FakeQueue:
         self.refuse = refuse
         self.messages: list[IngestMessage] = []
 
-    def send(self, messages: Sequence[IngestMessage]) -> SendResult:
+    def send(
+        self, messages: Sequence[IngestMessage], *, group_id: str | None = None
+    ) -> SendResult:
+        self.group_id = group_id
         self.messages.extend(messages)
         for message in messages[: self.ingest_first]:
             ingest_document(
-                inline_connect(self.conn), tss_id=uuid.UUID(message["link_row_id"]),
+                lambda: _savepoint(self.conn), tss_id=uuid.UUID(message["link_row_id"]),
                 run_id=uuid.UUID(message["run_id"]), fetcher=self.fetcher,
                 parse_fn=_plain_parse, deadline=None,
             )
@@ -989,7 +1004,10 @@ class _QueuedFake:
     def __init__(self) -> None:
         self.messages: list[IngestMessage] = []
 
-    def send(self, messages: Sequence[IngestMessage]) -> SendResult:
+    def send(
+        self, messages: Sequence[IngestMessage], *, group_id: str | None = None
+    ) -> SendResult:
+        self.group_id = group_id
         self.messages.extend(messages)
         return SendResult(sent=[m["link_row_id"] for m in messages])
 
@@ -1156,10 +1174,12 @@ def test_queued_some_late_the_deadline_closes_them_and_the_late_write_changes_no
         # The third function starts in time (it reads its row while ``queued``)
         # but is still parsing when the stage stops waiting.
         release = threading.Event()
+        parked = threading.Event()
         real_find = ingest_document_module.find_in_store
 
         def slow_find(*args: Any, **kwargs: Any) -> Any:
             if threading.current_thread() is in_flight:
+                parked.set()
                 assert release.wait(30)
             return real_find(*args, **kwargs)
 
@@ -1172,6 +1192,9 @@ def test_queued_some_late_the_deadline_closes_them_and_the_late_write_changes_no
             if len(workers.sleeps) == 1:
                 monkeypatch.setattr(ingest_document_module, "find_in_store", slow_find)
                 in_flight.start()
+                # Past its ``queued`` read before the stage polls again, however
+                # slowly the thread is scheduled.
+                assert parked.wait(30)
 
         workers.sleep = sleep_then_start  # type: ignore[method-assign]
         summary, _ticks = _run_queued(engine, monkeypatch, task_id, run_id, scope_id, workers)
@@ -1230,3 +1253,62 @@ def test_queued_deadline_hit_with_orphans_requeued_at_start(
         assert {items[t].status for t in (tss_ids[0], tss_ids[2])} == {"relevant"}
     finally:
         _cleanup(engine, [task_id], bodies)
+
+
+def test_each_fetch_message_carries_its_run_as_the_message_group(engine: Engine) -> None:
+    """A step of a child walk sends its documents grouped under the parentless walk."""
+    from policy_atlas.evidence_search.sourcing.ingest_queue import run_group_id
+    from tests.helpers import seed_walk
+
+    with _committed(engine) as c:
+        task_id, _ = seed_task_and_run(c)
+        root = seed_walk(c, task_id, capability="evidence_search", status="running")
+        child = seed_walk(
+            c, task_id, capability="evidence_search", status="running", parent=root.walk_id
+        )
+        step = seed_run(c, task_id, capability_run_id=child.walk_id)
+    try:
+        with engine.connect() as c:
+            group = run_group_id(c, step)
+        assert group == str(root.walk_id)
+        fake = _FakeSqs()
+        SqsQueueClient(QUEUE_URL, client=fake).send(
+            [new_message(link_row_id=uuid.uuid4(), run_id=step)], group_id=group
+        )
+        assert [entry["MessageGroupId"] for _url, entries in fake.calls for entry in entries] == [
+            str(root.walk_id)
+        ]
+    finally:
+        with engine.begin() as c:
+            delete_task_data(c, task_id)
+
+
+def test_a_worker_that_lost_its_run_sends_no_fetch_message(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy import update
+
+    from policy_atlas.core.schema import capability_run
+    from policy_atlas.runtime import fencing
+    from tests.helpers import seed_walk
+
+    task_id, run_id, scope_id, tss_ids, _bodies, fetcher = _seed_docs_committed(engine, 2)
+    with _committed(engine) as c:
+        walk = seed_walk(c, task_id, capability="evidence_search", status="running")
+        # Another worker claimed the run since (fence 2).
+        c.execute(
+            update(capability_run)
+            .where(capability_run.c.capability_run_id == walk.walk_id)
+            .values(claimed_by=uuid.uuid4(), fence=2)
+        )
+    queue = _QueuedFake()
+    workers = _Workers(engine, fetcher, queue, schedule={})
+    workers.order = tss_ids
+    try:
+        stale = fencing.Fence(walk.walk_id, uuid.uuid4(), 1)
+        with fencing.holding(stale), pytest.raises(fencing.FenceLost):
+            _run_queued(engine, monkeypatch, task_id, run_id, scope_id, workers)
+        assert queue.messages == []
+    finally:
+        with engine.begin() as c:
+            delete_task_data(c, task_id)

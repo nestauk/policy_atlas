@@ -29,6 +29,10 @@ down_revision: str | Sequence[str] | None = "c8e2a5f71d46"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+#: Can the release before this one run on this schema? The deploy script takes
+#: the rolling path only when every new revision says True.
+compatible_with_previous = True
+
 OLD_KINDS = (
     "'citation_flag', 'missing_paper', 'screening_override', "
     "'use_intent', 'claim_flag', 'problem_report'"

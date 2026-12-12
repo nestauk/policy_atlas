@@ -15,8 +15,8 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import Any, Protocol, cast
 
 from langfuse import Langfuse
-from openai.lib._parsing._completions import type_to_response_format_param
-from openai.types.chat import ChatCompletionMessageParam
+from openai.lib._parsing._responses import type_to_text_format_param
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel
 
 from policy_atlas.core import tracing
@@ -346,9 +346,9 @@ class OpenAITocBackend:
 
     def _call[T: BaseModel](
         self,
-        messages: list[ChatCompletionMessageParam],
+        messages: list[EasyInputMessageParam],
         *,
-        response_format: type[T],
+        text_format: type[T],
         step: str,
         max_output_tokens: int,
         prompt_version: str,
@@ -357,13 +357,13 @@ class OpenAITocBackend:
         return traced_parse(
             self._client,
             self._langfuse_client,
-            messages=messages,
-            response_format=response_format,
+            input=messages,
+            text_format=text_format,
             model=model,
             step=step,
             # The step's effort (Terra: "none"); the judge was measured at it,
             # and without it Terra's default gave unstable stances.
-            reasoning_effort=route().effort_for(step),
+            effort=route().effort_for(step),
             timeout_s=route().timeout_for(step),
             prompt_cache=cache_mode_for(step),
             max_output_tokens=max_output_tokens,
@@ -384,26 +384,10 @@ class OpenAITocBackend:
         """See :class:`TocBackend`."""
         return self._call(
             build_draft_messages(plan, existing_theory=existing_theory, problems=problems),
-            response_format=DraftResponse,
+            text_format=DraftResponse,
             step=DRAFT_STEP,
             max_output_tokens=TOC_DRAFT_MAX_OUTPUT_TOKENS,
             prompt_version=TOC_DRAFT_PROMPT_VERSION,
-        )
-
-    def draft_stream_request(self, messages: list[ChatCompletionMessageParam]) -> dict[str, Any]:
-        """The streamed draft call's request: :meth:`draft`'s request, streamed.
-
-        Args:
-            messages: The draft call's messages (:func:`build_draft_messages`).
-
-        Returns:
-            Keyword arguments for ``chat.completions.create``.
-        """
-        return self._stream_request(
-            messages,
-            step=DRAFT_STEP,
-            response_format=DraftResponse,
-            max_output_tokens=TOC_DRAFT_MAX_OUTPUT_TOKENS,
         )
 
     def draft_stream(
@@ -419,7 +403,7 @@ class OpenAITocBackend:
         return self._stream_parse(
             build_draft_messages(plan, existing_theory=existing_theory, problems=problems),
             step=DRAFT_STEP,
-            response_format=DraftResponse,
+            text_format=DraftResponse,
             max_output_tokens=TOC_DRAFT_MAX_OUTPUT_TOKENS,
             prompt_version=TOC_DRAFT_PROMPT_VERSION,
             on_text=on_text,
@@ -436,7 +420,7 @@ class OpenAITocBackend:
         """See :class:`TocBackend`."""
         return self._call(
             build_discover_messages(plan=plan, theory=theory, documents=documents),
-            response_format=DiscoverResponse,
+            text_format=DiscoverResponse,
             step="toc_discover",
             max_output_tokens=TOC_DISCOVER_MAX_OUTPUT_TOKENS,
             prompt_version=TOC_DISCOVER_PROMPT_VERSION,
@@ -460,7 +444,7 @@ class OpenAITocBackend:
                 max_success=max_success,
                 max_failure=max_failure,
             ),
-            response_format=ConsolidateResponse,
+            text_format=ConsolidateResponse,
             step="toc_merge",
             max_output_tokens=TOC_CONSOLIDATE_MAX_OUTPUT_TOKENS,
             prompt_version=TOC_CONSOLIDATE_PROMPT_VERSION,
@@ -476,7 +460,7 @@ class OpenAITocBackend:
         """See :class:`TocBackend`."""
         return self._call(
             build_merge_messages(plan=plan, boxes=boxes, pathways=pathways),
-            response_format=MergeResponse,
+            text_format=MergeResponse,
             step="toc_merge",
             max_output_tokens=TOC_MERGE_MAX_OUTPUT_TOKENS,
             prompt_version=TOC_MERGE_PROMPT_VERSION,
@@ -488,7 +472,7 @@ class OpenAITocBackend:
         """See :class:`TocBackend`."""
         return self._call(
             build_pick_messages(item_text=item_text, candidates=candidates, n=n),
-            response_format=PickResponse,
+            text_format=PickResponse,
             step="toc_pick",
             max_output_tokens=TOC_PICK_MAX_OUTPUT_TOKENS,
             prompt_version=TOC_PICK_PROMPT_VERSION,
@@ -498,7 +482,7 @@ class OpenAITocBackend:
         """See :class:`TocBackend`."""
         return self._call(
             build_judge_messages(**kwargs),
-            response_format=JudgeResponse,
+            text_format=JudgeResponse,
             step="toc_judge",
             max_output_tokens=TOC_JUDGE_MAX_OUTPUT_TOKENS,
             prompt_version=TOC_JUDGE_PROMPT_VERSION,
@@ -508,7 +492,7 @@ class OpenAITocBackend:
         """See :class:`TocBackend`."""
         return self._call(
             build_figures_messages(**kwargs),
-            response_format=FiguresResponse,
+            text_format=FiguresResponse,
             step="toc_figures",
             max_output_tokens=TOC_FIGURES_MAX_OUTPUT_TOKENS,
             prompt_version=TOC_FIGURES_PROMPT_VERSION,
@@ -532,7 +516,7 @@ class OpenAITocBackend:
                 max_success=max_success,
                 max_failure=max_failure,
             ),
-            response_format=ChooseResponse,
+            text_format=ChooseResponse,
             step="toc_choose",
             max_output_tokens=TOC_CHOOSE_MAX_OUTPUT_TOKENS,
             prompt_version=TOC_CHOOSE_PROMPT_VERSION,
@@ -544,7 +528,7 @@ class OpenAITocBackend:
         """See :class:`TocBackend`."""
         return self._call(
             build_summary_messages(plan=plan, theory=theory),
-            response_format=SummaryResponse,
+            text_format=SummaryResponse,
             step="toc_summarise",
             max_output_tokens=TOC_SUMMARY_MAX_OUTPUT_TOKENS,
             prompt_version=TOC_SUMMARY_PROMPT_VERSION,
@@ -561,7 +545,7 @@ class OpenAITocBackend:
         """See :class:`TocBackend`."""
         return self._call(
             build_review_messages(plan=plan, theory=theory, edits=edits, report=report),
-            response_format=ReviewResponse,
+            text_format=ReviewResponse,
             step="toc_review",
             max_output_tokens=TOC_REVIEW_MAX_OUTPUT_TOKENS,
             prompt_version=TOC_REVIEW_PROMPT_VERSION,
@@ -573,7 +557,7 @@ class OpenAITocBackend:
         """See :class:`TocBackend`."""
         return self._call(
             build_sense_check_messages(plan, documents),
-            response_format=SenseCheckResponse,
+            text_format=SenseCheckResponse,
             step="toc_sense_check",
             max_output_tokens=PLAUSIBILITY_MAX_OUTPUT_TOKENS,
             prompt_version=TOC_SENSE_CHECK_PROMPT_VERSION,
@@ -585,7 +569,7 @@ class OpenAITocBackend:
         """See :class:`TocBackend`."""
         return self._call(
             build_verdict_messages(theory, sense_check),
-            response_format=TheoryVerdictResponse,
+            text_format=TheoryVerdictResponse,
             step="toc_verdict",
             max_output_tokens=PLAUSIBILITY_MAX_OUTPUT_TOKENS,
             prompt_version=TOC_VERDICT_PROMPT_VERSION,
@@ -595,7 +579,7 @@ class OpenAITocBackend:
         """See :class:`TocBackend`."""
         return self._call(
             build_import_messages(pages),
-            response_format=ImportResponse,
+            text_format=ImportResponse,
             step="toc_import",
             max_output_tokens=TOC_IMPORT_MAX_OUTPUT_TOKENS,
             prompt_version=TOC_IMPORT_PROMPT_VERSION,
@@ -612,28 +596,10 @@ class OpenAITocBackend:
         """See :class:`TocBackend`."""
         return self._call(
             build_report_messages(plan=plan, theory=theory, rows=rows, sources=sources),
-            response_format=ReportResponse,
+            text_format=ReportResponse,
             step="toc_report",
             max_output_tokens=TOC_REPORT_MAX_OUTPUT_TOKENS,
             prompt_version=TOC_REPORT_PROMPT_VERSION,
-        )
-
-    def report_stream_request(
-        self, messages: list[ChatCompletionMessageParam]
-    ) -> dict[str, Any]:
-        """The streamed report call's request: :meth:`report`'s request, streamed.
-
-        Args:
-            messages: The report call's messages (:func:`build_report_messages`).
-
-        Returns:
-            Keyword arguments for ``chat.completions.create``.
-        """
-        return self._stream_request(
-            messages,
-            step=REPORT_STEP,
-            response_format=ReportResponse,
-            max_output_tokens=TOC_REPORT_MAX_OUTPUT_TOKENS,
         )
 
     def report_stream(
@@ -650,7 +616,7 @@ class OpenAITocBackend:
         return self._stream_parse(
             build_report_messages(plan=plan, theory=theory, rows=rows, sources=sources),
             step=REPORT_STEP,
-            response_format=ReportResponse,
+            text_format=ReportResponse,
             max_output_tokens=TOC_REPORT_MAX_OUTPUT_TOKENS,
             prompt_version=TOC_REPORT_PROMPT_VERSION,
             on_text=on_text,
@@ -659,40 +625,39 @@ class OpenAITocBackend:
 
     def _stream_request(
         self,
-        messages: list[ChatCompletionMessageParam],
+        messages: list[EasyInputMessageParam],
         *,
         step: str,
-        response_format: type[BaseModel],
+        text_format: type[BaseModel],
         max_output_tokens: int,
     ) -> dict[str, Any]:
         """A step's ordinary request, streamed.
 
-        The same keyword arguments ``chat.completions.parse`` sends for the
+        The same keyword arguments :func:`parse_structured` sends for the
         step (the route step's model, effort, timeout and cache mode, the
-        messages, the token cap, and the strict JSON schema that ``parse``
-        derives from the answer format), plus ``stream`` and ``stream_options``.
+        input messages, the token cap, and the strict JSON schema derived from
+        the answer format), plus ``stream``.
         """
         cache = cache_mode_for(step)
         return {
-            "messages": with_system_breakpoint(messages) if cache == "breakpoint" else messages,
-            "response_format": type_to_response_format_param(response_format),
+            "input": with_system_breakpoint(messages) if cache == "breakpoint" else messages,
+            "text": {"format": type_to_text_format_param(text_format)},
             **openai_kwargs(
                 route().model_for(step),
-                reasoning_effort=route().effort_for(step),
+                effort=route().effort_for(step),
                 prompt_cache=cache,
                 timeout_s=route().timeout_for(step),
             ),
-            "max_completion_tokens": max_output_tokens,
+            "max_output_tokens": max_output_tokens,
             "stream": True,
-            "stream_options": {"include_usage": True},
         }
 
     def _stream_parse[T: BaseModel](
         self,
-        messages: list[ChatCompletionMessageParam],
+        messages: list[EasyInputMessageParam],
         *,
         step: str,
-        response_format: type[T],
+        text_format: type[T],
         max_output_tokens: int,
         prompt_version: str,
         on_text: Callable[[str], None],
@@ -711,7 +676,7 @@ class OpenAITocBackend:
         request = self._stream_request(
             messages,
             step=step,
-            response_format=response_format,
+            text_format=text_format,
             max_output_tokens=max_output_tokens,
         )
         model = route().model_for(step)
@@ -750,7 +715,7 @@ class OpenAITocBackend:
                     pieces(), first_content_s=first_content_s, on_fragment=on_text, cancel=cancel
                 )
                 log_usage(f"{step}.usage", streamed_usage())
-                wire = response_format.model_validate_json(text)
+                wire = text_format.model_validate_json(text)
             except Exception as exc:
                 # The tokens used so far go with the failure, so the step's cost counts them.
                 raise StreamFailed(streamed_usage()) from exc
@@ -764,7 +729,7 @@ class OpenAITocBackend:
             return wire, usage
 
         if self._langfuse_client is None:
-            return run(None)
+            return tracing.with_model_place(step, run)(None)
         # Under the task's Langfuse session, as :func:`traced_parse` opens the ordinary call.
         with (
             tracing.trace_scope(session_id=self._session_id),
@@ -775,7 +740,7 @@ class OpenAITocBackend:
             ) as span,
             tracing.request_id_scope(span),
         ):
-            return run(span)
+            return tracing.with_model_place(step, run)(span)
 
 
 def _criteria(definition: str, indicator: str | None) -> ResultCriteriaWire:

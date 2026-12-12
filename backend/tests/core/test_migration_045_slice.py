@@ -144,6 +144,8 @@ def _remove(engine: Engine, task_id: uuid.UUID) -> None:
 # --- the round trip ---------------------------------------------------------
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_the_slice_round_trips(engine: Engine) -> None:
     cfg = _alembic_cfg()
     try:
@@ -183,6 +185,8 @@ def test_the_slice_round_trips(engine: Engine) -> None:
 # --- the refusals -----------------------------------------------------------
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 @pytest.mark.parametrize("purpose", ["longlist", "targeted"])
 def test_the_downgrade_refuses_while_a_longlist_or_targeted_walk_exists(
     engine: Engine, purpose: str
@@ -202,6 +206,8 @@ def test_the_downgrade_refuses_while_a_longlist_or_targeted_walk_exists(
         _remove(engine, task_id)
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_a_baseline_walk_alone_does_not_block_this_revision(engine: Engine) -> None:
     """The widened predicate names the two new purposes, nothing else."""
     cfg = _alembic_cfg()
@@ -215,6 +221,8 @@ def test_a_baseline_walk_alone_does_not_block_this_revision(engine: Engine) -> N
         _remove(engine, task_id)
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_the_downgrade_refuses_while_a_selection_free_roll_up_exists(engine: Engine) -> None:
     """``NOT NULL`` cannot be restored over a NULL, so the downgrade says so."""
     cfg = _alembic_cfg()
@@ -244,6 +252,8 @@ def test_the_downgrade_refuses_while_a_selection_free_roll_up_exists(engine: Eng
         _remove(engine, task_id)
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_the_remedy_clears_a_longlist_walk_and_its_records_then_the_downgrade_runs(
     engine: Engine,
 ) -> None:

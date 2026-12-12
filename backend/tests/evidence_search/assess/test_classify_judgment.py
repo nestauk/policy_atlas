@@ -14,7 +14,7 @@ import uuid
 from typing import Any, cast
 
 import pytest
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import ValidationError
 from sqlalchemy import inspect, select
 from sqlalchemy.engine import Connection
@@ -40,6 +40,7 @@ from policy_atlas.evidence_search.assess.classify_prompt import (
     build_classify_messages,
     provider_priors,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import (
     now,
     seed_run,
@@ -171,7 +172,7 @@ def _classified_payloads(conn: Connection, task_id: uuid.UUID) -> list[dict[str,
     ]
 
 
-def _contents(messages: list[ChatCompletionMessageParam]) -> list[str]:
+def _contents(messages: list[EasyInputMessageParam]) -> list[str]:
     return [str(cast("dict[str, Any]", message)["content"]) for message in messages]
 
 
@@ -204,7 +205,7 @@ def test_unknown_boundary_persists_and_other_persists_for_news_item(
     )
 
     summary = classify_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -238,7 +239,7 @@ def test_classified_event_carries_confidence_reason_but_table_does_not(
     )
 
     classify_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -330,7 +331,7 @@ def test_classify_sources_passes_source_tags_as_label_priors(conn: Connection) -
     )
 
     classify_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -373,7 +374,7 @@ def test_classify_failure_writes_no_row_no_event_and_next_run_retries(
     )
 
     first = classify_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -386,10 +387,11 @@ def test_classify_failure_writes_no_row_no_event_and_next_run_retries(
     assert _classification_rows(conn, task_id) == []
     assert _classified_payloads(conn, task_id) == []
 
+    step_run_id = seed_run(conn, task_id)
     second = classify_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=step_run_id),
         task_id=task_id,
-        run_id=seed_run(conn, task_id),
+        run_id=step_run_id,
         context=_context(scope_id),
         classification_backend=backend,
     )
@@ -423,7 +425,7 @@ def test_paired_classify_injection_fixture_is_inert_data(
     )
 
     classify_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),

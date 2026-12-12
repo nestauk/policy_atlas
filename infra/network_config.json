@@ -6,7 +6,12 @@
         },
         "public_domain_name": "v3.policyatlas.uk",
         "azs": 3,
-        "ssm_connectivity": "nat"
+        "ssm_connectivity": "nat",
+        "alerts": {
+            "email_parameter_name": "/policy_atlas_v3/alerts/email",
+            "notify_all_alarms": false,
+            "monthly_budget_usd": 1500
+        }
     },
     "prod": {
         "aws_region": "eu-west-2",
@@ -15,6 +20,11 @@
         },
         "public_domain_name": "policyatlas.uk",
         "azs": 3,
-        "ssm_connectivity": "nat"
+        "ssm_connectivity": "nat",
+        "alerts": {
+            "email_parameter_name": "/policy_atlas_v3/alerts/email",
+            "notify_all_alarms": true,
+            "monthly_budget_usd": 1500
+        }
     }
 }

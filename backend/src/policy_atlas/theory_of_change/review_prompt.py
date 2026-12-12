@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.runtime.task_agent_scoping_prompt import _fence_safe
@@ -124,7 +124,7 @@ def build_review_messages(
     theory: dict[str, object],
     edits: list[str],
     report: dict[str, object] | None,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the review call's messages.
 
     Args:
@@ -136,7 +136,7 @@ def build_review_messages(
         report: The report's title, summary and section texts, or ``None``.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": TOC_REVIEW_SYSTEM_PROMPT},

@@ -175,11 +175,6 @@ OPTION_SEARCH_TARGET = 10
 #: options and the report-derived ones always run, suggestions fill the rest.
 OPTION_SEARCH_CAP = 15
 
-#: How many option searches run at once (the cross-walk bound's width).
-#: Each child walk holds one database connection, so the width is part of
-#: the connection budget.
-OPTION_SEARCH_WIDTH = 10
-
 #: The suggest step proposes at most this many options, within the cap.
 #: The prompt module's constant is the value; re-exported here beside the
 #: other compile constants.
@@ -331,9 +326,9 @@ TARGETED_CHAIN: tuple[str, ...] = (
 #: its parent.
 ACQUIRE_ONLY_CHAIN: tuple[str, ...] = ("acquire",)
 
-#: The intent-record context key that marks a longlist walk's option search
-#: . Written by ``option_search.run_option_search`` when the
-#: walk has a parent; read by :func:`compose_scoping`.
+#: The intent-record context key that marks a longlist walk's option search.
+#: Written by ``option_search.dispatch_option_searches``; read by
+#: :func:`compose_scoping`.
 ACQUIRE_ONLY_KEY = "acquire_only"
 
 #: The three steps the plan document shows. Code-supplied, never authored by

@@ -2,7 +2,7 @@ import { PaperclipIcon } from "../../ui/brand/icons";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 
-import { UPLOAD_MESSAGE, uploadMessage, useTocUpload, useTocUploading } from "../../api/mutations";
+import { UPLOAD_MESSAGE, uploadMessage, useCancelRun, useTocUpload, useTocUploading } from "../../api/mutations";
 import { useCheckIns, useDecisions, useFunnel, usePlan, useRuns, useTask, useToc, useTocUploadFile, useTocUploads } from "../../api/queries";
 import { useComposerSeed } from "../../lib/composerSeed";
 import { scrub } from "../../lib/scrub";
@@ -29,7 +29,7 @@ import type {
 } from "../../store";
 import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
-import { conflictSentences, errorCode, isConflictCode } from "../../lib/errors";
+import { actionFailedNotice, errorCode, refusalMessage } from "../../lib/errors";
 import { ReauthRedirect, ReconnectingBanner } from "../../ui/feedback";
 import { Arrival, ArrivalProvider, useFirstPaintDone } from "../../ui/motion/arrivals";
 import { prefersReducedMotion } from "../../ui/motion/motion";
@@ -51,7 +51,7 @@ import { GrowBox } from "./GrowBox";
 import { PlanCard } from "./PlanCard";
 import type { PlanOverlay } from "./planOverlay";
 import { PastRunLine, RunTrace } from "./RunTrace";
-import { isFinished, threadRunStages } from "./runProgress";
+import { runRead, threadRunStages, WAITING_LINE_AFTER_MS, waitingReasonSentence } from "./runProgress";
 import { usePacedText, PacedReply } from "./PacedReply";
 import { joinTocWalks, pendingLead, waitsForCheck } from "./tocWalks";
 import { useNow } from "../../lib/freshness";
@@ -59,6 +59,7 @@ import { TocCodeText } from "../toc/codeLinks";
 import { CitationMarker } from "../toc/Documents";
 import { AttachFileButton, UploadPreview } from "../toc/uploads";
 import { ExternalLink } from "../../ui/brand/ExternalLink";
+import { endedWithoutResult, hasResult, runInProgress } from "../../ui/brand/taskStatus";
 
 /** The server page-size cap; one task_agent conversation fits comfortably. */
 const TRANSCRIPT_PAGE_SIZE = 200;
@@ -217,7 +218,7 @@ export function taskAgentComposerPlaceholder(
   if (atScopingGate) {
     return "Question the baseline…";
   }
-  if (runStatus === "running" || runStatus === "paused") {
+  if (runInProgress(runStatus)) {
     return "Replanning unlocks when this run finishes.";
   }
   // With a longlist and nothing running, the thread takes the
@@ -225,10 +226,10 @@ export function taskAgentComposerPlaceholder(
   if (hasLonglist) {
     return "Ask about the longlist, or add, exclude or include an option.";
   }
-  if (runStatus === "succeeded" || runStatus === "degraded") {
+  if (hasResult(runStatus)) {
     return "Describe a change to the plan to run again.";
   }
-  if (runStatus === "failed" || runStatus === "aborted" || runStatus === "interrupted") {
+  if (endedWithoutResult(runStatus)) {
     return "Describe what to change, then start again.";
   }
   if (planReady) {
@@ -689,7 +690,7 @@ function DurableTurn({
 }
 
 /** A turn on its way: the user's words (a confirm turn shows none; its
- *  settled card is the record), the reply as it streams with the action
+ *  settled card is the record), the reply as it arrives with the action
  *  line under it, or the failure with its Retry. */
 function InFlightTurn({
   turn,
@@ -726,9 +727,10 @@ function InFlightTurn({
       {turn.status === "failed" && (
         <Arrival arrivalId={`failed:${turn.clientTurnId}`} className="mr-8 border border-line bg-paper px-3.5 py-2.5">
           <p className="text-body text-ink">
-            {isConflictCode(turn.errorCode)
-              ? conflictSentences[turn.errorCode]
-              : "That turn couldn't be processed. Your draft so far is unchanged."}
+            {actionFailedNotice(
+              { code: turn.errorCode, status: turn.errorStatus },
+              "That turn couldn't be processed. Your draft so far is unchanged.",
+            )}
           </p>
           {turn.errorCode === "stale_turn" || turn.errorCode === "already_answered" ? (
             // Retrying the same client_turn_id can never clear a
@@ -886,8 +888,10 @@ export function TaskAgentPane({
         : new Set([...tocGraph.data.boxes, ...tocGraph.data.links].flatMap((item) => (item.code != null ? [item.code] : []))),
     [tocGraph.data],
   );
-  const decisionsQuery = useDecisions(taskId, { page_size: TRANSCRIPT_PAGE_SIZE }, tocLive ? 3000 : undefined);
-  const runsQuery = useRuns(taskId, { page_size: TRANSCRIPT_PAGE_SIZE }, tocLive ? 3000 : undefined);
+  // The stream's stage frames refresh both while it is connected.
+  const tocPoll = tocLive && stream.connectionStatus !== "connected" ? 3000 : undefined;
+  const decisionsQuery = useDecisions(taskId, { page_size: TRANSCRIPT_PAGE_SIZE }, tocPoll);
+  const runsQuery = useRuns(taskId, { page_size: TRANSCRIPT_PAGE_SIZE }, tocPoll);
   // When a walk ends, fetch its last steps and the Task Agent's message about it at once.
   const wasLive = useRef(false);
   const { refetch: refetchDecisions } = decisionsQuery;
@@ -908,8 +912,8 @@ export function TaskAgentPane({
   const [message, setMessage] = useState("");
   useComposerSeed(setMessage);
 
-  // A turn still streaming (or re-read after a dropped connection) shows as
-  // its local row until it lands, so its durable row is held back meanwhile.
+  // A turn on its way shows as its local row until it lands, so its durable
+  // row is held back meanwhile.
   const inFlightIds = new Set(transcript.optimisticTurns.map((turn) => turn.clientTurnId));
   const durableTurns = ((transcript.data?.data ?? []) as TaskAgentThreadTurn[]).filter(
     (turn) => !inFlightIds.has(turn.client_turn_id),
@@ -953,7 +957,7 @@ export function TaskAgentPane({
   );
   const streaming = transcript.isSubmitting;
 
-  const runActive = runStatus === "running" || runStatus === "paused";
+  const runActive = runInProgress(runStatus);
   // A scoping walk parked on the baseline gate keeps the
   // thread open — the turn route accepts a question or a decision at exactly
   // this pause. The fence stays for every Evidence search check-in and for a
@@ -1025,10 +1029,31 @@ export function TaskAgentPane({
       ? (tocChain.leadOf.get(liveRunId) ?? pendingLead(threadRuns, stream.run, tocChain))
       : null
     : null;
-  const nowMs = useNow(isToc && stream.run !== null && isFinished(stream.run.status));
+  const nowMs = useNow(isToc && stream.run !== null && hasResult(stream.run.status));
   const holding =
     isToc &&
     waitsForCheck(stream.run, stream.stages, liveRead?.toc_walk, liveRunId !== undefined && tocChain.joined.has(liveRunId), nowMs);
+
+  // Stop, for the owner, until a stop is asked: a running run then finishes
+  // its step, and the trace and the run status bar say so. The run's read
+  // says whether a stop was asked and why the run ended, in every tab.
+  const cancel = useCancelRun(taskId);
+  const liveRunRead = runRead(taskQuery.data, liveRunId);
+  const stopAsked = liveRunRead?.stop_requested === true;
+  const stop =
+    isOwner && liveRunId !== undefined && runInProgress(stream.run?.status) && !stopAsked
+      ? {
+          onStop: () => cancel.mutate(liveRunId),
+          busy: cancel.isPending,
+          notice: cancel.isError ? actionFailedNotice(cancel.error, "The run could not be stopped. Try again.") : null,
+        }
+      : undefined;
+  // Why the run waits, once it has waited as long as the run status bar
+  // waits before it says so.
+  const waiting = stream.run?.status === "queued";
+  const waitedMs = useNow(waiting) - Date.parse(stream.run?.queuedAt ?? stream.run?.startedAt ?? "");
+  const waitingReason =
+    waiting && waitedMs >= WAITING_LINE_AFTER_MS ? waitingReasonSentence(liveRunRead?.waiting_reason) : null;
 
   // The run trace: the one place the live run
   // shows, in the Agent tab and the sidebar alike.
@@ -1054,6 +1079,12 @@ export function TaskAgentPane({
         onSeePlan={onReviewPlan}
         streamOpen={stream.connectionStatus === "connected"}
         awaitingShortlistReview={taskQuery.data?.awaiting_shortlist_review === true}
+        stop={stop}
+        stopping={stopAsked && stream.run.status === "running"}
+        waitingReason={waitingReason}
+        stoppedByYou={isOwner && liveRunRead?.end_reason === "cancelled"}
+        resumesExhausted={liveRunRead?.end_reason === "resumes_exhausted"}
+        resumes={stream.run.resumes}
       />
     );
   // The thread's block the live card stands in: its own walk's, or, for a
@@ -1295,7 +1326,9 @@ export function TaskAgentPane({
         )}
         {upload.isError && (
           <p role="alert" className="mr-8 text-lead text-red">
-            {(upload.error as Error | null)?.message ?? "The file couldn't be read. Try again."}
+            {actionFailedNotice(upload.error, refusalMessage(upload.error) ?? "The file couldn't be read. Try again.", {
+              lost: "The diagram could not be read. Upload it again.",
+            })}
           </p>
         )}
 

@@ -23,6 +23,8 @@ from tests.core.legacy_catalog import (
 PRE_028_REVISION = "e9a7c3d1f6b4"
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_028_migration_roundtrip_preserves_legacy_rows(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

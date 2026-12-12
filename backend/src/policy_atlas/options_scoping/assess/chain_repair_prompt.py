@@ -11,7 +11,7 @@ text. The chain and the problems enter as JSON values, never as template text.
 
 from __future__ import annotations
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.assess.analyst_prompt import ChainBox, ChainLink
@@ -72,7 +72,7 @@ THE PROBLEMS FOUND (data):
 
 def build_option_chain_repair_messages(
     *, option: str, chain_json: str, problems_json: str
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the chain repair call's prompt.
 
     Args:
@@ -81,7 +81,7 @@ def build_option_chain_repair_messages(
         problems_json: The problems the check found, as JSON text.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": OPTION_CHAIN_REPAIR_SYSTEM_PROMPT},

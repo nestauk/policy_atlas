@@ -141,14 +141,36 @@ def test_w2_waitlist_rate_rule_is_always_blocking_and_decodes_the_path():
         assert rule["Action"] == {"Block": {}}
 
 
+RATE_LIMITED_ACTION = {"Block": {"CustomResponse": {
+    "ResponseCode": 429,
+    "CustomResponseBodyKey": "RateLimited",
+    "ResponseHeaders": [
+        {"Name": "Retry-After", "Value": "300"},
+        {"Name": "Access-Control-Allow-Origin", "Value": "https://v3.policyatlas.uk"},
+        {"Name": "Access-Control-Expose-Headers", "Value": "Retry-After"},
+    ],
+}}}
+
+
 def test_w3_general_rate_rule_is_host_scoped_and_mode_controlled():
     assert waf.GENERAL_RATE_LIMIT >= 3000
-    for mode, action in (("count", {"Count": {}}), ("block", {"Block": {}})):
+    for mode, action in (("count", {"Count": {}}), ("block", RATE_LIMITED_ACTION)):
         rule = _rule(_synth({"enabled": True, "mode": mode, "captcha": False}), "general-rate")
         rate = rule["Statement"]["RateBasedStatement"]
         assert rate["Limit"] == waf.GENERAL_RATE_LIMIT
         assert rate["ScopeDownStatement"] == _host_statement()
         assert rule["Action"] == action
+
+
+def test_a_rate_block_answers_429_in_the_error_envelope_readable_by_the_app():
+    _, acl = _acl(_synth({"enabled": True, "mode": "block", "captcha": False}))
+    body = acl["Properties"]["CustomResponseBodies"]["RateLimited"]
+    assert body["ContentType"] == "APPLICATION_JSON"
+    assert json.loads(body["Content"])["error"]["code"] == "rate_limited"
+    # The deployed staging firewall gives the same answer.
+    _, deployed = _acl(APP)
+    general = next(r for r in deployed["Properties"]["Rules"] if r["Name"] == "general-rate")
+    assert general["Action"] == RATE_LIMITED_ACTION
 
 
 def test_w4_managed_rules_are_host_scoped_skip_health_and_keep_body_counted():

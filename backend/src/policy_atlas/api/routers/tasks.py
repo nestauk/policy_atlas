@@ -42,10 +42,11 @@ from policy_atlas.api.routers.common import (
     links_for_tasks,
     memberships_for_tasks,
     task_out,
+    task_outs,
     tasks_created_since,
 )
 from policy_atlas.api.settings import Settings
-from policy_atlas.core import events
+from policy_atlas.core import events, run_status
 from policy_atlas.core.schema import (
     app_user,
     capability_run,
@@ -157,22 +158,18 @@ def list_tasks(
         total_items=int(total),
     )
     page_task_ids = [row["task_id"] for row in rows]
-    memberships = memberships_for_tasks(conn, page_task_ids)
-    links = links_for_tasks(conn, page_task_ids, user_id=user.user_id)
     return Page(
-        data=[
-            task_out(
-                conn,
-                row,
-                user_id=user.user_id,
-                owner_display=owner_display_for(
-                    row["owner_user_id"], row["owner_display_name"]
-                ),
-                project_ids=memberships[row["task_id"]],
-                links=links[row["task_id"]],
-            )
-            for row in rows
-        ],
+        data=task_outs(
+            conn,
+            rows,
+            user_id=user.user_id,
+            owner_displays={
+                row["task_id"]: owner_display_for(row["owner_user_id"], row["owner_display_name"])
+                for row in rows
+            },
+            project_ids=memberships_for_tasks(conn, page_task_ids),
+            links=links_for_tasks(conn, page_task_ids, user_id=user.user_id),
+        ),
         pagination=PageMeta(page=page, page_size=page_size, total_items=int(total)),
     )
 
@@ -376,7 +373,7 @@ def _write_task_links(
             )
             .limit(1)
         ).mappings().one_or_none()
-        if latest is None or latest["status"] not in ("succeeded", "degraded"):
+        if latest is None or latest["status"] not in run_status.WITH_RESULT:
             raise ApiConflict(
                 "link_source_unfinished",
                 "a task can only start from a task whose latest run has "
@@ -659,14 +656,7 @@ def archive_task_route(
         .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())
         .limit(1)
     ).scalar_one_or_none()
-    if latest in {"running", "paused"}:
-        raise ApiConflict("run_active", "the latest run is still active")
-    # A run admitted but not yet inserted is invisible to the row check above —
-    # consult the in-process dispatch reservation or archive can win that window
-    # and the run executes against a hidden task.
-    from policy_atlas.api.routers.runs import dispatch_reserved
-
-    if dispatch_reserved(task_id):
+    if latest in run_status.ACTIVE:
         raise ApiConflict("run_active", "the latest run is still active")
     archived = archive_task(conn, task_id, user.user_id)
     refreshed = conn.execute(

@@ -12,6 +12,7 @@ import type { LiveSection, LiveSketch } from "../../store";
 import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
 import { QUIET_CONTROL_CLASS } from "../../ui/brand/inlineActions";
+import { endedWithoutResult, hasResult, runInProgress } from "../../ui/brand/taskStatus";
 import { useToast } from "../../ui/radix/Toast";
 import { theoryVerdictColour, VERDICT_RULE_BLOCK_CLASS, VerdictRule } from "../../ui/brand/verdictTones";
 import { REPORT_BODY_CLASS } from "../artefactPresentation";
@@ -216,7 +217,7 @@ function TocPage({ taskId }: { taskId: string }) {
     graph != null &&
     report === null &&
     parts.size > 0 &&
-    (runStatus === "running" || runStatus === "paused" || runStatus === "succeeded" || runStatus === "degraded");
+    (runInProgress(runStatus) || hasResult(runStatus));
   const active = useActivePart(parts);
   const sources = useLiveSourceNames(stream?.run?.id ?? null, [...parts.values()]);
 
@@ -227,14 +228,14 @@ function TocPage({ taskId }: { taskId: string }) {
   const key = reportKey(report);
   const stages = stream?.stages ?? [];
   const updateRunning =
-    (runStatus === "running" || runStatus === "paused") && stages.length > 0 && stages.every((entry) => UPDATE_STAGES.has(entry.stage));
+    runInProgress(runStatus) && stages.length > 0 && stages.every((entry) => UPDATE_STAGES.has(entry.stage));
   if (requested !== null && graph != null && (key !== requested.from || graph.check_status === "failed" || graph.check_status === "stopped")) {
     setRequested(null);
   }
   const updating = report !== null && (updateRunning || requested !== null);
 
   // The swap: the committed report replaces the live one, or the old
-  // one, in place; what it brings fades in once (058's swap). A cut under
+  // one, in place; what it brings fades in once. A cut under
   // reduced motion. A reader who watched it written finds its sections open.
   const [swap, setSwap] = useState<{ from: string | null; waiting: boolean; arriving: boolean }>({ from: null, waiting: false, arriving: false });
   if ((showLive || updating) && !swap.waiting) {
@@ -242,7 +243,7 @@ function TocPage({ taskId }: { taskId: string }) {
     setSwap({ from: key, waiting: true, arriving: false });
   } else if (swap.waiting && !showLive && !updating) {
     if (report !== null && key !== swap.from) setSwap({ from: null, waiting: false, arriving: !reduceMotion });
-    else if (runStatus === "failed" || runStatus === "aborted" || runStatus === "interrupted") setSwap({ from: null, waiting: false, arriving: false });
+    else if (endedWithoutResult(runStatus)) setSwap({ from: null, waiting: false, arriving: false });
   }
   const arriving = swap.arriving ? "anim-swap-in" : "";
 
@@ -289,7 +290,7 @@ function TocPage({ taskId }: { taskId: string }) {
   // drops it.
   const streamSketch = stream?.liveSketch ?? null;
   const draftStage = stages.findLast((entry) => entry.stage === "toc_draft");
-  const draftFailed = draftStage?.status === "failed" || runStatus === "failed" || runStatus === "aborted" || runStatus === "interrupted";
+  const draftFailed = draftStage?.status === "failed" || endedWithoutResult(runStatus);
   const stored = graph != null && graph.boxes.length > 0;
   const [held, setHeld] = useState<{ sketch: LiveSketch | null; retired: LiveSketch | null }>({ sketch: null, retired: null });
   const reset = streamSketch === null && draftStage?.status === "started";

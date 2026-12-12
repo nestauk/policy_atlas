@@ -1,5 +1,90 @@
 # Spec update log
 
+## 2026-12-12 (task 074, review)
+Spec sentences that the review's fixes made incomplete; each proposed in
+[the verification record](../tasks/074-scaling-robustness/verification.md) (§ Spec proposals
+from the review) and accepted by the owner on 2026-12-12.
+* **Update**: [web-api § Error envelope](system/web-api.md) — `confirm_expired` means that no
+  stored compile of the check-in holds the confirmation token.
+* **Update**: [web-api § Check-ins](system/web-api.md) — the compiled preview and its confirm
+  token are stored with the compile's job, so a confirm works on any API process and survives
+  a restart; the token is used once.
+* **Update**: [web-api § SSE](system/web-api.md) — `run.resumed` also follows a deploy
+  hand-back; `stage` is null when the run goes on from a pause; on the user stream it reads
+  as `running`.
+* **Update**: [web-api § Runs](system/web-api.md) — `stop_requested` is set by a person's
+  stop of a running run, not by a deploy's stop.
+* **Update**: [web-api § Runs, § SSE](system/web-api.md) — the cancel of a running run writes
+  `run.stop_requested`, which the task stream sends as `task.updated`.
+* **Update**: [data-flow-queued-ingest](system/data-flow-queued-ingest.md) — the process that
+  walks the run (a worker, or the API where runs are walked inside it) queues and embeds, not
+  "the web server".
+* **Update**: [execution-orchestration § Limits](system/execution-orchestration.md) — the
+  token guard holds back only a new start.
+* **Update**: [web-api § Deployment posture](system/web-api.md) — a failure frame's `code` is
+  one of the API's own codes, or `model_failed` with an empty message; a provider's error
+  text is never sent or stored.
+* **Update**: [web-api § Task Agent](system/web-api.md) — the lost-job sweep runs only on an
+  unbroken heartbeat and never on its own jobs; a turn it failed is not completed later.
+* **Update**: [web-api § Conversations](system/web-api.md) — the preview's reply snippet
+  shows only for a completed turn.
+* **Update**: [web-api § SSE](system/web-api.md) — a hidden tab closes its idle streams after
+  five minutes and sends no timed request.
+
+## 2026-12-10 (task 074, scaling and robustness)
+Owner-accepted spec changes SC1 to SC10 of [the contract](../tasks/074-scaling-robustness/contract.md)
+(§ Spec items), accepted on 2026-12-09, written as built ([verification](../tasks/074-scaling-robustness/verification.md);
+ADRs 0054 to 0058).
+* **Update**: [web-api § Error envelope, § SSE](system/web-api.md) — the code list names 429
+  `stream_limit`, the refusal of one stream too many (owner, 11 December).
+* **Update**: [execution-orchestration § Durability](system/execution-orchestration.md) — an
+  event's number is given when its transaction commits, under a per-task lock taken last;
+  the retry on a collision is gone (owner, 11 December).
+* **Update**: [web-api § Deployment posture](system/web-api.md) — three services from one
+  image; runs are walked by workers, or inside the API where a setting keeps that shape; "one
+  API instance" is gone (SC1). The deploy rule: a migration says whether the release before
+  it can run on it; then the deploy rolls, else it is a full stop; ops starts last; the
+  continuation drainer and the startup sweep are gone (SC9).
+* **Update**: [web-api § Error envelope, § Runs, § Task Agent turns, § Check-ins, longlist
+  routes](system/web-api.md) — 409 `capacity` is removed: a start is stored `queued` and
+  waits; 503 `busy` is added; a run can be cancelled; the Task Agent turn, the free-text
+  check-in compile, adding an option, and a plan edit that needs a model call answer 202 at
+  once and send their result on the stream (SC2).
+* **Update**: [execution-orchestration § Durability](system/execution-orchestration.md) — a
+  run whose worker is lost resumes by itself from its last finished step, at most 3 times,
+  shown as `run.resumed`; resume is a setting, off until turned on; the stop flag; fencing
+  and the event-order rule replace "single active writer" (SC3).
+* **Update**: [execution-orchestration § Capacity and limits](system/execution-orchestration.md)
+  (new) — the capacity target, the worker cap, the deployment ceiling and the shared limits
+  as settings for each environment (SC4).
+* **Update**: [prompting § Provider-specific](system/prompting.md) — one retry layer; a
+  throttle waits with growing, jittered waits for at least 90 s in all (SC5).
+* **Update**: [data-flow-queued-ingest](system/data-flow-queued-ingest.md) — each message
+  carries its run's id as the group id (SC6); the S3 gateway endpoint, the opaque user id on
+  run log lines, and pruning on a daily schedule (SC10). The fetch cap is a setting for each
+  environment (SC6). The message carries no trace id: the fetch function finds its run's
+  trace id from the message's run and puts it on its log lines. Not written, because not
+  built: a test bucket.
+* **Update**: [web-api § SSE](system/web-api.md) — `queued` and the claim time on runs;
+  `run.resumed`, `stage.restarted`, the result frames of the 202 routes and
+  `toc.review_changed` in the frame table; the user stream `/me/events` (SC7). A stream
+  checks access before every frame and again when access changes, through a notice; the slow
+  timer is the net, and with notices off a short timer reads, as before (SC8).
+* **Update**: [web-api § SSE](system/web-api.md) — live ticks, the section draft and the
+  Theory of change sketch reach a reconnect from the tick store in the database, not one
+  process's memory; the tick loses `dropped`; `artefact.section_delta` gains `attempt` and
+  `start`; `toc.review_changed` carries `code` and `message`; rows for the missing-paper
+  lookup's and the shortlist note's frames; the shortlist note answers 202 (owner, 11 December;
+  the review's `code` and `message` and the shortlist note's frames and 202: owner, 12 December).
+* **Update**: [web-api § Error envelope, § Conversations](system/web-api.md) — `chat_capacity`
+  also caps a task at 4 chat turns in flight, beside 2 for each person; a 429 `rate_limited`
+  comes from the web firewall, in the same envelope (owner, 11 December).
+* **Update**: [web-api § Deprecations](system/web-api.md) — one entry for task 074: what was
+  removed, the answers that became 202, and what was added (owner, 11 December).
+* **Update**: [execution-orchestration § Durability](system/execution-orchestration.md) — the
+  full-text stage's work runs outside the process that walks the run, not "the first work
+  outside the API process" (owner, 11 December).
+
 ## 2026-12-09 (task 073, the longlist's overlapping work is not built)
 * **Update**: [OS components](capabilities/options-scoping/components.md) — spec change SC4 is put
   back. The longlist's broad search stays in the longlist walk, and the walk screens, classifies,

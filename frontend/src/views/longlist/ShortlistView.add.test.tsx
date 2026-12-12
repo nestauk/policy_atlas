@@ -10,12 +10,14 @@ import { AuthContext } from "../../auth/AuthContext";
 import type { AuthApi } from "../../auth/types";
 import { installMockApi, MOCK_TASK_ID } from "../../mock";
 import { resetMockScenario } from "../../mock/api";
+import { RunStreamProvider } from "../../store/useRunStream";
 import { ShortlistView } from "./ShortlistView";
 
 const ADDED_NAME = "Warm homes grant";
 
 /** The shortlist page as the app feeds it (the longlist read), beside a
- *  control that adds an option the way the longlist page does. */
+ *  control that adds an option the way the longlist page does; the add
+ *  ends when its design arrives on the task's stream. */
 function ShortlistWithAdd() {
   const longlist = useLonglist(MOCK_TASK_ID);
   const add = useAddOption(MOCK_TASK_ID);
@@ -60,7 +62,9 @@ describe("ShortlistView after an option is added", () => {
       <AuthContext.Provider value={auth}>
         <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
           <MemoryRouter>
-            <ShortlistWithAdd />
+            <RunStreamProvider taskId={MOCK_TASK_ID}>
+              <ShortlistWithAdd />
+            </RunStreamProvider>
           </MemoryRouter>
         </QueryClientProvider>
       </AuthContext.Provider>,

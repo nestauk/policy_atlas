@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.reads.written_prompt import WRITING_RULES, Section
@@ -280,7 +280,7 @@ def build_option_page_messages(
     chain_json: str,
     papers: str,
     flagged: Sequence[str],
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the page writer's prompt.
 
     Args:
@@ -298,7 +298,7 @@ def build_option_page_messages(
             ``none``.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": OPTION_PAGE_SYSTEM_PROMPT},

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
@@ -42,7 +43,6 @@ from policy_atlas.evidence_search.synthesis.synthesis_tools import (
     ToolExchange,
     ToolValidationError,
     _group_member_ids,
-    borrowed_connection,
     build_retrieval_scope,
     build_section_tools,
     gathered_ids,
@@ -220,7 +220,7 @@ def _scope(
         chunk_text_basis_by_tss={
             doc_ids[name]: chunk_basis.get(name, "full_text") for name in docs
         },
-        connect=borrowed_connection(conn),
+        connect=lambda: nullcontext(conn),
         unit_count=len(units),
     )
     ids = {**doc_ids, **chunk_ids}
@@ -1802,7 +1802,7 @@ def test_build_retrieval_scope_exposes_abstract_basis_search_chunks(
         task_id=task_id,
         scope_id=scope_id,
         selected_tss_ids=set(),
-        connect=borrowed_connection(conn),
+        connect=lambda: nullcontext(conn),
     )
     retriever = ChunkRetriever(
         scope,
@@ -1922,7 +1922,7 @@ def test_search_chunks_result_carries_default_metadata_set_present_and_absent(
         task_id=task_id,
         scope_id=scope_id,
         selected_tss_ids=set(),
-        connect=borrowed_connection(conn),
+        connect=lambda: nullcontext(conn),
     )
     retriever = ChunkRetriever(
         scope,
@@ -2776,12 +2776,12 @@ def test_loop_runner_traces_each_executed_tool_as_a_tool_observation() -> None:
     assert client.opened[0][2].updates == [{"input": {"id": "x"}, "output": {"found": "x"}}]
 
 
-def test_borrowed_connection_search_reads_the_open_transaction_and_keeps_it(
+def test_a_search_reads_through_the_connection_it_is_lent_and_keeps_it_open(
     conn: Connection,
 ) -> None:
-    """Task 057 N8: synthesis lends its component connection. A search reads
-    rows that transaction has written but not committed (so it ran on that
-    connection), and the connection stays open and in its transaction."""
+    """A search reads through the connection its factory lends: it sees rows that
+    transaction has written but not committed, and leaves the connection open and
+    in its transaction."""
     task_id, run_id = seed_task_and_run(conn)
     scope_id = seed_scope(conn, task_id)
     tss_id = seed_select_doc(conn, task_id, run_id, scope_id, title="Uncommitted doc")
@@ -2798,7 +2798,7 @@ def test_borrowed_connection_search_reads_the_open_transaction_and_keeps_it(
         task_id=task_id,
         scope_id=scope_id,
         selected_tss_ids=set(),
-        connect=borrowed_connection(conn),
+        connect=lambda: nullcontext(conn),
     )
     retriever = ChunkRetriever(
         scope,
@@ -2978,8 +2978,8 @@ def test_ready_turn_runs_the_streamed_write_in_the_same_loop_turn(
 def test_ready_turn_and_write_usages_are_added_together(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    ready_usage = TokenUsage(prompt=100, completion=5, total=105, cached=90)
-    write_usage = TokenUsage(prompt=110, completion=400, total=510, cached=100, cache_write=10)
+    ready_usage = TokenUsage(input=100, output=5, total=105, cached=90)
+    write_usage = TokenUsage(input=110, output=400, total=510, cached=100, cache_write=10)
 
     class _Backend(_ReadyThenStreamBackend):
         def section_turn(
@@ -3017,11 +3017,11 @@ def test_ready_turn_without_the_stream_method_uses_the_forced_tool() -> None:
 
 
 def test_add_token_usage_sums_fields_and_keeps_unreported_ones_none() -> None:
-    first = TokenUsage(prompt=10, completion=None, total=10, cached=4)
-    second = TokenUsage(prompt=5, completion=3, total=8)
+    first = TokenUsage(input=10, output=None, total=10, cached=4)
+    second = TokenUsage(input=5, output=3, total=8)
 
     assert add_token_usage(first, second) == TokenUsage(
-        prompt=15, completion=3, total=18, cached=4, cache_write=None, reasoning=None
+        input=15, output=3, total=18, cached=4, cache_write=None, reasoning=None
     )
     assert add_token_usage(None, second) is second
     assert add_token_usage(first, None) is first

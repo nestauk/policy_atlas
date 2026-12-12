@@ -46,6 +46,7 @@ from policy_atlas.evidence_search.extract.relevance_prompt import (
     RelevanceAnnotationWire,
     build_relevance_messages,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import (
     profile_doc,
     seed_run,
@@ -233,7 +234,7 @@ def _run(
 ) -> tuple[dict[str, Any], uuid.UUID]:
     run_id = seed_run(conn, task_id)
     summary = extract_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=ExtractContext(
@@ -484,7 +485,7 @@ def test_annotator_marks_persisted_run_scoped(conn: Connection) -> None:
     scope_id = seed_scope(conn, task_id)
     _, _cid, findings = _seed_two_finding_doc(conn, task_id, sel_run, scope_id)
     annotator = _ScriptedAnnotator(
-        priority_subjects={"coaching"}, usage=TokenUsage(prompt=4, completion=2, total=6, cached=0)
+        priority_subjects={"coaching"}, usage=TokenUsage(input=4, output=2, total=6, cached=0)
     )
 
     summary, run_id = _run(

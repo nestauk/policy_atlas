@@ -12,7 +12,7 @@ text. Cited lines enter as JSON values, never as template text.
 
 from __future__ import annotations
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.reads.written_prompt import Sentence
@@ -134,14 +134,14 @@ that failed, why it failed, and the section's sentences):
 """
 
 
-def build_summary_repair_messages(*, summaries_json: str) -> list[ChatCompletionMessageParam]:
+def build_summary_repair_messages(*, summaries_json: str) -> list[EasyInputMessageParam]:
     """Assemble the summary repair call's prompt.
 
     Args:
         summaries_json: The failed summaries with their sections' sentences, as JSON text.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": SUMMARY_REPAIR_SYSTEM_PROMPT},
@@ -152,14 +152,14 @@ def build_summary_repair_messages(*, summaries_json: str) -> list[ChatCompletion
     ]
 
 
-def build_written_repair_messages(*, sentences_json: str) -> list[ChatCompletionMessageParam]:
+def build_written_repair_messages(*, sentences_json: str) -> list[EasyInputMessageParam]:
     """Assemble the repair call's prompt.
 
     Args:
         sentences_json: The failed sentences with their cited lines, as JSON text.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": WRITTEN_REPAIR_SYSTEM_PROMPT},

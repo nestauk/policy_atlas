@@ -15,12 +15,14 @@ from tests.unit.test_synth import (
     INFRA_ROOT,
     TEMPLATES,
     _resources,
+    _service,
 )
 
 APP = TEMPLATES["app"]
 INGEST_ENVIRONMENT_NAMES = {"POLICY_ATLAS_DB_SECRET_ARN", "POLICY_ATLAS_MODEL_ROUTE", "LOG_FORMAT"}
 DB_SECRET_PARAMETER = "SsmParameterValuepolicyatlasv3dbsecretname"
 DB_SG_PARAMETER = "SsmParameterValuepolicyatlasv3dbsecuritygroupid"
+ALARM_TOPIC_PARAMETER = "SsmParameterValuepolicyatlasv3alertstopicarn"
 
 
 def _one(resource_type: str, prefix: str, template: dict = APP) -> tuple[str, dict]:
@@ -137,8 +139,14 @@ def test_ingest_function_uses_the_same_backend_image_as_the_api_and_migration():
         json.dumps(resource["Properties"]["ContainerDefinitions"][0]["Image"])
         for _, resource in _resources(APP, "AWS::ECS::TaskDefinition")
     ]
-    # The API, the migration task and the ops service share the one image.
-    assert len(task_images) == 3
+    # The API, the worker and the ops service share the one image; the
+    # migration stack's task uses the same asset (same tag).
+    migrate = TEMPLATES["migrate"]
+    task_images += [
+        json.dumps(resource["Properties"]["ContainerDefinitions"][0]["Image"])
+        for _, resource in _resources(migrate, "AWS::ECS::TaskDefinition")
+    ]
+    assert len(task_images) == 4
     assert all(function_tag in image for image in task_images)
 
     # The backend asset is created once per app stack, from ../backend.
@@ -156,7 +164,7 @@ def test_ingest_function_runs_in_the_private_subnets_with_its_own_security_group
     sg_id, sg = _one("AWS::EC2::SecurityGroup", "IngestSecurityGroup")
     assert vpc_config["SecurityGroupIds"] == [{"Fn::GetAtt": [sg_id, "GroupId"]}]
     # Same private subnets as the API service (the VPC lookup's private ones).
-    _, service = _resources(APP, "AWS::ECS::Service")[0]
+    service = _service(APP, "policy-atlas-v3-api-service")
     service_subnets = service["Properties"]["NetworkConfiguration"]["AwsvpcConfiguration"]["Subnets"]
     assert set(vpc_config["SubnetIds"]) == set(service_subnets)
     # Outbound only; nothing is allowed in.
@@ -247,7 +255,7 @@ def test_ingest_function_log_group_keeps_thirty_days():
 # --- Event-source mapping ---
 
 
-def test_event_source_mapping_takes_one_message_at_a_time_with_a_cap_of_twenty():
+def test_event_source_mapping_takes_one_message_at_a_time_with_the_configured_cap():
     queue_id, _ = _queue("IngestQueue")
     function_id, _ = _function()
     (mapping,) = [resource["Properties"] for _, resource in _resources(APP, "AWS::Lambda::EventSourceMapping")]
@@ -255,7 +263,7 @@ def test_event_source_mapping_takes_one_message_at_a_time_with_a_cap_of_twenty()
     assert mapping["FunctionName"] == {"Ref": function_id}
     assert mapping["BatchSize"] == 1
     assert mapping["MaximumBatchingWindowInSeconds"] == 0
-    assert mapping["ScalingConfig"] == {"MaximumConcurrency": 20}
+    assert mapping["ScalingConfig"] == {"MaximumConcurrency": 20}  # staging's setting
     assert mapping["FunctionResponseTypes"] == ["ReportBatchItemFailures"]
 
 
@@ -303,6 +311,15 @@ def test_ingest_mode_is_set_per_environment_in_the_config():
     assert modes == {"staging": "queued", "prod": "queued"}
 
 
+def test_the_fetch_cap_is_set_per_environment_in_the_config():
+    config = json.loads((INFRA_ROOT / "pa_config.json").read_text())
+    caps = {
+        env_name: env_config["policy_atlas_config"]["backend"]["ingest_max_concurrency"]
+        for env_name, env_config in config.items()
+    }
+    assert caps == {"staging": 20, "prod": 20}
+
+
 def test_an_unknown_ingest_mode_is_rejected_at_synth():
     import aws_cdk as cdk
     from aws_cdk import Environment
@@ -340,7 +357,10 @@ def test_dead_letter_queue_depth_alarm():
     assert alarm["Threshold"] == 1
     assert alarm["ComparisonOperator"] == "GreaterThanOrEqualToThreshold"
     assert alarm["TreatMissingData"] == "notBreaching"
-    assert "AlarmActions" not in alarm  # no alarm topic exists in these stacks yet
+    # Every environment emails it: the topic's ARN comes from Parameter Store.
+    (action,) = alarm["AlarmActions"]
+    assert action["Ref"].startswith(ALARM_TOPIC_PARAMETER)
+    assert APP["Parameters"][action["Ref"]]["Default"] == "/policy_atlas_v3/alerts/topic_arn"
 
 
 def test_nat_network_out_alarm_watches_every_fck_nat_group():
@@ -362,7 +382,7 @@ def test_nat_network_out_alarm_watches_every_fck_nat_group():
     assert alarm["Threshold"] == 1_000_000_000
     assert alarm["EvaluationPeriods"] == 3
     assert alarm["ComparisonOperator"] == "GreaterThanThreshold"
-    assert "AlarmActions" not in alarm
+    assert "AlarmActions" not in alarm  # staging emails the dead-letter alarm only
 
 
 def test_writer_cpu_credit_balance_alarm():
@@ -376,7 +396,7 @@ def test_writer_cpu_credit_balance_alarm():
     assert alarm["Period"] == 300
     assert alarm["Threshold"] == 50
     assert alarm["ComparisonOperator"] == "LessThanThreshold"
-    assert "AlarmActions" not in alarm
+    assert "AlarmActions" not in alarm  # staging emails the dead-letter alarm only
     # The alarm names the instance the database stack actually creates.
     (instance,) = [
         resource["Properties"]

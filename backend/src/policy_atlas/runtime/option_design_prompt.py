@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.core.prompt_fields import sanitize_prompt_field
@@ -134,7 +134,7 @@ def build_option_design_messages(
     question: str,
     target_unit: str,
     outcomes: list[str],
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the option-design prompt.
 
     Args:
@@ -144,7 +144,7 @@ def build_option_design_messages(
         outcomes: The plan's outcomes.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     plan_json = json.dumps(
         {

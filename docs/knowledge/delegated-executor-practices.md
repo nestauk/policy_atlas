@@ -4,8 +4,8 @@ title: Delegated-executor practices — Codex sandbox has no localhost DB; share
 description: Codex jobs cannot reach localhost Postgres, so delegated backend phases say "tests run lead-side" in the brief and the lead actually runs them before the gate; two codex jobs plus the lead can share one worktree when every brief carries an explicit file-ownership list; a fast-worker killed by a transient API stall resumes losslessly via SendMessage to the same agent id.
 tags: [codex, delegation, worktree, subagents, testing]
 generated:
-  by: process:okf-migrate
-  at: 2026-09-25
+  by: claude-opus/5.5
+  at: 2026-12-12
 ---
 
 # Rules
@@ -71,8 +71,8 @@ generated:
   - Restoring several database copies side by side with parallel jobs (`pg_restore -j`)
     restarted the shared Postgres server and broke every run on it. Restore one copy at a time.
   - A script that starts the app has a `__main__` guard. Without it, the full-text parser's
-    worker processes import the script again and boot a second app, whose start-up sweep marks
-    the live walk as interrupted.
+    worker processes import the script again and boot a second app, which starts its own worker
+    and can take runs from the shared queue.
   - A sleeping laptop breaks long live runs (and an option walk's 90-minute limit);
     `caffeinate` tied to a server process did not keep the laptop awake.
   - Timings, retries and load results measured on a laptop do not reflect staging or

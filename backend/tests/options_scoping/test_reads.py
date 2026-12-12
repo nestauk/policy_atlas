@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
@@ -43,6 +43,7 @@ from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.runtime.harness import run_harness
 from policy_atlas.runtime.run_spec import Plan, compile
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import now, seed_screening_result, seed_task_and_run, seed_walk
 from tests.runtime.test_baseline_gate import scoping_plan
 from tests.runtime.test_runner import _cleanup
@@ -200,7 +201,7 @@ def test_past_the_read_limit_a_policy_document_is_chosen_before_a_paper_at_equal
 
 def _first_read(conn: Connection, task_id: uuid.UUID, walk: Any, backend: StubReadsBackend) -> Any:
     return first_read_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
         task_id=task_id,
         run_id=walk.run_id,
         context=ScopeContext(scope_id=walk.scope_id, intent="baseline", context={}),
@@ -313,7 +314,7 @@ def test_a_first_read_outlasts_a_later_failure_of_the_step(engine: Engine) -> No
 
         with pytest.raises(RuntimeError), engine.begin() as conn:
             first_read_scope(
-                conn,
+                StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
                 task_id=task_id,
                 run_id=walk.run_id,
                 context=context,
@@ -346,7 +347,7 @@ def test_a_document_another_walk_read_during_the_step_is_not_stored_twice(
             raced = _document_row(conn, task_id, walk, ["Read by another walk meanwhile."])
             _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
 
-        def answer(messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
+        def answer(messages: list[EasyInputMessageParam]) -> FirstReadWire:
             if "another walk" in str(messages[-1]["content"]):
                 with engine.begin() as other:
                     other.execute(
@@ -370,7 +371,7 @@ def test_a_document_another_walk_read_during_the_step_is_not_stored_twice(
 
         with engine.connect() as conn:
             summary = first_read_scope(
-                conn,
+                StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
                 task_id=task_id,
                 run_id=walk.run_id,
                 context=ScopeContext(scope_id=walk.scope_id, intent="baseline", context={}),
@@ -399,7 +400,7 @@ def test_a_failed_call_is_counted_and_the_other_documents_are_read(conn: Connect
     _document_row(conn, task_id, walk, ["This document cannot be read."])
     _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
 
-    def answer(messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
+    def answer(messages: list[EasyInputMessageParam]) -> FirstReadWire:
         if "cannot be read" in str(messages[-1]["content"]):
             raise RuntimeError("provider down")
         return _wire([])
@@ -417,7 +418,7 @@ def test_a_first_read_cut_off_at_the_output_limit_is_counted_failed_and_named(
     _document_row(conn, task_id, walk, ["A very long report."], title="Healthy weight")
     _document_row(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
 
-    def answer(messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
+    def answer(messages: list[EasyInputMessageParam]) -> FirstReadWire:
         if "A very long report." in str(messages[-1]["content"]):
             raise AnswerCutOff("first_read")
         return _wire([])
@@ -461,7 +462,7 @@ class _LandingQueue:
         self.waits = 0
         self.at_wait: dict[int, Any] = {}
 
-    def send(self, messages: Any) -> SendResult:
+    def send(self, messages: Any, *, group_id: str | None = None) -> SendResult:
         return SendResult(sent=[m["link_row_id"] for m in messages])
 
     def clock(self) -> float:
@@ -486,9 +487,9 @@ class _LandingQueue:
 class _PricedReads(StubReadsBackend):
     """The stub reads backend, with a token count on each first read."""
 
-    def first_read(self, messages: list[ChatCompletionMessageParam]) -> Any:
+    def first_read(self, messages: list[EasyInputMessageParam]) -> Any:
         wire, _ = super().first_read(messages)
-        return wire, TokenUsage(prompt=100, completion=10, total=110)
+        return wire, TokenUsage(input=100, output=10, total=110)
 
 
 def _landing_walk(engine: Engine, n: int) -> tuple[uuid.UUID, Any, list[uuid.UUID]]:
@@ -522,7 +523,7 @@ def _ingest_with_reader(
             connect=engine.begin,
         )
         summary = ingest_full_text_sources(
-            conn,
+            StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
             task_id=task_id,
             run_id=walk.run_id,
             context=IngestFullTextContext(
@@ -596,7 +597,7 @@ def test_a_failed_fetch_stage_drops_the_reads_still_waiting(
     monkeypatch.setattr(first_read_module, "FIRST_READ_WIDTH", 1)
     monkeypatch.setattr(first_read_module, "ThreadPoolExecutor", _Pool)
 
-    def answer(_messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
+    def answer(_messages: list[EasyInputMessageParam]) -> FirstReadWire:
         calls_after_failure.append(failed.is_set())
         assert release.wait(30)
         return _wire([])
@@ -686,7 +687,7 @@ def test_a_document_whose_early_read_failed_is_not_read_again_by_the_step(
     try:
         task_id, walk, docs = _landing_walk(engine, 2)
 
-        def answer(messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
+        def answer(messages: list[EasyInputMessageParam]) -> FirstReadWire:
             if "Document 0" in str(messages[-1]["content"]):
                 raise RuntimeError("provider down")
             return _wire([])
@@ -896,5 +897,6 @@ def test_the_harness_runs_the_first_read_step_on_the_reads_backend(conn: Connect
     )
 
     assert outcome["error"] is None
+    assert outcome["summary"] is not None
     assert outcome["summary"]["read"] == 1
     assert len(backend.calls) == 1

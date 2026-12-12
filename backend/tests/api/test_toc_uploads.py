@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import base64
+import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.deps import get_runner_backends, get_task_agent_backend, get_upload_store
 from policy_atlas.core import uploads
+from policy_atlas.core.schema import model_job
 from policy_atlas.core.uploads import LocalUploadStore
 from policy_atlas.runtime.runner import RunnerBackends
 from policy_atlas.runtime.task_agent import StubTaskAgentBackend
@@ -59,12 +63,32 @@ def _upload(
     )
 
 
-def test_an_upload_is_read_shown_back_and_becomes_the_plan(tmp_path: Path) -> None:
+def _read(engine: Engine, response: Any) -> dict[str, Any]:
+    """Wait for an accepted upload's read to end well; return the upload id and what was read."""
+    assert response.status_code == 202, response.text
+    accepted = response.json()
+    deadline = time.monotonic() + 30
+    while True:
+        with engine.connect() as conn:
+            job = conn.execute(
+                select(model_job.c.status, model_job.c.result, model_job.c.error_code).where(
+                    model_job.c.job_id == uuid.UUID(accepted["job_id"])
+                )
+            ).one()
+        if job.status != "pending":
+            break
+        assert time.monotonic() < deadline, "the read did not end"
+        time.sleep(0.05)
+    assert job.status == "completed", job.error_code
+    return {"upload_id": accepted["upload_id"], **job.result}
+
+
+def test_an_upload_is_read_shown_back_and_becomes_the_plan(
+    engine: Engine, tmp_path: Path
+) -> None:
     with api_client(tmp_path, _overrides(tmp_path / "store")) as (client, owner, other):
         task_id = _toc_task(client, owner)
-        response = _upload(client, owner, task_id)
-        assert response.status_code == 201, response.text  # type: ignore[attr-defined]
-        body = response.json()  # type: ignore[attr-defined]
+        body = _read(engine, _upload(client, owner, task_id))
         assert body["counts"] == {
             "boxes": 3,
             "drawn": 2,
@@ -122,20 +146,20 @@ def test_an_upload_after_the_draft_becomes_suggestions(engine: Engine, tmp_path:
                 "message": "Here is my updated diagram",
             },
         )
-        assert response.status_code == 201, response.text
         # The chat has the message and its reply already; the plan stays as it was.
-        assert response.json()["answered"] is True
+        assert _read(engine, response)["answered"] is True
         offers = client.get(f"/api/v1/tasks/{task_id}/toc/proposals", headers=owner).json()
         assert [offer["summary"] for offer in offers] == [
             "From your diagram (v2.png): 3 boxes and 2 connections the canvas does not have"
         ]
 
 
-def test_an_upload_of_the_largest_allowed_file_is_accepted(tmp_path: Path) -> None:
+def test_an_upload_of_the_largest_allowed_file_is_accepted(
+    engine: Engine, tmp_path: Path
+) -> None:
     # The route checks only the file's opening bytes, so a PNG header padded to
     # the size cap is the largest file it accepts.
     largest = PNG + b"\x00" * (uploads.MAX_BYTES - len(PNG))
     with api_client(tmp_path, _overrides(tmp_path / "store")) as (client, owner, _other):
         task_id = _toc_task(client, owner)
-        response = _upload(client, owner, task_id, data=largest)
-        assert response.status_code == 201, response.text  # type: ignore[attr-defined]
+        _read(engine, _upload(client, owner, task_id, data=largest))

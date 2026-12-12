@@ -17,6 +17,145 @@
         "title": "AbortResponse",
         "type": "object"
       },
+      "AgentTurnCompletedFrame": {
+        "description": "A Task Agent turn the route accepted has ended and is stored.",
+        "properties": {
+          "client_turn_id": {
+            "format": "uuid",
+            "title": "Client Turn Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "turn": {
+            "$ref": "#/components/schemas/TaskAgentTurnOut"
+          },
+          "turn_index": {
+            "title": "Turn Index",
+            "type": "integer"
+          },
+          "type": {
+            "const": "agent_turn.completed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "client_turn_id",
+          "turn_index",
+          "turn"
+        ],
+        "title": "AgentTurnCompletedFrame",
+        "type": "object"
+      },
+      "AgentTurnDeltaFrame": {
+        "description": "Ephemeral: the newest text of a Task Agent reply while it is written.\n\nSent only to the streams of the person who made the turn. ``text`` is the\nreply so far, whole (each frame replaces the one before). ``label`` says\nwhat the Task Agent is doing (such as \"Drafting the plan\"); the first frame\nof a reply carries it with empty text. Never persisted, no ``id:`` line, no\n``sequence``.",
+        "properties": {
+          "client_turn_id": {
+            "format": "uuid",
+            "title": "Client Turn Id",
+            "type": "string"
+          },
+          "ephemeral": {
+            "const": true,
+            "default": true,
+            "title": "Ephemeral",
+            "type": "boolean"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Label"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "type": {
+            "const": "agent_turn.delta",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "client_turn_id",
+          "text"
+        ],
+        "title": "AgentTurnDeltaFrame",
+        "type": "object"
+      },
+      "AgentTurnFailedFrame": {
+        "description": "A Task Agent turn the route accepted failed; ``code`` says why.\n\n``lost`` means the server that ran it stopped.",
+        "properties": {
+          "client_turn_id": {
+            "format": "uuid",
+            "title": "Client Turn Id",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "turn_index": {
+            "title": "Turn Index",
+            "type": "integer"
+          },
+          "type": {
+            "const": "agent_turn.failed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "code",
+          "type",
+          "client_turn_id",
+          "turn_index"
+        ],
+        "title": "AgentTurnFailedFrame",
+        "type": "object"
+      },
       "AnswerPayloadOut": {
         "description": "The cited half of one grounded answer, shared by every turn that has one.\n\nThese are the citation fields ``ChatTurnOut`` has always carried, named\nonce so a Task Agent turn that answers from the evidence (task 044) can\ncarry the same shape instead of a second, drifting copy. Every field keeps\nits chat default, so a turn with no answer serialises exactly as before.\n\nArgs:\n    claims: Structured claims backing the prose.\n    citations: Resolved citations, each with its read-time source facts.\n    enrichment: Downstream enrichment status for those citations.\n    warning_not_evidence_checked: Whether the evidence check could not run.\n    handoff: The handoff hint, when the answer held no evidence.\n    stopped_before_evidence_check: Whether the answer was stopped early.",
         "properties": {
@@ -46,6 +185,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Enrichment"
           },
           "handoff": {
@@ -58,6 +198,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Handoff"
           },
           "stopped_before_evidence_check": {
@@ -338,8 +479,20 @@
         "type": "object"
       },
       "ArtefactSectionDeltaFrame": {
-        "description": "Ephemeral: prose appended to the section being written (task 058, N7).\n\nDisplay-only. `artefact.section_completed` stays the record; a replay\ncarries no deltas. Never persisted, no `id:` line, no `sequence`.\n\nArgs:\n    index: The skeleton display index of the section.\n    text: The prose delta.\n    mode: `append` adds `text` to the client's draft; `replace` resets\n        the draft to `text` (a reconnect mid-section, or the streamed\n        turn's fallback resetting an abandoned draft with empty text).",
+        "description": "Ephemeral: prose appended to the section being written (task 058, N7).\n\nDisplay-only. `artefact.section_completed` stays the record; a replay\ncarries no deltas. Never persisted, no `id:` line, no `sequence`.\n\nArgs:\n    index: The skeleton display index of the section.\n    text: The prose delta.\n    mode: `append` adds `text` to the client's draft; `replace` resets\n        the draft to `text` (a reconnect mid-section, or the streamed\n        turn's fallback resetting an abandoned draft with empty text).\n    attempt: The draft's restart counter: it rises each time the section\n        is written again, so text of an earlier try can be dropped.\n    start: The character offset in that attempt's draft where `text`\n        begins (`0` for a `replace`).",
         "properties": {
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Attempt"
+          },
           "ephemeral": {
             "const": true,
             "default": true,
@@ -362,6 +515,18 @@
             "format": "date-time",
             "title": "Occurred At",
             "type": "string"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Start"
           },
           "text": {
             "title": "Text",
@@ -1793,6 +1958,99 @@
         "title": "CheckInTrigger",
         "type": "object"
       },
+      "CheckinCompileFailedFrame": {
+        "description": "A free-text check-in compile failed.",
+        "properties": {
+          "check_in_id": {
+            "format": "uuid",
+            "title": "Check In Id",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "checkin.compile_failed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "code",
+          "type",
+          "check_in_id",
+          "job_id"
+        ],
+        "title": "CheckinCompileFailedFrame",
+        "type": "object"
+      },
+      "CheckinCompiledFrame": {
+        "description": "A free-text check-in answer is compiled.\n\nIds only: the person who asked reads the preview and its confirm token from\n``GET \u2026/check-ins/{check_in_id}/compile/{job_id}``.",
+        "properties": {
+          "check_in_id": {
+            "format": "uuid",
+            "title": "Check In Id",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "checkin.compiled",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "check_in_id",
+          "job_id"
+        ],
+        "title": "CheckinCompiledFrame",
+        "type": "object"
+      },
       "CheckinPendingFrame": {
         "description": "A `steering.pause` \u2014 the full check-in resource.",
         "properties": {
@@ -2171,6 +2429,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Url"
           },
           "year": {
@@ -2182,6 +2441,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Year"
           }
         },
@@ -3574,6 +3834,19 @@
             "title": "Feedback Event Id",
             "type": "string"
           },
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On the answer to a missing-paper submit whose lookup it started: the lookup's job. Its end arrives on the task's stream as ``feedback.paper_resolved`` or ``feedback.paper_failed``.",
+            "title": "Job Id"
+          },
           "kind": {
             "enum": [
               "citation_flag",
@@ -3636,6 +3909,99 @@
         "title": "FeedbackOut",
         "type": "object"
       },
+      "FeedbackPaperFailedFrame": {
+        "description": "The lookup of a reported missing paper failed; the report stays pending.\n\n``lookup_failed`` when the paper could not be looked up just now (the same\nreport sent again tries once more), ``lost`` when the server that ran it\nstopped.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "feedback_event_id": {
+            "format": "uuid",
+            "title": "Feedback Event Id",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "feedback.paper_failed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "code",
+          "type",
+          "job_id",
+          "feedback_event_id"
+        ],
+        "title": "FeedbackPaperFailedFrame",
+        "type": "object"
+      },
+      "FeedbackPaperResolvedFrame": {
+        "description": "The lookup of a reported missing paper has ended, and its answer is stored.\n\nIds only: every reader of the task gets the frame, and the answer is for\nthe person who reported the paper. They read it from\n``GET /api/v1/feedback/{feedback_event_id}``.",
+        "properties": {
+          "feedback_event_id": {
+            "format": "uuid",
+            "title": "Feedback Event Id",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "feedback.paper_resolved",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "job_id",
+          "feedback_event_id"
+        ],
+        "title": "FeedbackPaperResolvedFrame",
+        "type": "object"
+      },
       "FindingOut": {
         "discriminator": {
           "mapping": {
@@ -3654,7 +4020,7 @@
         ]
       },
       "FollowUpListOut": {
-        "description": "The caller's due follow-ups, newest output first.",
+        "description": "The caller's due follow-up on one task: one row, or none.",
         "properties": {
           "data": {
             "items": {
@@ -3693,7 +4059,7 @@
                 "type": "null"
               }
             ],
-            "description": "The caller's stored answer. Always null in the list of every task, which leaves out an answered follow-up.",
+            "description": "The caller's stored answer.",
             "title": "Outcome Event Id"
           },
           "target_id": {
@@ -3732,52 +4098,22 @@
       },
       "FollowUpShownIn": {
         "additionalProperties": false,
-        "description": "The follow-ups that the browser has just shown to the caller.",
+        "description": "The task whose follow-up question the browser has just shown to the caller.",
         "properties": {
-          "targets": {
-            "items": {
-              "$ref": "#/components/schemas/FollowUpTarget"
-            },
-            "maxItems": 3,
-            "minItems": 1,
-            "title": "Targets",
-            "type": "array"
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
           }
         },
         "required": [
-          "targets"
+          "task_id"
         ],
         "title": "FollowUpShownIn",
         "type": "object"
       },
-      "FollowUpTarget": {
-        "additionalProperties": false,
-        "description": "The output that a follow-up is about.",
-        "properties": {
-          "target_id": {
-            "description": "The report's ``artefact_id``, or the ``task_id`` of a theory of change.",
-            "format": "uuid",
-            "title": "Target Id",
-            "type": "string"
-          },
-          "target_type": {
-            "enum": [
-              "report",
-              "task"
-            ],
-            "title": "Target Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "target_type",
-          "target_id"
-        ],
-        "title": "FollowUpTarget",
-        "type": "object"
-      },
       "FreeTextCompileOut": {
-        "description": "The 202 body returned for a `free_text` check-in response.\n\nArgs:\n    render: The compiled fan-out render \u2014 the confirm-gate content of\n        record. Nothing applies until confirmed.\n    confirm_token: Opaque token the client echoes back in a\n        `free_text_confirm` response.",
+        "description": "A compiled `free_text` check-in response, for the person who asked.\n\nRead from `GET \u2026/check-ins/{check_in_id}/compile/{job_id}` once the\n`checkin.compiled` frame names the job.\n\nArgs:\n    render: The compiled fan-out render \u2014 the confirm-gate content of\n        record. Nothing applies until confirmed.\n    confirm_token: Opaque token the client echoes back in a\n        `free_text_confirm` response.",
         "properties": {
           "confirm_token": {
             "title": "Confirm Token",
@@ -4693,6 +5029,21 @@
         "title": "IofStatisticsOut",
         "type": "object"
       },
+      "JobAcceptedOut": {
+        "description": "The 202 body of a route whose model call runs after the answer.\n\nArgs:\n    job_id: The stored job. Its result or its failure arrives on the\n        task's event stream as a frame that names this id.",
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "JobAcceptedOut",
+        "type": "object"
+      },
       "JudgementOut": {
         "description": "One constraint judgement on the option's current design version.\n\nArgs:\n    constraint_id: The constraint's id (`req-N`, or a default screen:\n        `relevant` \u00b7 `distinct` \u00b7 `in_scope`).\n    constraint_text: The constraint, in words.\n    verdict: Passes, breaks or cannot be checked.\n    reason: Why.",
         "properties": {
@@ -4770,12 +5121,28 @@
         "type": "object"
       },
       "LatestRun": {
-        "description": "The derived latest-run read model carried on a task.\n\nArgs:\n    capability_run_id: Identity of the task's most recent run.\n    status: That run's current status.\n    started_at: When that run started executing.\n    ended_at: When that run reached a terminal status, or `None` while\n        still running or paused.\n    paused_seconds: On `TaskOut.active_run` only: seconds that run spent\n        in finished pauses at check-ins; its timer leaves them out.\n    stage: On `TaskOut.active_run` only: the public stage the task's\n        parentless active walk last started, so a scoping task shows the\n        parent's stage rather than a child's (task 058, N15). `None` before\n        the walk starts a stage, and on every other use of this shape.\n    stage_label: The server's label for `stage` (the stage vocabulary),\n        or `None` with it.",
+        "description": "The derived latest-run read model carried on a task.\n\nArgs:\n    capability_run_id: Identity of the task's most recent run.\n    status: That run's current status. `queued` while it waits for a\n        worker.\n    started_at: When that run's start was accepted.\n    first_claimed_at: When a worker first took that run, or `None` while\n        it is `queued`.\n    waiting_reason: Why a `queued` run still waits, or `None`.\n    stop_requested: Whether a person asked that run to stop while it\n        runs and it has not ended yet.\n    end_reason: For an ended run, why, when it is one the page names\n        (`cancelled`, `resumes_exhausted`); `None` otherwise.\n    ended_at: When that run reached a terminal status, or `None` while\n        still running or paused.\n    paused_seconds: On `TaskOut.active_run` only: seconds that run spent\n        in finished pauses at check-ins; its timer leaves them out.\n    stage: On `TaskOut.active_run` only: the public stage the task's\n        parentless active walk last started, so a scoping task shows the\n        parent's stage rather than a child's. `None` before\n        the walk starts a stage, and on every other use of this shape.\n    stage_label: The server's label for `stage` (the stage vocabulary),\n        or `None` with it.",
         "properties": {
           "capability_run_id": {
             "format": "uuid",
             "title": "Capability Run Id",
             "type": "string"
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cancelled",
+                  "resumes_exhausted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "End Reason"
           },
           "ended_at": {
             "anyOf": [
@@ -4787,7 +5154,21 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Ended At"
+          },
+          "first_claimed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "First Claimed At"
           },
           "paused_seconds": {
             "title": "Paused Seconds",
@@ -4855,6 +5236,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Stage"
           },
           "stage_label": {
@@ -4866,6 +5248,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Stage Label"
           },
           "started_at": {
@@ -4875,6 +5258,7 @@
           },
           "status": {
             "enum": [
+              "queued",
               "running",
               "paused",
               "succeeded",
@@ -4885,6 +5269,28 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "stop_requested": {
+            "title": "Stop Requested",
+            "type": "boolean"
+          },
+          "waiting_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_worker",
+                  "ceiling",
+                  "token_limit",
+                  "deploy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Waiting Reason"
           }
         },
         "required": [
@@ -5620,7 +6026,7 @@
         "type": "object"
       },
       "MissingPaperResolutionOut": {
-        "description": "The resolver's answer for one missing-paper record.\n\n``failure_stage`` is null while the resolver is still at work (pending).\n``resolved_id`` is the document's task source identity when the task holds\nthe paper, else the paper's own id (an OpenAlex address or a DOI).",
+        "description": "The resolver's answer for one missing-paper record.\n\n``failure_stage`` is null while the lookup is still at work, or after it\nfailed (pending).\n``resolved_id`` is the document's task source identity when the task holds\nthe paper, else the paper's own id (an OpenAlex address or a DOI).",
         "properties": {
           "failure_stage": {
             "anyOf": [
@@ -5715,29 +6121,6 @@
           "text"
         ],
         "title": "OptionAddIn",
-        "type": "object"
-      },
-      "OptionAddedOut": {
-        "description": "An option added by hand, and the option search it opened.\n\nArgs:\n    option: The new option's card.\n    opened_run: The option search (a walk with no parent) it opened, or\n        ``None`` while that search is still queued on the option-search\n        pool (task 045, A4).",
-        "properties": {
-          "opened_run": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/LatestRun"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "option": {
-            "$ref": "#/components/schemas/OptionOut"
-          }
-        },
-        "required": [
-          "option"
-        ],
-        "title": "OptionAddedOut",
         "type": "object"
       },
       "OptionAssessmentOut": {
@@ -6004,6 +6387,55 @@
         "title": "OptionChainOut",
         "type": "object"
       },
+      "OptionDesignFailedFrame": {
+        "description": "An option added by hand was not added; ``code`` says why.\n\n``model_failed`` when no design came back, a refusal's code (such as\n``run_active``) when the longlist would not take it, ``lost`` when the\nserver that ran it stopped.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "option.design_failed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "code",
+          "type",
+          "job_id"
+        ],
+        "title": "OptionDesignFailedFrame",
+        "type": "object"
+      },
       "OptionDesignOut": {
         "description": "A specified design Policy Atlas proposed back from an option's words.\n\nArgs:\n    name: A short option name.\n    description: One sentence: what is done, by whom, for whom.\n    design_features: The features that define the option.\n    outcomes_served: Which of the plan's outcomes the option is for.\n    assumed: The features Policy Atlas supplied rather than the user\n        stated; shown as assumed.\n    version: The design's version.",
         "properties": {
@@ -6048,6 +6480,44 @@
           "design_features"
         ],
         "title": "OptionDesignOut",
+        "type": "object"
+      },
+      "OptionDesignedFrame": {
+        "description": "An option added by hand has its design and is on the longlist.\n\nArgs:\n    job_id: The job the add route answered with.\n    option_id: The new option; its card is ``GET \u2026/options/{option_id}``.",
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "option_id": {
+            "format": "uuid",
+            "title": "Option Id",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "option.designed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "job_id",
+          "option_id"
+        ],
+        "title": "OptionDesignedFrame",
         "type": "object"
       },
       "OptionDocumentOut": {
@@ -7596,6 +8066,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Reason"
           },
           "sub": {
@@ -7607,6 +8078,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Sub"
           }
         },
@@ -7630,6 +8102,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Body"
           },
           "chips": {
@@ -7644,6 +8117,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Chips"
           },
           "id": {
@@ -8143,6 +8617,55 @@
         "title": "PlanOut",
         "type": "object"
       },
+      "PlanPatchFailedFrame": {
+        "description": "A plan edit the route accepted failed; a success arrives as ``plan.updated``.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "plan.patch_failed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "code",
+          "type",
+          "job_id"
+        ],
+        "title": "PlanPatchFailedFrame",
+        "type": "object"
+      },
       "PlanPatchIn": {
         "additionalProperties": false,
         "description": "Inbound body for `PATCH /api/v1/tasks/{id}/plan`.\n\nOmitted fields stay as they are. An empty string on a date or geography\nfield clears that constraint. The merged result must still be a valid\nexecutable plan.\n\nArgs:\n    question: Replacement evidence question.\n    backend_scope: Search backend scope.\n    search_effort: Acquisition effort rung.\n    analysis_depth: Analysis component and budget rung.\n    steering_mode: Check-in cadence for the run.\n    screening_criteria: Replacement inclusion/exclusion criteria.\n    published_after: Lower publication-date bound (`YYYY-MM-DD`), or\n        empty to clear.\n    published_before: Upper publication-date bound (`YYYY-MM-DD`), or\n        empty to clear.\n    geography: Country, ISO code, or pinned group label, or empty to\n        clear geography filters.\n    scoping: Options-scoping edits. Mutually exclusive with every field\n        above: an Evidence search field on a scoping task, or `scoping` on\n        an Evidence search task, is a 422.\n    toc: Theory-of-change edits (task 054), the same way: only on a\n        theory-of-change task, and alone.",
@@ -8378,8 +8901,21 @@
         "type": "object"
       },
       "PlanUpdatedFrame": {
-        "description": "A plan row supersession (new draft turn, or approval).",
+        "description": "A plan row supersession (new draft turn, or approval).\n\n``job_id`` names the stored job of a plan edit that answered 202; null for\nevery other new version.",
         "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Job Id"
+          },
           "occurred_at": {
             "format": "date-time",
             "title": "Occurred At",
@@ -9407,7 +9943,7 @@
         "type": "object"
       },
       "RunOut": {
-        "description": "A capability run resource.\n\nArgs:\n    capability_run_id: The run's identity.\n    task_id: Owning task.\n    plan_id: Identity of the plan the run executes.\n    plan_version: Plan version current at run creation.\n    status: Current run status.\n    started_at: When the run started executing.\n    ended_at: When the run reached a terminal status, or `None` while\n        still running or paused.\n    paused_seconds: Seconds the run spent in finished pauses at\n        check-ins, on the list and the one-run reads. The run's working\n        time is its span from start to end less this.\n    artefact_id: The artefact this walk wrote, or `None` when it wrote\n        none (it has not reached synthesise, or ended before it). A\n        scoping walk that carries one produced a baseline, whatever its\n        terminal status (task 044 review, C5/C6).\n    parent_capability_run_id: The walk that dispatched this one (a longlist\n        walk's option search), or `None` for a parentless walk (task 045).\n    purpose: The walk's intent-record purpose (`baseline`, `longlist`,\n        `targeted`, ...), or `None` for an Evidence search walk.\n    stages: The walk's own steps in the order started (task 058, round\n        11), on the list and the one-run reads; empty elsewhere.\n    toc_walk: A theory-of-change walk's kind, or `None` for any other\n        walk (task 054, S3).\n    follows_capability_run_id: For a check the server started by itself\n        after a draft, that draft walk's id; `None` otherwise (task 054,\n        S3).",
+        "description": "A capability run resource.\n\nArgs:\n    capability_run_id: The run's identity.\n    task_id: Owning task.\n    plan_id: Identity of the plan the run executes.\n    plan_version: Plan version current at run creation.\n    status: Current run status. `queued` while it waits for a worker.\n    started_at: When the start was accepted.\n    first_claimed_at: When a worker first took the run, or `None` while\n        it is `queued`.\n    waiting_reason: Why a `queued` run still waits, or `None`.\n    stop_requested: Whether a person asked a running run to stop and it\n        has not ended yet (it stops after its current step).\n    end_reason: For an ended run, why, when it is one the page names\n        (`cancelled`, `resumes_exhausted`); `None` otherwise.\n    ended_at: When the run reached a terminal status, or `None` while\n        still running or paused.\n    paused_seconds: Seconds the run spent in finished pauses at\n        check-ins, on the list and the one-run reads. The run's working\n        time is its span from start to end less this.\n    artefact_id: The artefact this walk wrote, or `None` when it wrote\n        none (it has not reached synthesise, or ended before it). A\n        scoping walk that carries one produced a baseline, whatever its\n        terminal status (task 044 review, C5/C6).\n    parent_capability_run_id: The walk that dispatched this one (a longlist\n        walk's option search), or `None` for a parentless walk (task 045).\n    purpose: The walk's intent-record purpose (`baseline`, `longlist`,\n        `targeted`, ...), or `None` for an Evidence search walk.\n    stages: The walk's own steps in the order started (task 058, round\n        11), on the list and the one-run reads; empty elsewhere.\n    toc_walk: A theory-of-change walk's kind, or `None` for any other\n        walk (task 054, S3).\n    follows_capability_run_id: For a check the server started by itself\n        after a draft, that draft walk's id; `None` otherwise (task 054,\n        S3).",
         "properties": {
           "artefact_id": {
             "anyOf": [
@@ -9426,6 +9962,21 @@
             "title": "Capability Run Id",
             "type": "string"
           },
+          "end_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cancelled",
+                  "resumes_exhausted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
+          },
           "ended_at": {
             "anyOf": [
               {
@@ -9437,6 +9988,18 @@
               }
             ],
             "title": "Ended At"
+          },
+          "first_claimed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Claimed At"
           },
           "follows_capability_run_id": {
             "anyOf": [
@@ -9500,6 +10063,7 @@
           },
           "status": {
             "enum": [
+              "queued",
               "running",
               "paused",
               "succeeded",
@@ -9510,6 +10074,10 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "stop_requested": {
+            "title": "Stop Requested",
+            "type": "boolean"
           },
           "task_id": {
             "format": "uuid",
@@ -9532,6 +10100,23 @@
               }
             ],
             "title": "Toc Walk"
+          },
+          "waiting_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_worker",
+                  "ceiling",
+                  "token_limit",
+                  "deploy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting Reason"
           }
         },
         "required": [
@@ -9543,6 +10128,115 @@
           "started_at"
         ],
         "title": "RunOut",
+        "type": "object"
+      },
+      "RunResumedFrame": {
+        "description": "A run whose worker was lost goes on from its last finished step on another worker.",
+        "properties": {
+          "capability_run_id": {
+            "format": "uuid",
+            "title": "Capability Run Id",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Label"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "acquire",
+                  "screen",
+                  "classify",
+                  "appraise",
+                  "ingest",
+                  "characterise",
+                  "select",
+                  "extract",
+                  "group",
+                  "synthesise",
+                  "inherit",
+                  "suggest",
+                  "option_searches",
+                  "extract_interventions",
+                  "longlist",
+                  "longlist_status",
+                  "option_profile",
+                  "constrain",
+                  "theme",
+                  "shortlist",
+                  "baseline_search_plan",
+                  "first_read",
+                  "measures_ledger",
+                  "baseline_analysts",
+                  "baseline_write",
+                  "option_assessments",
+                  "assess_options",
+                  "scoping_report",
+                  "option_search_plan",
+                  "option_screen",
+                  "scheme_ledger",
+                  "option_map",
+                  "option_analysts",
+                  "option_claims",
+                  "page_write",
+                  "option_preferences",
+                  "toc_draft",
+                  "toc_read",
+                  "toc_item_searches",
+                  "toc_select",
+                  "toc_discover",
+                  "toc_merge",
+                  "toc_search_new",
+                  "toc_new_link_searches",
+                  "toc_judge",
+                  "toc_search_again",
+                  "toc_retry_searches",
+                  "toc_figures",
+                  "toc_choose",
+                  "toc_summarise",
+                  "toc_report"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stage"
+          },
+          "type": {
+            "const": "run.resumed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "capability_run_id"
+        ],
+        "title": "RunResumedFrame",
         "type": "object"
       },
       "RunStageOut": {
@@ -9706,6 +10400,7 @@
           },
           "status": {
             "enum": [
+              "queued",
               "running",
               "paused",
               "succeeded",
@@ -10908,6 +11603,92 @@
         "title": "SectionSpan",
         "type": "object"
       },
+      "ShortlistNoteFailedFrame": {
+        "description": "The rewrite of the shortlist's note failed; nothing was stored.\n\n``model_failed`` when the call failed, a refusal's code (such as\n``run_active``) when the shortlist would not take it, ``lost`` when the\nserver that ran it stopped.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "shortlist.note_failed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "code",
+          "type",
+          "job_id"
+        ],
+        "title": "ShortlistNoteFailedFrame",
+        "type": "object"
+      },
+      "ShortlistNoteWrittenFrame": {
+        "description": "The rewrite of the shortlist's not-covered note has ended.\n\nThe note itself is read from ``GET \u2026/longlist`` (its ``shortlist``).\n\nArgs:\n    job_id: The job the note route answered with.\n    written: Whether a new note was stored. False when the note was\n        already current, or when the shortlist's places changed while the\n        note was written (the note stays stale and nothing is stored).",
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "shortlist.note_written",
+            "title": "Type",
+            "type": "string"
+          },
+          "written": {
+            "title": "Written",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "job_id",
+          "written"
+        ],
+        "title": "ShortlistNoteWrittenFrame",
+        "type": "object"
+      },
       "ShortlistOut": {
         "description": "The latest shortlist proposal on a longlist (task 055).\n\nArgs:\n    note: The proposal's short \"what this leaves out\" note; `null` before\n        the first proposal.\n    provenance: How the proposal was made (prompt version, model,\n        appetite, plan version, \u2026); empty before the first proposal.\n    places_target: How many places a proposal fills to.\n    stale: The proposal does not match the plan's current risk appetite,\n        or a built longlist has no proposal yet. The view then asks the\n        user to press Suggest more to re-propose.\n    note_stale: The note was written against other places than the\n        shortlist now holds (task 058, round 14): `POST\n        /tasks/{id}/shortlist/note` rewrites it. `false` with no note.",
         "properties": {
@@ -11423,6 +12204,9 @@
       "SseFrame": {
         "discriminator": {
           "mapping": {
+            "agent_turn.completed": "#/components/schemas/AgentTurnCompletedFrame",
+            "agent_turn.delta": "#/components/schemas/AgentTurnDeltaFrame",
+            "agent_turn.failed": "#/components/schemas/AgentTurnFailedFrame",
             "artefact.section_card": "#/components/schemas/ArtefactSectionCardFrame",
             "artefact.section_claim": "#/components/schemas/ArtefactSectionClaimFrame",
             "artefact.section_completed": "#/components/schemas/ArtefactSectionCompletedFrame",
@@ -11433,23 +12217,43 @@
             "artefact.skeleton": "#/components/schemas/ArtefactSkeletonFrame",
             "artefact.source_note": "#/components/schemas/ArtefactSourceNoteFrame",
             "characterise.themes": "#/components/schemas/CharacteriseThemesFrame",
+            "checkin.compile_failed": "#/components/schemas/CheckinCompileFailedFrame",
+            "checkin.compiled": "#/components/schemas/CheckinCompiledFrame",
             "checkin.pending": "#/components/schemas/CheckinPendingFrame",
             "checkin.resolved": "#/components/schemas/CheckinResolvedFrame",
+            "feedback.paper_failed": "#/components/schemas/FeedbackPaperFailedFrame",
+            "feedback.paper_resolved": "#/components/schemas/FeedbackPaperResolvedFrame",
+            "option.design_failed": "#/components/schemas/OptionDesignFailedFrame",
+            "option.designed": "#/components/schemas/OptionDesignedFrame",
+            "plan.patch_failed": "#/components/schemas/PlanPatchFailedFrame",
             "plan.updated": "#/components/schemas/PlanUpdatedFrame",
+            "run.resumed": "#/components/schemas/RunResumedFrame",
             "run.status": "#/components/schemas/RunStatusFrame",
             "search.query": "#/components/schemas/SearchQueryFrame",
+            "shortlist.note_failed": "#/components/schemas/ShortlistNoteFailedFrame",
+            "shortlist.note_written": "#/components/schemas/ShortlistNoteWrittenFrame",
             "stage.completed": "#/components/schemas/StageCompletedFrame",
             "stage.failed": "#/components/schemas/StageFailedFrame",
+            "stage.restarted": "#/components/schemas/StageRestartedFrame",
             "stage.started": "#/components/schemas/StageStartedFrame",
             "task.updated": "#/components/schemas/TaskUpdatedFrame",
             "tick": "#/components/schemas/TickFrame",
-            "toc.sketch": "#/components/schemas/TocSketchFrame"
+            "toc.review_changed": "#/components/schemas/TocReviewChangedFrame",
+            "toc.sketch": "#/components/schemas/TocSketchFrame",
+            "toc.upload_failed": "#/components/schemas/TocUploadFailedFrame",
+            "toc.upload_read": "#/components/schemas/TocUploadReadFrame"
           },
           "propertyName": "type"
         },
         "oneOf": [
           {
             "$ref": "#/components/schemas/RunStatusFrame"
+          },
+          {
+            "$ref": "#/components/schemas/RunResumedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/StageRestartedFrame"
           },
           {
             "$ref": "#/components/schemas/StageStartedFrame"
@@ -11480,6 +12284,51 @@
           },
           {
             "$ref": "#/components/schemas/TaskUpdatedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/AgentTurnCompletedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/AgentTurnFailedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/PlanPatchFailedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/CheckinCompiledFrame"
+          },
+          {
+            "$ref": "#/components/schemas/CheckinCompileFailedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/OptionDesignedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/OptionDesignFailedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/TocUploadReadFrame"
+          },
+          {
+            "$ref": "#/components/schemas/TocUploadFailedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/FeedbackPaperResolvedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/FeedbackPaperFailedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/ShortlistNoteWrittenFrame"
+          },
+          {
+            "$ref": "#/components/schemas/ShortlistNoteFailedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/TocReviewChangedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/AgentTurnDeltaFrame"
           },
           {
             "$ref": "#/components/schemas/TickFrame"
@@ -11780,6 +12629,103 @@
           "skipped"
         ],
         "title": "StageFailedFrame",
+        "type": "object"
+      },
+      "StageRestartedFrame": {
+        "description": "A step that was cut runs again: drop that stage's partial output.",
+        "properties": {
+          "capability_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Capability Run Id"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "stage": {
+            "enum": [
+              "acquire",
+              "screen",
+              "classify",
+              "appraise",
+              "ingest",
+              "characterise",
+              "select",
+              "extract",
+              "group",
+              "synthesise",
+              "inherit",
+              "suggest",
+              "option_searches",
+              "extract_interventions",
+              "longlist",
+              "longlist_status",
+              "option_profile",
+              "constrain",
+              "theme",
+              "shortlist",
+              "baseline_search_plan",
+              "first_read",
+              "measures_ledger",
+              "baseline_analysts",
+              "baseline_write",
+              "option_assessments",
+              "assess_options",
+              "scoping_report",
+              "option_search_plan",
+              "option_screen",
+              "scheme_ledger",
+              "option_map",
+              "option_analysts",
+              "option_claims",
+              "page_write",
+              "option_preferences",
+              "toc_draft",
+              "toc_read",
+              "toc_item_searches",
+              "toc_select",
+              "toc_discover",
+              "toc_merge",
+              "toc_search_new",
+              "toc_new_link_searches",
+              "toc_judge",
+              "toc_search_again",
+              "toc_retry_searches",
+              "toc_figures",
+              "toc_choose",
+              "toc_summarise",
+              "toc_report"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "type": {
+            "const": "stage.restarted",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "stage"
+        ],
+        "title": "StageRestartedFrame",
         "type": "object"
       },
       "StageStartedFrame": {
@@ -12085,108 +13031,6 @@
         "title": "TakesRowOut",
         "type": "object"
       },
-      "TaskAgentCompletedEvent": {
-        "description": "The one successful last event: the finished, stored turn.\n\nArgs:\n    turn: The turn exactly as a read of it returns it.",
-        "properties": {
-          "turn": {
-            "$ref": "#/components/schemas/TaskAgentTurnOut"
-          },
-          "type": {
-            "const": "completed",
-            "default": "completed",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "turn"
-        ],
-        "title": "TaskAgentCompletedEvent",
-        "type": "object"
-      },
-      "TaskAgentDeltaEvent": {
-        "description": "One new piece of the planner's reply; the pieces joined are the reply.\n\nArgs:\n    text: The next piece of reply text.",
-        "properties": {
-          "text": {
-            "title": "Text",
-            "type": "string"
-          },
-          "type": {
-            "const": "delta",
-            "default": "delta",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "text"
-        ],
-        "title": "TaskAgentDeltaEvent",
-        "type": "object"
-      },
-      "TaskAgentFailedEvent": {
-        "description": "The one failed last event, sent after the response has started.\n\nArgs:\n    error: What went wrong, in public-safe terms.\n    turn_index: The failed turn's place in the conversation; the stored\n        row is marked failed and may be retried with the same client turn id.",
-        "properties": {
-          "error": {
-            "$ref": "#/components/schemas/TaskAgentFailedEventError"
-          },
-          "turn_index": {
-            "title": "Turn Index",
-            "type": "integer"
-          },
-          "type": {
-            "const": "failed",
-            "default": "failed",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "error",
-          "turn_index"
-        ],
-        "title": "TaskAgentFailedEvent",
-        "type": "object"
-      },
-      "TaskAgentFailedEventError": {
-        "description": "Failure details that are safe to show the caller.\n\nArgs:\n    code: A stable error code (``task_agent_turn_failed``, or a conflict\n        or capacity code such as ``run_active``).\n    message: A short plain explanation.",
-        "properties": {
-          "code": {
-            "title": "Code",
-            "type": "string"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          }
-        },
-        "required": [
-          "code",
-          "message"
-        ],
-        "title": "TaskAgentFailedEventError",
-        "type": "object"
-      },
-      "TaskAgentProgressEvent": {
-        "description": "What the planner is doing now, sent before its reply starts (task 058, N9).\n\nArgs:\n    label: The user-facing activity line, such as \"Drafting the plan\".",
-        "properties": {
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
-          "type": {
-            "const": "progress",
-            "default": "progress",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "label"
-        ],
-        "title": "TaskAgentProgressEvent",
-        "type": "object"
-      },
       "TaskAgentTranscriptTurnOut": {
         "description": "One durable task_agent-transcript turn shown in chronological order.\n\nArgs:\n    turn_index: Monotonic per-task conversation coordinate.\n    conversation_id: Owning task_agent conversation, absent only on legacy rows.\n    client_turn_id: The caller's idempotency key for this turn \u2014 returned\n        so a reloaded client can retry its own incomplete latest turn.\n    user_message: Submitted user message.\n    reply: Task Agent reply, absent until a pending turn completes.\n    question: The planner's clarifying question, read back off the stored\n        turn (task 058, N10). Null when the turn asked none.\n    suggestions: Task Agent quick-reply suggestions, if the turn completed.\n    part: Structured sequential-task_agent proposal, absent for legacy turns.\n    capability: The owning task's capability, absent on legacy turns.\n    status: Durable execution state for this turn.\n    created_at: Receipt timestamp, retained as display metadata.\n    completed_at: Terminal timestamp, absent while still pending.\n    kind: What this turn is. Absent on turns stored before task 044,\n        which are all replies.\n    answer: The cited answer, on an `answer` turn.\n    decision: The recorded gate decision, on a `decision` turn.\n    action: The applied longlist verb, on an `action` turn.\n    sources: The sources the reply's `[n]` markers cite, on a theory-of-change\n        turn whose sense check found evaluations (task 054).",
         "properties": {
@@ -12358,6 +13202,27 @@
         "title": "TaskAgentTranscriptTurnOut",
         "type": "object"
       },
+      "TaskAgentTurnAcceptedOut": {
+        "description": "The 202 body of ``POST /tasks/{id}/task-agent-turns``.\n\nThe turn runs after the answer. Its result arrives on the task's event\nstream as ``agent_turn.completed`` (or ``agent_turn.failed``), and the\nreply's text so far as ``agent_turn.delta`` frames to the caller's streams.\n\nArgs:\n    job_id: The turn's transcript row.\n    client_turn_id: The turn's id as the browser sent it.",
+        "properties": {
+          "client_turn_id": {
+            "format": "uuid",
+            "title": "Client Turn Id",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "client_turn_id"
+        ],
+        "title": "TaskAgentTurnAcceptedOut",
+        "type": "object"
+      },
       "TaskAgentTurnCreate": {
         "additionalProperties": false,
         "description": "Inbound body for `POST /api/v1/tasks/{id}/task-agent-turns`.\n\nArgs:\n    message: The user's chat message for this task_agent turn.\n    client_turn_id: Caller-minted UUID making double-submit idempotent \u2014\n        resubmitting the same `client_turn_id` returns the same turn\n        rather than re-running the task_agent.",
@@ -12392,7 +13257,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "default": null
           },
           "answer": {
             "anyOf": [
@@ -12402,7 +13268,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "default": null
           },
           "capability": {
             "anyOf": [
@@ -12413,6 +13280,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Capability"
           },
           "conversation_id": {
@@ -12425,6 +13293,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Conversation Id"
           },
           "decision": {
@@ -12435,7 +13304,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "default": null
           },
           "kind": {
             "anyOf": [
@@ -12452,6 +13322,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Kind"
           },
           "part": {
@@ -12462,7 +13333,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "default": null
           },
           "plan": {
             "anyOf": [
@@ -12472,7 +13344,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "default": null
           },
           "question": {
             "anyOf": [
@@ -12483,6 +13356,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Question"
           },
           "reply": {
@@ -12497,7 +13371,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "default": null
           },
           "sources": {
             "items": {
@@ -12521,7 +13396,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "default": null
           }
         },
         "required": [
@@ -12532,7 +13408,7 @@
       },
       "TaskCreate": {
         "additionalProperties": false,
-        "description": "Inbound body for `POST /api/v1/tasks`.\n\nEverything a task needs to exist arrives in **one** request (C10). Before\ntask 044 the frontend created the task and then patched its projects,\nwhich cannot be atomic: a failed patch left a real, unassigned task, and\n\"Starts from\" would have had the same shape with a worse failure \u2014 a\nscoping task linked to nothing.\n\nArgs:\n    name: Task display name, 1-200 characters. Outer whitespace is\n        stripped before the length constraint is applied\n        (`str_strip_whitespace`).\n    question: Optional initial evidence question.\n    capability: The kind of work. Defaults to `evidence_search`, so every\n        pre-044 caller is unchanged.\n    project_ids: Projects to assign the new task to, under exactly the\n        rules `PATCH` applies (dedupe, colleague-mutation grade, the\n        multi-organisation 409, the visibility derivation). Empty means\n        unassigned, which is a normal state.\n    from_task_ids: Tasks this one starts from \u2014 one `task_link` row each,\n        written in the same transaction. At most ten \u2014 a guard against an\n        accidental flood, not a design limit (owner, 2026-09-18): every\n        linked source is inherited into the Task Agent's context on every\n        turn, and the models' context windows carry that comfortably at\n        today's sizes. Refused 422 on an `evidence_search` create: in this slice a\n        Link is how a scoping task inherits an Evidence search, and the\n        reverse direction lands with task 5.",
+        "description": "Inbound body for `POST /api/v1/tasks`.\n\nEverything a task needs to exist arrives in **one** request. Before\ntask 044 the frontend created the task and then patched its projects,\nwhich cannot be atomic: a failed patch left a real, unassigned task, and\n\"Starts from\" would have had the same shape with a worse failure \u2014 a\nscoping task linked to nothing.\n\nArgs:\n    name: Task display name, 1-200 characters. Outer whitespace is\n        stripped before the length constraint is applied\n        (`str_strip_whitespace`).\n    question: Optional initial evidence question.\n    capability: The kind of work. Defaults to `evidence_search`, so every\n        pre-044 caller is unchanged.\n    project_ids: Projects to assign the new task to, under exactly the\n        rules `PATCH` applies (dedupe, colleague-mutation grade, the\n        multi-organisation 409, the visibility derivation). Empty means\n        unassigned, which is a normal state.\n    from_task_ids: Tasks this one starts from \u2014 one `task_link` row each,\n        written in the same transaction. At most ten \u2014 a guard against an\n        accidental flood, not a design limit (owner, 2026-09-18): every\n        linked source is inherited into the Task Agent's context on every\n        turn, and the models' context windows carry that comfortably at\n        today's sizes. Refused 422 on an `evidence_search` create: in this slice a\n        Link is how a scoping task inherits an Evidence search, and the\n        reverse direction lands with task 5.",
         "properties": {
           "capability": {
             "default": "evidence_search",
@@ -12586,7 +13462,7 @@
         "type": "object"
       },
       "TaskLinkOut": {
-        "description": "One Link, read from the target's side (\"Starts from\").\n\nArgs:\n    link_id: The link row's identity.\n    source_task_id: The task this one starts from.\n    source_task_name: That task's display name, so the plan document can\n        render the link without a second request per source \u2014 `None` when\n        the reader holds no read grade on the source. A Link grants no\n        read (ADR 0037 decision 2), so a colleague reading a task whose\n        source has since become private sees the link, flagged, without\n        its name.\n    source_capability_run_id: The **pinned** walk of the source (C11).\n        What the target inherited cannot change under it when the source\n        runs again.\n    flagged: Whether the two tasks currently share no project (C12).\n        Derived at read time, not stored: the link is never broken by a\n        membership change, only marked, because the inheritance already\n        happened and deleting it would silently rewrite the target's\n        provenance.",
+        "description": "One Link, read from the target's side (\"Starts from\").\n\nArgs:\n    link_id: The link row's identity.\n    source_task_id: The task this one starts from.\n    source_task_name: That task's display name, so the plan document can\n        render the link without a second request per source \u2014 `None` when\n        the reader holds no read grade on the source. A Link grants no\n        read (ADR 0037 decision 2), so a colleague reading a task whose\n        source has since become private sees the link, flagged, without\n        its name.\n    source_capability_run_id: The **pinned** walk of the source.\n        What the target inherited cannot change under it when the source\n        runs again.\n    flagged: Whether the two tasks currently share no project.\n        Derived at read time, not stored: the link is never broken by a\n        membership change, only marked, because the inheritance already\n        happened and deleting it would silently rewrite the target's\n        provenance.",
         "properties": {
           "flagged": {
             "title": "Flagged",
@@ -13162,7 +14038,7 @@
         "type": "object"
       },
       "TickFrame": {
-        "description": "Ephemeral activity frame (task 058, D2): what the model is doing now.\n\nNever persisted, never state-bearing, carries no `id:` line \u2014 so it has\nno `sequence` field at all (unlike every other frame type). One set of\nfields for every stage.\n\nArgs:\n    stage: The stage the activity belongs to.\n    activity: The activity line, in the server's plain voice; the client\n        shows it as it is.\n    done: Items finished so far, or null when the stage has no honest\n        count (no total known before its loop started).\n    total: The total known before the loop started, or null.\n    unit: What `done` and `total` count (`documents`, `batches`,\n        `searches`, `sections`), or null with no count.\n    section: The writer's section line (\"Section 3 of 7 \u00b7 Costs\"), or\n        null outside writing.\n    heartbeat: True when the hub repeated the current tick because a\n        model call is still in flight (every 10 s), not because anything\n        changed.\n    dropped: The hub's dropped-tick counter for this task (slow\n        subscriber evictions), for the silent-gap measure (N25).\n    capability_run_id: The walk the line belongs to (round 11): a\n        longlist walk's option searches are walks of their own and run\n        the same stages, so the page keeps the tracked walk's lines only.\n        Null when the server could not tell.",
+        "description": "Ephemeral activity frame (task 058, D2): what the model is doing now.\n\nNever persisted, never state-bearing, carries no `id:` line \u2014 so it has\nno `sequence` field at all (unlike every other frame type). One set of\nfields for every stage.\n\nArgs:\n    stage: The stage the activity belongs to.\n    activity: The activity line, in the server's plain voice; the client\n        shows it as it is.\n    done: Items finished so far, or null when the stage has no honest\n        count (no total known before its loop started).\n    total: The total known before the loop started, or null.\n    unit: What `done` and `total` count (`documents`, `batches`,\n        `searches`, `sections`), or null with no count.\n    section: The writer's section line (\"Section 3 of 7 \u00b7 Costs\"), or\n        null outside writing.\n    heartbeat: True when the hub repeated the current tick because a\n        model call is still in flight (every 10 s), not because anything\n        changed.\n    capability_run_id: The walk the line belongs to (round 11): a\n        longlist walk's option searches are walks of their own and run\n        the same stages, so the page keeps the tracked walk's lines only.\n        Null when the server could not tell.",
         "properties": {
           "activity": {
             "title": "Activity",
@@ -13192,11 +14068,6 @@
             ],
             "default": null,
             "title": "Done"
-          },
-          "dropped": {
-            "default": 0,
-            "title": "Dropped",
-            "type": "integer"
           },
           "ephemeral": {
             "const": true,
@@ -13556,7 +14427,7 @@
       },
       "TocBoxPatch": {
         "additionalProperties": false,
-        "description": "A change to one box, with the revision the client saw (C10).",
+        "description": "A change to one box, with the revision the client saw.",
         "properties": {
           "criteria": {
             "anyOf": [
@@ -13721,7 +14592,7 @@
       },
       "TocCheckIn": {
         "additionalProperties": false,
-        "description": "Check named links (C40): new items, or the ones the user picked.",
+        "description": "Check named links: new items, or the ones the user picked.",
         "properties": {
           "link_ids": {
             "items": {
@@ -13852,7 +14723,7 @@
       },
       "TocDecideIn": {
         "additionalProperties": false,
-        "description": "Accept or reject every pending document on one link (C44).",
+        "description": "Accept or reject every pending document on one link.",
         "properties": {
           "accept": {
             "title": "Accept",
@@ -13867,7 +14738,7 @@
       },
       "TocDocumentOut": {
         "additionalProperties": false,
-        "description": "One judged document of one link, with what it adds to the verdict (C36).",
+        "description": "One judged document of one link, with what it adds to the verdict.",
         "properties": {
           "added_by": {
             "anyOf": [
@@ -14131,7 +15002,7 @@
       },
       "TocEvidencePatch": {
         "additionalProperties": false,
-        "description": "Change how one judged document counts for its link (C42), with its revision (C10).",
+        "description": "Change how one judged document counts for its link, with its revision.",
         "properties": {
           "action": {
             "enum": [
@@ -14190,7 +15061,7 @@
       },
       "TocFigureOut": {
         "additionalProperties": false,
-        "description": "One number a document reports about a link's cause or effect (C37), with its source.",
+        "description": "One number a document reports about a link's cause or effect, with its source.",
         "properties": {
           "box": {
             "enum": [
@@ -14470,7 +15341,7 @@
       },
       "TocGradeRuleOut": {
         "additionalProperties": false,
-        "description": "One row of the verdict rule, generated from the verdict constants (C36).",
+        "description": "One row of the verdict rule, generated from the verdict constants.",
         "properties": {
           "label": {
             "title": "Label",
@@ -14607,7 +15478,7 @@
       },
       "TocHistoryEntryOut": {
         "additionalProperties": false,
-        "description": "One change in History (C41).",
+        "description": "One change in History.",
         "properties": {
           "at": {
             "format": "date-time",
@@ -14924,7 +15795,7 @@
       },
       "TocLinkPatch": {
         "additionalProperties": false,
-        "description": "A change to one link, with the revision the client saw (C10).",
+        "description": "A change to one link, with the revision the client saw.",
         "properties": {
           "because_text": {
             "anyOf": [
@@ -15455,7 +16326,7 @@
       },
       "TocPositionOut": {
         "additionalProperties": false,
-        "description": "Where the user dropped a box on the canvas (C47).",
+        "description": "Where the user dropped a box on the canvas.",
         "properties": {
           "x": {
             "title": "X",
@@ -15856,7 +16727,7 @@
       },
       "TocReportFindingOut": {
         "additionalProperties": false,
-        "description": "A report section that no longer matches the theory (C45).",
+        "description": "A report section that no longer matches the theory.",
         "properties": {
           "section": {
             "title": "Section",
@@ -15876,7 +16747,7 @@
       },
       "TocReportOut": {
         "additionalProperties": false,
-        "description": "Detailed information as a short narrative report (C38), written on each check.",
+        "description": "Detailed information as a short narrative report, written on each check.",
         "properties": {
           "assumptions": {
             "items": {
@@ -16163,7 +17034,7 @@
       },
       "TocReportSummaryOut": {
         "additionalProperties": false,
-        "description": "The report's Summary (C38).",
+        "description": "The report's Summary.",
         "properties": {
           "context": {
             "title": "Context",
@@ -16324,6 +17195,61 @@
         "title": "TocResultCriteriaOut",
         "type": "object"
       },
+      "TocReviewChangedFrame": {
+        "description": "The Theory of change review started (``reviewing``) or ended.\n\nArgs:\n    reviewing: True when it started, false when it ended.\n    code: On an end, why the review did not finish: the failure's code,\n        or ``lost`` when the server that ran it stopped. Null when it\n        started or ended well.\n    message: The failure's message for the person; null otherwise and\n        for ``lost``.",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Code"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "reviewing": {
+            "title": "Reviewing",
+            "type": "boolean"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "toc.review_changed",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "reviewing"
+        ],
+        "title": "TocReviewChangedFrame",
+        "type": "object"
+      },
       "TocRevisionOut": {
         "additionalProperties": false,
         "description": "The row's revision after a write.",
@@ -16384,7 +17310,7 @@
       },
       "TocStudyIn": {
         "additionalProperties": false,
-        "description": "A study the user adds to a link: a DOI or a web address (C42).",
+        "description": "A study the user adds to a link: a DOI or a web address.",
         "properties": {
           "identifier": {
             "maxLength": 2000,
@@ -16451,7 +17377,7 @@
       },
       "TocUndoOut": {
         "additionalProperties": false,
-        "description": "What Undo could not put back because it changed since (C10).",
+        "description": "What Undo could not put back because it changed since.",
         "properties": {
           "skipped": {
             "items": {
@@ -16465,6 +17391,83 @@
           "skipped"
         ],
         "title": "TocUndoOut",
+        "type": "object"
+      },
+      "TocUploadAcceptedOut": {
+        "additionalProperties": false,
+        "description": "The 202 body of an upload: the diagram is stored and a model reads it next.\n\nArgs:\n    job_id: The read's job. What was read arrives on the task's stream as\n        ``toc.upload_read``, a failure as ``toc.upload_failed``; both name\n        this id.\n    upload_id: The stored upload.",
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "upload_id": {
+            "format": "uuid",
+            "title": "Upload Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "upload_id"
+        ],
+        "title": "TocUploadAcceptedOut",
+        "type": "object"
+      },
+      "TocUploadFailedFrame": {
+        "description": "An uploaded theory diagram could not be read; ``code`` says why.\n\n``upload_not_theory`` when it is not a theory of change (the upload is\nremoved), ``model_failed`` when the read failed, ``lost`` when the server\nthat ran it stopped.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "toc.upload_failed",
+            "title": "Type",
+            "type": "string"
+          },
+          "upload_id": {
+            "format": "uuid",
+            "title": "Upload Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "occurred_at",
+          "code",
+          "type",
+          "job_id",
+          "upload_id"
+        ],
+        "title": "TocUploadFailedFrame",
         "type": "object"
       },
       "TocUploadIn": {
@@ -16534,12 +17537,10 @@
         "title": "TocUploadItemOut",
         "type": "object"
       },
-      "TocUploadOut": {
-        "additionalProperties": false,
-        "description": "What was read from an uploaded diagram, before the plan uses it.",
+      "TocUploadReadFrame": {
+        "description": "An uploaded theory diagram was read.\n\nArgs:\n    job_id: The job the upload route answered with.\n    upload_id: The upload.\n    answered: Whether the chat already has the message and its reply (an\n        upload after the draft).\n    counts: ``boxes``, ``drawn`` and ``inferred`` connections, ``groups``,\n        ``unconnected`` boxes.",
         "properties": {
           "answered": {
-            "default": false,
             "title": "Answered",
             "type": "boolean"
           },
@@ -16550,8 +17551,23 @@
             "title": "Counts",
             "type": "object"
           },
-          "file_name": {
-            "title": "File Name",
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "type": {
+            "const": "toc.upload_read",
+            "title": "Type",
             "type": "string"
           },
           "upload_id": {
@@ -16561,16 +17577,20 @@
           }
         },
         "required": [
+          "sequence",
+          "occurred_at",
+          "type",
+          "job_id",
           "upload_id",
-          "file_name",
+          "answered",
           "counts"
         ],
-        "title": "TocUploadOut",
+        "title": "TocUploadReadFrame",
         "type": "object"
       },
       "TocWeightsOut": {
         "additionalProperties": false,
-        "description": "The numbers behind a link's verdict (C36).",
+        "description": "The numbers behind a link's verdict.",
         "properties": {
           "mean_support": {
             "title": "Mean Support",
@@ -16611,6 +17631,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Capability Run Id"
           },
           "label": {
@@ -16627,6 +17648,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Option Id"
           },
           "verb": {
@@ -16672,7 +17694,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "default": null
           },
           "option_id": {
             "title": "Option Id",
@@ -17225,6 +18248,59 @@
           }
         },
         "title": "UserProfileOut",
+        "type": "object"
+      },
+      "UserRunStatusFrame": {
+        "description": "The user stream's frame: one run of a task the user owns changed status.\n\nSent on ``GET /me/events``: on connect for each run that is queued,\nrunning or paused, then for each change. Carries ids, the capability and\nthe status only; no ``sequence`` (the user stream has no cursor).\n\nArgs:\n    task_id: The task.\n    capability_run_id: The run (a parentless walk).\n    capability: Which capability the run is.\n    status: Its status now.\n    occurred_at: When the change was recorded (on connect: when it was read).",
+        "properties": {
+          "capability": {
+            "title": "Capability",
+            "type": "string"
+          },
+          "capability_run_id": {
+            "format": "uuid",
+            "title": "Capability Run Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "paused",
+              "succeeded",
+              "degraded",
+              "failed",
+              "aborted",
+              "interrupted"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "run.status",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "task_id",
+          "capability_run_id",
+          "capability",
+          "status",
+          "occurred_at"
+        ],
+        "title": "UserRunStatusFrame",
         "type": "object"
       },
       "ValidationError": {
@@ -17923,7 +18999,7 @@
         ]
       },
       "post": {
-        "description": "Store one feedback record, then mirror it as a Langfuse score.\n\nFor a toggle kind, a second submit for the same target replaces the first:\nthe earlier record is retracted and its score is deleted.\n\nA missing-paper report is resolved on a worker thread. The request waits\nfor the answer up to :data:`RESOLVE_BUDGET_S`; after that the response has\na pending resolution, and ``GET /api/v1/feedback/{id}`` has the answer\nwhen the resolver is done.\n\nArgs:\n    body: The validated record of one kind.\n    request: The request, whose PostHog context names the caller.\n    user: The authenticated caller.\n    engine: The process engine. The route owns its transaction, so that\n        the mirror runs after the commit.\n    settings: The application settings (feature flags, version).\n    langfuse: The Langfuse client, or ``None`` when tracing is off.\n    lookup: The OpenAlex lookups for a missing paper, or ``None``.\n    mailer: The mailer, or ``None`` when the sender settings are unset.\n    mail_settings: The sender settings; the reply address is the team inbox.\n    background: Runs the problem report emails after the response.\n\nReturns:\n    The stored record.\n\nRaises:\n    HTTPException: 404 when the element is off, or when the task, the\n        report or the document is absent or not readable by the caller.\n        404 for a follow-up answer that is not due or not the owner's.\n        422 for an override of a document that was not screened out, and\n        for a strength flag on a document that has no strength.",
+        "description": "Store one feedback record, then mirror it as a Langfuse score.\n\nFor a toggle kind, a second submit for the same target replaces the first:\nthe earlier record is retracted and its score is deleted.\n\nA missing-paper report answers at once with a pending resolution and the\n``job_id`` of its lookup. The lookup runs as a stored job; its end arrives\non the task's stream, and ``GET /api/v1/feedback/{id}`` then has the answer.\n\nArgs:\n    body: The validated record of one kind.\n    request: The request, whose PostHog context names the caller.\n    user: The authenticated caller.\n    engine: The process engine. The route owns its transaction, so that\n        the mirror runs after the commit.\n    settings: The application settings (feature flags, version).\n    langfuse: The Langfuse client, or ``None`` when tracing is off.\n    lookup: The OpenAlex lookups for a missing paper, or ``None``.\n    mailer: The mailer, or ``None`` when the sender settings are unset.\n    mail_settings: The sender settings; the reply address is the team inbox.\n    background: Runs the problem report emails after the response.\n    executor: The process's pool for jobs (a missing paper's lookup).\n    process_id: The process that runs the jobs this route starts.\n\nReturns:\n    The stored record.\n\nRaises:\n    HTTPException: 404 when the element is off, or when the task, the\n        report or the document is absent or not readable by the caller.\n        404 for a follow-up answer that is not due or not the owner's.\n        422 for an override of a document that was not screened out, and\n        for a strength flag on a document that has no strength.",
         "operationId": "submit_feedback_api_v1_feedback_post",
         "requestBody": {
           "content": {
@@ -18013,24 +19089,17 @@
     },
     "/api/v1/feedback/follow-ups": {
       "get": {
-        "description": "List the follow-up questions that are due for the caller.\n\nThe tasks list reads it with no ``task_id``. An output page reads it with\nits ``task_id``.\n\nArgs:\n    user: The authenticated caller.\n    engine: The process engine.\n    settings: The application settings (the flag, and when a follow-up is due).\n    task_id: Read one task only. Its follow-up is then returned while it\n        is due, answered or not, with the id of the stored answer.\n\nReturns:\n    The due follow-ups of tasks that the caller owns, newest output first.\n    Empty for a task that the caller does not own.\n\nRaises:\n    HTTPException: 404 when the follow-up is off.",
+        "description": "List the follow-up question of one task that is due for the caller.\n\nThe output page reads it. The follow-up is returned while it is due,\nanswered or not, with the id of the stored answer.\n\nArgs:\n    user: The authenticated caller.\n    engine: The process engine.\n    settings: The application settings (the flag, and when a follow-up is due).\n    task_id: The task of the output page.\n\nReturns:\n    The task's due follow-up, or an empty list. Empty for a task that the\n    caller does not own.\n\nRaises:\n    HTTPException: 404 when the follow-up is off.",
         "operationId": "list_follow_ups_api_v1_feedback_follow_ups_get",
         "parameters": [
           {
             "in": "query",
             "name": "task_id",
-            "required": false,
+            "required": true,
             "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Task Id"
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
             }
           }
         ],
@@ -18069,7 +19138,7 @@
     },
     "/api/v1/feedback/follow-ups/shown": {
       "post": {
-        "description": "Store that the browser showed follow-up questions to the caller.\n\nOnly the first show of each output is kept. A target that is not a due\nfollow-up of the caller is ignored, so the caller cannot mark an output of\nanother person.\n\nArgs:\n    body: The outputs whose question was shown.\n    user: The authenticated caller.\n    engine: The process engine.\n    settings: The application settings (the flag, and when a follow-up is due).\n\nReturns:\n    An empty 204 response.\n\nRaises:\n    HTTPException: 404 when the follow-up is off.",
+        "description": "Store that the browser showed a task's follow-up question to the caller.\n\nOnly the first show of each output is kept. A task with no due follow-up\nof the caller is ignored, so the caller cannot mark an output of another\nperson.\n\nArgs:\n    body: The task whose question was shown.\n    user: The authenticated caller.\n    engine: The process engine.\n    settings: The application settings (the flag, and when a follow-up is due).\n\nReturns:\n    An empty 204 response.\n\nRaises:\n    HTTPException: 404 when the follow-up is off.",
         "operationId": "mark_follow_ups_shown_api_v1_feedback_follow_ups_shown_post",
         "requestBody": {
           "content": {
@@ -18149,7 +19218,7 @@
         ]
       },
       "get": {
-        "description": "Return one of the caller's records.\n\nThe frontend polls this while a missing paper's resolution is pending.\n\nArgs:\n    feedback_event_id: The record.\n    user: The authenticated caller.\n    engine: The process engine.\n    settings: The application settings (feature flags).\n\nReturns:\n    The record, with its resolution for a missing paper.\n\nRaises:\n    HTTPException: 404 when the element of the record's kind is off, or\n        when the caller has no record with this id.",
+        "description": "Return one of the caller's records.\n\nAfter a missing paper's lookup has ended (its frame is on the task's\nstream), the person who reported it reads the answer here; a page that\nopens later reads it here too. The answer is the reporter's alone, so the\nframe carries ids only.\n\nArgs:\n    feedback_event_id: The record.\n    user: The authenticated caller.\n    engine: The process engine.\n    settings: The application settings (feature flags).\n\nReturns:\n    The record, with its resolution for a missing paper.\n\nRaises:\n    HTTPException: 404 when the element of the record's kind is off, or\n        when the caller has no record with this id.",
         "operationId": "get_feedback_api_v1_feedback__feedback_event_id__get",
         "parameters": [
           {
@@ -18265,6 +19334,31 @@
         "summary": "Rename Me",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/api/v1/me/events": {
+      "get": {
+        "description": "Stream the status of the runs of every task the user owns.\n\nOn connect, one ``run.status`` frame (:class:`UserRunStatusFrame`) for\neach run (a parentless walk) that is queued, running or paused, and the\ncomment line ``: replay.done``; then one frame for each change. No cursor.\nThe stream reads when a run status notice names the user, and on the slow\ntimer (the short timer with notices off). Access to each task is checked\nbefore each frame: the verdict is kept and asked again on an access notice\nfor the user or the task, and on each timer read.\n\nRaises:\n    StreamLimit: The caller already holds the most streams allowed on this\n        process (answered 429 with ``Retry-After``).",
+        "operationId": "stream_user_events_api_v1_me_events_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Stream User Events",
+        "tags": [
+          "events"
         ]
       }
     },
@@ -19097,7 +20191,7 @@
     },
     "/api/v1/tasks/{task_id}/assessments": {
       "post": {
-        "description": "Assess the shortlisted options not yet assessed at their current design.\n\nOne run: one walk for each option, a few at a time, then the report. The\naccess check runs in its own short transaction, then the opener takes the\ndispatch lock and the task row. Refused with 409 ``run_active`` (another\nwalk runs on the task), ``too_many_options`` (the shortlist holds more\nthan the run takes), ``nothing_to_assess``, ``capacity`` or\n``user_capacity``.",
+        "description": "Assess the shortlisted options not yet assessed at their current design.\n\nOne run: one walk for each option, a few at a time, then the report. The\naccess check runs in its own short transaction, then the opener takes the\ntask row and stores the run ``queued``. Refused with 409 ``run_active`` (another\nwalk runs on the task), ``too_many_options`` (the shortlist holds more\nthan the run takes), ``nothing_to_assess`` or ``user_capacity``.",
         "operationId": "post_assessments_api_v1_tasks__task_id__assessments_post",
         "parameters": [
           {
@@ -19457,9 +20551,78 @@
         ]
       }
     },
+    "/api/v1/tasks/{task_id}/check-ins/{check_in_id}/compile/{job_id}": {
+      "get": {
+        "description": "Return a compiled free-text answer to the person who asked for it.\n\nRaises:\n    ApiConflict: ``compile_pending`` while the compile still runs.\n    HTTPException: 404 for a job that is not this caller's compile of this\n        check-in, that failed, or whose token was already used.",
+        "operationId": "get_compiled_answer_api_v1_tasks__task_id__check_ins__check_in_id__compile__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "check_in_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Check In Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FreeTextCompileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Compiled Answer",
+        "tags": [
+          "check-ins"
+        ]
+      }
+    },
     "/api/v1/tasks/{task_id}/check-ins/{check_in_id}/response": {
       "post": {
-        "description": "Compile or durably answer one check-in, dispatching continuations after commit.",
+        "description": "Compile or durably answer one check-in; an answer queues the paused run again.\n\nA ``free_text`` answer is compiled by a model after the route answers: 202\nwith the job's id, then a ``checkin.compiled`` (or ``checkin.compile_failed``)\nframe on the task's stream; the person who asked reads the preview from\n``GET \u2026/compile/{job_id}``. Every other kind answers 204.",
         "operationId": "respond_to_check_in_api_v1_tasks__task_id__check_ins__check_in_id__response_post",
         "parameters": [
           {
@@ -19517,15 +20680,18 @@
           "required": true
         },
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FreeTextCompileOut"
+                  "$ref": "#/components/schemas/JobAcceptedOut"
                 }
               }
             },
             "description": "Successful Response"
+          },
+          "204": {
+            "description": "The answer is stored (every kind but `free_text`)."
           },
           "422": {
             "content": {
@@ -19978,7 +21144,7 @@
     },
     "/api/v1/tasks/{task_id}/events": {
       "get": {
-        "description": "Stream a read-graded durable replay followed by a re-authorising live tail.\n\nThe replay is authorised once by ``_snapshot``; the tail re-authorises on\nevery batch through the same read legs and ends the response the moment the\ncaller's access is gone (contract \u00a7 5). **Re-authorisation precedes every\nframe of its iteration, ephemeral ticks included** \u2014 see the loop.",
+        "description": "Stream a read-graded durable replay, then the task's events and live progress.\n\nThe replay is authorised once by ``_snapshot`` and ends with the comment\nline ``: replay.done``. After it the stream reads the database only when\nthere is something to read: a notice names the task (a new event, live\nprogress, or a change of access), or the slow timer\n(``stream_slow_seconds``) passes, the net for a lost notice. With notices\noff it reads on the short timer (``sse_poll_interval_seconds``), as before.\nThe stream keeps its last access verdict and asks the database again on\nan access notice and on each timer read; every frame, ticks included, is\nsent only while that verdict allows it, and each read is also gated by the\naccess predicate in the same statement. The response ends normally when\naccess is gone (contract \u00a7 5) or the process is stopping.\n\nRaises:\n    StreamLimit: The caller already holds the most streams allowed on this\n        process (answered 429 with ``Retry-After``).",
         "operationId": "stream_events_api_v1_tasks__task_id__events_get",
         "parameters": [
           {
@@ -20813,7 +21979,7 @@
         ]
       },
       "post": {
-        "description": "Add an option by hand: propose its design, mint it, open its option search.\n\nThe design is proposed back from the user's words (``option_design_v1``)\noutside any transaction; the option is minted *added by you* and its\noption search opened as a walk with no parent (:func:`add_option`). The\nfence is read twice: before the model call, so a refused add costs no\ncall, and again under the lock.",
+        "description": "Add an option by hand: propose its design, mint it, open its option search.\n\nAnswers 202 with a job id once the add is allowed; the model call runs\nafter the answer. The design is proposed back from the user's words\n(``option_design_v1``) outside any transaction; then the option is minted\n*added by you* and its option search opened as a walk with no parent\n(:func:`add_option`). The result arrives on the task's stream as\n``option.designed`` (with the new option's id) or ``option.design_failed``.\nThe fence is read twice: here, so a refused add costs no call and answers\nits usual error, and again under the lock when the option is minted.",
         "operationId": "post_option_api_v1_tasks__task_id__options_post",
         "parameters": [
           {
@@ -20838,11 +22004,11 @@
           "required": true
         },
         "responses": {
-          "201": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OptionAddedOut"
+                  "$ref": "#/components/schemas/JobAcceptedOut"
                 }
               }
             },
@@ -21307,7 +22473,7 @@
         ]
       },
       "patch": {
-        "description": "Apply typed edits to the current plan and persist a new approved version.\n\nOn an options-scoping task whose risk appetite changed, once the new\nversion has committed the route opens a shortlist walk that proposes the\nplaces again (task 055, P10; :func:`_open_shortlist_after_patch`) and\nnames it in ``opened_run``.",
+        "description": "Apply typed edits to the current plan and persist a new approved version.\n\nOn an options-scoping task whose risk appetite changed, once the new\nversion has committed the route opens a shortlist walk that proposes the\nplaces again (task 055, P10; :func:`_open_shortlist_after_patch`) and\nnames it in ``opened_run``.\n\nA patch that adds or rewords options needs a model to propose their\ndesigns. That one answers 202 with a job id at once; the edit is applied\nafter the model call, and its result arrives on the task's stream.",
         "operationId": "patch_plan_api_v1_tasks__task_id__plan_patch",
         "parameters": [
           {
@@ -21342,6 +22508,16 @@
             },
             "description": "Successful Response"
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAcceptedOut"
+                }
+              }
+            },
+            "description": "The patch adds or rewords options, whose designs a model proposes after the answer: the new version arrives as `plan.updated`, a failure as `plan.patch_failed`."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -21366,7 +22542,7 @@
     },
     "/api/v1/tasks/{task_id}/plan/confirm-baseline": {
       "post": {
-        "description": "Record that a plan version was confirmed, and open the longlist walk.\n\n\"Confirm plan and build longlist\" cannot be a steering event: by the time\nthe user presses it the walk has ended, and a steering event needs a\n``capability_run`` to hang on (S4, X5). So the confirmation is\n**plan-scoped** \u2014 a new approved plan version carrying\n``baseline_confirmed`` \u2014 which History already renders and which task 2's\nlonglist walk will read as its opening decision.\n\nIdempotent by construction: confirming the same ``(artefact_id,\nplan_version)`` pair that the current version already records returns that\nversion unchanged rather than minting an identical one, so a double-tap\ndoes not fill the plan's history with duplicates.\n\n**The longlist walk** (task 045, S3): once the confirmed version has\ncommitted, the route re-reads it and opens the longlist walk on it outside\nany transaction (P6: the task-row transaction is closed before the opener\ntakes the dispatch lock, the order ``create_run`` uses), returning the walk\nin ``opened_run``. On the idempotent path a version already confirmed but\nwithout a longlist walk \u2014 the opener refused, or the process died between\nthe two \u2014 opens one now rather than returning unchanged. A confirm on a\nnewer version than the last longlist's is a **rebuild** (D14): it opens a\nlonglist walk too, whose fan-out searches only entrants without a search.",
+        "description": "Record that a plan version was confirmed, and open the longlist walk.\n\n\"Confirm plan and build longlist\" cannot be a steering event: by the time\nthe user presses it the walk has ended, and a steering event needs a\n``capability_run`` to hang on (S4, X5). So the confirmation is\n**plan-scoped** \u2014 a new approved plan version carrying\n``baseline_confirmed`` \u2014 which History already renders and which task 2's\nlonglist walk will read as its opening decision.\n\nIdempotent by construction: confirming the same ``(artefact_id,\nplan_version)`` pair that the current version already records returns that\nversion unchanged rather than minting an identical one, so a double-tap\ndoes not fill the plan's history with duplicates.\n\n**The longlist walk**: once the confirmed version has\ncommitted, the route re-reads it and opens the longlist walk on it outside\nany transaction (P6: the task-row transaction is closed before the opener\ntakes the dispatch lock, the order ``create_run`` uses), returning the walk\nin ``opened_run``. On the idempotent path a version already confirmed but\nwithout a longlist walk \u2014 the opener refused, or the process died between\nthe two \u2014 opens one now rather than returning unchanged. A confirm on a\nnewer version than the last longlist's is a **rebuild** (D14): it opens a\nlonglist walk too, whose fan-out searches only entrants without a search.",
         "operationId": "confirm_baseline_api_v1_tasks__task_id__plan_confirm_baseline_post",
         "parameters": [
           {
@@ -21474,7 +22650,7 @@
     },
     "/api/v1/tasks/{task_id}/report/rewrite": {
       "post": {
-        "description": "Write the report again over the shortlisted options, with no new assessment.\n\nOne walk with the report step only (no search, screen, read, analyst or\npage call), through the same admission as Assess. Refused with 409\n``run_active``, ``nothing_to_rewrite`` (fewer than two shortlisted\noptions), ``options_not_assessed`` (a shortlisted option still needs\nassessing: Assess is the action then), ``too_many_options``,\n``capacity`` or ``user_capacity``.",
+        "description": "Write the report again over the shortlisted options, with no new assessment.\n\nOne walk with the report step only (no search, screen, read, analyst or\npage call), through the same admission as Assess. Refused with 409\n``run_active``, ``nothing_to_rewrite`` (fewer than two shortlisted\noptions), ``options_not_assessed`` (a shortlisted option still needs\nassessing: Assess is the action then), ``too_many_options``\nor ``user_capacity``.",
         "operationId": "post_report_rewrite_api_v1_tasks__task_id__report_rewrite_post",
         "parameters": [
           {
@@ -21603,7 +22779,7 @@
         ]
       },
       "post": {
-        "description": "Dispatch an approved plan off the request path and return its walk row.\n\nStarting a theory of change also names the task from the plan's question,\nunless the user has named it (task 058, round 14, as Evidence search and\noptions scoping name theirs when the question part is confirmed). Its\nTask Agent has no question part: Start is where the user confirms the\nquestion, and the plan is fixed once the draft exists (S7).",
+        "description": "Store the approved plan's walk as a ``queued`` run and return it.\n\nA worker takes the run from the queue; the answer is the stored row, so\nwhat it says and what is stored agree.\n\nStarting a theory of change also names the task from the plan's question,\nunless the user has named it (task 058, round 14, as Evidence search and\noptions scoping name theirs when the question part is confirmed). Its\nTask Agent has no question part: Start is where the user confirms the\nquestion, and the plan is fixed once the draft exists (S7).",
         "operationId": "create_run_api_v1_tasks__task_id__runs_post",
         "parameters": [
           {
@@ -21719,9 +22895,68 @@
         ]
       }
     },
+    "/api/v1/tasks/{task_id}/runs/{run_id}/cancel": {
+      "post": {
+        "description": "Cancel a run (the task owner only) and return it as it is now.\n\nA waiting or paused run ends ``aborted`` at once. A running run ends\n``aborted`` at its next step end (a wait for its child walks ends at\nonce), so the answer may still say ``running``. The cancel reaches the\nrun's child walks, and the run starts nothing after it. A run that has\nalready ended, or a second cancel, answers with the run as it is. The id\nof a child walk is not a run: it answers 404.",
+        "operationId": "cancel_task_run_api_v1_tasks__task_id__runs__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel Task Run",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
     "/api/v1/tasks/{task_id}/shortlist/note": {
       "post": {
-        "description": "Rewrite the shortlist's not-covered note for the places as they stand (round 14).\n\nOwner only. Only when the note is stale (written against other places,\nor missing beside a proposal); otherwise the shortlist comes back as it\nis. The note's one writer (:func:`write_shortlist_note`) runs with no\nchanges: it reads the plan's outcomes, the option list and the places,\nnever a document line. History says \"Policy Atlas updated the shortlist\nnote\".\n\nRaises:\n    HTTPException: 404 with no longlist, 409 while a walk runs, 503 when\n        the call fails (nothing is written).",
+        "description": "Rewrite the shortlist's not-covered note for the places as they stand.\n\nOwner only. Answers 202 with a job id once the rewrite is allowed; the\nmodel call runs after the answer. The note is rewritten only when it is\nstale (written against other places, or missing beside a proposal). It\nis written from the plan's outcomes, the option list and the places,\nnever a document line, with no changes. The call runs between two short\ntransactions and holds no lock or connection: the first reads what the\ncall is sent, the second writes the note only if the places are still\nthe ones it was written for. History says \"Policy Atlas updated the\nshortlist note\". The result arrives on the task's stream as\n``shortlist.note_written`` (``written`` says whether a note was stored)\nor ``shortlist.note_failed``.\n\nRaises:\n    HTTPException: 404 with no longlist, 409 while a walk runs.",
         "operationId": "post_shortlist_note_api_v1_tasks__task_id__shortlist_note_post",
         "parameters": [
           {
@@ -21736,11 +22971,11 @@
           }
         ],
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ShortlistOut"
+                  "$ref": "#/components/schemas/JobAcceptedOut"
                 }
               }
             },
@@ -21770,7 +23005,7 @@
     },
     "/api/v1/tasks/{task_id}/shortlist/suggest": {
       "post": {
-        "description": "Open a shortlist walk that fills the open places (Suggest more; task 055).\n\nThe access check runs in its own short transaction, then the opener takes\nthe dispatch lock and the task row itself (the order ``create_run``\nuses). Refused with 409 ``run_active``, ``capacity``, ``user_capacity``, ``plan_stale`` or\n``nothing_to_propose``, and 404 when the task has no longlist.",
+        "description": "Open a shortlist walk that fills the open places (Suggest more; task 055).\n\nThe access check runs in its own short transaction, then the opener takes\nthe task row itself and stores the walk ``queued``. Refused with 409\n``run_active``, ``user_capacity``, ``plan_stale`` or ``nothing_to_propose``,\nand 404 when the task has no longlist.",
         "operationId": "post_suggest_more_api_v1_tasks__task_id__shortlist_suggest_post",
         "parameters": [
           {
@@ -22024,7 +23259,7 @@
         ]
       },
       "post": {
-        "description": "Advance one task's durable task_agent conversation once per client turn id.\n\nTwo capabilities share this route, and everything durable about it \u2014 the\nphase-one reservation, the idempotency key, the run fences, the transaction\nthat joins the turn to the plan it approved \u2014 is shared with them. What the\ncapability picks is which Task Agent is called, which plan model validates\nwhat it returns, and which of the two draft projections the turn carries\nback (task 044, C9).\n\nA turn that arrives while an options-scoping walk is paused on its baseline\ngate is admitted, sorted, and dispatched to an answer or a decision before\nany planner call (task 044, S5). One shape crosses back into the ordinary\npath: \"change the plan\" carrying an instruction commits the decision and\nthen continues, on the *same* reserved row, as an ordinary planning turn.\n\nThe response is a stream of NDJSON lines with the chat route's rules\n(task 058, N9). Everything up to the planner call happens before the\nresponse headers are sent, so a refusal (an unknown task, a turn already\nrunning, a run in progress) is the usual JSON error. A turn settled there\n(a replay, a gate answer or decision, a longlist action) is one\n``completed`` line. A planner turn runs in its own thread: one\n``progress`` line, the reply as ``delta`` lines while it is written, then\nexactly one ``completed`` or ``failed`` line. The thread finishes and\nstores the turn even if the caller stops reading, and it holds the task's\nturn lock until it ends.",
+        "description": "Advance one task's durable task_agent conversation once per client turn id.\n\nTwo capabilities share this route, and everything durable about it \u2014 the\nphase-one reservation, the idempotency key, the run fences, the transaction\nthat joins the turn to the plan it approved \u2014 is shared with them. What the\ncapability picks is which Task Agent is called, which plan model validates\nwhat it returns, and which of the two draft projections the turn carries\nback.\n\nA turn that arrives while an options-scoping walk is paused on its baseline\ngate is admitted, sorted, and dispatched to an answer or a decision before\nany planner call. One shape crosses back into the ordinary\npath: \"change the plan\" carrying an instruction commits the decision and\nthen continues, on the *same* reserved row, as an ordinary planning turn.\n\nThe route reserves the turn's row (refusals \u2014 an unknown task, a turn\nalready running, a run in progress \u2014 are the usual JSON errors) and\nanswers 202. The rest runs in this process's job pool: the gate, the\nlonglist verbs or the planner. The planner's reply is kept on the row as it\nis written, for the caller's streams (``agent_turn.delta``); the end is one\n``agent_turn.completed`` or ``agent_turn.failed`` event on the task's log. A\nreplay of a settled turn sends its ``agent_turn.completed`` again. The\ntask's turn lock is held, in the database, until the turn ends.",
         "operationId": "create_task_agent_turn_api_v1_tasks__task_id__task_agent_turns_post",
         "parameters": [
           {
@@ -22049,15 +23284,15 @@
           "required": true
         },
         "responses": {
-          "200": {
+          "202": {
             "content": {
-              "application/x-ndjson": {
+              "application/json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/TaskAgentTurnAcceptedOut"
                 }
               }
             },
-            "description": "`application/x-ndjson`: progress/delta events followed by exactly one completed or failed terminal event."
+            "description": "Successful Response"
           },
           "422": {
             "content": {
@@ -22132,7 +23367,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/boxes": {
       "post": {
-        "description": "Add a box the user wrote (C41).",
+        "description": "Add a box the user wrote.",
         "operationId": "create_toc_box_api_v1_tasks__task_id__toc_boxes_post",
         "parameters": [
           {
@@ -22191,7 +23426,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/boxes/{box_id}": {
       "delete": {
-        "description": "Delete a box and its links; Undo restores them with their evidence (C41).",
+        "description": "Delete a box and its links; Undo restores them with their evidence.",
         "operationId": "delete_toc_box_api_v1_tasks__task_id__toc_boxes__box_id__delete",
         "parameters": [
           {
@@ -22250,7 +23485,7 @@
         ]
       },
       "patch": {
-        "description": "Edit a box's text, layer, description or how we'd know it happened (C41).",
+        "description": "Edit a box's text, layer, description or how we'd know it happened.",
         "operationId": "patch_toc_box_api_v1_tasks__task_id__toc_boxes__box_id__patch",
         "parameters": [
           {
@@ -22319,7 +23554,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/boxes/{box_id}/position": {
       "patch": {
-        "description": "Save where the user dropped a box (C47).",
+        "description": "Save where the user dropped a box.",
         "operationId": "move_toc_box_api_v1_tasks__task_id__toc_boxes__box_id__position_patch",
         "parameters": [
           {
@@ -22388,7 +23623,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/check": {
       "post": {
-        "description": "Check named links only (C40): search, pick, judge, figures, summarise.",
+        "description": "Check named links only: search, pick, judge, figures, summarise.",
         "operationId": "start_toc_link_check_api_v1_tasks__task_id__toc_check_post",
         "parameters": [
           {
@@ -22496,7 +23731,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/check/stop": {
       "post": {
-        "description": "Stop the running check before its next step; what it finished stays (C48).",
+        "description": "Stop the running check before its next step; what it finished stays.\n\nThe check's run is cancelled: the checks that waited behind it are dropped,\nand it ends ``aborted`` at its next step end, or at once from a join.",
         "operationId": "stop_toc_check_api_v1_tasks__task_id__toc_check_stop_post",
         "parameters": [
           {
@@ -22549,7 +23784,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/events/{event_id}/undo": {
       "post": {
-        "description": "Put back the state before one edit; rows changed since are skipped and named (C10).",
+        "description": "Put back the state before one edit; rows changed since are skipped and named.",
         "operationId": "undo_toc_edit_api_v1_tasks__task_id__toc_events__event_id__undo_post",
         "parameters": [
           {
@@ -22657,7 +23892,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/evidence/{evidence_id}": {
       "patch": {
-        "description": "Remove a document from its link, restore it, or set or clear the user's scores (C42).",
+        "description": "Remove a document from its link, restore it, or set or clear the user's scores.",
         "operationId": "patch_toc_evidence_api_v1_tasks__task_id__toc_evidence__evidence_id__patch",
         "parameters": [
           {
@@ -22802,7 +24037,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/history": {
       "get": {
-        "description": "Who changed what, newest first (C41). Editors only: it names people.",
+        "description": "Who changed what, newest first. Editors only: it names people.",
         "operationId": "get_toc_history_api_v1_tasks__task_id__toc_history_get",
         "parameters": [
           {
@@ -22855,7 +24090,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/layout/reset": {
       "post": {
-        "description": "Return every moved box to the computed layout (C47).",
+        "description": "Return every moved box to the computed layout.",
         "operationId": "reset_toc_layout_api_v1_tasks__task_id__toc_layout_reset_post",
         "parameters": [
           {
@@ -22897,7 +24132,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/links": {
       "post": {
-        "description": "Connect two boxes (C41). The sentence starts from the box texts.",
+        "description": "Connect two boxes. The sentence starts from the box texts.",
         "operationId": "create_toc_link_api_v1_tasks__task_id__toc_links_post",
         "parameters": [
           {
@@ -22956,7 +24191,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/links/keep": {
       "post": {
-        "description": "Keep the evidence of edited links for their new wording (C43).",
+        "description": "Keep the evidence of edited links for their new wording.",
         "operationId": "keep_toc_evidence_api_v1_tasks__task_id__toc_links_keep_post",
         "parameters": [
           {
@@ -23015,7 +24250,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/links/{link_id}": {
       "delete": {
-        "description": "Delete a link; Undo restores it with its evidence (C41).",
+        "description": "Delete a link; Undo restores it with its evidence.",
         "operationId": "delete_toc_link_api_v1_tasks__task_id__toc_links__link_id__delete",
         "parameters": [
           {
@@ -23074,7 +24309,7 @@
         ]
       },
       "patch": {
-        "description": "Edit a link's title, parts or conditions, or mark it critical (C41).",
+        "description": "Edit a link's title, parts or conditions, or mark it critical.",
         "operationId": "patch_toc_link_api_v1_tasks__task_id__toc_links__link_id__patch",
         "parameters": [
           {
@@ -23143,7 +24378,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/links/{link_id}/decide": {
       "post": {
-        "description": "Accept or reject all the new evidence Find more evidence found on one link (C44).",
+        "description": "Accept or reject all the new evidence Find more evidence found on one link.",
         "operationId": "decide_toc_pending_api_v1_tasks__task_id__toc_links__link_id__decide_post",
         "parameters": [
           {
@@ -23212,7 +24447,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/links/{link_id}/studies": {
       "post": {
-        "description": "Add a study to a link by its DOI (C42): Policy Atlas fetches, judges and adds it.\n\nA check named on the link runs with the DOI as its only search; the judge,\nfigures, classify and appraise read it as any other document, and its\njudgement is marked as added by the user.",
+        "description": "Add a study to a link by its DOI: Policy Atlas fetches, judges and adds it.\n\nA check named on the link runs with the DOI as its only search; the judge,\nfigures, classify and appraise read it as any other document, and its\njudgement is marked as added by the user.",
         "operationId": "add_toc_study_api_v1_tasks__task_id__toc_links__link_id__studies_post",
         "parameters": [
           {
@@ -23334,7 +24569,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/proposals/{proposal_id}/decide": {
       "post": {
-        "description": "Accept or reject one suggested edit, or all; accepted edits apply as the user's (C45).",
+        "description": "Accept or reject one suggested edit, or all; accepted edits apply as the user's.",
         "operationId": "decide_toc_proposal_api_v1_tasks__task_id__toc_proposals__proposal_id__decide_post",
         "parameters": [
           {
@@ -23455,7 +24690,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/report/update": {
       "post": {
-        "description": "Rewrite the titles, sentences and the report for the theory as it is now (C45).",
+        "description": "Rewrite the titles, sentences and the report for the theory as it is now.",
         "operationId": "update_toc_report_api_v1_tasks__task_id__toc_report_update_post",
         "parameters": [
           {
@@ -23521,7 +24756,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/review": {
       "post": {
-        "description": "Review the theory after edits, off the request path; the Task Agent reports (C45).",
+        "description": "Review the theory after edits, off the request path; the Task Agent reports.\n\nAnswers 202 with the job's id. ``toc.review_changed`` frames tell the stream\nwhen the review starts and when it ends; an end that did not finish well\ncarries the failure's ``code`` and ``message`` (``lost`` when the server\nthat ran it stopped).",
         "operationId": "start_toc_review_api_v1_tasks__task_id__toc_review_post",
         "parameters": [
           {
@@ -23540,11 +24775,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "title": "Response Start Toc Review Api V1 Tasks  Task Id  Toc Review Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/JobAcceptedOut"
                 }
               }
             },
@@ -23625,7 +24856,7 @@
         ]
       },
       "post": {
-        "description": "Store a user's own theory diagram and read it (increment 5, C8).\n\nThe file is checked and stored first; the slow vision call runs outside any\ntransaction. Before the draft, the transcription is stored for the Task\nAgent's next plan. Once the theory is drafted, what the diagram adds waits\nas a suggestion, and the chat gets the message and its reply here.",
+        "description": "Store a user's own theory diagram and read it (increment 5, C8).\n\nThe file is checked and stored first; then the route answers 202 with the\nread's job id and the upload's id, and the slow vision call runs after the\nanswer, outside any transaction. Before the draft, the transcription is\nstored for the Task Agent's next plan. Once the theory is drafted, what the\ndiagram adds waits as a suggestion, and the chat gets the message and its\nreply. The stream then carries ``toc.upload_read`` (with ``answered`` and\nthe counts) or ``toc.upload_failed``.",
         "operationId": "upload_toc_theory_api_v1_tasks__task_id__toc_uploads_post",
         "parameters": [
           {
@@ -23650,11 +24881,11 @@
           "required": true
         },
         "responses": {
-          "201": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TocUploadOut"
+                  "$ref": "#/components/schemas/TocUploadAcceptedOut"
                 }
               }
             },
@@ -23684,7 +24915,7 @@
     },
     "/api/v1/tasks/{task_id}/toc/uploads/{upload_id}": {
       "get": {
-        "description": "The uploaded original, to people who can read the task; never on the public leg (C8).",
+        "description": "The uploaded original, to people who can read the task; never on the public leg.",
         "operationId": "get_toc_upload_api_v1_tasks__task_id__toc_uploads__upload_id__get",
         "parameters": [
           {

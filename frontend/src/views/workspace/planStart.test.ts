@@ -1,7 +1,9 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+import { awaitJob, watchFrames } from "../../api/frameBus";
 import * as mutations from "../../api/mutations";
+import type { SseFrame } from "../../api/sseFrame";
 import * as queries from "../../api/queries";
 import { scopingStatusLine, usePlanStart, useScopingPlanStart } from "./planStart";
 
@@ -37,7 +39,31 @@ function mockMutations(patchPlan: MutationStub, startRun: MutationStub = { mutat
 // once the overlay changes" check would (correctly) treat as a new edit.
 const DIRTY_OVERLAY = { geography: "Nowhereland" };
 
+/** What a 202 job throws when its failure frame carries no message: the error the action's caller gets. */
+async function failedJob(code: string): Promise<unknown> {
+  let deliver: (frame: SseFrame) => void = () => undefined;
+  const watch = watchFrames((listener) => {
+    deliver = listener;
+    return () => undefined;
+  });
+  const failed = awaitJob(watch, "j1", "plan.updated", "plan.patch_failed").catch((error: unknown) => error);
+  deliver({ type: "plan.patch_failed", job_id: "j1", code, message: null } as unknown as SseFrame);
+  watch.stop();
+  return failed;
+}
+
 describe("usePlanStart — apply-failure copy", () => {
+  it("says its own sentence when the plan change's job failed with no message", async () => {
+    mockPlan();
+    const error = await failedJob("model_failed");
+    mockMutations({ mutate: vi.fn((_body, handlers) => handlers.onError(error)), isPending: false });
+
+    const { result } = renderHook(() => usePlanStart({ taskId: "t1", overlay: DIRTY_OVERLAY, runActive: false }));
+    act(() => result.current.start());
+
+    expect(result.current.startNotice).toBe("The plan edits couldn't be applied. Try again.");
+  });
+
   it("prefers the API's error message over generic copy", () => {
     mockPlan();
     const { startRun } = mockMutations({
@@ -55,6 +81,22 @@ describe("usePlanStart — apply-failure copy", () => {
     expect(result.current.startNotice).toBe(
       "Those plan edits couldn't be saved: Geography must be a known ISO country.",
     );
+    expect(startRun.mutate).not.toHaveBeenCalled();
+  });
+
+  it("says the plan change did not finish when its job was lost", () => {
+    mockPlan();
+    const { startRun } = mockMutations({
+      mutate: vi.fn((_body, handlers) => handlers.onError(Object.assign(new Error("Something went wrong"), { code: "lost" }))),
+      isPending: false,
+    });
+
+    const { result } = renderHook(() =>
+      usePlanStart({ taskId: "t1", overlay: DIRTY_OVERLAY, runActive: false }),
+    );
+    act(() => result.current.start());
+
+    expect(result.current.startNotice).toBe("The plan change did not finish. Try again.");
     expect(startRun.mutate).not.toHaveBeenCalled();
   });
 

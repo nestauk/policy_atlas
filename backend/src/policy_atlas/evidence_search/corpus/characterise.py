@@ -50,6 +50,7 @@ from policy_atlas.evidence_search.corpus.theme_grouping import (
     Theme,
     ThemeGroupingBackend,
 )
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -796,7 +797,7 @@ def _summary(
 
 
 def characterise_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -812,8 +813,12 @@ def characterise_scope(
     mapping. No tags or characterisation row are written until grouping fully
     succeeds; on grouping failure, ``CharacteriseFailure`` carries the coverage.
 
+    The documents are read in a short transaction, the grouping calls run with
+    no connection held, and the tags and the characterisation row are written
+    in the step's end transaction, so a stop before then leaves nothing.
+
     Args:
-        conn: Open database connection; all writes use its active transaction.
+        io: The step's database access.
         task_id: Owning task.
         run_id: Run writing the characterisation.
         context: Scope-level characterise input.
@@ -831,7 +836,8 @@ def characterise_scope(
     themes_directive, guidance = _parse_characterise_directive(
         context.context.get("characterise")
     )
-    coverage, sources = _coverage(conn, task_id=task_id, context=context)
+    with io.read() as conn:
+        coverage, sources = _coverage(conn, task_id=task_id, context=context)
     docs = [_doc_for_grouping(source) for source in sources]
     n = len(docs)
     flags: list[str] = []
@@ -890,26 +896,30 @@ def characterise_scope(
     }
     theme_payload = _theme_payload(themes, assignments, theme_ids)
     now = datetime.now(UTC)
-    _insert_theme_tags(
-        conn,
-        task_id=task_id,
-        run_id=run_id,
-        assignments=assignments,
-        theme_ids=theme_ids,
-        now=now,
-    )
-    conn.execute(
-        characterisation_result.insert().values(
-            characterisation_id=uuid.uuid4(),
+
+    def save(conn: Connection) -> None:
+        _insert_theme_tags(
+            conn,
             task_id=task_id,
-            evidence_scope_id=context.scope_id,
             run_id=run_id,
-            grouping_provenance=provenance,
-            coverage=coverage,
-            themes=theme_payload,
-            created_at=now,
+            assignments=assignments,
+            theme_ids=theme_ids,
+            now=now,
         )
-    )
+        conn.execute(
+            characterisation_result.insert().values(
+                characterisation_id=uuid.uuid4(),
+                task_id=task_id,
+                evidence_scope_id=context.scope_id,
+                run_id=run_id,
+                grouping_provenance=provenance,
+                coverage=coverage,
+                themes=theme_payload,
+                created_at=now,
+            )
+        )
+
+    io.at_end(save)
     return _summary(
         coverage=coverage,
         theme_payload=theme_payload,

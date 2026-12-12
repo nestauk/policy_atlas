@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
+from policy_atlas.core import events
 from policy_atlas.core.schema import toc_box, toc_link, toc_pathway, toc_proposal
 from policy_atlas.theory_of_change import proposals
 from policy_atlas.theory_of_change.backend import StubTocBackend
@@ -84,6 +85,7 @@ def test_accepted_edits_apply_in_order_and_a_new_box_must_come_first(
         linked = conn.execute(
             select(toc_link).where(toc_link.c.target_box_id == added.box_id)
         ).one_or_none()
+        events.flush(conn)
         lines = [entry.what for entry in history(conn, task_id)]
     assert [edit["status"] for edit in row.edits] == ["accepted", "accepted"]
     assert row.status == "closed" and linked is not None

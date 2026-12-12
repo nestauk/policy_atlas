@@ -218,6 +218,57 @@ describe("CheckInCard — option parameters", () => {
   });
 });
 
+describe("CheckInCard — a steer in your own words", () => {
+  type Handlers = { onSuccess?: (result: unknown) => void; onError?: (error: unknown) => void };
+
+  async function compile(text: string) {
+    const user = userEvent.setup();
+    renderCard(baseCheckIn({ options: [option({ id: "continue", label: "Continue" })] }));
+    await user.click(screen.getByText("Or steer in your own words", { selector: "summary" }));
+    await user.type(screen.getByRole("textbox", { name: "Or steer in your own words" }), text);
+    await user.click(screen.getByRole("button", { name: "Compile" }));
+    return user;
+  }
+
+  it("shows the compiled change once the compile is done, and confirms it with its token", async () => {
+    mutate.mockReset();
+    mutate.mockImplementationOnce((_input: unknown, handlers: Handlers) =>
+      handlers.onSuccess?.({ kind: "compiled", compiled: { render: "Foreground family support.", confirm_token: "tok-1" } }),
+    );
+    const user = await compile("Family support first");
+    expect(mutate.mock.calls[0][0]).toEqual({ checkInId: CHECK_IN_ID, body: { kind: "free_text", text: "Family support first" } });
+    expect(screen.getByRole("heading", { name: "Confirm your steer" })).toBeInTheDocument();
+    expect(screen.getByText("Foreground family support.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Apply these changes" }));
+    expect(mutate.mock.calls[1][0]).toEqual({
+      checkInId: CHECK_IN_ID,
+      body: { kind: "free_text_confirm", confirm_token: "tok-1", apply: true },
+    });
+  });
+
+  it("asks for the answer again when its compile was lost", async () => {
+    mutate.mockReset();
+    mutate.mockImplementationOnce((_input: unknown, handlers: Handlers) =>
+      handlers.onError?.(Object.assign(new Error("Something went wrong"), { code: "lost" })),
+    );
+    await compile("Family support first");
+    expect(screen.getByRole("alert")).toHaveTextContent("Your answer could not be prepared. Send it again.");
+    expect(screen.queryByRole("heading", { name: "Confirm your steer" })).toBeNull();
+  });
+
+  it.each([
+    ["already_answered", "This check-in has already been answered. Refresh to see the recorded decision."],
+    ["confirm_expired", "This confirmation has expired. Review the latest check-in and confirm again."],
+  ])("says what a compile refused with %s means", async (code, sentence) => {
+    mutate.mockReset();
+    mutate.mockImplementationOnce((_input: unknown, handlers: Handlers) =>
+      handlers.onError?.(Object.assign(new Error("The server's own words"), { code })),
+    );
+    await compile("Family support first");
+    expect(screen.getByRole("alert")).toHaveTextContent(sentence);
+  });
+});
+
 describe("CheckInCard — deterministic completion render", () => {
   it("presents a machine completion render with locked labels and keeps its raw record disclosed", () => {
     const render = "characterise: succeeded | wall_clock=12.7s | counts: appraised=12, skipped=2, internal=9";

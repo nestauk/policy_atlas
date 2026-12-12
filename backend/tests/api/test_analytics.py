@@ -16,11 +16,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api import analytics
-from policy_atlas.api.analytics import capture_run_finished
+from policy_atlas.core import events
 from policy_atlas.core.schema import task
-from tests.api.resource_support import api_client, create_task
+from tests.api.resource_support import api_client
 from tests.api.test_feedback import _problem
-from tests.helpers import delete_task_data, now
+from tests.helpers import delete_task_data, now, seed_walk
 
 Headers = dict[str, str]
 FREE_TEXT = "Free text that must stay out of PostHog."
@@ -93,6 +93,40 @@ def test_onboarding_events_and_the_person_properties(tmp_path: Path, engine: Eng
         assert FREE_TEXT not in str(sent)
 
 
+def _owned_task(engine: Engine, owner: str | None) -> uuid.UUID:
+    """Insert a task with ``owner`` (``None``: a task the CLI made)."""
+    task_id = uuid.uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            task.insert().values(
+                task_id=task_id,
+                created_at=now(),
+                name="Task",
+                status="active",
+                updated_at=now(),
+                owner_user_id=owner,
+            )
+        )
+    return task_id
+
+
+def _end_run(engine: Engine, task_id: uuid.UUID, walk_id: uuid.UUID, *, commit: bool) -> None:
+    """Append the run's end event, then commit or roll back."""
+    with engine.connect() as conn:
+        conn.begin()
+        events.append(
+            conn,
+            task_id=task_id,
+            run_id=None,
+            event_type="run.finished",
+            payload={"capability_run_id": str(walk_id)},
+        )
+        if commit:
+            conn.commit()
+        else:
+            conn.rollback()
+
+
 @pytest.mark.parametrize(
     ("status", "event"),
     [
@@ -103,48 +137,63 @@ def test_onboarding_events_and_the_person_properties(tmp_path: Path, engine: Eng
         ("interrupted", None),
     ],
 )
-def test_a_finished_run_is_an_event_for_the_owner_of_the_task(
-    tmp_path: Path,
+def test_a_run_end_is_one_event_for_the_owner_of_the_task_once_it_commits(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, status: str, event: str | None
+) -> None:
+    """Completed or failed for the task's owner, only when the end commits; an abort is neither.
+
+    With no analytics client configured, a run end sends nothing and still commits.
+    """
+    recorder = _Recorder()
+    task_id = _owned_task(engine, "owner-1")
+    try:
+        with engine.begin() as conn:
+            unsent = seed_walk(conn, task_id, capability="evidence_search", status=status).walk_id
+            walk_id = seed_walk(conn, task_id, capability="evidence_search", status=status).walk_id
+        monkeypatch.setattr(analytics, "configured_client", lambda: None)
+        _end_run(engine, task_id, unsent, commit=True)
+        monkeypatch.setattr(analytics, "configured_client", lambda: recorder)
+        _end_run(engine, task_id, walk_id, commit=False)
+        assert recorder.sent == []
+        _end_run(engine, task_id, walk_id, commit=True)
+    finally:
+        with engine.begin() as conn:
+            delete_task_data(conn, task_id)
+
+    assert recorder.sent == (
+        [
+            {
+                "event": event,
+                "distinct_id": "owner-1",
+                "properties": {"task_id": str(task_id), "status": status},
+            }
+        ]
+        if event
+        else []
+    )
+
+
+@pytest.mark.parametrize(
+    ("owner", "purpose", "parent"),
+    [(None, None, False), ("owner-1", "targeted", False), ("owner-1", None, True)],
+    ids=["task-with-no-owner", "option-search-with-no-parent", "child-walk"],
+)
+def test_a_run_the_user_did_not_start_sends_nothing(
     engine: Engine,
     monkeypatch: pytest.MonkeyPatch,
-    status: str,
-    event: str | None,
+    owner: str | None,
+    purpose: str | None,
+    parent: bool,
 ) -> None:
-    """Completed or failed for the task's owner; an abort is neither."""
-    recorder = _Recorder()
-    with api_client(tmp_path) as (client, owner, _other):
-        task_id = uuid.UUID(create_task(client, owner))
-
-        # PostHog not configured: nothing happens.
-        capture_run_finished(engine, task_id=task_id, status=status)
-        monkeypatch.setattr(analytics, "configured_client", lambda: recorder)
-        capture_run_finished(engine, task_id=task_id, status=status)
-
-    assert [sent_event["event"] for sent_event in recorder.sent] == ([event] if event else [])
-    for sent_event in recorder.sent:
-        assert sent_event["distinct_id"].startswith("owner-")
-        assert sent_event["properties"] == {"task_id": str(task_id), "status": status}
-
-
-def test_a_run_of_a_task_with_no_owner_sends_nothing(
-    engine: Engine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A task that the CLI made has no person to attribute the event to."""
+    """A CLI task, the chat verb's option search and a child walk end with no event."""
     recorder = _Recorder()
     monkeypatch.setattr(analytics, "configured_client", lambda: recorder)
-    task_id = uuid.uuid4()
-    with engine.begin() as conn:
-        conn.execute(
-            task.insert().values(
-                task_id=task_id,
-                created_at=now(),
-                name="CLI task",
-                status="active",
-                updated_at=now(),
-            )
-        )
+    task_id = _owned_task(engine, owner)
     try:
-        capture_run_finished(engine, task_id=task_id, status="succeeded")
+        with engine.begin() as conn:
+            parent_id = seed_walk(conn, task_id, status="running").walk_id if parent else None
+            walk_id = seed_walk(conn, task_id, purpose=purpose, parent=parent_id).walk_id
+        _end_run(engine, task_id, walk_id, commit=True)
     finally:
         with engine.begin() as conn:
             delete_task_data(conn, task_id)

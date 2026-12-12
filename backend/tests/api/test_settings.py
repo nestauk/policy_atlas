@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine as real_create_engine
 from sqlalchemy.engine import Engine
 
-import policy_atlas.api.app as app_module
+import policy_atlas.core.db as db_module
 from policy_atlas.api.app import create_app
 from policy_atlas.api.dev_issuer import init
 from policy_atlas.api.settings import Settings, load_settings
@@ -308,13 +308,13 @@ def test_lifespan_threads_pool_settings_into_create_engine(
 ) -> None:
     """The lifespan passes `db_pool_size`/`db_max_overflow` through to `create_engine`."""
     del engine  # forces the session migration to head before this test runs
-    captured: dict[str, object] = {}
+    captured: list[dict[str, object]] = []
 
     def _spy_create_engine(url: str, **kwargs: object) -> Engine:
-        captured["kwargs"] = kwargs
+        captured.append(kwargs)
         return real_create_engine(url, **kwargs)
 
-    monkeypatch.setattr(app_module, "create_engine", _spy_create_engine)
+    monkeypatch.setattr(db_module, "create_engine", _spy_create_engine)
 
     settings = Settings(
         "http://dev-issuer.local",
@@ -330,10 +330,11 @@ def test_lifespan_threads_pool_settings_into_create_engine(
     with TestClient(app):
         pass
 
-    kwargs = captured["kwargs"]
-    assert kwargs == {
+    # The walks' engine; the process's other engines (the tick writer) are smaller.
+    assert {
         "pool_pre_ping": True,
         "hide_parameters": True,
+        "connect_args": db_module.session_limits(),
         "pool_size": 7,
         "max_overflow": 3,
-    }
+    } in captured

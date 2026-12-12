@@ -1,0 +1,17 @@
+{
+  "_note": "ASSUMED counts, not production's: the sizes of the scratch seed used in the scaling task's database proofs. Replace every number with production's row counts (SELECT count(*) FROM <table>) before the live check. Keys starting with _ are ignored.",
+  "task": 150,
+  "capability_run": 730,
+  "source_snapshot": 2000,
+  "task_source_snapshot": 9250,
+  "event_log": 780000,
+  "intervention_outcome_finding": 27200,
+  "implementation_context_finding": 13600,
+  "intervention_profile_record": 13600,
+  "option": 600,
+  "option_relation": 320,
+  "toc_box": 775,
+  "toc_link": 1040,
+  "toc_pathway": 155,
+  "toc_item_evidence": 11600
+}

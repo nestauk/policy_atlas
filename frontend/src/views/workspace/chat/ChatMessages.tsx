@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { useApiClient } from "../../../api/queries";
 import { formatDate } from "../../../lib/dates";
-import { conflictSentences, isConflictCode } from "../../../lib/errors";
+import { apiError, conflictSentences, isConflictCode } from "../../../lib/errors";
 import { scrub } from "../../../lib/scrub";
 import type { ChatConversationRow } from "../../../store";
 import { Button } from "../../../ui/brand/Button";
@@ -412,8 +412,8 @@ function useChatChunkContext(taskId: string, citation: ChatCitation | null) {
     retry: false,
     staleTime: 5 * 60 * 1000,
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/v1/tasks/{task_id}/chunks/{chunk_id}/context", { params: { path: { task_id: taskId, chunk_id: chunkId }, query: { quote } } });
-      if (data === undefined) throw error;
+      const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/chunks/{chunk_id}/context", { params: { path: { task_id: taskId, chunk_id: chunkId }, query: { quote } } });
+      if (data === undefined) throw apiError(error, response);
       return data;
     },
   });

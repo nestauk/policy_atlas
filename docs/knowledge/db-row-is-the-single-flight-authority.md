@@ -4,8 +4,8 @@ title: Cross-process turn correctness lives in the DB row, never in process-loca
 description: Chat-turn single-flight, cancel, and capacity are all decided by the chat_turn row's status under the task row lock. Process-local locks and registries are latency optimisations only — every one of the 029 review stack's race findings was a path where local state was treated as the authority.
 tags: [chat, concurrency, single-flight, cancel, idempotency, two-phase, invariant]
 generated:
-  by: process:okf-migrate
-  at: 2026-09-24
+  by: claude-opus/5.5
+  at: 2026-12-12
 ---
 
 # Rule
@@ -36,28 +36,21 @@ Codex + the security lane found the cancel-overwrite window; the security
 lane's TOCTOU analysis showed the route pre-check and the threading.Lock
 coordinate nothing across processes (double provider spend); `/code-review`
 found the two reservation-leak paths (pre-`try` fences, registry capacity
-post-commit) and the orphaned-pending-can-never-retry dead end. Single-process
-uvicorn masks all of it today; `--workers` or ECS scale-out flips every one on.
+post-commit) and the orphaned-pending-can-never-retry dead end. A single process
+hides all of it; more than one API process (more ECS tasks, or `--workers`) exposes every one.
 
 # Watch out
 
 Every process-local registry in the chat path (`_turn_locks`, `_live_cancels`)
-is a hint, not a fence. When the workspace-cluster work multiplies API tasks,
-audit anything new that keeps per-process state about a durable row — the row
-must already tell the whole story without it.
+is a hint, not a fence. Audit anything new that keeps per-process state about a
+durable row: the row must already tell the whole story without it.
 
-045 added more of it, recorded as a **single-process deployment constraint**
-(adversarial B10/B11): the longlist and add admission's `_dispatching_tasks` /
-`_search_reservations`, the option-search abandon set, and
-`longlist_walk_exists`'s "still queued" leg, which trusts an intent record
-only if this process minted it (`created_at >= _PROCESS_STARTED`). The
-durable halves are keyed on rows (`tests/api/test_longlist_start.py`);
-the queued window is not.
-
-The corollary for capacity accounting (064a review stack, 2026-11-16): a launch
-reservation exists only to cover the window before the walk row is written, so it must be
-given back **the moment the row exists** — the row then owns the count. `start_toc_check`
-(task 054) held its reservation for the whole check, and once the per-user cap counted
-reservations as well as rows, one running check cost a person two of three slots. Every
-start surface now calls `release_when_open` after submit, and a check chained on the same
-worker reserves again for its own pre-insert window.
+Walk starts follow the same rule now. A start stores its walk as one `queued` row in the
+start's own transaction (`api/run_queue.py`, `queue_run`), so there is no window before the
+row exists and no in-process reservation to give back. The database refuses a second waiting,
+running or paused parentless walk on a task (`core/schema.py`, unique index
+`uq_capr_one_active`), and the per-person limit counts `queued` and `running` rows under a
+per-person advisory lock (`check_user_capacity`). The earlier per-process registries of
+dispatching tasks and search reservations, and the "still queued" check that trusted only
+rows this process had made, are gone. See
+[run-executor-capacity-counts-database-rows](run-executor-capacity-counts-database-rows.md).

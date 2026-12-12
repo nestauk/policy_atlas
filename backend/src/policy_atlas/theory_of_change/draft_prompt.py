@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.core.prompt_fields import sanitize_prompt_field
@@ -306,7 +306,7 @@ def build_draft_messages(
     *,
     existing_theory: str | None = None,
     problems: list[str] | None = None,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the draft call's messages.
 
     Args:
@@ -318,7 +318,7 @@ def build_draft_messages(
             retry; ``None`` on the first attempt.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     clean = {
         key: sanitize_prompt_field(value, max_chars=PLAN_FIELD_MAX)
@@ -331,7 +331,7 @@ def build_draft_messages(
         existing_block = TOC_EXISTING_THEORY_TEMPLATE.format(
             text=_fence_safe(sanitize_prompt_field(existing_theory, max_chars=EXISTING_THEORY_MAX))
         )
-    messages: list[ChatCompletionMessageParam] = [
+    messages: list[EasyInputMessageParam] = [
         {"role": "system", "content": TOC_DRAFT_SYSTEM_PROMPT},
         {
             "role": "user",

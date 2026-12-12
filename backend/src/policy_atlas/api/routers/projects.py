@@ -44,6 +44,7 @@ from policy_atlas.api.routers.access import (
     trace_admin_listing,
 )
 from policy_atlas.api.routers.common import resolve_owner_display
+from policy_atlas.core import run_status
 from policy_atlas.core.schema import (
     app_user,
     capability_run,
@@ -555,8 +556,7 @@ def archive_project(
 def _run_active(conn: Connection, task_id: uuid.UUID) -> bool:
     """Whether the task's latest run is active, as the single-task archive checks it.
 
-    Running or paused, or admitted and not yet inserted (the in-process
-    dispatch reservation): ``POST /tasks/{id}/archive`` refuses all three.
+    Queued, running or paused: ``POST /tasks/{id}/archive`` refuses all three.
     """
     latest = conn.execute(
         select(capability_run.c.status)
@@ -564,11 +564,7 @@ def _run_active(conn: Connection, task_id: uuid.UUID) -> bool:
         .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())
         .limit(1)
     ).scalar_one_or_none()
-    if latest in {"running", "paused"}:
-        return True
-    from policy_atlas.api.routers.runs import dispatch_reserved
-
-    return dispatch_reserved(task_id)
+    return latest in run_status.ACTIVE
 
 
 def _tasks_only_here(

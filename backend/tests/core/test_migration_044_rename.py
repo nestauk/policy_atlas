@@ -168,6 +168,8 @@ def _delete(engine: Engine, ids: dict[str, uuid.UUID]) -> None:
         conn.execute(task.delete().where(task.c.task_id == ids["task_id"]))
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_044_renames_the_catalog_and_moves_both_stored_values(engine: Engine) -> None:
     """Upgrade renames every object and both values; downgrade puts them all back."""
     cfg = _alembic_cfg()
@@ -295,6 +297,8 @@ def test_044_renames_the_catalog_and_moves_both_stored_values(engine: Engine) ->
         _delete(engine, ids)
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_a_diverged_catalog_fails_with_the_missing_constraint_named(engine: Engine) -> None:
     """The revision renames by name, so it checks the whole set first."""
     cfg = _alembic_cfg()

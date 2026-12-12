@@ -7,14 +7,18 @@ from dataclasses import dataclass, field
 from datetime import date
 from math import isfinite
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
+from policy_atlas.core.limits import WIDEST_CALL_SITE, Limits, Tier
 from policy_atlas.core.schema import FEATURE_KEYS
 
 #: Where full-text ingestion runs: ``in_process`` on the API's own
 #: threads (the default), or ``queued`` through the cloud queue and function.
 IngestMode = Literal["in_process", "queued"]
+#: Where walks run: ``in_process`` (the API process runs the worker loop, the
+#: default) or ``service`` (separate worker processes do; the API runs none).
+WorkerMode = Literal["in_process", "service"]
 
 #: The in-app feedback elements. Each one has its own feature flag: an element
 #: is on only when ``POLICY_ATLAS_FEEDBACK`` names it. The frontend reads the
@@ -66,7 +70,13 @@ class Settings:
         task_quota_per_year: How many tasks one person may create in any
             365 days; administrators are exempt (``TASK_QUOTA_PER_YEAR``).
         jwks_cache_ttl_seconds: Duration for which a fetched JWKS is retained.
-        sse_poll_interval_seconds: Durable-tail poll cadence for SSE clients.
+        sse_poll_interval_seconds: How often a stream reads the database when
+            notices are off (``EVENTS_NOTIFY=0``): the short timer of today.
+        stream_slow_seconds: With notices on, how often a stream reads the
+            database even when no notice came (``STREAM_SLOW_SECONDS``). It
+            bounds the longest a stream goes without a read when a notice is
+            lost, and so also the longest a person whose access was removed
+            keeps a stream open in that case.
         sse_heartbeat_seconds: Idle interval before an SSE keep-alive comment.
         db_pool_size: SQLAlchemy engine connection pool size.
         db_max_overflow: SQLAlchemy engine pool overflow above ``db_pool_size``.
@@ -101,6 +111,11 @@ class Settings:
         posthog_project_token: Public PostHog project token, optional so analytics
             configuration never prevents the API from starting.
         posthog_host: PostHog ingestion host, optional with the project token.
+        posthog_environment: The deployment each PostHog event names in its
+            ``environment`` property: ``staging`` or ``prod`` from
+            ``LANGFUSE_TRACING_ENVIRONMENT`` (the stack sets it on each service),
+            ``local`` when unset. The browser sends the same property
+            (``frontend/src/lib/analytics.ts``).
         service_role: Whether this process serves the public API or the isolated
             operations service (``POLICY_ATLAS_SERVICE_ROLE``; ``api`` by default).
         self_signup_enabled: Whether the waitlist sweep is on until an operator
@@ -129,6 +144,34 @@ class Settings:
             (``PUBLIC_API_URL``); the one-click unsubscribe header points there.
         announcement_image_bucket: The storage bucket (Amazon S3) that holds
             announcement pictures (``ANNOUNCEMENT_IMAGE_BUCKET``).
+        limits: The limits walks share in this process: model-call slots, walk
+            pool widths and how long a walk waits for its child walks. One
+            environment variable each; see :func:`limits_from_env`.
+        events_notify: Whether each appended event also sends a Postgres notice
+            (``EVENTS_NOTIFY=1``; off by default).
+        worker_mode: Where walks run (``WORKER_MODE``): ``in_process`` or
+            ``service``.
+        worker_loop: Whether a timer thread drives this process's worker
+            (heartbeat and scans). :func:`load_settings` turns it on; a test
+            builds its settings by hand and drives the worker by calling it.
+        run_resume: Whether a run whose worker died is taken by another
+            worker (``RUN_RESUME=1``) or marked interrupted (``0``, the default).
+        lease_seconds: How long a worker's run stays its own after its last
+            heartbeat (``LEASE_SECONDS``).
+        heartbeat_seconds: How often a worker writes its heartbeat
+            (``HEARTBEAT_SECONDS``).
+        claim_scan_seconds: How often a worker looks for runs to take
+            (``CLAIM_SCAN_SECONDS``).
+        claim_streak_seconds: How long a worker's own heartbeats must have
+            succeeded without a gap before it may take a run whose worker
+            died (``CLAIM_STREAK_SECONDS``).
+        run_ceiling: The most runs the whole deployment holds at once
+            (``RUN_CEILING``; by default ``run_executor_max``).
+        step_end_write_wait_seconds: How long a step-end write waits for a
+            database that cannot be reached (``STEP_END_WRITE_WAIT_SECONDS``).
+        release: The release number of the running image (``RELEASE``).
+        drain_seconds: How long a process that holds runs keeps going after it
+            is told to stop (``DRAIN_SECONDS``).
     """
 
     oidc_issuer: str
@@ -142,6 +185,7 @@ class Settings:
     task_quota_per_year: int = 50
     jwks_cache_ttl_seconds: int = 300
     sse_poll_interval_seconds: float = 0.4
+    stream_slow_seconds: float = 60.0
     sse_heartbeat_seconds: float = 15.0
     db_pool_size: int = 5
     db_max_overflow: int = 10
@@ -156,6 +200,7 @@ class Settings:
     pa_version: str | None = None
     posthog_project_token: str | None = None
     posthog_host: str | None = None
+    posthog_environment: str = "local"
     service_role: Literal["api", "ops"] = "api"
     self_signup_enabled: bool = False
     self_signup_max_per_hour: int = 100
@@ -167,6 +212,19 @@ class Settings:
     public_site_url: str | None = None
     public_api_url: str | None = None
     announcement_image_bucket: str | None = None
+    limits: Limits = field(default_factory=Limits)
+    events_notify: bool = False
+    worker_mode: WorkerMode = "in_process"
+    worker_loop: bool = False
+    run_resume: bool = False
+    lease_seconds: float = 60.0
+    heartbeat_seconds: float = 10.0
+    claim_scan_seconds: float = 15.0
+    claim_streak_seconds: float = 90.0
+    run_ceiling: int = 2
+    step_end_write_wait_seconds: float = 900.0
+    release: int = 0
+    drain_seconds: float = 300.0
 
 
 def load_settings() -> Settings:
@@ -199,6 +257,7 @@ def load_settings() -> Settings:
 
     ingest_mode = ingest_mode_from_env()
     service_role = service_role_from_env()
+    run_executor_max = _positive_int("RUN_EXECUTOR_MAX", default=2)
 
     follow_up_delay_days = _nonnegative_int("POLICY_ATLAS_FOLLOW_UP_DELAY_DAYS", default=21)
     follow_up_window_days = _positive_int("POLICY_ATLAS_FOLLOW_UP_WINDOW_DAYS", default=60)
@@ -219,11 +278,12 @@ def load_settings() -> Settings:
         oidc_jwks_path=jwks_path,
         app_origin=app_origin,
         database_url=database_url,
-        run_executor_max=_positive_int("RUN_EXECUTOR_MAX", default=2),
+        run_executor_max=run_executor_max,
         runs_per_user=_positive_int("RUNS_PER_USER", default=3),
         task_quota_per_year=_positive_int("TASK_QUOTA_PER_YEAR", default=50),
         jwks_cache_ttl_seconds=_positive_int("OIDC_JWKS_CACHE_TTL_SECONDS", default=300),
         sse_poll_interval_seconds=_positive_float("SSE_POLL_INTERVAL_SECONDS", default=0.4),
+        stream_slow_seconds=_positive_float("STREAM_SLOW_SECONDS", default=60.0),
         sse_heartbeat_seconds=_positive_float("SSE_HEARTBEAT_SECONDS", default=15.0),
         db_pool_size=_positive_int("DB_POOL_SIZE", default=5),
         db_max_overflow=_nonnegative_int("DB_MAX_OVERFLOW", default=10),
@@ -238,6 +298,7 @@ def load_settings() -> Settings:
         pa_version=_optional("POLICY_ATLAS_VERSION"),
         posthog_project_token=_optional("POSTHOG_PROJECT_TOKEN"),
         posthog_host=_optional("POSTHOG_HOST"),
+        posthog_environment=_optional("LANGFUSE_TRACING_ENVIRONMENT") or "local",
         service_role=service_role,
         self_signup_enabled=_optional("POLICY_ATLAS_SELF_SIGNUP") == "1",
         self_signup_max_per_hour=_positive_int(
@@ -251,7 +312,205 @@ def load_settings() -> Settings:
         public_site_url=public_site_url_from_env(required=service_role == "ops"),
         public_api_url=_url("PUBLIC_API_URL"),
         announcement_image_bucket=_optional("ANNOUNCEMENT_IMAGE_BUCKET"),
+        limits=limits_from_env(),
+        events_notify=_flag("EVENTS_NOTIFY"),
+        **worker_settings_from_env(run_executor_max),
     )
+
+
+def load_worker_settings() -> Settings:
+    """Load the settings a worker process needs, and no sign-in settings.
+
+    A worker serves no request, so it reads no ``OIDC_*`` or ``APP_ORIGIN``
+    variable; those fields are left empty.
+
+    Returns:
+        Settings for :func:`policy_atlas.runtime.process.build_runtime`.
+
+    Raises:
+        RuntimeError: A missing ``DATABASE_URL`` or a value that is not valid;
+            the message names the variable.
+    """
+    ingest_mode = ingest_mode_from_env()
+    run_executor_max = _positive_int("RUN_EXECUTOR_MAX", default=2)
+    return Settings(
+        oidc_issuer="",
+        oidc_client_id="",
+        oidc_jwks_url=None,
+        oidc_jwks_path=None,
+        app_origin="",
+        database_url=_required("DATABASE_URL"),
+        run_executor_max=run_executor_max,
+        db_pool_size=_positive_int("DB_POOL_SIZE", default=5),
+        db_max_overflow=_nonnegative_int("DB_MAX_OVERFLOW", default=10),
+        ingest_mode=ingest_mode,
+        ingest_queue_url=ingest_queue_url_from_env(ingest_mode),
+        posthog_project_token=_optional("POSTHOG_PROJECT_TOKEN"),
+        posthog_host=_optional("POSTHOG_HOST"),
+        posthog_environment=_optional("LANGFUSE_TRACING_ENVIRONMENT") or "local",
+        limits=limits_from_env(),
+        events_notify=_flag("EVENTS_NOTIFY"),
+        **worker_settings_from_env(run_executor_max),
+    )
+
+
+def worker_settings_from_env(run_executor_max: int) -> dict[str, Any]:
+    """Read the queue and worker settings, one environment variable each.
+
+    ==================================  =====================================
+    Variable                            Meaning (default)
+    ==================================  =====================================
+    ``WORKER_MODE``                     ``in_process`` or ``service``
+    ``RUN_RESUME``                      ``1`` takes a lost run again (``0``)
+    ``LEASE_SECONDS``                   a worker's hold after its last
+                                        heartbeat (60)
+    ``HEARTBEAT_SECONDS``               time between heartbeats (10)
+    ``CLAIM_SCAN_SECONDS``              time between looks for runs (15)
+    ``CLAIM_STREAK_SECONDS``            unbroken heartbeats before taking a
+                                        lost run (90)
+    ``RUN_CEILING``                     runs the deployment holds at once
+                                        (``RUN_EXECUTOR_MAX``)
+    ``STEP_END_WRITE_WAIT_SECONDS``     wait for an unreachable database (900)
+    ``RELEASE``                         the image's release number (0)
+    ``DRAIN_SECONDS``                   time to finish after a stop (300)
+    ==================================  =====================================
+
+    Args:
+        run_executor_max: The worker cap, the default of ``RUN_CEILING``.
+
+    Returns:
+        The fields of :class:`Settings` they set.
+
+    Raises:
+        RuntimeError: A value is not valid, or the heartbeat is too slow for
+            the lease; the message names the variable.
+    """
+    mode = _optional("WORKER_MODE")
+    if mode not in (None, "in_process", "service"):
+        raise RuntimeError("WORKER_MODE must be in_process or service")
+    lease = lease_seconds()
+    heartbeat = _positive_float("HEARTBEAT_SECONDS", default=10.0)
+    # A missed heartbeat is allowed up to half an interval late; that gap
+    # must stay under lease minus interval, or another worker could take a
+    # run whose worker is only slow.
+    if heartbeat * 2.5 >= lease:
+        raise RuntimeError(
+            "HEARTBEAT_SECONDS must be under LEASE_SECONDS / 2.5 "
+            f"(got {heartbeat} and {lease})"
+        )
+    streak = _positive_float("CLAIM_STREAK_SECONDS", default=90.0)
+    if streak < heartbeat:
+        raise RuntimeError("CLAIM_STREAK_SECONDS must be at least HEARTBEAT_SECONDS")
+    return {
+        "worker_mode": mode or "in_process",
+        "worker_loop": True,
+        "run_resume": _flag("RUN_RESUME"),
+        "lease_seconds": lease,
+        "heartbeat_seconds": heartbeat,
+        "claim_scan_seconds": _positive_float("CLAIM_SCAN_SECONDS", default=15.0),
+        "claim_streak_seconds": streak,
+        "run_ceiling": _positive_int("RUN_CEILING", default=run_executor_max),
+        "step_end_write_wait_seconds": _positive_float(
+            "STEP_END_WRITE_WAIT_SECONDS", default=900.0
+        ),
+        "release": _nonnegative_int("RELEASE", default=0),
+        "drain_seconds": _positive_float("DRAIN_SECONDS", default=300.0),
+    }
+
+
+def limits_from_env() -> Limits:
+    """Read the shared limits, one environment variable each.
+
+    A variable that is not set keeps the value the code had before it became a
+    setting (:class:`~policy_atlas.core.limits.Limits`). Counts are whole
+    numbers above zero; times are seconds above zero.
+
+    ======================================  ==================================
+    Variable                                Limit
+    ======================================  ==================================
+    ``READ_SLOTS``                          first reads in flight (12)
+    ``CLASSIFY_SLOTS``                      classifications in flight (48)
+    ``INGEST_SLOTS``                        parse jobs at once (4 to 8, by cores)
+    ``INGEST_THREADS``                      in-process ingest threads (10)
+    ``OPTION_SEARCH_WIDTH``                 option searches at once (10)
+    ``TOC_ITEM_WIDTH``                      item searches at once (8)
+    ``ASSESS_WIDTH``                        option assessments at once (5)
+    ``OPTION_SEARCH_JOIN_TIMEOUT_S``        longlist wait for searches (1,800)
+    ``TOC_JOIN_FLOOR_S``                    shortest item-search wait (1,800)
+    ``TOC_JOIN_ROUND_S``                    wait added per round (300)
+    ``ASSESS_WALK_LIMIT_S``                 one option walk's run time (5,400)
+    ``ASSESS_WAIT_CEILING_S``               an assessment's whole wait (43,200)
+    ``MODEL_CALLS_FAST``                    ``fast`` calls in flight across the
+                                            deployment (no limit)
+    ``MODEL_CALLS_STANDARD``                the same, ``standard`` (no limit)
+    ``MODEL_CALLS_FRONTIER``                the same, ``frontier`` (no limit)
+    ``MODEL_CALLS_EMBED``                   the same, embeddings (no limit)
+    ``TOKEN_DAY_CAP``                       the account's weighted tokens a day
+                                            (no guard)
+    ``TOKEN_DAY_SHARE``                     share of that cap above which new
+                                            runs wait (0.85)
+    ======================================  ==================================
+
+    A model-call limit below its tier's widest single call site
+    (``limits.WIDEST_CALL_SITE``) is refused: one run alone would pass it.
+
+    Returns:
+        The limits.
+
+    Raises:
+        RuntimeError: A value is not a number above zero; the message names
+            the variable, so the process stops at start.
+    """
+    default = Limits()
+    return Limits(
+        read_slots=_positive_int("READ_SLOTS", default=default.read_slots),
+        classify_slots=_positive_int("CLASSIFY_SLOTS", default=default.classify_slots),
+        ingest_slots=_positive_int("INGEST_SLOTS", default=default.ingest_slots),
+        ingest_threads=_positive_int("INGEST_THREADS", default=default.ingest_threads),
+        option_search_width=_positive_int(
+            "OPTION_SEARCH_WIDTH", default=default.option_search_width
+        ),
+        toc_item_width=_positive_int("TOC_ITEM_WIDTH", default=default.toc_item_width),
+        assess_width=_positive_int("ASSESS_WIDTH", default=default.assess_width),
+        option_search_join_timeout_s=_positive_float(
+            "OPTION_SEARCH_JOIN_TIMEOUT_S", default=default.option_search_join_timeout_s
+        ),
+        toc_join_floor_s=_positive_float("TOC_JOIN_FLOOR_S", default=default.toc_join_floor_s),
+        toc_join_round_s=_positive_float("TOC_JOIN_ROUND_S", default=default.toc_join_round_s),
+        assess_walk_limit_s=_positive_float(
+            "ASSESS_WALK_LIMIT_S", default=default.assess_walk_limit_s
+        ),
+        assess_wait_ceiling_s=_positive_float(
+            "ASSESS_WAIT_CEILING_S", default=default.assess_wait_ceiling_s
+        ),
+        fast_calls=_model_calls("fast"),
+        standard_calls=_model_calls("standard"),
+        frontier_calls=_model_calls("frontier"),
+        embed_calls=_model_calls("embed"),
+        token_day_cap=_positive_int("TOKEN_DAY_CAP", default=0) or None,
+        token_day_share=_share("TOKEN_DAY_SHARE", default=default.token_day_share),
+    )
+
+
+def _model_calls(tier: Tier) -> int | None:
+    """Read one tier's deployment limit of calls in flight (``MODEL_CALLS_<TIER>``)."""
+    name = f"MODEL_CALLS_{tier.upper()}"
+    if _optional(name) is None:
+        return None
+    value = _positive_int(name, default=1)
+    if value < WIDEST_CALL_SITE[tier]:
+        raise RuntimeError(
+            f"{name} must be at least {WIDEST_CALL_SITE[tier]}, the tier's widest call site"
+        )
+    return value
+
+
+def _share(name: str, *, default: float) -> float:
+    """Load a share: a number above 0 and at most 1."""
+    value = _positive_float(name, default=default)
+    if value > 1:
+        raise RuntimeError(f"{name} must be at most 1")
+    return value
 
 
 def feedback_elements_from_env() -> frozenset[str]:
@@ -461,6 +720,25 @@ def _nonnegative_int(name: str, *, default: int) -> int:
     if parsed < 0:
         raise RuntimeError(f"{name} must be a non-negative integer")
     return parsed
+
+
+def _flag(name: str) -> bool:
+    """Load an on/off environment value: ``1`` for on, ``0`` or unset for off."""
+    value = _optional(name)
+    if value is None or value == "0":
+        return False
+    if value == "1":
+        return True
+    raise RuntimeError(f"{name} must be 1 (on) or 0 (off)")
+
+
+def lease_seconds() -> float:
+    """How long a run stays its worker's after the worker's last heartbeat (``LEASE_SECONDS``).
+
+    Returns:
+        The seconds; 60 when the variable is not set.
+    """
+    return _positive_float("LEASE_SECONDS", default=60.0)
 
 
 def _positive_float(name: str, *, default: float) -> float:

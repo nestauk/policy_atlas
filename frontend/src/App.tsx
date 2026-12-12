@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "react-router";
 
 import { AuthProvider, useAuth } from "./auth";
+import { createQueryClient } from "./api/readPolicy";
 import { identifyUser } from "./lib/analytics";
 import { authenticatedRouter, publicRouter } from "./routes";
 
-export const queryClient = new QueryClient();
+export const queryClient = createQueryClient();
 
 /**
  * Pick the public splash router or the authenticated app router from auth

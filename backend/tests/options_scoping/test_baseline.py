@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 import openai
 import pytest
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
@@ -92,6 +92,7 @@ from policy_atlas.options_scoping.reads.write import (
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, spec_for
 from policy_atlas.runtime.scoping_plan import BASELINE_CONFIRM, compose_scoping
 from policy_atlas.runtime.steering import PausePoint
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import (
     now,
     seed_screening_result,
@@ -221,7 +222,7 @@ def _write(
     summary_judge: StubSynthesisBackend | None = None,
 ) -> dict[str, Any]:
     return baseline_write_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
         task_id=task_id,
         run_id=walk.run_id,
         context=_context(walk),
@@ -446,7 +447,7 @@ def test_a_sentence_the_repair_makes_own_while_it_states_a_figure_stays_flagged(
     doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
     text = "Fares rose by 15 percent."
 
-    def repair(_messages: list[ChatCompletionMessageParam]) -> WrittenRepairWire:
+    def repair(_messages: list[EasyInputMessageParam]) -> WrittenRepairWire:
         return WrittenRepairWire.model_validate(
             {"repaired": [{"id": "S2", "sentence": {"text": text, "kind": "own", "cites": []}}]}
         )
@@ -532,7 +533,7 @@ def test_a_sentence_repaired_to_empty_text_is_removed_and_counted(conn: Connecti
     cite = f"{document_handle(doc)} L1"
     failing = "Fares stubunsupported tripled."
 
-    def repair(messages: list[ChatCompletionMessageParam]) -> WrittenRepairWire:
+    def repair(messages: list[EasyInputMessageParam]) -> WrittenRepairWire:
         del messages
         return WrittenRepairWire.model_validate(
             {
@@ -584,7 +585,7 @@ _OVERSTATED = f"The {_HEADING} in brief."
 
 
 def _summary_repair(text: str) -> Any:
-    def answer(_messages: list[ChatCompletionMessageParam]) -> SummaryRepairWire:
+    def answer(_messages: list[EasyInputMessageParam]) -> SummaryRepairWire:
         return SummaryRepairWire.model_validate({"repaired": [{"key": _KEY, "summary": text}]})
 
     return answer
@@ -661,7 +662,7 @@ def test_a_summary_repair_call_that_errors_leaves_the_summary_failed_and_the_wri
     task_id, walk = _walk(conn)
     _papers(conn, task_id, walk)
 
-    def broken(_messages: list[ChatCompletionMessageParam]) -> SummaryRepairWire:
+    def broken(_messages: list[EasyInputMessageParam]) -> SummaryRepairWire:
         raise openai.APITimeoutError(request=httpx.Request("POST", "https://example.org"))
 
     backend = StubReadsBackend(
@@ -684,7 +685,7 @@ def test_a_writer_call_that_fails_in_transport_is_not_sent_again_by_the_step(
     task_id, walk = _walk(conn)
     _papers(conn, task_id, walk)
 
-    def timeout(_messages: list[ChatCompletionMessageParam]) -> BaselineWire:
+    def timeout(_messages: list[EasyInputMessageParam]) -> BaselineWire:
         raise openai.APITimeoutError(request=httpx.Request("POST", "https://example.org"))
 
     backend = StubReadsBackend(answers={"baseline_write": timeout})
@@ -701,7 +702,7 @@ def test_a_writer_call_that_fails_with_a_programming_error_is_not_sent_again(
     task_id, walk = _walk(conn)
     _papers(conn, task_id, walk)
 
-    def broken(_messages: list[ChatCompletionMessageParam]) -> BaselineWire:
+    def broken(_messages: list[EasyInputMessageParam]) -> BaselineWire:
         raise TypeError("a bug, not a stalled stream")
 
     backend = StubReadsBackend(answers={"baseline_write": broken})
@@ -715,7 +716,7 @@ def test_a_writer_call_that_fails_with_a_programming_error_is_not_sent_again(
 def _stalls_then(answers: list[BaselineWire | None]) -> Any:
     """A writer answer that goes silent mid-stream (``None``) or answers, in turn."""
 
-    def answer(_messages: list[ChatCompletionMessageParam]) -> BaselineWire:
+    def answer(_messages: list[EasyInputMessageParam]) -> BaselineWire:
         reply = answers.pop(0)
         if reply is None:
             raise httpx.ReadTimeout("no piece within the step's timeout")
@@ -724,31 +725,19 @@ def _stalls_then(answers: list[BaselineWire | None]) -> Any:
     return answer
 
 
-def test_a_writer_stream_that_goes_silent_once_is_sent_again_and_stored(
+def test_a_writer_stream_that_goes_silent_is_not_sent_again_by_the_writer(
     conn: Connection,
 ) -> None:
+    # The one retry layer under the backend's call already sent it again.
     task_id, walk = _walk(conn)
     _papers(conn, task_id, walk)
     reply = _baseline([_sentence("About it.", "own", [])])
     backend = StubReadsBackend(answers={"baseline_write": _stalls_then([None, reply])})
 
-    _write(conn, task_id, walk, backend)
-
-    assert [step for step, _ in backend.structured_calls] == ["baseline_write"] * 2
-    assert artefact_out(conn, task_id) is not None
-
-
-def test_a_writer_stream_that_goes_silent_twice_fails_the_write_after_two_calls(
-    conn: Connection,
-) -> None:
-    task_id, walk = _walk(conn)
-    _papers(conn, task_id, walk)
-    backend = StubReadsBackend(answers={"baseline_write": _stalls_then([None, None, None])})
-
     with pytest.raises(WriteFailed):
         _write(conn, task_id, walk, backend)
 
-    assert [step for step, _ in backend.structured_calls] == ["baseline_write"] * 2
+    assert [step for step, _ in backend.structured_calls] == ["baseline_write"]
 
 
 def test_a_writer_answer_with_the_wrong_sections_is_asked_for_once_more(
@@ -964,7 +953,7 @@ def test_an_own_sentence_that_states_a_fact_is_not_judged_and_not_flagged(
 def test_the_stored_search_plan_names_its_departments_and_tiers(conn: Connection) -> None:
     task_id, walk = _walk(conn)
 
-    def plan(_messages: list[ChatCompletionMessageParam]) -> BaselineSearchPlanWire:
+    def plan(_messages: list[EasyInputMessageParam]) -> BaselineSearchPlanWire:
         query = {
             "source": "overton",
             "query": "youth guarantee",
@@ -982,7 +971,7 @@ def test_the_stored_search_plan_names_its_departments_and_tiers(conn: Connection
         )
 
     baseline_search_plan_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
         task_id=task_id,
         run_id=walk.run_id,
         context=_context(walk),
@@ -1004,7 +993,7 @@ def test_a_planned_query_the_runner_would_refuse_is_dropped_and_counted(
 ) -> None:
     task_id, walk = _walk(conn)
 
-    def plan(_messages: list[ChatCompletionMessageParam]) -> BaselineSearchPlanWire:
+    def plan(_messages: list[EasyInputMessageParam]) -> BaselineSearchPlanWire:
         good = {"source": "overton", "query": "youth guarantee",
                 "government_sources_only": True, "from_year": 2020}
         return BaselineSearchPlanWire.model_validate(
@@ -1019,7 +1008,7 @@ def test_a_planned_query_the_runner_would_refuse_is_dropped_and_counted(
         )
 
     summary = baseline_search_plan_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
         task_id=task_id,
         run_id=walk.run_id,
         context=_context(walk),
@@ -1101,7 +1090,11 @@ def test_a_measures_dates_are_stored_as_dated_events_and_a_malformed_date_is_not
     )
 
     summary = measures_ledger_scope(
-        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk), backend=backend
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
+        backend=backend,
     )
 
     (row,) = conn.execute(select(baseline_measure)).all()
@@ -1151,19 +1144,26 @@ def test_the_ledger_call_gets_a_first_read_notes_quote_taken_from_its_lines(
     task_id, walk = _walk(conn)
     _document(conn, task_id, walk, ["Intro.", "The fare cap started", "in April 2024."])
 
-    def read(messages: list[ChatCompletionMessageParam]) -> Any:
+    def read(messages: list[EasyInputMessageParam]) -> Any:
         wire, _ = StubReadsBackend().first_read(messages)
         note = wire.notes[0].model_copy(update={"topic": "measures", "line_from": 2, "line_to": 3})
         return wire.model_copy(update={"notes": [note]})
 
     first_read_scope(
-        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk),
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
         backend=StubReadsBackend(read),
     )
     backend = StubReadsBackend()
 
     measures_ledger_scope(
-        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk), backend=backend
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
+        backend=backend,
     )
 
     parts = [m for step, m in backend.structured_calls if step == "measures_ledger_part"]
@@ -1220,7 +1220,11 @@ def test_the_merge_joins_and_drops_part_rows_by_id_and_stores_the_unions(
     )
 
     summary = measures_ledger_scope(
-        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk), backend=backend
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
+        backend=backend,
     )
 
     stored = {
@@ -1298,7 +1302,7 @@ def test_part_ledgers_outlast_a_failed_merge_and_a_rerun_makes_no_part_call(
         def run() -> dict[str, Any]:
             with engine.begin() as conn:
                 return measures_ledger_scope(
-                    conn,
+                    StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
                     task_id=task_id,
                     run_id=walk.run_id,
                     context=_context(walk),
@@ -1335,7 +1339,7 @@ def test_the_analysts_store_five_papers(conn: Connection) -> None:
     _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
 
     baseline_analysts_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
         task_id=task_id,
         run_id=walk.run_id,
         context=_context(walk),
@@ -1385,7 +1389,11 @@ def test_the_in_place_papers_corrections_reach_the_stored_ledger(conn: Connectio
 
     backend = StubReadsBackend(analyst=analyst)
     baseline_analysts_scope(
-        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk), backend=backend
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
+        backend=backend,
     )
 
     rows = {
@@ -1454,7 +1462,7 @@ def test_drivers_and_powers_are_stored_as_rows_and_the_writer_links_measures_to_
         return {"paper": wire.model_validate(values), "tool_calls": []}
 
     baseline_analysts_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
         task_id=task_id,
         run_id=walk.run_id,
         context=_context(walk),
@@ -1496,7 +1504,11 @@ def test_only_the_in_place_analyst_gets_the_whole_ledger_and_each_card_is_one_se
     backend = StubReadsBackend()
 
     baseline_analysts_scope(
-        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk), backend=backend
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
+        backend=backend,
     )
 
     briefs = {
@@ -1570,7 +1582,7 @@ def test_finished_papers_outlast_a_failed_analyst_and_a_rerun_makes_only_the_res
         def run() -> dict[str, Any]:
             with engine.begin() as conn:
                 return baseline_analysts_scope(
-                    conn,
+                    StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
                     task_id=task_id,
                     run_id=walk.run_id,
                     context=_context(walk),
@@ -1663,7 +1675,7 @@ def test_analysts_with_their_own_connections_read_at_the_same_time(engine: Engin
             doc = _document(conn, task_id, walk, ["Fares rose by 12 percent in 2023."])
         with engine.begin() as conn:
             baseline_analysts_scope(
-                conn,
+                StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
                 task_id=task_id,
                 run_id=walk.run_id,
                 context=_context(walk),
@@ -1736,7 +1748,10 @@ def test_a_stored_paper_whose_tool_calls_ran_out_ends_with_the_line_that_says_so
         ), "tool_calls": []}
 
     baseline_analysts_scope(
-        conn, task_id=task_id, run_id=walk.run_id, context=_context(walk),
+        StepIO.over_connection(conn, task_id=task_id, run_id=walk.run_id),
+        task_id=task_id,
+        run_id=walk.run_id,
+        context=_context(walk),
         backend=StubReadsBackend(analyst=analyst),
     )
 

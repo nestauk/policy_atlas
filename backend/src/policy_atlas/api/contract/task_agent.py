@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -786,72 +786,20 @@ class TaskAgentTurnOut(BaseModel):
     sources: list[CitedSourceOut] = Field(default_factory=list)
 
 
-class TaskAgentProgressEvent(BaseModel):
-    """What the planner is doing now, sent before its reply starts (task 058, N9).
+class TaskAgentTurnAcceptedOut(BaseModel):
+    """The 202 body of ``POST /tasks/{id}/task-agent-turns``.
+
+    The turn runs after the answer. Its result arrives on the task's event
+    stream as ``agent_turn.completed`` (or ``agent_turn.failed``), and the
+    reply's text so far as ``agent_turn.delta`` frames to the caller's streams.
 
     Args:
-        label: The user-facing activity line, such as "Drafting the plan".
+        job_id: The turn's transcript row.
+        client_turn_id: The turn's id as the browser sent it.
     """
 
-    type: Literal["progress"] = "progress"
-    label: str
-
-
-class TaskAgentDeltaEvent(BaseModel):
-    """One new piece of the planner's reply; the pieces joined are the reply.
-
-    Args:
-        text: The next piece of reply text.
-    """
-
-    type: Literal["delta"] = "delta"
-    text: str
-
-
-class TaskAgentCompletedEvent(BaseModel):
-    """The one successful last event: the finished, stored turn.
-
-    Args:
-        turn: The turn exactly as a read of it returns it.
-    """
-
-    type: Literal["completed"] = "completed"
-    turn: TaskAgentTurnOut
-
-
-class TaskAgentFailedEventError(BaseModel):
-    """Failure details that are safe to show the caller.
-
-    Args:
-        code: A stable error code (``task_agent_turn_failed``, or a conflict
-            or capacity code such as ``run_active``).
-        message: A short plain explanation.
-    """
-
-    code: str
-    message: str
-
-
-class TaskAgentFailedEvent(BaseModel):
-    """The one failed last event, sent after the response has started.
-
-    Args:
-        error: What went wrong, in public-safe terms.
-        turn_index: The failed turn's place in the conversation; the stored
-            row is marked failed and may be retried with the same client turn id.
-    """
-
-    type: Literal["failed"] = "failed"
-    error: TaskAgentFailedEventError
-    turn_index: int
-
-
-#: One NDJSON line of ``POST /tasks/{id}/task-agent-turns``:
-#: progress and delta lines, then exactly one completed or failed line.
-TaskAgentStreamEvent = Annotated[
-    TaskAgentProgressEvent | TaskAgentDeltaEvent | TaskAgentCompletedEvent | TaskAgentFailedEvent,
-    Field(discriminator="type"),
-]
+    job_id: uuid.UUID
+    client_turn_id: uuid.UUID
 
 
 class TaskAgentTranscriptTurnOut(BaseModel):

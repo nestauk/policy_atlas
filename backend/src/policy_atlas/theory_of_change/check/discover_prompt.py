@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.core.prompt_fields import sanitize_prompt_field
@@ -169,7 +169,7 @@ def build_discover_messages(
     plan: dict[str, object],
     theory: dict[str, object],
     documents: list[dict[str, object]],
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble one discover batch's messages.
 
     Args:
@@ -180,7 +180,7 @@ def build_discover_messages(
             ``abstract``.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     rendered = "\n".join(
         _DOCUMENT_TEMPLATE.format(
@@ -306,7 +306,7 @@ def build_consolidate_messages(
     proposals: list[dict[str, object]],
     max_success: int,
     max_failure: int,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the consolidate call's messages.
 
     Args:
@@ -319,7 +319,7 @@ def build_consolidate_messages(
         max_failure: New failure pathways allowed.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     system = TOC_CONSOLIDATE_SYSTEM_PROMPT.replace("{max_success}", str(max_success)).replace(
         "{max_failure}", str(max_failure)

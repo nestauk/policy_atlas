@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import time
 import uuid
@@ -12,9 +11,10 @@ from pathlib import Path
 from typing import Any, cast
 
 import httpx
+import jwt
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.app import create_app
@@ -23,6 +23,7 @@ from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import (
     FEATURE_KEYS,
     capability_run,
+    event_log,
     option_membership,
     project_membership,
     task,
@@ -34,6 +35,10 @@ from tests.helpers import delete_task_data, now
 #: The scoping question the stub scoping Task Agent is driven with.
 SCOPING_TASK_NAME = "Youth employment options"
 SCOPING_TASK_QUESTION = "What could reduce the number of young people not in work?"
+
+
+_ISSUER = "http://dev-issuer.local"
+_CLIENT_ID = "resource-router-test"
 
 
 @contextmanager
@@ -57,8 +62,8 @@ def api_client(
     """
     key_dir = tmp_path / "issuer"
     settings = Settings(
-        "http://dev-issuer.local",
-        "resource-router-test",
+        _ISSUER,
+        _CLIENT_ID,
         None,
         init(key_dir),
         "http://app.example.test",
@@ -82,6 +87,25 @@ def api_client(
         app.dependency_overrides.update(overrides)
     with TestClient(app, raise_server_exceptions=False) as client:
         yield client, {"Authorization": f"Bearer {owner}"}, {"Authorization": f"Bearer {other}"}
+
+
+def renewed(headers: dict[str, str], tmp_path: Path) -> dict[str, str]:
+    """Return bearer headers with a fresh token for the same user as ``headers``.
+
+    For a request sent after slow in-process work (a whole walk): the tokens
+    :func:`api_client` mints live 60 seconds from its start.
+
+    Args:
+        headers: Headers :func:`api_client` yielded.
+        tmp_path: The same temporary directory given to :func:`api_client`.
+
+    Returns:
+        Authorization headers for the same subject.
+    """
+    token = headers["Authorization"].removeprefix("Bearer ")
+    subject = jwt.decode(token, options={"verify_signature": False})["sub"]
+    fresh = mint_token(subject, _ISSUER, _CLIENT_ID, 60, tmp_path / "issuer")
+    return {"Authorization": f"Bearer {fresh}"}
 
 
 def create_task(
@@ -116,41 +140,92 @@ def create_scoping_task(client: TestClient, headers: dict[str, str]) -> str:
 
 
 class TurnResponse:
-    """A posted Task Agent turn, read the way the client reads it (task 058, N9).
+    """A posted Task Agent turn, read the way the client reads it.
 
-    The turn route answers with NDJSON lines (``progress``, ``delta``, then one
-    ``completed`` or ``failed``) once the turn is admitted, and with the usual
-    JSON error before that. :meth:`json` hides the difference for tests that
-    only care about the outcome: the completed turn, the failed line, or the
-    JSON error body.
+    The turn route answers 202 once the turn is admitted, and the usual JSON
+    error before that. The turn's end then arrives on the task's stream as an
+    ``agent_turn.completed`` or ``agent_turn.failed`` frame, whose event this
+    reads from the log. :meth:`json` hides the difference for tests that only
+    care about the outcome: the completed turn, the failure, or the JSON error.
 
-    Args:
-        response: The raw HTTP response.
+    Attributes:
+        status_code: The route's answer (202 when the turn was admitted).
+        ended: The ending event's payload, for an admitted turn.
     """
 
-    def __init__(self, response: httpx.Response) -> None:
+    def __init__(self, response: httpx.Response, ended: dict[str, Any] | None) -> None:
         self.raw = response
         self.status_code = response.status_code
         self.text = response.text
         self.headers = response.headers
-        streamed = response.headers.get("content-type", "").startswith("application/x-ndjson")
-        self.events: list[dict[str, Any]] = (
-            [json.loads(line) for line in response.text.splitlines() if line.strip()]
-            if streamed
-            else []
-        )
+        self.ended = ended
+
+    @property
+    def completed(self) -> bool:
+        """Whether the admitted turn completed."""
+        return self.ended is not None and "turn" in self.ended
 
     def json(self) -> Any:
-        """The completed turn, the failed line, or the JSON error body."""
-        if not self.events:
+        """The completed turn, the failure (``error.code``), or the JSON error body."""
+        if self.ended is None:
             return self.raw.json()
-        last = self.events[-1]
-        return last["turn"] if last["type"] == "completed" else last
+        if "turn" in self.ended:
+            return self.ended["turn"]
+        return {"error": {"code": self.ended["code"]}, "turn_index": self.ended["turn_index"]}
+
+
+def _last_turn_event(engine: Engine, task_id: uuid.UUID) -> int:
+    with engine.connect() as conn:
+        return int(
+            conn.execute(
+                select(func.coalesce(func.max(event_log.c.sequence), 0)).where(
+                    event_log.c.task_id == task_id
+                )
+            ).scalar_one()
+        )
+
+
+def _turn_end(
+    engine: Engine, task_id: uuid.UUID, client_turn_id: str, after: int
+) -> dict[str, Any]:
+    """Wait for the event that ends the turn, written after sequence ``after``."""
+    deadline = time.monotonic() + 60
+    while True:
+        with engine.connect() as conn:
+            payloads = conn.execute(
+                select(event_log.c.payload)
+                .where(event_log.c.task_id == task_id)
+                .where(event_log.c.sequence > after)
+                .where(event_log.c.event_type.in_(("agent_turn.completed", "agent_turn.failed")))
+                .order_by(event_log.c.sequence)
+            ).scalars().all()
+        found = [p for p in payloads if p.get("client_turn_id") == client_turn_id]
+        if found:
+            return dict(found[-1])
+        assert time.monotonic() < deadline, "the turn did not end"
+        time.sleep(0.02)
+
+
+_engine: Engine | None = None
+
+
+def _support_engine() -> Engine:
+    global _engine
+    if _engine is None:
+        _engine = create_engine(os.environ["DATABASE_URL"])
+    return _engine
 
 
 def post_turn(client: TestClient, url: str, **kwargs: Any) -> TurnResponse:
-    """Post to a Task Agent turn URL and wrap the answer as a :class:`TurnResponse`."""
-    return TurnResponse(cast(httpx.Response, client.post(url, **kwargs)))
+    """Post to a Task Agent turn URL and wait for the turn's end, as the stream sends it."""
+    task_id = uuid.UUID(url.split("/tasks/")[1].split("/")[0])
+    client_turn_id = str((kwargs.get("json") or {}).get("client_turn_id"))
+    engine = _support_engine()
+    after = _last_turn_event(engine, task_id)
+    response = cast(httpx.Response, client.post(url, **kwargs))
+    if response.status_code != 202:
+        return TurnResponse(response, None)
+    return TurnResponse(response, _turn_end(engine, task_id, client_turn_id, after))
 
 
 def task_agent_turn(
@@ -175,8 +250,8 @@ def task_agent_turn_ok(
 ) -> dict[str, Any]:
     """Post one Task Agent turn, require a completed turn and return it."""
     response = task_agent_turn(client, headers, task_id, message)
-    assert response.status_code == 200, response.text
-    assert response.events and response.events[-1]["type"] == "completed", response.text
+    assert response.status_code == 202, response.text
+    assert response.completed, response.ended
     return dict(response.json())
 
 

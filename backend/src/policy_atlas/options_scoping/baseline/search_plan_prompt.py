@@ -14,7 +14,7 @@ import json
 from collections.abc import Sequence
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 BASELINE_SEARCH_PLAN_PROMPT_VERSION = "baseline_search_plan_v2"
@@ -111,7 +111,7 @@ TODAY: {today}
 
 def build_baseline_search_plan_messages(
     *, question: str, where: str, outcomes: Sequence[str], today: str
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the baseline search plan call's prompt.
 
     Args:
@@ -121,7 +121,7 @@ def build_baseline_search_plan_messages(
         today: Today's date, ISO.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": BASELINE_SEARCH_PLAN_SYSTEM_PROMPT},

@@ -18,7 +18,9 @@ from datetime import date
 from typing import Any
 
 import structlog
+from sqlalchemy import cast as sa_cast
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection
 
 from policy_atlas.core.prompt_fields import scrub_nul
@@ -39,6 +41,7 @@ from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import call_with_retry
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -93,8 +96,30 @@ def _summary(stored: dict[str, Any], **extra: Any) -> dict[str, Any]:
     }
 
 
+def merge_scope_context(
+    conn: Connection, *, task_id: uuid.UUID, scope_id: uuid.UUID, values: dict[str, Any]
+) -> None:
+    """Set keys of an intent record's context, leaving its other keys as they are now.
+
+    A merge in the database, not a write-back of a copy read earlier, so a key
+    another writer set meanwhile is kept.
+
+    Args:
+        conn: Open connection inside a write transaction.
+        task_id: The task.
+        scope_id: The intent record.
+        values: The keys to set.
+    """
+    conn.execute(
+        evidence_scope.update()
+        .where(evidence_scope.c.evidence_scope_id == scope_id)
+        .where(evidence_scope.c.task_id == task_id)
+        .values(context=evidence_scope.c.context.op("||")(sa_cast(values, JSONB)))
+    )
+
+
 def baseline_search_plan_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -104,7 +129,9 @@ def baseline_search_plan_scope(
     """Plan the baseline's searches and store the plan on the scope.
 
     Args:
-        conn: The component's connection; every write happens on it.
+        io: The step's database access. It reads
+            in a short transaction, calls holding no connection, and merges the
+            plan into the scope's context with the step's end.
         task_id: The scoping task.
         run_id: This component run.
         context: The walk's intent record (the scope).
@@ -118,16 +145,17 @@ def baseline_search_plan_scope(
     Raises:
         RuntimeError: If the call fails, or plans no query, after its retry.
     """
-    scope_context = dict(
-        conn.execute(
-            select(evidence_scope.c.context)
-            .where(evidence_scope.c.evidence_scope_id == context.scope_id)
-            .where(evidence_scope.c.task_id == task_id)
-        ).scalar_one()
-    )
-    if isinstance(scope_context.get(SEARCH_PLAN_KEY), dict):
-        return _summary(scope_context[SEARCH_PLAN_KEY], already_planned=True)
-    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+    with io.read() as conn:
+        scope_context = dict(
+            conn.execute(
+                select(evidence_scope.c.context)
+                .where(evidence_scope.c.evidence_scope_id == context.scope_id)
+                .where(evidence_scope.c.task_id == task_id)
+            ).scalar_one()
+        )
+        if isinstance(scope_context.get(SEARCH_PLAN_KEY), dict):
+            return _summary(scope_context[SEARCH_PLAN_KEY], already_planned=True)
+        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
     messages = build_baseline_search_plan_messages(
         question=plan.question,
         where=plan.where.text,
@@ -164,11 +192,10 @@ def baseline_search_plan_scope(
     ]
     groups, dropped = runnable_groups(groups)
     stored = {"prompt_version": BASELINE_SEARCH_PLAN_PROMPT_VERSION, "groups": groups}
-    conn.execute(
-        evidence_scope.update()
-        .where(evidence_scope.c.evidence_scope_id == context.scope_id)
-        .where(evidence_scope.c.task_id == task_id)
-        .values(context={**scope_context, SEARCH_PLAN_KEY: stored})
+    io.at_end(
+        lambda conn: merge_scope_context(
+            conn, task_id=task_id, scope_id=context.scope_id, values={SEARCH_PLAN_KEY: stored}
+        )
     )
     summary = _summary(stored, queries_dropped=dropped, usage_totals=usage.payload())
     log.info("baseline_search_plan.stored", groups=summary["groups"], queries=summary["queries"])

@@ -30,6 +30,7 @@ import structlog
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.core import events
+from policy_atlas.runtime import fencing
 
 log = structlog.get_logger()
 
@@ -229,11 +230,14 @@ def emit_standalone(
     """
     if run_id is None:
         raise ValueError(_NO_RUN_ID_INVARIANT.format(event_type=event_type))
-    with engine.begin() as conn:
-        return emit(
+    return fencing.fenced_write(
+        engine,
+        lambda conn: emit(
             conn,
             task_id=task_id,
             run_id=run_id,
             event_type=event_type,
             payload=payload,
-        )
+        ),
+        name=event_type,
+    )

@@ -9,7 +9,7 @@ is the system of record. The Langfuse score is written after the commit. A
 failure of the mirror is logged and does not fail the request.
 
 The three-week follow-up (``use_outcome``) has two more routes: the read of
-the caller's due follow-ups, and the mark that one was shown. The rule for
+the caller's due follow-up on one task, and the mark that one was shown. The rule for
 "due" is in :mod:`policy_atlas.api.follow_up`.
 
 A problem report is also emailed after the response: one copy to the team
@@ -23,8 +23,6 @@ import html
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FutureTimeout
-from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Annotated, Any, NamedTuple, get_args
 
@@ -32,9 +30,10 @@ import structlog
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from langfuse import Langfuse
 from sqlalchemy import or_, select, true
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection, Engine, RowMapping
 from sqlalchemy.exc import IntegrityError
 
+from policy_atlas.api import model_jobs
 from policy_atlas.api.analytics import capture_event
 from policy_atlas.api.auth import AuthenticatedUser
 from policy_atlas.api.contract.feedback import (
@@ -70,15 +69,17 @@ from policy_atlas.api.contract.feedback import (
 from policy_atlas.api.deps import (
     get_current_user,
     get_engine,
+    get_job_executor,
     get_langfuse_client,
     get_optional_mail_settings,
     get_optional_mailer,
     get_paper_lookup,
+    get_process_id,
     get_settings,
 )
 from policy_atlas.api.follow_up import (
     active_record_id,
-    follow_ups,
+    follow_up,
     is_due,
     latest_output,
     mark_shown,
@@ -97,6 +98,7 @@ from policy_atlas.api.rated_outputs import (
 )
 from policy_atlas.api.read_models.repository import _effective_screens
 from policy_atlas.api.routers.access import NOT_FOUND_DETAIL, accessible_task
+from policy_atlas.api.run_queue import run_end_facts
 from policy_atlas.api.settings import Settings
 from policy_atlas.core import tracing
 from policy_atlas.core.feedback import (
@@ -237,15 +239,6 @@ SCREEN_COMPONENT = {1: "screen_abstract", 2: "screen_full"}
 SCREENING_OVERRIDE_SCORE = 1.0
 #: The Langfuse score value of a strength flag: the user disagrees.
 STRENGTH_FLAG_SCORE = -1.0
-#: How long a missing-paper submit waits for its resolution, in seconds (the
-#: brief: "synchronous if <1.5s, else async with a pending state").
-RESOLVE_BUDGET_S = 1.5
-#: Worker threads that resolve missing papers. Each one holds an OpenAlex
-#: call, so a small pool is enough.
-MISSING_PAPER_WORKERS = 2
-_RESOLVER_POOL = ThreadPoolExecutor(
-    max_workers=MISSING_PAPER_WORKERS, thread_name_prefix="missing-paper"
-)
 
 
 class _Prepared(NamedTuple):
@@ -349,28 +342,49 @@ def _require_record_element(
     _require_element(settings, element)
 
 
-def _resolve_within_budget(
+def _start_lookup(
     engine: Engine,
+    executor: ThreadPoolExecutor,
+    process_id: uuid.UUID,
     langfuse: Langfuse | None,
     lookup: PaperLookup | None,
+    *,
+    task_id: uuid.UUID,
     feedback_event_id: uuid.UUID,
-) -> None:
-    """Start the resolution of a missing paper and wait up to the time budget.
+    user_id: str,
+) -> uuid.UUID:
+    """Store the lookup of a missing paper as a job, and start it after the answer.
 
-    Over :data:`RESOLVE_BUDGET_S` the caller's response says pending and the
-    worker thread goes on.
+    The job writes the answer to the record's resolution row, then its end goes
+    on the task's stream: ``feedback.paper_resolved``, or
+    ``feedback.paper_failed`` when the paper could not be looked up.
 
     Args:
         engine: The process engine.
+        executor: The process's pool for jobs.
+        process_id: The process that runs the job.
         langfuse: The Langfuse client, or ``None`` when tracing is off.
         lookup: The OpenAlex lookups, or ``None`` when no key is configured.
+        task_id: The task of the record.
         feedback_event_id: The ``missing_paper`` record.
+        user_id: The caller.
+
+    Returns:
+        The job's id.
     """
-    resolving = _RESOLVER_POOL.submit(
-        resolve_and_store, engine, langfuse, lookup, feedback_event_id=feedback_event_id
+    def resolve() -> None:
+        resolve_and_store(engine, langfuse, lookup, feedback_event_id=feedback_event_id)
+
+    return model_jobs.start(
+        engine,
+        executor,
+        kind="paper_lookup",
+        task_id=task_id,
+        user_id=user_id,
+        process_id=process_id,
+        subject_id=feedback_event_id,
+        work=resolve,
     )
-    with suppress(FutureTimeout):
-        resolving.result(timeout=RESOLVE_BUDGET_S)
 
 
 def _require_use_intent(
@@ -392,14 +406,31 @@ def _require_use_intent(
     _require_element(settings, USE_INTENT_RULES[capability].element)
 
 
+def _latest_run(conn: Connection, task_id: uuid.UUID) -> RowMapping | None:
+    """Return the newest user-facing run row of a task, or ``None`` when it has none."""
+    return (
+        conn.execute(
+            select(
+                capability_run.c.capability_run_id,
+                capability_run.c.status,
+                capability_run.c.stop_reason,
+                capability_run.c.crash_resumes,
+            )
+            .where(capability_run.c.task_id == task_id)
+            .order_by(
+                capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc()
+            )
+            .limit(1)
+        )
+        .mappings()
+        .one_or_none()
+    )
+
+
 def _latest_run_id(conn: Connection, task_id: uuid.UUID) -> uuid.UUID | None:
     """Return the newest user-facing run of a task, or ``None`` when it has none."""
-    return conn.execute(
-        select(capability_run.c.capability_run_id)
-        .where(capability_run.c.task_id == task_id)
-        .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())
-        .limit(1)
-    ).scalar_one_or_none()
+    run = _latest_run(conn, task_id)
+    return run["capability_run_id"] if run is not None else None
 
 
 def _run_of_report(
@@ -495,14 +526,21 @@ def _citation_flag(conn: Connection, body: CitationFlagIn, user_id: str) -> _Pre
 
 
 def _problem_report(conn: Connection, body: ProblemReportIn, user_id: str) -> _Prepared:
-    """Prepare a problem report (element E). The trace is the newest component run's."""
+    """Prepare a problem report (element E). The trace is the newest component run's.
+
+    Why the run ended and whether a stop was asked for are read from the run's
+    row, as the run read gives them, and stored only when set.
+    """
     run_id = None
+    where = body.model_dump(
+        include={"problem_kind", "page", "step_reached", "step_status"}, exclude_defaults=True
+    )
     if body.task_id is not None:
         accessible_task(conn, task_id=body.task_id, user_id=user_id, include_archived=True)
-        run_id = _latest_run_id(conn, body.task_id)
-    where = body.model_dump(
-        include={"problem_kind", "page", "step_reached", "step_status"}, exclude_none=True
-    )
+        run = _latest_run(conn, body.task_id)
+        if run is not None:
+            run_id = run["capability_run_id"]
+            where |= {k: v for k, v in run_end_facts(run).items() if v}
     payload = {
         **where,
         "description": body.description,
@@ -530,6 +568,8 @@ def email_problem_report(
     *,
     feedback_event_id: uuid.UUID,
     run_id: uuid.UUID | None,
+    end_reason: str | None,
+    stop_requested: bool,
     pa_version: str | None,
     team_address: str,
     user_address: str | None,
@@ -546,6 +586,8 @@ def email_problem_report(
         body: The report as the user sent it.
         feedback_event_id: The stored ``feedback_event`` row of the report.
         run_id: The run the report is about, if there is one.
+        end_reason: Why that run ended, when the run read names it.
+        stop_requested: Whether a person asked that run to stop.
         pa_version: The version of the running application, if known.
         team_address: The team inbox, which gets every report.
         user_address: The address on the user's account, or ``None``. The user
@@ -558,7 +600,18 @@ def email_problem_report(
         "Report": str(feedback_event_id),
         "Reported by": reporter,
         "Page": body.page,
-        "Step reached": " · ".join(filter(None, (body.step_reached, body.step_status))) or "None",
+        "Step reached": " · ".join(
+            filter(
+                None,
+                (
+                    body.step_reached,
+                    body.step_status,
+                    end_reason,
+                    "stop requested" if stop_requested else None,
+                ),
+            )
+        )
+        or "None",
         "Run": str(run_id) if run_id is not None else "No run",
         "Version": pa_version or "unknown",
         "Browser": body.client.browser,
@@ -1106,7 +1159,9 @@ def _feedback_out(row: Any) -> FeedbackOut:
         if row["kind"] == "missing_paper"
         else None
     )
-    record = {key: row[key] for key in FeedbackOut.model_fields if key != "resolution"}
+    record = {
+        key: row[key] for key in FeedbackOut.model_fields if key not in ("resolution", "job_id")
+    }
     return FeedbackOut.model_validate({**record, "resolution": resolution})
 
 
@@ -1158,16 +1213,17 @@ def submit_feedback(
     mailer: Annotated[Mailer | None, Depends(get_optional_mailer)],
     mail_settings: Annotated[MailSettings | None, Depends(get_optional_mail_settings)],
     background: BackgroundTasks,
+    executor: Annotated[ThreadPoolExecutor, Depends(get_job_executor)],
+    process_id: Annotated[uuid.UUID, Depends(get_process_id)],
 ) -> FeedbackOut:
     """Store one feedback record, then mirror it as a Langfuse score.
 
     For a toggle kind, a second submit for the same target replaces the first:
     the earlier record is retracted and its score is deleted.
 
-    A missing-paper report is resolved on a worker thread. The request waits
-    for the answer up to :data:`RESOLVE_BUDGET_S`; after that the response has
-    a pending resolution, and ``GET /api/v1/feedback/{id}`` has the answer
-    when the resolver is done.
+    A missing-paper report answers at once with a pending resolution and the
+    ``job_id`` of its lookup. The lookup runs as a stored job; its end arrives
+    on the task's stream, and ``GET /api/v1/feedback/{id}`` then has the answer.
 
     Args:
         body: The validated record of one kind.
@@ -1181,6 +1237,8 @@ def submit_feedback(
         mailer: The mailer, or ``None`` when the sender settings are unset.
         mail_settings: The sender settings; the reply address is the team inbox.
         background: Runs the problem report emails after the response.
+        executor: The process's pool for jobs (a missing paper's lookup).
+        process_id: The process that runs the jobs this route starts.
 
     Returns:
         The stored record.
@@ -1215,9 +1273,8 @@ def submit_feedback(
                         if found.resolution is None or found.resolution.failure_stage is not None:
                             return found
                         # Still pending (OpenAlex was down, or the first
-                        # resolver is slow): this submit is the retry. It runs
-                        # after this transaction, so that the wait for the
-                        # resolver does not hold a database connection.
+                        # lookup is slow): this submit is the retry. Its job is
+                        # stored after this transaction.
                         pending_retry = earlier
                         break
                 recorded = record_feedback(
@@ -1248,9 +1305,10 @@ def submit_feedback(
                 raise
 
     if pending_retry is not None:
-        _resolve_within_budget(engine, langfuse, lookup, pending_retry)
-        with engine.connect() as conn:
-            return _read_feedback(conn, pending_retry, user.user_id)
+        assert isinstance(body, MissingPaperIn)
+        return _with_lookup(
+            engine, executor, process_id, langfuse, lookup, body, pending_retry, user.user_id
+        )
 
     # PostHog gets the kind and the surface only. No payload, so no free text.
     capture_event(
@@ -1288,15 +1346,56 @@ def submit_feedback(
                 body,
                 feedback_event_id=recorded.feedback_event_id,
                 run_id=prepared.capability_run_id,
+                end_reason=prepared.score_metadata.get("end_reason"),
+                stop_requested=bool(prepared.score_metadata.get("stop_requested")),
                 pa_version=settings.pa_version,
                 team_address=mail_settings.reply_to,
                 user_address=user_email,
                 reporter=user_email or user.user_id,
             )
     if isinstance(body, MissingPaperIn):
-        _resolve_within_budget(engine, langfuse, lookup, recorded.feedback_event_id)
+        return _with_lookup(
+            engine,
+            executor,
+            process_id,
+            langfuse,
+            lookup,
+            body,
+            recorded.feedback_event_id,
+            user.user_id,
+        )
     with engine.connect() as conn:
         return _read_feedback(conn, recorded.feedback_event_id, user.user_id)
+
+
+def _with_lookup(
+    engine: Engine,
+    executor: ThreadPoolExecutor,
+    process_id: uuid.UUID,
+    langfuse: Langfuse | None,
+    lookup: PaperLookup | None,
+    body: MissingPaperIn,
+    feedback_event_id: uuid.UUID,
+    user_id: str,
+) -> FeedbackOut:
+    """Read a pending missing-paper record, and start its lookup.
+
+    The record is read before the job starts, so the answer is always the
+    pending one, with the job's id.
+    """
+    with engine.connect() as conn:
+        record = _read_feedback(conn, feedback_event_id, user_id)
+    job_id = _start_lookup(
+        engine,
+        executor,
+        process_id,
+        langfuse,
+        lookup,
+        task_id=body.task_id,
+        feedback_event_id=feedback_event_id,
+        user_id=user_id,
+    )
+    return record.model_copy(update={"job_id": job_id})
 
 
 @router.get("", response_model=FeedbackListOut)
@@ -1370,37 +1469,33 @@ def list_follow_ups(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
     settings: Annotated[Settings, Depends(get_settings)],
-    task_id: uuid.UUID | None = None,
+    task_id: uuid.UUID,
 ) -> FollowUpListOut:
-    """List the follow-up questions that are due for the caller.
+    """List the follow-up question of one task that is due for the caller.
 
-    The tasks list reads it with no ``task_id``. An output page reads it with
-    its ``task_id``.
+    The output page reads it. The follow-up is returned while it is due,
+    answered or not, with the id of the stored answer.
 
     Args:
         user: The authenticated caller.
         engine: The process engine.
         settings: The application settings (the flag, and when a follow-up is due).
-        task_id: Read one task only. Its follow-up is then returned while it
-            is due, answered or not, with the id of the stored answer.
+        task_id: The task of the output page.
 
     Returns:
-        The due follow-ups of tasks that the caller owns, newest output first.
-        Empty for a task that the caller does not own.
+        The task's due follow-up, or an empty list. Empty for a task that the
+        caller does not own.
 
     Raises:
         HTTPException: 404 when the follow-up is off.
     """
     _require_element(settings, "use_follow_up")
     with engine.connect() as conn:
-        due = follow_ups(conn, settings, user.user_id, task_id=task_id)
+        due = follow_up(conn, settings, user.user_id, task_id)
+    if due is None:
+        return FollowUpListOut(data=[])
     return FollowUpListOut(
-        data=[
-            FollowUpOut.model_validate(
-                {**follow_up._asdict(), **follow_up.output._asdict()}
-            )
-            for follow_up in due
-        ]
+        data=[FollowUpOut.model_validate({**due._asdict(), **due.output._asdict()})]
     )
 
 
@@ -1411,14 +1506,14 @@ def mark_follow_ups_shown(
     engine: Annotated[Engine, Depends(get_engine)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> Response:
-    """Store that the browser showed follow-up questions to the caller.
+    """Store that the browser showed a task's follow-up question to the caller.
 
-    Only the first show of each output is kept. A target that is not a due
-    follow-up of the caller is ignored, so the caller cannot mark an output of
-    another person.
+    Only the first show of each output is kept. A task with no due follow-up
+    of the caller is ignored, so the caller cannot mark an output of another
+    person.
 
     Args:
-        body: The outputs whose question was shown.
+        body: The task whose question was shown.
         user: The authenticated caller.
         engine: The process engine.
         settings: The application settings (the flag, and when a follow-up is due).
@@ -1430,12 +1525,11 @@ def mark_follow_ups_shown(
         HTTPException: 404 when the follow-up is off.
     """
     _require_element(settings, "use_follow_up")
-    shown = {(target.target_type, str(target.target_id)) for target in body.targets}
     with engine.begin() as conn:
         provision_user(conn, user.user_id)
-        for follow_up in follow_ups(conn, settings, user.user_id):
-            if (follow_up.output.target_type, follow_up.output.target_id) in shown:
-                mark_shown(conn, user.user_id, follow_up.output, datetime.now(UTC))
+        due = follow_up(conn, settings, user.user_id, body.task_id)
+        if due is not None:
+            mark_shown(conn, user.user_id, due.output, datetime.now(UTC))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -1448,7 +1542,10 @@ def get_feedback(
 ) -> FeedbackOut:
     """Return one of the caller's records.
 
-    The frontend polls this while a missing paper's resolution is pending.
+    After a missing paper's lookup has ended (its frame is on the task's
+    stream), the person who reported it reads the answer here; a page that
+    opens later reads it here too. The answer is the reporter's alone, so the
+    frame carries ids only.
 
     Args:
         feedback_event_id: The record.

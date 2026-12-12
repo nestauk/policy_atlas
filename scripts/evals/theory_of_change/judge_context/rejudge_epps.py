@@ -22,7 +22,7 @@ for lid in {r[0] for r in rows}:
 def judge(mod, r):
     l = links[r[0]]; text = (r[2] or "") + "\n" + r[3]
     msgs = mod.build_judge_messages(item_text=l.item_text, population=l.population, place=l.place, document_id="d", title=r[2] or "", year=int(r[4]) if (r[4] or "").isdigit() else None, text=text, neighbours=l.neighbours)
-    p, u = parse_structured(h.client, messages=msgs, response_format=mod.JudgeResponse, usage_event="judge_experiment", label="judge", model="gpt-6.1-terra", reasoning_effort="none", prompt_cache="auto", timeout_s=120.0, max_completion_tokens=4000)
+    p, u = parse_structured(h.client, input=msgs, text_format=mod.JudgeResponse, usage_event="judge_experiment", label="judge", model="gpt-6.1-terra", effort="none", prompt_cache="auto", timeout_s=120.0, max_output_tokens=4000)
     sup = p.support
     if sup != "not_about" and not shared.quote_found(text, p.quote): sup = "not_about"
     return sup, (p.relevance if sup != "not_about" else 0), p.relevance_reason

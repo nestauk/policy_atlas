@@ -378,21 +378,39 @@ def test_pending_evidence_waits_for_accept_and_shows_the_verdict_if_accepted(
         assert shown.pending_count == 0 and shown.verdict_if_accepted is None
 
 
-def test_a_stop_request_is_seen_by_the_runner_check(engine: Engine, ids: Any) -> None:
-    from policy_atlas.core import events
-    from policy_atlas.runtime.toc_plan import TOC_STOP_EVENT, toc_stop_requested
+def test_a_stop_sets_the_checks_stop_flag_and_drops_the_checks_waiting_behind_it(
+    engine: Engine, ids: Any
+) -> None:
+    """The Stop is the run's stop flag (the runner reads it before each step and in
+    a join); the checks that waited behind the check are dropped, as before."""
+    from policy_atlas.api.run_queue import cancel_run, end_cancelled
+    from policy_atlas.api.toc_start import queue_check, queued_link_ids
+    from policy_atlas.runtime import stops
+    from tests.helpers import seed_walk
 
-    task_id, walk = ids["task_id"], ids["walk"]
-    assert not toc_stop_requested(engine, task_id=task_id, capability_run_id=walk)
+    task_id = ids["task_id"]
     with engine.begin() as conn:
-        events.append(
+        check = seed_walk(
             conn,
-            task_id=task_id,
-            run_id=None,
-            event_type=TOC_STOP_EVENT,
-            payload={"capability_run_id": str(walk)},
+            task_id,
+            capability="theory_of_change",
+            purpose="toc",
+            status="running",
+            context={"toc_walk": "check"},
+        ).walk_id
+        queue_check(
+            conn, task_id=task_id, walk_id=check, link_ids=["a"], mode="new_items",
+            studies=None, user_id=ME,
         )
-    assert toc_stop_requested(engine, task_id=task_id, capability_run_id=walk)
+    assert stops.reason(engine, capability_run_id=check) is None
+    with engine.begin() as conn:
+        assert cancel_run(engine, conn, task_id=task_id, run_id=check, actor=ME) == "running"
+    assert stops.reason(engine, capability_run_id=check) == "cancel"
+    with engine.connect() as conn:
+        assert queued_link_ids(conn, task_id) == []
+    # No worker holds the check: end it as its worker would at its step end.
+    with engine.begin() as conn:
+        end_cancelled(conn, task_id=task_id, run_id=check)
 
 
 def test_a_connection_sentence_reads_in_sentence_case() -> None:

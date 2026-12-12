@@ -28,7 +28,7 @@ import json
 from typing import Any, Literal
 
 from langfuse import Langfuse
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict
 
 from policy_atlas.core import tracing
@@ -245,7 +245,7 @@ def build_discovery_messages(
     max_labels: int,
     include_context: bool,
     guidance: list[str] | None = None,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the two-message discovery prompt for one facet run.
 
     Args:
@@ -261,7 +261,7 @@ def build_discovery_messages(
             absent guidance renders byte-identical to as-built.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     system, user = splice_guidance(
         _DISCOVERY_SYSTEM_TEMPLATE.format(
@@ -290,7 +290,7 @@ def build_assignment_messages(
     facet: str,
     projection: ProjectionKind,
     labels: list[ClusterLabel],
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the two-message assignment prompt for one batch.
 
     Args:
@@ -300,7 +300,7 @@ def build_assignment_messages(
         labels: The validated fixed label set from discovery.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     system = _ASSIGNMENT_SYSTEM_TEMPLATE.format(
         subject=_PROJECTION_SUBJECT[projection],
@@ -397,36 +397,36 @@ class _OpenAIGroupFacetBackend:
 
     def _parse(
         self,
-        messages: list[ChatCompletionMessageParam],
+        messages: list[EasyInputMessageParam],
         *,
-        response_format: type[BaseModel],
+        text_format: type[BaseModel],
         usage_event: str,
         stage: str,
     ) -> UsageResult[BaseModel]:
         return parse_structured(
             self._client,
-            messages=messages,
-            response_format=response_format,
+            input=messages,
+            text_format=text_format,
             usage_event=usage_event,
             label=f"group clustering {stage}",
             model=_STAGE_MODEL[stage],
-            reasoning_effort=_STAGE_EFFORT[stage],
+            effort=_STAGE_EFFORT[stage],
             prompt_cache=_STAGE_CACHE[stage],
             timeout_s=route().timeout_for(_STAGE_STEP[stage]),
         )
 
     def _call(
         self,
-        messages: list[ChatCompletionMessageParam],
+        messages: list[EasyInputMessageParam],
         *,
-        response_format: type[BaseModel],
+        text_format: type[BaseModel],
         stage: str,
         unit_count: int,
     ) -> UsageResult[BaseModel]:
         def _run() -> UsageResult[BaseModel]:
             return self._parse(
                 messages,
-                response_format=response_format,
+                text_format=text_format,
                 usage_event=f"group_clustering.{stage}.usage",
                 stage=stage,
             )
@@ -487,7 +487,7 @@ class _OpenAIGroupFacetBackend:
         )
         parsed, usage = self._call(
             messages,
-            response_format=_DiscoveryModel,
+            text_format=_DiscoveryModel,
             stage="discover",
             unit_count=len(units),
         )
@@ -531,7 +531,7 @@ class _OpenAIGroupFacetBackend:
         )
         parsed, usage = self._call(
             messages,
-            response_format=_AssignmentsModel,
+            text_format=_AssignmentsModel,
             stage="assign",
             unit_count=len(batch),
         )

@@ -117,7 +117,6 @@ def test_finish_run_closes_task_agent_conversation_in_terminal_transaction(
                 return run_id
 
             failed_run_id = seed_run("running")
-            succeeded_run_id = seed_run("running")
 
         _finish_run(
             engine,
@@ -127,6 +126,9 @@ def test_finish_run_closes_task_agent_conversation_in_terminal_transaction(
             capability_run_id=failed_run_id,
             task_id=task_id,
         )
+        # One active walk a task: the second walk starts once the first has ended.
+        with engine.begin() as conn:
+            succeeded_run_id = seed_run("running")
         with engine.connect() as conn:
             row = conn.execute(
                 select(conversation.c.status).where(conversation.c.id == conversation_id)

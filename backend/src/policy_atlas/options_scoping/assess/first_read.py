@@ -37,6 +37,7 @@ from policy_atlas.options_scoping.reads.first_read import (
 )
 from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -105,7 +106,7 @@ def landed_reader(
 
 
 def chain_first_read_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -116,7 +117,7 @@ def chain_first_read_scope(
     """Run the built first read; for an option walk, as ``reading`` and to its limit.
 
     Args:
-        conn: The step's connection.
+        io: The step's database access.
         task_id: The task.
         run_id: This component run.
         context: The walk's intent record.
@@ -129,14 +130,15 @@ def chain_first_read_scope(
     """
     if OPTION_ASSESSMENT_KEY not in context.context:
         return first_read_scope(
-            conn, task_id=task_id, run_id=run_id, context=context, backend=backend, connect=connect
+            io, task_id=task_id, run_id=run_id, context=context, backend=backend, connect=connect
         )
-    row, focus = _option_read(conn, task_id=task_id, context=context)
+    with io.read() as conn:
+        row, focus = _option_read(conn, task_id=task_id, context=context)
     move_state(
         connect, task_id=task_id, option_assessment_id=row.option_assessment_id, state="reading"
     )
     summary = first_read_scope(
-        conn,
+        io,
         task_id=task_id,
         run_id=run_id,
         context=context,
@@ -145,10 +147,14 @@ def chain_first_read_scope(
         focus=focus,
         connect=connect,
     )
-    refresh_basis_counts(
-        conn,
-        task_id=task_id,
-        option_assessment_id=row.option_assessment_id,
-        scope_id=context.scope_id,
-    )
+    def refresh(conn: Connection) -> None:
+        refresh_basis_counts(
+            conn,
+            task_id=task_id,
+            option_assessment_id=row.option_assessment_id,
+            scope_id=context.scope_id,
+        )
+
+    # The basis counts commit with the step's end.
+    io.at_end(refresh)
     return summary

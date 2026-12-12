@@ -186,11 +186,11 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   option walks that ran together each stored the same works as separate document rows, each with
   its own first read. A database guard is a schema change. Condition: concurrent acquire runs in
   one task become routine.
-- `evidence_search/sourcing/search_live.py`: Provider rate limits are shared by concurrent runs.
-  OpenAlex semantic search has one pacer for the whole process (`_OPENALEX_SEMANTIC_PACER`). For
-  every other backend, the pacing lock and the 429 (too many requests) pause are per backend
-  instance, so per run; the executing-walk bound is the only fairness control. Nothing is shared
-  between processes. Condition: real contention, or the scaling task.
+- `evidence_search/sourcing/search_live.py`: Each process has one pacer for each search provider
+  (`shared_pacer`), and its gap between requests is the provider's gap times the live processes.
+  A 429 (too many requests) pause is kept by that process's pacer only, so the other processes
+  keep sending until they get their own 429. Condition: provider throttling is seen with more than
+  one worker; then a pause shared through the database.
 - `evidence_search/sourcing/search_live.py`: Overton's counts for each call (`last_pages`,
   `last_post_filter_excluded`) are state kept for each thread on the backend object. `search()`
   should return them with its records, which is a change to the search backend interface.
@@ -601,9 +601,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   Condition: none recorded.
 - The longlist does not work on the documents it already holds while its option searches run.
   The design ran the broad search as one more child walk and added a pass over the held documents
-  before the join. It was stopped: a laptop load test on event-log appends failed its pass rule.
-  Condition: a staging measurement of append retries shows room, or the sequence allocation
-  changes (the event-log entry in [Runner, harness and walks](#runner-harness-and-walks)).
+  before the join ([ADR 0053](adr/0053-options-scoping-overlapping-work-shared-cache-start-flags-without-pauses.md) decision 1). It was
+  stopped because event-log appends raced; that race is gone (an event's number is now taken at
+  commit, `core/events.py`). Condition: the design is reopened, with a staging measurement.
 - The shared cached start (a prompt start that sibling calls share, marked with a cache
   breakpoint) is built for the analyst steps only. The search plan, page, profile line and
   constrain steps also carry the baseline block and do not share it: at most 0.31 US dollars a
@@ -685,8 +685,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   documents have no screen row until the next build. Condition: none recorded.
 - `evidence_search/extract/extract.py`: The profile memo key holds the prompt version, not the
   prompt text, so a text change without a version bump reuses old records. Condition: none recorded.
-- `runtime/option_search.py`: The option-search pool is shared by every task in the process.
-  Condition: the scaling task.
 - `options_scoping/theme/theme.py`: From the end of `longlist` to the end of `theme`, and to the end
   of `option_profile`, the list shows options without groups or profile lines (20 to 77 seconds).
   Themes go stale after a user's own exclusion; `theme` can run alone. Condition: none recorded.
@@ -749,14 +747,12 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   written with the lists marked them a little better (21 heads against 15, 36 the same), from one
   marker with no measure of its own variation. Condition: synthesis refinement, with a test that
   measures the marker's variation.
-- `api/assessment_start.py`: When the hand-over of an admitted assessment to the executor fails,
-  the rows that the admission wrote stay. A second start (the button or the chat's "assess") is
-  then refused as "a run is active" until those rows are cleared. Condition: seen on staging.
-- `options_scoping/assess/limits.py`: Options are assessed five at a time (`ASSESS_WIDTH`) across
-  the whole process, against one database connection pool (by default 5 connections plus 10
-  overflow). Each option walk can hold one step connection and up to four tool connections (its
-  four first analysts run side by side), so peak connections at width 5 are not measured. Until
-  they are, the width is the lever. Condition: before production; measure on staging.
+- `runtime/walk_pool.py`: Options are assessed `assess_width` at a time in each process (a
+  setting in `core/limits.py`, default 5; `infra/pa_config.json` sets 4 on staging and 5 on
+  production), against the process's database connection pool. Each option walk can hold one step connection and up to four tool connections (its
+  four first analysts run side by side), so peak connections at these widths are not measured.
+  Until they are, the width is the lever. Condition: before production; measure on staging (the
+  load test).
 - `options_scoping/reads/first_read.py`: Option walks that run at the same time can each pay for a
   first read of the same document: the check for an existing read runs before the model call, and
   only the store is ordered by the document's row lock, so the row is kept once but the call is
@@ -824,10 +820,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   Condition: misuse, or a ledger too long for the later prompts.
 - `api/routers/baseline.py`: After a measure is added or changed, the route reads the whole baseline
   again to return one row. Condition: the check-in feels slow on a long ledger; then a one-row read.
-- `api/longlist_actions.py`: "Add an option" marks the option's status against the measures inside
-  the request, with a database transaction open through the model call (`_mark_added_status`).
-  Split `mark_status` (read, call, write) or run it in the background. Condition: the add feels
-  slow, or the connection pool runs short.
 
 ### Work to do
 
@@ -1045,8 +1037,10 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - Branch-level parallelism inside a run and a durable workflow engine: see
   [execution-orchestration.md](specs/system/execution-orchestration.md). Condition: as the spec
   says.
-- Cancelling a run: closing the HTTP client does not stop a Bedrock call, so cancel needs a
-  cooperative flag checked between turns and chunks. See [ADR
+- Stopping inside a step: a walk reads its stop flag (`runtime/stops.py`) before each step and
+  at each look of a join, so a stopped run ends at its next step end; a model call already sent
+  runs to its end (closing the HTTP client does not stop a Bedrock call). Stopping sooner needs a
+  check between turns and chunks. See [ADR
   0044](adr/0044-live-activity-streamed-sections-one-copy-source.md). Condition: its own slice.
 - Consumers take one upstream run per kind (grouping already fans out per facet inside one run). No
   durable object says "this capability run is characterise once, group twice, synthesise once".
@@ -1062,15 +1056,32 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   a public API's, not a secret, but the rule is by namespace, not by class. Condition: a product
   exception carries a secret.
 - `runtime/runner.py`: A model-calling step that fails can cost four calls: the component re-asks
-  once, then the runner retries once. Condition: none recorded; the lever is a per-step "no runner
-  retry" flag.
+  once, then the runner retries once. This includes an answer cut at its output cap
+  (`AnswerCutOff`), which will very probably stop at the same cap again: it is sent twice for most
+  steps, and four times for the options scoping steps that use `call_with_retry`
+  (`options_scoping/model_calls.py`). The person sees only a generic step failure. Condition:
+  none recorded; the lever is a per-step "no runner retry" flag, and no retry after a cut answer.
 - `runtime/runner.py`: `component.started` commits before the component transaction, so a hard kill
   in that gap leaves the pair open on the `runs` row (the walk is still marked interrupted).
   Condition: that trail must be self-consistent.
-- `api/continuation.py` (`startup_sweep`): Starting the backend marks every running walk as
-  interrupted, so a restart (also a reload during `make dev`) ends a long scoping walk, and a person
-  must start it again. Condition: deploys or restarts during long walks become common; then walks
-  that resume from their last finished step.
+- `runtime/walk_pool.py`: Each child walk that waits for a place in a walk pool holds a thread
+  of its own (no place, connection or model call). Condition: waiting walks reach the thousands;
+  then bound the threads.
+- `runtime/fencing.py`: A write whose connection breaks during COMMIT is classed "database
+  unreachable" and run again, though the commit may have landed. The result can be a duplicate
+  `run.queued` or `component.completed` event, or a step opening recorded as failed. Closing it
+  needs a marker the transaction wrote, checked before the re-run. Condition: such a duplicate is
+  seen.
+- A run whose end write fails every time is given back to the queue only up to the
+  crash-resume limit. After that it rests as `running` under a live worker, holds one place
+  of the run ceiling until that process stops, and nothing but log lines
+  (`run.interrupt_failed`, `run.hand_back_refused`) says so. A metric and an alarm on those
+  lines are not built. Condition: one such run is seen, or the load test shows a place lost.
+- `runtime/fencing.py`: A write that loses a deadlock or another conflict is tried 3 times in all
+  (`CONFLICT_TRIES`), that is 2 retries. Condition: conflicts use up the tries on staging.
+- `api/run_queue.py`: A run handed back that goes on from a pause (a check-in) writes `run.resumed`
+  but is not counted in the `RunsResumed` metric; a run that goes on from its stored state is.
+  Condition: the metric is used to judge resumes.
 - `runtime/harness.py`: `_run_scope_component`, `_run_characterise` and `_run_synthesise` share
   about 30 lines of bookkeeping. Condition: a fourth node of this shape; then add a failure-payload
   hook.
@@ -1080,22 +1091,10 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 
 ### Work to do
 
-- **Planned** (its own slice: event-log sequence allocation) `core/events.py` gives each append
-  `max(sequence)+1` per task and retries 32 times on a collision. A theory of change check sends six
-  child walks that each write about a dozen events in under a second, so the parent's append can
-  lose more than 32 races on a slow runner (`uq_event_log_task_sequence`, seen locally and on CI).
-  A per-task advisory lock was built and reverted: it holds to the end of the caller's transaction,
-  and some callers append and then do slow work (`assess/screen.py`, `sourcing/acquire.py`) or take
-  the run row and the lock in opposite orders (`runner.py`, `option_search.py` against
-  `continuation.py`). The fix moves those appends, or allocates the sequence outside the caller's
-  transaction, before any lock; a per-walk sequence is the other option. Until then the theory of
-  change tests use 256 retries (`tests/theory_of_change/conftest.py`). The allocation has little
-  room: a load test on a laptop (12 child walks that each append about 80 events in 30 seconds)
-  used up the 32 tries, with and without a working parent. A laptop measurement does not show how
-  staging behaves. A lifecycle append that uses up its tries raises outside the step's error
-  handling, so it ends the walk, not just the step. An append that succeeds after retries logs
-  `event_log.append_retried` with the retry count, so staging can measure the room. Condition: the
-  slice starts.
+- **Now** Small leftovers: `Worker.wait_idle` exists for tests only (`runtime/worker.py`); `TickHub._fan_out` keeps a `message`
+  parameter it does not use (two Theory of change stream test files assert on it,
+  `core/liveness.py`); `token_day.weighted_tokens(prompt=, completion=)` keeps the older words
+  (stored and public usage names keep them by design). Condition: the next change to each module.
 - **Now** `run_harness(provider=…)` has no component readers. Its removal waited for the Bedrock
   route, which has shipped. Condition: the next cleanup chore.
 
@@ -1174,6 +1173,18 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   week of staging traces at the new efforts.
 - The OpenAI client can raise an `AttributeError` about `__pydantic_core_schema__` on its first
   use from several threads at once; the product does not retry it. Condition: seen on staging.
+- `core/limits.py`: A tier's model-call limit (`model_calls_*` in `backend.limits`) can be passed:
+  each process takes the limit divided by the live processes, but never less than the tier's floor,
+  and the start check against the largest process count is not built (the rule is in
+  [DEPLOYMENT.md](../infra/DEPLOYMENT.md) § The limits on model calls). A process that makes a model
+  call before its first count of live processes sizes itself as if alone. Condition: a limit is
+  set in config; then a start check.
+- `core/limits.py` (`FairLimiter`): the limiter wakes every waiting thread on each change. With ten
+  runs in classify in one process that is about 430 waiting threads. Condition: the load test
+  shows the process's CPU (processor) use; then one condition for each task.
+- `core/output_caps.py` is read only by tests: it is kept as the one documented table of output
+  caps, while the call sites' values sit in hash-pinned prompt files. Condition: the table drifts
+  from the prompt files.
 - `core/model_routes.py`: overlay routes may name only the two committed key variables
   (`API_KEY_ENVS`). Condition: an experiment needs a third provider.
 - `evidence_search/sourcing/search_generation.py`: There is one Claude backend; the shared Converse
@@ -1189,6 +1200,12 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 
 ### Work to do
 
+- Two output caps already cut answers in the measured trace window: the analyst
+  (`ANALYST_MAX_OUTPUT_TOKENS`, 16,000; two baseline analyst calls cut, largest whole answer
+  14,985) and the first read (`FIRST_READ_MAX_OUTPUT_TOKENS`, 24,000; one call cut). Raise both,
+  with the measurement repeated. Output caps are loose safety limits: lower one only with measured
+  quota evidence. Both values sit in hash-pinned prompt files, so this is deliberate prompt work.
+  Condition: the next prompt task for options scoping.
 - Tool-loop tidy-up: keep the carried turns inside `run_tool_loop` beside the transcript and return
   them beside the turn (the `carried` key in the turn dictionaries, `CarriedHistory` and its count
   matching then go); one helper for the two "try again before the first text" loops; one helper
@@ -1207,9 +1224,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - **Now** `scoping_backend._call` turns the trace name into the route step (`longlist:discover` to
   `longlist_discover`), so a trace rename fails at call time. Pass an explicit `step=`. Condition:
   the next cleanup chore.
-- **Now** Three `Retry-After` parsers (`tracing._retry_wait_s`, `embeddings._retry_after_s`,
-  `fetch_live.retry_after_seconds`); only the last reads the HTTP-date form. Use one parser in
-  `core`. Condition: the next cleanup chore.
+- **Now** The one `Retry-After` parser (`fetch_live.retry_after_seconds`) lives in Evidence
+  search, and `core/tracing.py` (`retry_after_s`) imports it from there, so a core module depends
+  on a capability. Move the parser into `core`. Condition: the next cleanup chore.
 - **Now** Three evaluation scripts are broken and were left so when the scripts moved to the
   shared model-call module: `scripts/evals/search/experiments/snowball_recall.py` raises when a
   reasoning effort is set; `scripts/evals/screening/checks/run_screen.py` ignores its effort
@@ -1255,8 +1272,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   0024](adr/0024-web-app-architecture.md). Condition: its own gated slice.
 - A task's name comes from its question at creation and never from the planner's `plan.title`.
   Writing it back is new behaviour (which write wins, and when). Condition: none recorded.
-- The chat pending cap is per acting user, so an organisation of N members can drive 2N chat turns
-  at once on one task. Condition: the scaling task.
 - Per-component progress is not durable: ticks are ephemeral by design. Condition: none recorded.
 - Resuming a paused walk after a check-in has no per-user run-cap check. The cap applies at the
   three start surfaces, and the person's decision is already committed when the resume runs.
@@ -1269,33 +1284,41 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   it depends on nothing but `pydantic` and the standard library (`api/contract/toc.py` already
   imports from `theory_of_change`). Condition: a change to either module; then move the values to
   a module both import.
-- `core/liveness.py, api/longlist_start.py, api/assessment_start.py, api/locks.py`: One API
-  instance and one worker process per environment. The live tail, ticks, the liveness hub's memory,
-  the planning turn lock and the dispatch reservations (`_dispatching_tasks`, `_dispatch_lock`) are
-  all process-local; a second replica turns the live line off silently, and a request's `finally`
-  can clear a newer reservation. The openers' fallback in the database sees only walks minted after
-  this process started (the assessment opener: also only within the last minute), so with two API
-  processes, or a process replaced mid-start, a second longlist or assessment run can be admitted
-  beside the first, and the second assessment start then fails the first run's rows. See
-  [web-api.md](specs/system/web-api.md). Condition: more than one API process (the scaling task:
-  LISTEN/NOTIFY or pub-sub, reservations as database rows).
 - `api/routers/tasks.py, api/routers/projects.py`: Tasks and projects page by offset over an order
   that moves while runs write, so a row can be skipped. See [web-api.md](specs/system/web-api.md)
-  (the opaque `cursor` path). Condition: the scaling task, or cross-task listings.
-- `api/routers/sse.py`: The live channel re-authorises and reads the durable tail on every wake-up:
-  about ten database round trips a second per watching client. Condition: the scaling task; measure
-  the feel first.
-- `api/routers/task_agent.py` and `api/routers/conversations.py` bridge the event queue with
-  `run_in_executor`, so each open stream holds one of six default threads on a 2-vCPU (virtual CPU)
-  task. Condition: the scaling task; then the hub's bridge.
-- `core/liveness.py`: `liveness._timer_schedule` starts a timer thread per coalesce window (about
-  ten a second per streaming task). Condition: the scaling task; then one scheduler thread.
+  (the opaque `cursor` path). Condition: cross-task listings, or a skipped row is reported.
+- `api/routers/sse.py`: With event notices off (`events_notify: false` in both environments'
+  config), each open event stream reads the database and checks access again every 0.4 seconds
+  (`SSE_POLL_INTERVAL_SECONDS`); with them on, it reads when a notice names its task and once a
+  minute. Condition: the rollout that turns notices on (see Infrastructure and deployment).
+- `api/model_jobs.py`: A stored model job has no limit on how many one person or one task may have
+  pending. The chat and Task Agent turns have caps; the check-in compile, plan patch, option
+  design, upload, shortlist note, review and missing-paper lookup do not. The job pool is 16
+  threads for each API process (`WORKERS`) with an unbounded queue. Condition: one person's jobs
+  are seen to hold up others'; then a cap for each person and task.
+- `api/model_jobs.py`: A model job that the lost-job sweep failed, and whose work then finishes,
+  keeps its failure frame while its writes land (for example a plan edit that is saved), so the
+  person sees a failure and then the result. Closing it needs each job body to check that its job
+  is still pending inside its own write. Condition: seen on staging.
+- `api/routers/access.py` (`may_read_task`): A deactivated person's open event stream is not ended.
+  The access notice fires when `deactivated_at` changes, but the access check does not read it.
+  Condition: a deactivation must take effect on open tabs at once.
+- `api/app.py`: Each pooled connection has its `lock_timeout` set again (`SET lock_timeout`) when a
+  checkout wants a different value than the last one. About ten idle background queries run in
+  each process every 10 seconds, and the Task Agent turn lock opens a connection outside the pool
+  for each turn (`api/turn_lock.py`). Condition: the load test shows connection or query pressure;
+  measure first, and count the turn lock's connections in the pool budget.
+- `core/tick_store.py`: A stream re-reads the ticks of the last 5 seconds on every read
+  (`READ_MARGIN`), so a section's whole draft is read about ten times. Condition: tuning after the
+  load test.
 - `core/liveness.py`: The hub's lists (`search_queries`, `source_notes`, `claims`, `cards`) grow
   with the run, not to a cap. Condition: a run publishes thousands of items.
 - `api/read_models/repository.py`: `_source_reason_maps` reads the whole task event log per request.
   Condition: event logs grow; then payload-filtered SQL.
 - `api/read_models/repository.py`: Evidence and findings pages build the full task collection per
-  request for a true `total_items`. Condition: task corpora grow tenfold.
+  request for a true `total_items`. The evidence (Sources) page is not paged in SQL: its title
+  sort, country filter, inherited labels and status ladder are computed in Python, and the page is
+  cut from the whole list (`evidence_page`). Condition: task corpora grow tenfold.
 - `api/contract/read_models.py`: `DecisionOut.detail` passes the raw event payload; the client
   renders only allowlisted keys. Condition: a second consumer appears.
 - `api/contract/check_ins.py`: `CheckInOut.bundle` is an open `dict`, so the generated client has no
@@ -1311,10 +1334,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   (`api/body_limit.py`, 1,000,000 bytes) bounds them. Proposed limits were 10,000, 4,000, 200 and
   10,000 characters. Condition: a check of the longest stored values in production, and a decision
   on a limit in the input boxes.
-- `api/routers/runs.py`: `create_run` drops its launch reservation after the 10-second wait for the
-  run row, whether or not the worker has written it, so a slow insert can let a later start pass
-  both capacity counts. Condition: none recorded; the fix keeps the reservation until the row shows
-  or the worker reports a failure.
 - `api/routers/runs.py, api/longlist_start.py`: The `user_capacity` refusal says "you", but the cap
   counts the task's owner ([ADR 0045](adr/0045-per-user-run-cap-task-quota-offboarding.md) § As
   built). Only the owner can start a run today. Condition: collaborators gain Start.
@@ -1324,17 +1343,16 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 
 ### Work to do
 
-- **Planned** (scaling task) A `cursor=0` reconnect replays and maps the whole durable log, and
-  there is no cap on open streams per user. Cap streams per user and task, and cap the replay.
-  Condition: the scaling task.
+- `api/routers/sse.py`: A `cursor=0` reconnect replays and maps the whole durable log. Open
+  streams are capped at 10 for each person on each API process (`api/streams.py`,
+  `STREAMS_PER_USER`), not across the deployment. Condition: event logs grow long enough that a
+  replay is slow; then cap the replay.
 - **Now** The planner turn takes its lock before authorisation, so a user who cannot read a task
   gets 409 or 404 depending on the owner's activity. Resolve `accessible_task(write=True)` first.
   Condition: the next cleanup chore.
 - **Now** Plan-patch routes in `api/routers/task_agent.py` return `detail=str(exc)` on a 422
   (unprocessable entity), which echoes the caller's values and model names. Use the plain
   `validation_error` shape. Condition: the next cleanup chore.
-- **Now** `archive_task_route` takes the dispatch lock and the task row in the reverse order to the
-  openers: a latent deadlock. Condition: the next cleanup chore.
 - **Now** The projects list computes last activity three times (a correlated subquery, then
   `_task_counts` twice). Use one grouped CTE (common table expression). Condition: the next cleanup
   chore.
@@ -1365,6 +1383,18 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 
 ### Limits in the code
 
+- `core/tick_store.py`: The tick store keeps one draft row for each walk: the report section being
+  written now. When the next section's card arrives in the same write, the last streamed text of the
+  section before is not shown live; the finished section still arrives through its own event
+  (`artefact.section_completed`). Condition: people notice the jump; then keep the held text until
+  the next card.
+- `frontend/src/api/frameBus.ts`: A Task Agent turn sent before the task stream first connects,
+  which then fails before it connects, shows as "did not finish" after up to 3 minutes
+  (`STREAM_RESULT_GIVE_UP_MS`) instead of its failure: the stream's first replay holds back an
+  old `agent_turn.failed` frame, because a Retry reuses the turn's id. Condition: seen in use.
+- `frontend/src/store/userStream.ts`: The user stream keeps a run "active" in its own map when the
+  run ended while the stream was down, so that tab's stream does not close when hidden. It errs
+  open. Condition: open streams per process become a cost.
 - When the baseline's measure form closes while an unrelated reread of the baseline is under way,
   focus can return to the row's pencil after the user has moved on. Restore focus only when it
   rests on the page body or inside the list. Condition: a report of lost or stolen focus.
@@ -1620,8 +1650,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   frequent; then a database trigger.
 - `ops/commands.py`: `admin grant` refuses a subject with no organisation, so every admin is
   enrolled somewhere. Condition: an organisation-less admin is wanted; then an org-less enrol mode.
-- `api/routers/sse.py`: An idle admin event stream writes one trace line per 0.4-second poll.
-  Condition: log cost bites; then widen the poll, never drop the grain.
+- `api/routers/sse.py`: An idle admin event stream writes one trace line each time it checks
+  access: every 0.4 seconds while event notices are off, once a minute with them on. Condition: log
+  cost bites; then widen the read, never drop the grain.
 - `api/auth.py`: When the key cache expires, every authenticated request waits on the refresh lock
   while one thread fetches the key set (up to the 5-second HTTP timeout), at most once per 30
   seconds. Serving the cached key during the fetch would remove the wait (an auth change needs
@@ -1839,8 +1870,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   while the Bedrock embedding quota is about 650,000 tokens a minute, and each copy holds a
   connection on the `db.t3.medium` writer. Condition: AWS raises the quota; measure queue waits and
   free connections, then raise the cap.
-- `scripts/prune_unlinked_snapshots.py` runs by hand (dry run by default). Condition: the document
-  store's growth is measured on staging; then a scheduled run.
 - `infra/infra/components/waf.py`: The WAF (web application firewall) rule exclusion list
   `COMMON_RULES_ALWAYS_COUNTED` holds one name (`SizeRestrictions_BODY`) in code. Condition: a count
   week finds a second name, or the environments need different lists; then a config key.
@@ -1859,8 +1888,38 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   deploy fails on that check.
 - `scripts/waf_report.sh`: The firewall report reads at most 10,000 matched requests per run (the
   Logs Insights ceiling per query). Condition: a count week reaches it; then page by day.
+- `ops/takeover.py` is a one-time step of the first deploy of the run queue (it moves the old
+  release's waiting work into the queue and writes the `deploy_state` row). Condition: production
+  has taken that release; then delete the module and its tests.
+- `infra/infra/policy_atlas_stack.py`: The tracing sidecar image (`TRACING_AGENT_IMAGE`, the
+  CloudWatch agent) is pinned by tag, not by digest, so a re-pushed tag changes what runs.
+  Condition: the next change to the sidecar; then pin the digest.
+- `worker.py`: A worker's id is its container metadata address
+  (`ECS_CONTAINER_METADATA_URI_V4`), or the host name where there is none, so two workers on one
+  host with no such address share an id (local set-ups only). Condition: two local workers are
+  run side by side.
+- Unchecked until the first staging deploy: that Bedrock accepts the key made from the task role,
+  and one renewal of it; that a quoted `Environment` term in the dashboard's `SEARCH` expressions
+  (`infra/infra/components/monitoring.py`) matches exactly; and a rolling deploy when the worker
+  service does not exist yet. Condition: the first staging deploy with this release.
 
 ### Work to do
+
+- **Planned** (the rollout of the run queue, [DEPLOYMENT.md](../infra/DEPLOYMENT.md) § 4) The
+  new run shape ships switched off: both environments' `infra/pa_config.json` hold
+  `worker_mode: in_process` (the API walks the runs; the worker service is held at 0),
+  `run_resume: false` and `events_notify: false`. Until each is turned on, a restart or deploy
+  ends a running walk as `interrupted` and a person must start it again, and every open event
+  stream reads the database every 0.4 seconds. Before a worker service runs more than one worker,
+  set `backend.limits.run_ceiling` (the stack refuses worker mode `service` with a
+  `worker.max_count` above 1 and no ceiling): with no value it equals one worker's cap
+  (`run_executor_max`), so a second worker would add no room. The value needs the load test
+  (production's `worker.max_count` waits for it too). Condition: the staging rollout, then production.
+- **Planned** (the load test) From the index plans, read on a laptop: the claim sorts every
+  queued and running top-level run (its order starts with an expression no index holds);
+  `ix_capr_claim_scan` and `uq_capr_one_active` overlap for reads; the user stream's first tick
+  read scans `capability_run` in its join; the link-label join's row estimate is off (fine at
+  today's size). Condition: decide after the load test on staging.
 
 - **Planned** (the firewall's block switch on production, [ADR
   0047](adr/0047-waf-on-the-load-balancer-and-waitlist-captcha.md)) Staging blocks (`waf.mode:
@@ -1878,9 +1937,8 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   and the ops pages right after that release; the rollback is `csp_mode: "report-only"` and a
   deploy ([DEPLOYMENT.md](../infra/DEPLOYMENT.md) § Security headers). Condition: the staging
   pass in enforce mode shows no Content Security Policy line apart from the deliberate one.
-- **Now** The dead-letter, NAT traffic and writer CPU-credit alarms have no notification action (no
-  SNS, Simple Notification Service, topic), and the firewall has no alarms. Add one topic with an
-  email subscription, then an alarm on `BlockedRequests` for the general rate rule and the managed
+- **Now** The firewall has no alarms. Add an alarm on `BlockedRequests`, sent to the alarm topic
+  (`infra/infra/components/alerts.py`), for the general rate rule and the managed
   groups (an infra change needs approval). Condition: the next cleanup chore.
 - **Now** The staging inspection secret's password no longer matches the database. Rotate it and
   update the secret. Condition: the next staging session.
@@ -1905,6 +1963,13 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   with a task.
 - `core/tracing.py`: A streamed turn cut by the between-chunks timeout records no usage; Langfuse
   shows an error generation with no tokens. Condition: none recorded.
+- `ops/ingest_worker.py`: The fetch function writes no OpenTelemetry span (it puts the run's trace
+  id on its log lines), and the request that starts a run is not linked to the run's own trace
+  (`core/otel.py`, `run_trace_id`), so no one trace follows a run end to end. Condition: an
+  incident needs the whole path in one trace.
+- `model.calls_at_cap` (answers stopped at their output cap) is counted, logged and drawn on the
+  dashboard, but has no alarm. Condition: cut answers are seen to cause failures; then an alarm
+  on it.
 
 ### Work to do
 
@@ -1941,10 +2006,22 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - `delete_task_data` (`tests/helpers.py`) deletes snapshots another task still references, so
   `test_longlist_routes` builds its add fixture without the link. Condition: a test needs a shared
   snapshot.
-- `backend/tests/options_scoping/test_assessment_walks.py`:
-  `test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time` gives each walk an
-  8-second limit. It fails when other suites load the machine and passes alone. Condition: it
-  fails on CI (continuous integration); then a virtual clock.
+- Some tests still wait on real time, so they can fail on a loaded machine:
+  `test_a_child_that_waited_past_its_deadline_in_the_pool_then_ran_inside_it_is_not_failed`
+  (`tests/runtime/test_child_joins.py`, 1-second sleeps against a 1.6-second limit);
+  `test_the_join_timeout_marks_stragglers_interrupted`,
+  `test_a_walk_that_ends_before_its_join_interrupts_its_children` and
+  `test_the_classify_slots_bound_every_walk_together` (`tests/runtime/test_option_search.py`);
+  and two that wait on a 1-second limit. Condition: one fails on CI (continuous integration); then
+  a clock the test controls.
+- Cut-and-run-again tests (a walk cut at a named point, then run again, must match a run never
+  cut): the Theory of change item-search fan-outs have no cut test of their own; the option
+  assessment fan-out cut runs only in the full gate (marked `slow`); and the matrices that cut a
+  step "in its calls" do not count model calls. Condition: a resume fault is found in one of these
+  places.
+- A migration round trip below the ops-role revision (`c6d4e2f1a9b8`) runs `DROP ROLE pa_ops`. On
+  a fresh database server shared with a second test suite, that can break the other suite.
+  Condition: it is seen.
 - `backend/tests/api/test_longlist_turns.py`:
   `test_other_with_nothing_pending_says_what_the_chat_can_do` sends "Assess the options for me"
   with a stubbed "other" sort. It passes, but the chat can now assess, so the test's message no
@@ -1963,8 +2040,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   next cleanup chore.
 - **Now** Worker test databases (`policy_atlas_test_gw<N>_<pid>`) survive a hard kill. Sweep names
   whose process is dead at suite start. Condition: the next cleanup chore.
-- **Now** `test_option_searches_run_at_the_configured_width` measures concurrency with sleeps and
-  fails under heavy load. Use a barrier. Condition: the next cleanup chore.
 - **Now** Test helpers: an IOF record factory beside `make_icf_wire_record`, one shared fake
   Langfuse, and a `capturing_fetch` factory. Condition: the next cleanup chore.
 - **Now** Add a race test: Start against an older approved plan while a newer planning turn is

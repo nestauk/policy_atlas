@@ -5,13 +5,8 @@ Starting values, set permissive and tuned after the build.
 
 from __future__ import annotations
 
-import threading
-
 #: First-read calls one step makes at once.
 FIRST_READ_WIDTH = 12
-#: First-read calls in flight across every walk in the process, so several walks
-#: share one budget (like the classify slots).
-READ_SLOTS = threading.BoundedSemaphore(FIRST_READ_WIDTH)
 #: Documents the baseline's first read covers: every one that passed the screen,
 #: policy documents first (see ``chosen_documents``). Set high so it rarely cuts.
 BASELINE_READ_LIMIT = 1_000

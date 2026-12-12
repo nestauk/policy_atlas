@@ -22,6 +22,16 @@ hard gates of the [task-cycle](../../.claude/skills/task-cycle/SKILL.md) skill.
   ([ADR 0050](../adr/0050-responses-api-one-send-module-carried-reasoning.md)). Document ingest in
   the cloud runs off the request path, through a queue and an AWS Lambda function
   ([ADR 0043](../adr/0043-queued-ingest-document-store-sql-retrieval-step-timeouts.md)).
+- **Runs and workers.** A start stores the run as a `queued` row; a worker claims it and holds
+  it with a heartbeat lease. The worker is the API process or a separate worker service
+  (`WORKER_MODE`). A run whose worker stops or dies ends interrupted, or with `RUN_RESUME` on
+  goes on from its last finished step
+  ([ADR 0054](../adr/0054-runs-in-a-worker-service-queue-lease-and-resume.md)). Deploys and
+  autoscaling: [ADR 0055](../adr/0055-deploys-autoscaling-and-the-first-deploy.md). Event
+  streams read the database, on a short timer or, with `EVENTS_NOTIFY` on, when a Postgres
+  notice arrives, so a stream sees every process's events; each user also has an event stream
+  of their runs ([ADR 0056](../adr/0056-live-updates-across-processes.md)). Both cloud
+  environments run `in_process`, with resume and notices off (`infra/pa_config.json`).
 - **Frontend.** Vite, React, TypeScript and pnpm, under `frontend/`
   ([ADR 0024](../adr/0024-web-app-architecture.md)).
 - **Infrastructure.** AWS CDK (infrastructure as code) under `infra/`
@@ -29,7 +39,9 @@ hard gates of the [task-cycle](../../.claude/skills/task-cycle/SKILL.md) skill.
 - **Auth and tenancy.** OpenID Connect (OIDC) sign-in through Amazon Cognito, and organisations
   as the tenant boundary ([ADR 0033](../adr/0033-organisation-tenancy-and-global-admin-read.md)).
 - **Limits and the firewall.** A run cap and a yearly task quota for each user
-  ([ADR 0045](../adr/0045-per-user-run-cap-task-quota-offboarding.md)). A web application
+  ([ADR 0045](../adr/0045-per-user-run-cap-task-quota-offboarding.md)). Limits shared across the
+  deployment on model calls in flight, and a daily token guard
+  ([ADR 0057](../adr/0057-limits-retries-and-model-quotas.md)). A web application
   firewall (WAF) on the load balancer, and a CAPTCHA on the waitlist form
   ([ADR 0047](../adr/0047-waf-on-the-load-balancer-and-waitlist-captcha.md)).
 - **Browser security headers.** One CloudFront response headers policy sends a Content Security
@@ -55,7 +67,9 @@ hard gates of the [task-cycle](../../.claude/skills/task-cycle/SKILL.md) skill.
   `docs/specs/system/prompting.md`.
 - **Observability.** structlog for application logs, the `event_log` table as the audit record,
   Langfuse for model-call traces (ADR 0038), CloudWatch for cloud logs (retention is set per log
-  group in `infra/`).
+  group in `infra/`). Beside Langfuse, OpenTelemetry traces of runs, steps, model calls and API
+  requests go to CloudWatch, and CloudWatch alarms watch the app's own figures and the database
+  ([ADR 0058](../adr/0058-alarms-metrics-tracing-and-environments.md)).
 - **Verification.** Each task has a `verification.md` from `docs/tasks/_templates/`, and the
   `task-cycle-review` skill runs the review stack.
 - **Accessibility.** User-facing screens target WCAG 2.2 AA (Web Content Accessibility
@@ -68,8 +82,10 @@ hard gates of the [task-cycle](../../.claude/skills/task-cycle/SKILL.md) skill.
   - trace sampling;
   - masking and redaction in traces;
   - who can read traces and logs;
-  - whether uploaded or acquired document text may appear in traces;
   - how trace examples become evaluation datasets.
+
+  Decided: prompt and answer text, which can hold users' questions and document text, is
+  stored on model-call spans in CloudWatch in both environments (ADR 0058).
 - **Docstring check.** The Google-style docstring rule in AGENTS.md is not checked by a tool.
   `ruff` has no `D` (pydocstyle) rules enabled. The `google` convention would enforce it.
 

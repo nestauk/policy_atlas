@@ -10,7 +10,6 @@ import {
   currentRow,
   endedLine,
   formatElapsed,
-  isFinished,
   rowCounts,
   rowDetail,
   rowLink,
@@ -54,7 +53,7 @@ function standardPlan(): PlanDraft {
 }
 
 function tick(overrides: Partial<StageLiveness> = {}): StageLiveness {
-  return { activity: "40 of 118 classified", heartbeat: false, dropped: 0, occurredAt: T0, ...overrides };
+  return { activity: "40 of 118 classified", heartbeat: false, occurredAt: T0, ...overrides };
 }
 
 describe("cardRows — rows from the server's plan steps (task 058, D5)", () => {
@@ -474,15 +473,13 @@ describe("walk kinds and finished words (tasks 045, 055, 058)", () => {
   });
 
   it("folds an ended run to its finish words, with the Result tab as its one link", () => {
-    expect(isFinished("degraded")).toBe(true);
-    expect(isFinished("failed")).toBe(false);
     expect(endedLine("succeeded", "evidence_search")).toEqual({ words: "Report ready", tone: "complete", link: true });
     expect(endedLine("degraded", "longlist")).toEqual({ words: "The longlist is ready", tone: "complete", link: true });
   });
 
   it("reads a bad ending as Stopped or Failed with no link; a degraded shortlist walk says it proposed none", () => {
     expect(endedLine("failed", "evidence_search")).toEqual({ words: "Failed", tone: "failed", link: false });
-    expect(endedLine("aborted", "evidence_search")).toEqual({ words: "Stopped", tone: "failed", link: false });
+    expect(endedLine("aborted", "evidence_search")).toEqual({ words: "Stopped", tone: "idle", link: false });
     expect(endedLine("interrupted", "baseline")).toEqual({ words: "Stopped", tone: "failed", link: false });
     expect(endedLine("degraded", "shortlist")).toEqual({
       words: "Policy Atlas could not propose a shortlist. Your places are unchanged.",

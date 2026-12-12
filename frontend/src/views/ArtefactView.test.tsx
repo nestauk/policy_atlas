@@ -188,7 +188,6 @@ function writingStream(
         activity,
         section: "Section 1 of 2 · Costs",
         heartbeat: false,
-        dropped: 0,
         occurredAt: "2026-07-21T10:05:00Z",
       },
     },
@@ -438,7 +437,7 @@ describe("LiveArtefactBody", () => {
     },
   );
 
-  it("drops a closed-empty section slot (hide, never fake)", () => {
+    it("drops a closed-empty section slot (hide, never fake)", () => {
     const withEmpty: LiveSection[] = [
       ...LIVE_SECTIONS,
       { index: 3, title: "Empty key findings", focus: "", state: "filled", prose: "" },
@@ -794,7 +793,6 @@ describe("the Result tab while it is written", () => {
               activity: "Checking claims",
               section: "Key findings",
               heartbeat: false,
-              dropped: 0,
               occurredAt: "2026-07-21T10:05:00Z",
             },
           },
@@ -958,7 +956,6 @@ describe("the Result tab while it is written", () => {
               activity: "Writing the introduction",
               section: "Full report",
               heartbeat: false,
-              dropped: 0,
               occurredAt: "2026-07-21T10:05:00Z",
             },
           },
@@ -1214,6 +1211,11 @@ describe("showLiveArtefact", () => {
     status: "succeeded" as const,
     started_at: "2026-07-21T10:00:00Z",
     ended_at: "2026-07-21T10:12:00Z",
+    first_claimed_at: null,
+    stage: null,
+    stage_label: null,
+    waiting_reason: null,
+    end_reason: null,
   };
 
   it("does not swap to LiveArtefactBody while replaying a succeeded run", () => {

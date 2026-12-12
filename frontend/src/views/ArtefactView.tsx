@@ -1,4 +1,4 @@
-import { Children, createContext, Fragment, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Children, createContext, Fragment, lazy, memo, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 
@@ -32,6 +32,7 @@ import { BaselineMeasures } from "./baseline/BaselineMeasures";
 import { OutputRating } from "./feedback/OutputRating";
 import { baselineDateLine, measuresMarkdown, sectionList } from "./baseline/baselinePresentation";
 import { basisLine } from "../ui/brand/measures";
+import { hasResult, isEnded } from "../ui/brand/taskStatus";
 import { SearchPlan } from "./SearchPlan";
 import { track } from "../lib/analytics";
 import { formatDate } from "../lib/dates";
@@ -47,7 +48,8 @@ import { useChatsEnabled } from "./taskResult";
 import { LonglistBuilding, LonglistView } from "./longlist/LonglistView";
 import { isLonglistBuilding, LONGLIST_WALK_STAGES } from "./longlist/longlistPresentation";
 import { usePlanPanel } from "./planPanel";
-import { TocResult } from "./toc/TocResult";
+// The canvas and its libraries load when a theory of change is opened.
+const TocResult = lazy(() => import("./toc/TocResult").then((module) => ({ default: module.TocResult })));
 import { ShortlistView } from "./longlist/ShortlistView";
 import { Tabs, TabsList, TabsTrigger } from "../ui/radix/Tabs";
 import { hasTerminalPartialLiveArtefact, useRunStream } from "../store";
@@ -220,7 +222,7 @@ export const CITATION_SPAN_CLASS = `citation-marker cursor-pointer transition-co
  *  border/bg chrome, `disabled:` variants for a muted look) — exported so
  *  chat's literal `[n]` markers (both the inline prose marker and the
  *  References row marker) share this one copy instead of the superscript-link
- *  treatment drifting apart from the report (029/030 parity fix). */
+ *  treatment drifting apart from the report. */
 export const CITATION_MARKER_CLASS =
   "citation-marker citation-number ml-1 cursor-pointer border border-blue/25 bg-blue-tint-2 px-1.5 align-[2px] text-caption font-semibold text-blue/80 hover:border-blue/60 hover:text-blue disabled:cursor-default disabled:border-line disabled:bg-ground disabled:text-grey disabled:hover:border-line disabled:hover:text-grey";
 
@@ -1120,7 +1122,7 @@ export function ClaimPanel({
  *  chars with an ellipsis) — with a caller-supplied tier/verdict node
  *  beneath. Exported so chat's tooltips (the claim-span hover and the bare
  *  `[n]` marker hover) mirror this exact shape instead of showing only their
- *  own verdict line (029/030 parity fix). */
+ *  own verdict line. */
 export function CitationTooltipBody({
   sourceTitle,
   quote,
@@ -1423,7 +1425,7 @@ function sliceSegment(segment: BulletSegment, start: number, end: number): Bulle
 }
 
 /**
- * Bold everything before the first `: ` on a key-findings bullet (034 S3).
+ * Bold everything before the first `: ` on a key-findings bullet.
  *
  * The split is display-only. A claim span that crosses the colon is sliced
  * into two affordances of the same claim rather than mis-joined. No colon
@@ -1494,7 +1496,7 @@ function renderLeadColonBullet(
     }
   }
   // Claims whose span crosses the colon appear in both halves: show [n] only
-  // in the rest half so the marker is never duplicated (034 S3 fix).
+  // in the rest half so the marker is never duplicated.
   const restClaimIds = new Set(
     restPieces
       .filter((s): s is Extract<BulletSegment, { kind: "claim" }> => s.kind === "claim")
@@ -1819,7 +1821,7 @@ export function showLiveArtefact(
     latestRun?.ended_at != null &&
     latestRun.ended_at !== "" &&
     stream.run?.id === latestRun.capability_run_id &&
-    (latestRun.status === "succeeded" || latestRun.status === "degraded");
+    hasResult(latestRun.status);
   if (replayingFinished) return false;
   return (
     stream.run?.status === "running" ||
@@ -3086,7 +3088,7 @@ function useLiveReport(
   const reduceMotion = usePrefersReducedMotion();
   const { sections, intro } = orderedLiveSections(stream);
   const terminalPartial = hasTerminalPartialLiveArtefact(stream);
-  const finished = stream.run?.status === "succeeded" || stream.run?.status === "degraded";
+  const finished = hasResult(stream.run?.status);
   const terminal = terminalPartial || finished;
   const writer = stream.liveness["synthesise"];
   const active = terminal
@@ -3200,8 +3202,7 @@ function useLiveReport(
           <p className="font-bold">This run ended before the write-up completed.</p>
           <p className="mt-0.5">
             The sections below are drafted text from the interrupted run — not the checked
-            report. Citations were never attached. Start a fresh run to produce the full
-            artefact.
+            report. Citations were never attached. Start a fresh run to produce the full artefact.
           </p>
         </div>
       )}
@@ -3303,10 +3304,15 @@ export function LiveArtefactBody({
   taskId?: string;
 }) {
   const [claim, setClaim] = useState<ClaimLike | null>(null);
-  const live = useLiveReport(stream, question, onSeePlan, {
-    onOpenClaim: setClaim,
-    panel: <ClaimPanel key="claim-panel" taskId={taskId} claim={claim} onClose={() => setClaim(null)} onOpenDossier={() => undefined} />,
-  });
+  const live = useLiveReport(
+    stream,
+    question,
+    onSeePlan,
+    {
+      onOpenClaim: setClaim,
+      panel: <ClaimPanel key="claim-panel" taskId={taskId} claim={claim} onClose={() => setClaim(null)} onOpenDossier={() => undefined} />,
+    },
+  );
   return <ReportPage entries={live.entries}>{live.children}</ReportPage>;
 }
 
@@ -3639,7 +3645,13 @@ export function ArtefactView() {
   }, [taskId, capability]);
   // A theory of change is public like the Result tab: the graph and its
   // evidence are on the public read leg.
-  if (isToc(task.data)) return <TocResult taskId={taskId} />;
+  if (isToc(task.data)) {
+    return (
+      <Suspense fallback={null}>
+        <TocResult taskId={taskId} />
+      </Suspense>
+    );
+  }
   // The report's expand state is the task's, kept while the reader moves
   // between its tabs.
   return (
@@ -3839,7 +3851,7 @@ function ArtefactReport() {
   const finishedHere =
     liveRunId !== null &&
     liveRunId === watchedRunId &&
-    (stream.run?.status === "succeeded" || stream.run?.status === "degraded") &&
+    hasResult(stream.run?.status) &&
     Object.keys(stream.liveSections).length > 0;
   // The read models have caught up with the finished run: the task names
   // its end and the report read is not still in flight.
@@ -3928,10 +3940,12 @@ function ArtefactReport() {
       }
     />
   );
-  const live = useLiveReport(stream, question, isPublicView ? undefined : planPanel.openPlan, {
-    onOpenClaim: setDetailClaim,
-    panel: claimPanel,
-  });
+  const live = useLiveReport(
+    stream,
+    question,
+    isPublicView ? undefined : planPanel.openPlan,
+    { onOpenClaim: setDetailClaim, panel: claimPanel },
+  );
   // The swap: the live page and the committed report are
   // the same element tree (the swap context, then `ReportPage`, then keyed
   // slots), so React updates the page in place; the scroll position stays.
@@ -4068,10 +4082,7 @@ function ArtefactReport() {
     // No committed artefact: show the in-progress skeleton when sections are
     // streaming (or streamed before a bad ending) — otherwise the empty state.
     if (showLive || readyHere) return liveBody;
-    const endedEarly =
-      stream.run?.status === "failed" ||
-      stream.run?.status === "aborted" ||
-      stream.run?.status === "interrupted";
+    const endedEarly = isEnded(stream.run?.status) && !hasResult(stream.run?.status);
     return <ReportToBe question={question} ended={endedEarly} onSeePlan={isPublicView ? undefined : planPanel.openPlan} />;
   }
 
@@ -4461,8 +4472,8 @@ type ReferenceRow = {
 };
 
 /** References as a collapsible entry with an always-visible summary line —
- *  it is the ArtefactOut.references collection, not a synthesis section
- *  (028 strand 10, binding record). While the report is written the same
+ *  it is the ArtefactOut.references collection, not a synthesis section.
+ *  While the report is written the same
  *  list grows as sections are checked, open, titles only and no links;
  * the committed report adds the links and the
  *  details in place.

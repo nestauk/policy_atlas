@@ -3,7 +3,7 @@ type: System contract
 title: Execution & orchestration
 description: Agent and sub-agents, the tool registry + universal core, steering modes, the routing rule and durability.
 tags: [system, orchestration, execution, tools, steering, durability]
-timestamp: 2026-12-08
+timestamp: 2026-12-11
 ---
 
 # System contract — Execution & orchestration
@@ -263,13 +263,73 @@ ask* / *flag & continue* / *silently log & continue*, by **kind of decision × m
 - **"Serial" ≠ no within-step fan-out** — data-parallel fan-out over a corpus (appraise/extract N
   docs) is **retained**; atomic to the durability engine (block/component boundary = checkpoint),
   needs no durable cross-branch exactly-once. *As built (task 057, S3, 2026-11-03):* the
-  full-text reading stage is the first component whose work runs **outside the API process**
-  (queued functions filling the shared document store). The component boundary stays the
+  full-text reading stage's work runs **outside the process that walks the run** (queued
+  functions filling the shared document store). The component boundary stays the
   checkpoint **because** a function's result that lands after the stage closed does not
   change this run's rows: the link write is guarded on the row still being `queued`, so a
   late result only joins the store for later runs. The store is the hand-over; no
   cross-process exactly-once is needed.
 - **Durable, resumable runs** via **block-boundary commits + tool-result memoisation.**
   Parked-branch freshness: resume on **current** structured state, staleness **flagged** (§3.6),
-  never silently consumed. Live steering = a signal applied at the **next block boundary**. Agent
-  write-concurrency is trivial under serial v3.0 (single active writer onto the §9 event log).
+  never silently consumed. Live steering = a signal applied at the **next block boundary**.
+- **Runs wait in a queue and are walked by workers.** A start stores the run as `queued`; a
+  worker process claims it. A worker holds its runs by a **lease**: its own heartbeat, written
+  to the database every few seconds. When the heartbeat stops, the lease runs out and another
+  worker may take the run; a worker that only cannot reach the database stops no run.
+- **Each step ends in one transaction**: the step's results, its "completed" event and the
+  run's **stored state** (the values a run carries between steps that cannot be found again
+  from its rows) commit together. That commit is the checkpoint. Each step is built to be
+  safe to run again after a cut: no duplicate row, no lost row, no second charge for an item
+  already saved.
+- **A run that loses its worker resumes by itself** from its last finished step, with the
+  same context as a run that was never stopped; finished steps and finished child walks are
+  not done again. The step that was cut is closed as `cut` and runs again, and the person sees
+  a `run.resumed` event naming that step, so a resume is never silent. A run is resumed this
+  way **at most 3 times**; after that it ends `interrupted`, as before, and the person is told
+  why. A pause or a check-in answer does not count toward the three. Resume is a setting for
+  each environment and is off until it is turned on there; with it off, a run whose worker was
+  lost ends `interrupted`.
+- **The stop flag.** One stored flag, with its reason (a person's cancel or a deploy), stops a
+  run. The run checks it between steps, at a join and when it is claimed; a cancel wins over a
+  deploy. A run that a deploy stops at a step end goes back to the queue whole and goes on from
+  there on the next worker; this does not count toward the three resumes. A run still inside a
+  step when its process must stop is given up with the process: the next worker takes it as
+  one whose worker was lost, so that step and its model calls run again.
+- **Fencing and event order, not a single writer.** Several processes now write, so
+  correctness no longer rests on one active writer. Each claim raises a **fencing number** on
+  the run, and every write for the run carries the number its worker claimed; a write with an
+  older number is refused, so a worker that stalled and lost its lease cannot write over the
+  one that took the run. Event numbers stay "the highest so far plus one" for each task, given
+  when the transaction commits under a per-task lock taken last, so the numbers of a task
+  have no gaps, follow commit order, and a higher number never commits before a lower one:
+  the event stream and the browser depend on that order, which a database sequence would not
+  keep.
+
+## Capacity and limits
+
+The number of workers grows and shrinks by rule with the runs waiting, so no number limits
+the workers themselves. Three things do not grow with them: the one database writer, the
+model provider's quotas for the whole account, and cost. So each environment sets, as
+settings:
+
+- **a capacity target**: the runs at once that the database and quotas are sized for, proven
+  by a load test. Above it, runs wait in the queue; they are never refused;
+- **the worker cap**: the runs one worker holds at once;
+- **the deployment ceiling**: the runs the whole deployment holds at once, whatever the number
+  of workers. A claim checks it under a lock, so two workers claiming together cannot pass
+  it. It counts the runs whose worker has a live heartbeat; while a worker's heartbeat has
+  lapsed but its walks still work, others may start runs above the ceiling until that worker
+  is judged lost;
+- **the shared limits**: the widths of fan-outs, the pools that child walks share, the limits
+  of model calls in flight for each model tier across the deployment, and the day's token
+  guard. A process's share of a model-call limit is the limit divided by the live processes,
+  but never less than the widest single call site of that tier, so that one step never waits
+  on itself. Inside a process, the task holding the fewest places is served first. A walk
+  holds no place while it waits on its child walks. The guard reads the account's tokens used
+  today; above a set share of the day's cap, new runs wait (and the page says why) while runs
+  in progress finish. Only a new start waits: a run that goes on after a check-in answer, a
+  deploy hand-back or a lost worker is still taken; a figure that is missing or stale lets runs start. The model-call
+  limits and the token guard are off where their setting is unset.
+
+Each value is read once when a process starts; a value that is not valid stops the process
+with a clear message. The code's default is the value from before these settings existed.

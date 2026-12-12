@@ -1,8 +1,10 @@
 import { tocEvidenceFixture, tocGraphFixture } from "../views/toc/fixture";
 import type { SseFrame } from "../api/sseFrame";
+import { REPLAY_DONE_COMMENT } from "../api/sse";
 import type { AuthApi } from "../auth/types";
 import type { components } from "../api/gen/types";
 import { PROJECT, TASK } from "../lib/vocabulary";
+import { isActiveStatus } from "../ui/brand/taskStatus";
 import type { EvidenceSortField } from "../views/sourcesPresentation";
 import {
   mockArtefact,
@@ -93,6 +95,7 @@ type ProjectOut = components["schemas"]["ProjectOut"];
 
 type RunOut = components["schemas"]["RunOut"];
 type TaskOut = components["schemas"]["TaskOut"];
+type UserRunStatusFrame = components["schemas"]["UserRunStatusFrame"];
 type TaskAgentTranscriptTurnOut = components["schemas"]["TaskAgentTranscriptTurnOut"];
 type EvidenceItemOut = components["schemas"]["EvidenceItemOut"];
 type ConversationOut = components["schemas"]["ConversationOut"];
@@ -100,9 +103,200 @@ type ConversationListItemOut = components["schemas"]["ConversationListItemOut"];
 type ChatTurnOut = components["schemas"]["ChatTurnOut"];
 type StageKey = components["schemas"]["StageStartedFrame"]["stage"];
 type TaskAgentTurnOut = components["schemas"]["TaskAgentTurnOut"];
+type MockFrame = SseFrame;
+
+// --- The shapes the server is gaining: the user stream, cancel, model jobs
+// that answer 202 and report on the stream, and the busy and blocked errors.
+
+/** Each open task stream: how to send it a frame, and its next sequence. */
+const mockTaskStreams = new Set<{ send: (frame: MockFrame) => void; nextSequence: () => number }>();
+/** Each open user stream (`GET /me/events`). */
+const mockUserStreams = new Set<(frame: UserRunStatusFrame) => void>();
+/** When set, every API request answers this error. */
+let mockFault: 503 | 429 | null = null;
+/** When set, every JSON answer carries it as `X-Release`. */
+let mockRelease: string | null = null;
+/** True once the run was cancelled: the scripted walk sends nothing more. */
+let mockRunCancelled = false;
+/** Free-text compile results, by job id, for the caller's read. */
+let mockCompiles = new Map<string, { render: string; confirm_token: string }>();
+
+/**
+ * A demo switch for the states a run and a request can be in, read from the
+ * page's `?mockState=` in the browser, so each can be seen without a backend:
+ * - `queued`, `queued-deploy`, `queued-token`: a started run waits to start
+ *   (no reason, an update, the day's limit) and stays waiting;
+ * - `stopping`: a cancel of a running run answers while the run finishes its
+ *   step, and the run ends `aborted` a few seconds later;
+ * - `stop-requested`: the run's read says a stop was asked (in another tab, or
+ *   before a reload) from the start; the run ends `aborted` after its search;
+ * - `cancelled`: the run ends `aborted`, cancelled, after its search, with no
+ *   stop asked in this tab;
+ * - `resumed`: the run is cut while screening and continues from that step;
+ * - `resumes-exhausted`: the run ends `interrupted`, out of resumes, while the
+ *   report is written;
+ * - `lost`: every request whose result arrives on the stream is lost;
+ * - `busy`: every action answers 503 `busy`;
+ * - `blocked`: the firewall answers every action and stream with 429;
+ * - `stream-limit`: the task's stream answers 429 `stream_limit`;
+ * - `access-ended`: the task's stream answers 404, and the task's read then does;
+ * - `unknown-status`: the task's last run has a status this build does not know.
+ */
+export type MockState =
+  | "queued"
+  | "queued-deploy"
+  | "queued-token"
+  | "stopping"
+  | "stop-requested"
+  | "cancelled"
+  | "resumed"
+  | "resumes-exhausted"
+  | "lost"
+  | "busy"
+  | "blocked"
+  | "stream-limit"
+  | "access-ended"
+  | "unknown-status";
+const MOCK_STATES: readonly MockState[] = [
+  "queued",
+  "queued-deploy",
+  "queued-token",
+  "stopping",
+  "stop-requested",
+  "cancelled",
+  "resumed",
+  "resumes-exhausted",
+  "lost",
+  "busy",
+  "blocked",
+  "stream-limit",
+  "access-ended",
+  "unknown-status",
+];
+let mockState: MockState | null = null;
+/** Under `stopping`: a stop was asked, so the walk sends nothing more until it ends. */
+let mockStopAsked = false;
+/** Under `blocked`: once a stream was refused, every request is (as the firewall's block is). */
+let mockBlockAll = false;
+/** True once the task's stream was refused under `access-ended`. */
+let mockAccessEnded = false;
+
+/** Test and demo switch: the state the mock shows (`MockState`). */
+export function setMockState(state: MockState | null) {
+  mockState = state;
+  mockAccessEnded = false;
+  mockStopAsked = false;
+  mockBlockAll = false;
+  if (state === "unknown-status") {
+    mockTask.latest_run = {
+      capability_run_id: MOCK_RUN_ID,
+      status: "suspended" as never,
+      started_at: "2026-07-21T09:00:00Z",
+      ended_at: null,
+      first_claimed_at: "2026-07-21T09:00:01Z",
+      stage: null,
+      stage_label: null,
+      waiting_reason: null,
+      end_reason: null,
+    };
+  }
+}
+
+/** The waiting reason a `queued*` state gives a started run. */
+function mockWaitingReason(): RunOut["waiting_reason"] {
+  return mockState === "queued-deploy" ? "deploy" : mockState === "queued-token" ? "token_limit" : null;
+}
+
+/** The firewall's block: 429 with no JSON body. */
+function blockedResponse(): Response {
+  return new Response("Too Many Requests", { status: 429, headers: { "Retry-After": "60" } });
+}
+
+/** Test and demo switch: every API request answers 503 `busy` or 429 `rate_limited`. */
+export function setMockFault(status: 503 | 429 | null) {
+  mockFault = status;
+}
+
+/** Test and demo switch: the release the mock server says it runs. */
+export function setMockRelease(release: string | null) {
+  mockRelease = release;
+}
+
+/** Under `lost`, a job's result frame becomes its failure frame with the code `lost`. */
+function lostFrame(frame: MockFrame): MockFrame {
+  const failed = { code: "lost", message: null, occurred_at: "occurred_at" in frame ? frame.occurred_at : frameTime() };
+  switch (frame.type) {
+    case "agent_turn.completed":
+      return { ...failed, type: "agent_turn.failed", client_turn_id: frame.client_turn_id, turn_index: frame.turn_index, sequence: frame.sequence };
+    case "checkin.compiled":
+      return { ...failed, type: "checkin.compile_failed", check_in_id: frame.check_in_id, job_id: frame.job_id, sequence: frame.sequence };
+    case "toc.upload_read":
+      return { ...failed, type: "toc.upload_failed", job_id: frame.job_id, upload_id: frame.upload_id, sequence: frame.sequence };
+    case "option.designed":
+      return { ...failed, type: "option.design_failed", job_id: frame.job_id, sequence: frame.sequence };
+    case "shortlist.note_written":
+      return { ...failed, type: "shortlist.note_failed", job_id: frame.job_id, sequence: frame.sequence };
+    default:
+      return frame;
+  }
+}
+
+/** Send a frame to every open task stream; `build` takes a sequence only for a stored frame. */
+function broadcastTask(build: (nextSequence: () => number) => MockFrame) {
+  for (const stream of mockTaskStreams) {
+    const frame = build(stream.nextSequence);
+    stream.send(mockState === "lost" ? lostFrame(frame) : frame);
+  }
+}
+
+/** Tell every open user stream where the mock task's run stands. */
+function notifyUserStreams(run: RunOut) {
+  const frame: UserRunStatusFrame = {
+    type: "run.status",
+    task_id: MOCK_TASK_ID,
+    capability_run_id: run.capability_run_id,
+    capability: mockTask.capability,
+    status: run.status,
+    occurred_at: frameTime(),
+  };
+  for (const send of mockUserStreams) send(frame);
+}
+
+function faultResponse(status: 503 | 429): Response {
+  const body =
+    status === 503
+      ? { error: { code: "busy", message: "The server is busy." } }
+      : { error: { code: "rate_limited", message: "Too many requests." } };
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", "Retry-After": status === 503 ? "5" : "300" },
+  });
+}
+
+/** An SSE body that answers the user stream: the active runs, then changes. */
+function createMockUserStream(): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  let send: ((frame: UserRunStatusFrame) => void) | null = null;
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      send = (frame) => {
+        try {
+          controller.enqueue(encoder.encode(`event:${frame.type}\ndata:${JSON.stringify(frame)}\n\n`));
+        } catch {
+          // The stream was closed by the client.
+        }
+      };
+      mockUserStreams.add(send);
+      const active = currentRun !== null && isActiveStatus(currentRun.status);
+      if (active && currentRun !== null) notifyUserStreams(currentRun);
+    },
+    cancel() {
+      if (send !== null) mockUserStreams.delete(send);
+    },
+  });
+}
 
 /** The planner's progress line, the server's `STEP_VERBS["task_agent_turn"]`. */
-const STEP_DRAFTING_THE_PLAN = "Drafting the plan";
 
 const EVIDENCE_STATUS_SORT_RANK: Record<EvidenceItemOut["status"], number> = {
   found: 0,
@@ -184,7 +378,7 @@ function compareMockEvidenceSort(
 }
 
 /**
- * Scripted event-stream variants (contract strand 13 fixture requirement):
+ * Scripted event-stream variants:
  * `"default"` is the full skeleton -> writing -> filled -> succeeded flow the
  * main journey drives (the search first says it is writing its
  * queries, then sends five topic queries and one citations pass as
@@ -192,7 +386,7 @@ function compareMockEvidenceSort(
  * stage sends its four themes as `characterise.themes` before its batches); `"paused"` holds indefinitely at a mid-synthesis
  * "writing" state (a demo/screenshot fixture — the run never resolves);
  * `"failed-partial"` streams both sections then ends the run `failed`, the
- * terminal-partial banner fixture the contract names. `"reload-mid-section"`
+ * terminal-partial banner fixture. `"reload-mid-section"`
  * is what a reconnect sees mid-write: the durable replay up to
  * `artefact.section_started` for the streamed section (display index 1), one
  * `replace` delta carrying the first half of the prose, then appends for the
@@ -369,6 +563,14 @@ export function resetMockScenario() {
   for (const optionId of mockLonglistExtraOptionIds.splice(0)) delete mockLonglistOptionCards[optionId];
   resetMockLonglistWalks();
   resetMockShortlist();
+  mockFault = null;
+  mockRelease = null;
+  mockState = null;
+  mockAccessEnded = false;
+  mockStopAsked = false;
+  mockBlockAll = false;
+  mockRunCancelled = false;
+  mockCompiles = new Map();
   mockWalkStages = {};
   mockWalkStageFramesSeen = new Set();
 }
@@ -385,6 +587,33 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
   const method = init?.method ?? request?.method ?? "GET";
   const path = url.pathname;
   applyMockAssessedScene();
+  if (mockFault !== null && path.includes("/api/v1/")) return faultResponse(mockFault);
+  const isAction = method !== "GET";
+  const isStream = method === "GET" && path.endsWith("/events");
+  if (mockState === "busy" && isAction) return faultResponse(503);
+  if (mockState === "blocked" && (isAction || isStream || mockBlockAll)) {
+    // The page has loaded by then: the block then takes every request.
+    if (isStream) void pace(3000).then(() => (mockBlockAll = true));
+    return blockedResponse();
+  }
+  if (mockState === "stream-limit" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/events`)) {
+    return new Response(JSON.stringify({ error: { code: "stream_limit", message: "too many open event streams" } }), {
+      status: 429,
+      headers: { "Content-Type": "application/json", "Retry-After": "60" },
+    });
+  }
+  if (mockState === "access-ended" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/events`)) {
+    mockAccessEnded = true;
+    return json({ detail: "resource not found" }, 404);
+  }
+  if (mockAccessEnded && method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}`)) {
+    return json({ detail: "resource not found" }, 404);
+  }
+  if (method === "GET" && path.endsWith("/api/v1/me/events")) {
+    return new Response(createMockUserStream(), {
+      headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
+    });
+  }
 
   if (method === "POST" && path.endsWith("/api/v1/waitlist")) {
     const body = await requestBody(request, init);
@@ -438,12 +667,30 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     checkInAnswer.resolve();
     checkInAnswered = true;
     if (isRecord(body) && body.kind === "free_text") {
-      return json({
+      // The compile is a job: its frame carries ids; the caller reads the result.
+      const jobId = crypto.randomUUID();
+      mockCompiles.set(jobId, {
         render: "Use the free-text steer to foreground Tower Hamlets family support and keep the active-travel evidence gap explicit.",
         confirm_token: "mock-confirm-balanced-synthesis",
-      }, 202);
+      });
+      void pace(MOCK_TICK_MS).then(() =>
+        broadcastTask((nextSequence) => ({
+          type: "checkin.compiled",
+          check_in_id: MOCK_CHECK_IN_ID,
+          job_id: jobId,
+          occurred_at: frameTime(),
+          sequence: nextSequence(),
+        })),
+      );
+      return json({ job_id: jobId }, 202);
     }
     return json({ accepted: true });
+  }
+
+  const compileMatch = new RegExp(`/api/v1/tasks/${MOCK_TASK_ID}/check-ins/([^/]+)/compile/([^/]+)$`).exec(path);
+  if (method === "GET" && compileMatch) {
+    const compiled = mockCompiles.get(compileMatch[2]);
+    return compiled === undefined ? json({ detail: "resource not found" }, 404) : json(compiled);
   }
 
   // A theory-of-change task reads the Result page's fixture, so the
@@ -457,6 +704,24 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
   }
   if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/toc/evidence`)) {
     return json(tocEvidenceFixture());
+  }
+  // An upload answers 202; the model's read arrives on the stream. Before the
+  // draft the chat sends the planner turn itself (`answered: false`).
+  if (method === "POST" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/toc/uploads`)) {
+    const jobId = crypto.randomUUID();
+    const uploadId = crypto.randomUUID();
+    void pace(MOCK_TICK_MS).then(() =>
+      broadcastTask((nextSequence) => ({
+        type: "toc.upload_read",
+        job_id: jobId,
+        upload_id: uploadId,
+        answered: false,
+        counts: { boxes: 0, drawn: 0, inferred: 0, groups: 0, unconnected: 0 },
+        occurred_at: frameTime(),
+        sequence: nextSequence(),
+      })),
+    );
+    return json({ job_id: jobId, upload_id: uploadId }, 202);
   }
 
   // Create is ONE request carrying the kind of work, the
@@ -536,7 +801,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     return json(task, 201);
   }
 
-  // --- Project lifecycle (landing rename/archive, contract strand 8) ------
+  // --- Project lifecycle (landing rename/archive) ------
   if (method === "PATCH" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}`)) {
     const body = await requestBody(request, init);
     // i.5 — a Task's own visibility can't be set while
@@ -578,7 +843,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     return json(mockTask);
   }
 
-  // --- Durable task_agent transcript (contract strand 12) -------------------
+  // --- Durable task_agent transcript -------------------
   if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/task-agent-turns`)) {
     return json(page(taskAgentTurns));
   }
@@ -602,7 +867,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
       baselineGateDecision === null;
     if (atGate && taskAgentTurns.every((turn) => turn.client_turn_id !== clientTurnId)) {
       const answerReply = mockScopingAnswerTurn(clientTurnId, message, nextTurnIndex, new Date().toISOString()).reply ?? "";
-      return ndjsonResponse(createMockTaskAgentStream(answerReply, () => {
+      return answerTaskAgentTurn(clientTurnId, answerReply, null, () => {
         const answerTurn = mockScopingAnswerTurn(clientTurnId, message, nextTurnIndex, new Date().toISOString());
         taskAgentTurns.push(answerTurn);
         nextTurnIndex += 1;
@@ -614,14 +879,14 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
           answer: answerTurn.answer,
           scoping_plan: currentScopingPlan,
         };
-      }));
+      });
     }
     const existing = taskAgentTurns.find((turn) => turn.client_turn_id === clientTurnId);
     const scripted =
       plannerScripted && mockTask.capability !== "options_scoping"
         ? mockPlannerTurn(existing?.turn_index ?? nextTurnIndex)
         : { reply: "Noted — I'll keep that in mind for the analysis.", question: null, suggestions: [], part: null };
-    return ndjsonResponse(createMockTaskAgentStream(scripted.reply, () => {
+    return answerTaskAgentTurn(clientTurnId, scripted.reply, STEP_DRAFTING_THE_PLAN, () => {
       const now = new Date().toISOString();
       if (existing !== undefined) {
         // Retry-in-place: the same client_turn_id re-runs, never a
@@ -660,7 +925,7 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
         part: scripted.part,
         capability: "evidence_search",
       };
-    }));
+    });
   }
 
   // --- Plan (a resumed session: the transcript above already reached
@@ -727,6 +992,24 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
         };
       }
       mockScopingPlanVersion += 1;
+      if (Array.isArray(edits.your_options)) {
+        // New or reworded options are designed by a model: a job, then the plan's frame.
+        const version = mockScopingPlanVersion;
+        const jobId = crypto.randomUUID();
+        void pace(MOCK_TICK_MS).then(() =>
+          broadcastTask((nextSequence) => ({
+            type: "plan.updated",
+            job_id: jobId,
+            plan: null,
+            scoping: currentScopingPlan,
+            toc: null,
+            version,
+            occurred_at: frameTime(),
+            sequence: nextSequence(),
+          })),
+        );
+        return json({ job_id: jobId }, 202);
+      }
       return json(scopingPlanOut(mockScopingPlanVersion));
     }
     if (isRecord(body)) {
@@ -766,15 +1049,43 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
       task_id: MOCK_TASK_ID,
       plan_id: MOCK_PLAN_ID,
       plan_version: 1,
-      status: "running",
+      status: mockState?.startsWith("queued") === true ? "queued" : "running",
       started_at: now,
       ended_at: null,
       artefact_id: null,
+      waiting_reason: mockWaitingReason(),
+      stop_requested: mockState === "stop-requested",
     };
     mockTask.latest_run = latestRunOf(currentRun);
     mockTask.active_run = latestRunOf(currentRun);
+    notifyUserStreams(currentRun);
     runStarted.resolve();
     return json(currentRun, 201);
+  }
+  const cancelMatch = new RegExp(`/api/v1/tasks/${MOCK_TASK_ID}/runs/([^/]+)/cancel$`).exec(path);
+  if (method === "POST" && cancelMatch) {
+    if (currentRun === null || currentRun.capability_run_id !== cancelMatch[1]) {
+      return json({ detail: "resource not found" }, 404);
+    }
+    // A repeated cancel, or one of an ended run, answers with the run as it is.
+    const stopNow = () => {
+      finishRun("aborted", "cancelled");
+      mockRunCancelled = true;
+      const runId = currentRun?.capability_run_id ?? MOCK_RUN_ID;
+      broadcastTask((nextSequence) => runStatus("aborted", nextSequence(), runId));
+    };
+    if (mockState === "stopping" && currentRun.status === "running") {
+      // A running run finishes its step first: the answer still says running.
+      currentRun = { ...currentRun, stop_requested: true };
+      mockTask.latest_run = latestRunOf(currentRun);
+      mockTask.active_run = latestRunOf(currentRun);
+      const answer = json(currentRun, 202);
+      mockStopAsked = true;
+      void pace(8000).then(stopNow);
+      return answer;
+    }
+    if (isActiveStatus(currentRun.status)) stopNow();
+    return json(currentRun, 202);
   }
   if (method === "GET" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/runs`)) {
     // Newest first, as the API lists them: the longlist walks
@@ -1242,17 +1553,27 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     }
     return json(option);
   }
-  // The note rewritten for the places as they now stand, only
-  // when stale; otherwise the shortlist comes back as it is.
+  // The note rewritten for the places as they now stand, only when
+  // stale. The route answers 202; the note is written after, then its frame.
   if (method === "POST" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/shortlist/note`)) {
     if (mockTask.active_run != null) return mockConflict("run_active", "A walk is already running.");
-    if (mockNoteStale()) {
-      await pace(800);
-      const places = mockCurrentPlaces().length;
-      mockShortlistState.note = `Mock note, refreshed: ${places} place${places === 1 ? "" : "s"}; nothing here tackles the wider labour market.`;
-      mockShortlistState.placesAt = mockCurrentPlaces();
-    }
-    return json(mockLonglist().shortlist);
+    const jobId = crypto.randomUUID();
+    void pace(800).then(() => {
+      const written = mockNoteStale();
+      if (written) {
+        const places = mockCurrentPlaces().length;
+        mockShortlistState.note = `Mock note, refreshed: ${places} place${places === 1 ? "" : "s"}; nothing here tackles the wider labour market.`;
+        mockShortlistState.placesAt = mockCurrentPlaces();
+      }
+      broadcastTask((nextSequence) => ({
+        type: "shortlist.note_written",
+        job_id: jobId,
+        written,
+        occurred_at: frameTime(),
+        sequence: nextSequence(),
+      }));
+    });
+    return json({ job_id: jobId }, 202);
   }
   if (method === "POST" && path.endsWith(`/api/v1/tasks/${MOCK_TASK_ID}/shortlist/suggest`)) {
     if (mockTask.active_run != null) return mockConflict("run_active", "A walk is already running.");
@@ -1316,21 +1637,21 @@ export async function mockFetch(input: RequestInfo | URL, init?: RequestInit): P
     const body = await requestBody(request, init);
     const text = isRecord(body) && typeof body.text === "string" ? body.text : "";
     // As the server: the added option holds an "added by you" place at once; no pick moves.
-    const option = { ...buildMockAddedOption(text), shortlist: { state: "added_by_you" as const, reason: null } };
-    mockLonglistOptionCards[option.option_id] = option;
-    mockLonglistExtraOptionIds.push(option.option_id);
-    return json(
-      {
-        option,
-        opened_run: {
-          capability_run_id: crypto.randomUUID(),
-          started_at: new Date().toISOString(),
-          ended_at: null,
-          status: "running",
-        },
-      },
-      201,
-    );
+    // The route answers 202; the design is written after, then its frame.
+    const jobId = crypto.randomUUID();
+    void pace(MOCK_TICK_MS).then(() => {
+      const option = { ...buildMockAddedOption(text), shortlist: { state: "added_by_you" as const, reason: null } };
+      mockLonglistOptionCards[option.option_id] = option;
+      mockLonglistExtraOptionIds.push(option.option_id);
+      broadcastTask((nextSequence) => ({
+        type: "option.designed",
+        job_id: jobId,
+        option_id: option.option_id,
+        occurred_at: frameTime(),
+        sequence: nextSequence(),
+      }));
+    });
+    return json({ job_id: jobId }, 202);
   }
   const optionCardMatch = new RegExp(`^/api/v1/tasks/${MOCK_TASK_ID}/options/([^/]+)$`).exec(path);
   if (method === "GET" && optionCardMatch) {
@@ -1411,31 +1732,55 @@ function chunkWords(text: string): string[] {
   return chunks;
 }
 
-function ndjsonResponse(stream: ReadableStream<Uint8Array>): Response {
-  return new Response(stream, { headers: { "Content-Type": "application/x-ndjson" } });
-}
+/** The planner's progress line, the server's `STEP_VERBS["task_agent_turn"]`. */
+const STEP_DRAFTING_THE_PLAN = "Drafting the plan";
 
-/**
- * One planner turn as NDJSON: one `progress` line ("Drafting
- * the plan"), the reply as `delta` pieces of 2 to 6 words every 80 ms, then
- * one `completed` with the whole turn. `finish` runs once the reply has
- * streamed: it stores the turn and returns the `TaskAgentTurnOut` to send.
- */
-function createMockTaskAgentStream(reply: string, finish: () => TaskAgentTurnOut): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder();
-  return new ReadableStream<Uint8Array>({
-    async start(controller) {
-      const emit = (event: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
-      emit({ type: "progress", label: STEP_DRAFTING_THE_PLAN });
-      await pace(200);
-      for (const text of chunkWords(reply)) {
-        emit({ type: "delta", text });
-        await pace(80);
-      }
-      emit({ type: "completed", turn: finish() });
-      controller.close();
-    },
-  });
+/** A Task Agent turn's answer, as the server: 202 with the job, then the
+ *  step's label (with no text; a gate answer has none), the reply's text so
+ *  far (whole, each frame replacing the last) and the stored turn as
+ *  task-stream frames. `finish` stores the turn and returns what the
+ *  completed frame carries. */
+function answerTaskAgentTurn(
+  clientTurnId: string,
+  reply: string,
+  label: string | null,
+  finish: () => Partial<TaskAgentTurnOut> & { reply: string },
+): Response {
+  void (async () => {
+    broadcastTask(() => ({ type: "agent_turn.delta", ephemeral: true, client_turn_id: clientTurnId, label, text: "" }));
+    await pace(200);
+    let text = "";
+    for (const chunk of chunkWords(reply)) {
+      await pace(100);
+      text += chunk;
+      const sent = text;
+      broadcastTask(() => ({ type: "agent_turn.delta", ephemeral: true, client_turn_id: clientTurnId, label: null, text: sent }));
+    }
+    const turn: TaskAgentTurnOut = {
+      action: null,
+      answer: null,
+      capability: null,
+      conversation_id: null,
+      decision: null,
+      kind: null,
+      part: null,
+      plan: null,
+      question: null,
+      scoping_plan: null,
+      toc_plan: null,
+      ...finish(),
+    };
+    const turnIndex = taskAgentTurns.find((entry) => entry.client_turn_id === clientTurnId)?.turn_index ?? nextTurnIndex - 1;
+    broadcastTask((nextSequence) => ({
+      type: "agent_turn.completed",
+      client_turn_id: clientTurnId,
+      turn_index: turnIndex,
+      turn,
+      occurred_at: frameTime(),
+      sequence: nextSequence(),
+    }));
+  })();
+  return json({ job_id: crypto.randomUUID(), client_turn_id: clientTurnId }, 202);
 }
 
 /** Reserve and stream one chat turn's scripted NDJSON lifecycle: one
@@ -1486,7 +1831,7 @@ function createMockChatTurnStream(conversationId: string, clientTurnId: string, 
                 },
               ]
             : [],
-        // appraisal_label/evidence_type (030 fold): server-shape faithful —
+        // appraisal_label/evidence_type, server-shape faithful:
         // the same "moderate" label + `mockEvidence[2].evidence_type` the
         // artefact fixture's own citation onto this source carries (see
         // `mockArtefact`'s claims[0].citations[0] in fixtures.ts).
@@ -1496,22 +1841,23 @@ function createMockChatTurnStream(conversationId: string, clientTurnId: string, 
         handoff: null,
         stopped_before_evidence_check: false,
       };
-      chatTurnsByConversation.set(conversationId, [...existing, turn]);
-      emit({ type: "completed", turn });
-      // The first message's chat is titled a second after the
-      // answer, as the server's background `chat_title` call lands.
+      // The first message's chat is titled a second after the answer's text,
+      // as the server's background `chat_title` call lands while the stream is
+      // open (the server sends no title after the terminal line).
       const conversation = chatConversations.find((candidate) => candidate.id === conversationId);
       if (existing.length === 0 && conversation !== undefined && conversation.title === "New chat") {
         await pace(MOCK_CHAT_TITLE_DELAY_MS);
         conversation.title = mockChatTitle(message);
         emit({ type: "conversation.titled", conversation_id: conversationId, title: conversation.title });
       }
+      chatTurnsByConversation.set(conversationId, [...existing, turn]);
+      emit({ type: "completed", turn });
       controller.close();
     },
   });
 }
 
-/** How long after the first answer the mock's chat title lands. */
+/** How long after the first answer's text the mock's chat title lands. */
 export const MOCK_CHAT_TITLE_DELAY_MS = 1000;
 
 /** The mock's chat title: the first few words of the first message. */
@@ -1559,12 +1905,27 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
     return sequence;
   };
 
+  let registered: { send: (frame: MockFrame) => void; nextSequence: () => number } | null = null;
   return new ReadableStream<Uint8Array>({
     async start(controller) {
+      const send = (frame: MockFrame) => {
+        try {
+          controller.enqueue(encoder.encode(toSse(frame)));
+        } catch {
+          // The stream was closed by the client or by the walk's end.
+        }
+      };
+      registered = { send, nextSequence };
+      mockTaskStreams.add(registered);
+      const replay = scenario === "reload-mid-section";
+      // A live stream has no backlog: everything after this line is new.
+      if (!replay) controller.enqueue(encoder.encode(`: ${REPLAY_DONE_COMMENT}\n\n`));
       await runStarted.promise;
       const emit = (frame: SseFrame) => {
+        // A cancelled run's walk stops at once; the cancel sent its own frame.
+        if (mockRunCancelled || mockStopAsked) return;
         recordWalkStage(frame);
-        controller.enqueue(encoder.encode(toSse(frame)));
+        send(frame);
       };
 
       if (mockTocDraft !== null) {
@@ -1582,7 +1943,6 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
         return;
       }
 
-      const replay = scenario === "reload-mid-section";
       // A reconnect replays the durable frames at once; a live walk paces them.
       const wait = (ms: number) => (replay ? Promise.resolve() : pace(ms));
       // Ticks are ephemeral, so a replay carries none.
@@ -1590,9 +1950,17 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
         if (!replay) emit(frame);
       };
 
+      // A new run waits in the queue until a worker takes it.
+      emit(runStatus("queued", nextSequence()));
+      if (mockState?.startsWith("queued") === true) {
+        // The `queued*` demo states: the run waits for good.
+        emit({ type: "plan.updated", job_id: null, plan: currentPlan, scoping: null, toc: null, version: 1, occurred_at: frameTime(), sequence: nextSequence() });
+        await new Promise<void>(() => {});
+        return;
+      }
       emit(runStatus("running", nextSequence()));
       // The approved plan's steps give the card its rows to come.
-      emit({ type: "plan.updated", plan: currentPlan, scoping: null, toc: null, version: 1, occurred_at: frameTime(), sequence: nextSequence() });
+      emit({ type: "plan.updated", job_id: null, plan: currentPlan, scoping: null, toc: null, version: 1, occurred_at: frameTime(), sequence: nextSequence() });
       // The search: the queries are written, then each goes out
       // and comes back with its count, the line naming the query out; then
       // one citations pass, described in words.
@@ -1627,13 +1995,35 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
         emitTick(tick("acquire", `searching · ${withCommas(found)} found`, { done: found, unit: "documents" }));
       }
       emit(stageCompleted("acquire", { acquired: found }, nextSequence()));
+      if (mockState === "stop-requested" || mockState === "cancelled") {
+        // The stop takes effect where the step ends.
+        finishRun("aborted", "cancelled");
+        emit(runStatus("aborted", nextSequence()));
+        // The stream stays open, as the server's does after a run ends.
+        return;
+      }
+      if (mockState === "resumed") {
+        // The worker is lost while screening: the step is cut and runs again.
+        emit(stageStarted("screen", nextSequence()));
+        emitTick(tick("screen", "screening 87 abstracts · 104 relevant"));
+        await wait(MOCK_TICK_MS * 3);
+        emit({ type: "stage.restarted", capability_run_id: MOCK_RUN_ID, stage: "screen", occurred_at: frameTime(), sequence: nextSequence() });
+        emit({
+          type: "run.resumed",
+          capability_run_id: MOCK_RUN_ID,
+          stage: "screen",
+          label: STAGE_PRESENTATION.screen[0],
+          occurred_at: frameTime(),
+          sequence: nextSequence(),
+        });
+      }
       await walkStage(emit, emitTick, nextSequence, "screen", wait, [
         { activity: "screening 87 abstracts · 104 relevant" },
         { activity: "screening 61 abstracts · 107 relevant" },
         { activity: "screening 23 abstracts · 112 relevant" },
       ], { relevant: 118, screened_out: 317 });
-      // The run genuinely parks at this boundary (028 pause salience: paused
-      // must read distinct from executing on every tab) — an explicit
+      // The run genuinely parks at this boundary (paused must read distinct
+      // from executing on every tab): an explicit
       // `run.status` frame, not just the pending check-in itself.
       emit(runStatus("paused", nextSequence()));
       emit({ type: "checkin.pending", check_in: mockCheckIn, occurred_at: FRAME_TIME, sequence: nextSequence() });
@@ -1702,7 +2092,7 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
         emitTick(tick("synthesise", "Writing the key findings", { section: "Key findings" }));
         for (const chunk of chunkWords(mockArtefactSectionProse[0])) {
           await pace(100);
-          emit({ type: "artefact.section_delta", ephemeral: true, index: 0, mode: "append", text: chunk, occurred_at: frameTime() });
+          emit({ type: "artefact.section_delta", ephemeral: true, index: 0, mode: "append", text: chunk, occurred_at: frameTime(), attempt: null, start: null });
         }
         emit({ type: "artefact.section_claim", ephemeral: true, index: 0, ...mockKeyFindingsClaim, occurred_at: frameTime() });
         emitTick(tick("synthesise", "Checking claims", { section: "Key findings" }));
@@ -1736,6 +2126,14 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
       // check.
       await pace(500);
 
+      if (mockState === "resumes-exhausted") {
+        // The worker is lost once too often: the run ends with its draft so far.
+        finishRun("interrupted", "resumes_exhausted");
+        emit(runStatus("interrupted", nextSequence()));
+        // The stream stays open, as the server's does after a run ends.
+        return;
+      }
+
       if (scenario === "failed-partial") {
         emit({
           type: "artefact.section_completed",
@@ -1756,15 +2154,24 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
 
       // The writer's second section: its drafted prose streams in 2 to 6 word
       // appends; a reconnect starts with the first half in one `replace`.
+      // The reconnect speaks the newer server's shape: each delta says its
+      // attempt and where its text starts; the live walk sends `mode` only.
       const draft = mockArtefactSectionProse[1];
-      const delta = (text: string, mode: "append" | "replace"): SseFrame => ({
-        type: "artefact.section_delta",
-        ephemeral: true,
-        index: streamed,
-        mode,
-        text,
-        occurred_at: frameTime(),
-      });
+      let sent = 0;
+      const delta = (text: string, mode: "append" | "replace"): SseFrame => {
+        const frame: SseFrame = {
+          type: "artefact.section_delta",
+          ephemeral: true,
+          index: streamed,
+          mode,
+          text,
+          occurred_at: frameTime(),
+          attempt: replay ? 1 : null,
+          start: replay ? (mode === "replace" ? 0 : sent) : null,
+        };
+        sent = (mode === "replace" ? 0 : sent) + text.length;
+        return frame;
+      };
       // Each read names the sources it returned; the set only grows
       // (evidence shown live).
       const sources = (set: { source_id: string; title: string }[]): SseFrame => ({
@@ -1777,6 +2184,8 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
       let rest = draft;
       if (replay) {
         const firstHalf = draft.slice(0, draft.lastIndexOf(" ", Math.floor(draft.length / 2)) + 1);
+        // The durable backlog ends here; the draft's snapshot and the live text follow.
+        controller.enqueue(encoder.encode(`: ${REPLAY_DONE_COMMENT}\n\n`));
         emit(delta(firstHalf, "replace"));
         emit(sources(mockSectionOneSources[1]));
         rest = draft.slice(firstHalf.length);
@@ -1861,7 +2270,7 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
       emitTick(tick("synthesise", "Writing the introduction", { section: "Introduction" }));
       for (const chunk of chunkWords(MOCK_FULL_REPORT_INTRO)) {
         await pace(100);
-        emit({ type: "artefact.section_delta", ephemeral: true, index: MOCK_INTRO_INDEX, mode: "append", text: chunk, occurred_at: frameTime() });
+        emit({ type: "artefact.section_delta", ephemeral: true, index: MOCK_INTRO_INDEX, mode: "append", text: chunk, occurred_at: frameTime(), attempt: null, start: null });
       }
       emit({
         type: "artefact.section_completed",
@@ -1886,6 +2295,9 @@ function createMockEventStream(scenario: MockScenario): ReadableStream<Uint8Arra
       finishRun("succeeded");
       emit(runStatus("succeeded", nextSequence()));
       controller.close();
+    },
+    cancel() {
+      if (registered !== null) mockTaskStreams.delete(registered);
     },
   });
 }
@@ -1917,7 +2329,6 @@ function tick(
     unit: extra.unit ?? null,
     section: extra.section ?? null,
     heartbeat: extra.heartbeat ?? false,
-    dropped: 0,
     // The walk the line belongs to; null applies to any walk.
     capability_run_id: extra.runId ?? null,
     occurred_at: frameTime(),
@@ -2019,12 +2430,13 @@ function setRunArtefact(artefactId: string) {
 /** Keep the REST-visible run/task state in step with the stream's
  *  terminal frame, so the landing card and nav badge stop claiming
  *  "Analysing…" once the scripted run has actually finished. */
-function finishRun(status: "succeeded" | "failed" | "aborted") {
-  if (currentRun === null) return;
+function finishRun(status: "succeeded" | "failed" | "aborted" | "interrupted", endReason: RunOut["end_reason"] = null) {
+  if (currentRun === null || mockRunCancelled) return;
   const endedAt = new Date().toISOString();
-  currentRun = { ...currentRun, status, ended_at: endedAt };
+  currentRun = { ...currentRun, status, ended_at: endedAt, stop_requested: false, end_reason: endReason };
   mockTask.latest_run = latestRunOf(currentRun);
   mockTask.active_run = null;
+  notifyUserStreams(currentRun);
 }
 
 /** Stamp the live run with the stage it last started and the server's label
@@ -2044,7 +2456,7 @@ function frameTime(): string {
   return new Date().toISOString();
 }
 
-function runStatus(status: "running" | "paused" | "succeeded" | "failed" | "aborted", sequence: number, runId: string = MOCK_RUN_ID): SseFrame {
+function runStatus(status: "queued" | "running" | "paused" | "succeeded" | "failed" | "aborted" | "interrupted", sequence: number, runId: string = MOCK_RUN_ID): SseFrame {
   return { type: "run.status", capability_run_id: runId, status, occurred_at: frameTime(), sequence };
 }
 
@@ -2062,7 +2474,7 @@ function stageFailed(stage: StageKey, reason: string, sequence: number): SseFram
   return { type: "stage.failed", capability_run_id: MOCK_RUN_ID, stage, label: STAGE_PRESENTATION[stage][0], reason, skipped: false, occurred_at: frameTime(), sequence };
 }
 
-function toSse(frame: SseFrame): string {
+function toSse(frame: MockFrame): string {
   // Ephemeral frames (ticks, section deltas) are never persisted: no `id:`.
   const id = "sequence" in frame ? `id:${frame.sequence}\n` : "";
   return `${id}event:${frame.type}\ndata:${JSON.stringify(frame)}\n\n`;
@@ -2166,7 +2578,9 @@ function mockCountryMatches(itemCountry: string | null, wanted: string): boolean
 }
 
 function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (mockRelease !== null) headers["X-Release"] = mockRelease;
+  return new Response(JSON.stringify(data), { status, headers });
 }
 
 async function requestBody(request: Request | undefined, init: RequestInit | undefined): Promise<unknown> {
@@ -2323,7 +2737,13 @@ function latestRunOf(run: RunOut): components["schemas"]["LatestRun"] {
     capability_run_id: run.capability_run_id,
     status: run.status,
     started_at: run.started_at,
-    ended_at: run.ended_at,
+    ended_at: run.ended_at ?? null,
+    first_claimed_at: run.first_claimed_at ?? null,
+    stage: null,
+    stage_label: null,
+    waiting_reason: run.waiting_reason ?? null,
+    stop_requested: run.stop_requested ?? false,
+    end_reason: run.end_reason ?? null,
   };
 }
 
@@ -2830,6 +3250,8 @@ let mockTocDraft: { redraw: boolean; drafted: boolean } | null = null;
  */
 function startMockTocDraftFromPage() {
   const params = new URLSearchParams(globalThis.location?.search ?? "");
+  const state = MOCK_STATES.find((value) => value === params.get("mockState"));
+  if (state !== undefined) setMockState(state);
   const pace = Number(params.get("mockPace"));
   if (Number.isFinite(pace) && pace > 0) setMockPace(pace);
   const kind = params.get("mockToc");

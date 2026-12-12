@@ -41,7 +41,6 @@ from policy_atlas.core import tracing
 from policy_atlas.core.embeddings import ConnectFactory
 from policy_atlas.core.prompt_fields import scrub_nul_deep
 from policy_atlas.core.schema import (
-    option_assessment,
     source_appraisal_result,
     source_classification_result,
     source_snapshot,
@@ -66,7 +65,11 @@ from policy_atlas.options_scoping.assess.placement_prompt import (
     OptionPlacementWire,
     build_option_placement_messages,
 )
-from policy_atlas.options_scoping.assess.store import assessment_for_step, stored_for_option
+from policy_atlas.options_scoping.assess.store import (
+    assessment_for_step,
+    set_assessment,
+    stored_for_option,
+)
 from policy_atlas.options_scoping.baseline.ledger import resolve_sources
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome, call_with_retry
@@ -74,6 +77,7 @@ from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH
 from policy_atlas.options_scoping.reads.lines import load_documents, quote_lines
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.theory_of_change.check.grade import (
     VERDICT_LABELS,
     DocAppraisal,
@@ -331,7 +335,7 @@ def verdict_of(placements: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def option_claims_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -342,7 +346,8 @@ def option_claims_scope(
     """Build, check and store the option's chain, its placements and each step's balance.
 
     Args:
-        conn: The step's connection; the chain commits with the step.
+        io: The step's database access. The
+            calls run holding no connection; the chain commits with the step's end.
         task_id: The task.
         run_id: This component run.
         context: The option walk's intent record; it names the assessment row.
@@ -359,21 +364,27 @@ def option_claims_scope(
             fails after its retry, or the chain still fails its as-drawn check
             after the repair.
     """
-    del run_id, connect
-    row = assessment_for_step(conn, task_id=task_id, context=context)
-    stored = stored_for_option(
-        conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
-    )
+    del connect
+    with io.read() as conn:
+        row = assessment_for_step(conn, task_id=task_id, context=context)
+        stored = stored_for_option(
+            conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
+        )
+        option = option_text(option_row(conn, task_id=task_id, option_id=row.option_id))
+        held = set(held_documents(conn, task_id=task_id, scope_id=context.scope_id))
     if stored.chain is not None:
-        _store(
-            conn, task_id=task_id, option_assessment_id=row.option_assessment_id, chain=stored.chain
+        earlier = stored.chain
+        io.at_end(
+            lambda conn: set_assessment(
+                conn, task_id=task_id, option_assessment_id=row.option_assessment_id,
+                chain=earlier,
+            )
         )
         return {"claims": len(stored.chain.get("links", [])), "made": 0}
     paper = stored.papers.get("happened")
     if paper is None:
         raise RuntimeError("the happened paper is not stored")
     meta = paper.meta or {}
-    option = option_text(option_row(conn, task_id=task_id, option_id=row.option_id))
     usage = UsageAccumulator()
 
     drawn_chain = _Drawn(
@@ -398,22 +409,22 @@ def option_claims_scope(
     if drawn:
         raise RuntimeError("the option's chain fails its check: " + "; ".join(drawn))
 
-    held = set(held_documents(conn, task_id=task_id, scope_id=context.scope_id))
     screen = (row.basis or {}).get("documents", {})
     unknown = 0
     per_link: dict[str, list[uuid.UUID]] = {}
-    for link in drawn_chain.links:
-        resolved, unresolved = resolve_sources(
-            conn, task_id=task_id, handles=link.get("documents") or [], held=held
-        )
-        unknown += unresolved
-        ids = [uuid.UUID(tss) for tss in resolved]
-        ids.sort(key=lambda tss: -(screen.get(str(tss), {}).get("worth") or 0))
-        per_link[str(link["ref"])] = ids[:PLACEMENT_DOCUMENT_LIMIT]
-    every = list(dict.fromkeys(tss for ids in per_link.values() for tss in ids))
-    reads = first_reads(conn, task_id=task_id, ids=every)
-    texts = load_documents(conn, task_id=task_id, task_source_snapshot_ids=every)
-    appraisals = task_appraisals(conn, task_id=task_id, ids=every)
+    with io.read() as conn:
+        for link in drawn_chain.links:
+            resolved, unresolved = resolve_sources(
+                conn, task_id=task_id, handles=link.get("documents") or [], held=held
+            )
+            unknown += unresolved
+            ids = [uuid.UUID(tss) for tss in resolved]
+            ids.sort(key=lambda tss: -(screen.get(str(tss), {}).get("worth") or 0))
+            per_link[str(link["ref"])] = ids[:PLACEMENT_DOCUMENT_LIMIT]
+        every = list(dict.fromkeys(tss for ids in per_link.values() for tss in ids))
+        reads = first_reads(conn, task_id=task_id, ids=every)
+        texts = load_documents(conn, task_id=task_id, task_source_snapshot_ids=every)
+        appraisals = task_appraisals(conn, task_id=task_id, ids=every)
 
     def entry(tss: uuid.UUID) -> dict[str, Any]:
         read = reads.get(tss, {})
@@ -532,18 +543,12 @@ def option_claims_scope(
         form_problems=form,
         counts=counts,
     )
-    _store(conn, task_id=task_id, option_assessment_id=row.option_assessment_id, chain=chain)
+    io.at_end(
+        lambda conn: set_assessment(
+            conn, task_id=task_id, option_assessment_id=row.option_assessment_id, chain=chain
+        )
+    )
     summary = {"claims": len(graph.links), "made": 1, **counts, "usage_totals": usage.payload()}
     log.info("option_claims.stored", **{k: v for k, v in summary.items() if k != "usage_totals"})
     return summary
 
-
-def _store(
-    conn: Connection, *, task_id: uuid.UUID, option_assessment_id: uuid.UUID, chain: Any
-) -> None:
-    conn.execute(
-        option_assessment.update()
-        .where(option_assessment.c.task_id == task_id)
-        .where(option_assessment.c.option_assessment_id == option_assessment_id)
-        .values(chain=chain)
-    )

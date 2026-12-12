@@ -1,6 +1,6 @@
 """The shared Task Agent route, driven as an options-scoping task.
 
-Task 044 phase 3.2. What is worth owning at the HTTP level here is the part
+What is worth owning at the HTTP level here is the part
 that cannot be seen from either plan model alone:
 
 - **One route, two capabilities.** The durable machinery — the transcript, the
@@ -26,7 +26,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
-from policy_atlas.api.deps import get_executor, get_task_agent_backend
+from policy_atlas.api.deps import get_task_agent_backend
 from policy_atlas.api.longlist_start import LonglistRefused
 from policy_atlas.api.read_models import repository
 from policy_atlas.api.routers import task_agent as task_agent_router
@@ -54,7 +54,7 @@ from tests.api.resource_support import (
     task_agent_turn_ok,
     to_ready,
 )
-from tests.api.test_longlist_start import RecordingExecutor
+from tests.api.test_longlist_start import end_queued, queued_runs
 from tests.api.test_shortlist_start import _longlist as _seed_longlist
 from tests.api.test_shortlist_start import _option as _seed_option
 
@@ -84,14 +84,8 @@ def _plan_rows(engine: Engine, task_id: str) -> list[dict[str, Any]]:
 
 
 def _overrides() -> dict[Callable[..., object], Callable[..., object]]:
-    # A confirm opens the longlist walk (task 045, S3); these tests are about
-    # the plan versions, so the walk executor opens the walk's row and runs
-    # nothing.
-    executor = RecordingExecutor(status="succeeded")
-    return {
-        get_task_agent_backend: lambda: StubScopingTaskAgentBackend(),
-        get_executor: lambda: executor,
-    }
+    # A confirm stores the longlist walk ``queued``; no worker runs it here.
+    return {get_task_agent_backend: lambda: StubScopingTaskAgentBackend()}
 
 
 # --- the conversation -------------------------------------------------------
@@ -436,6 +430,8 @@ def test_confirming_the_same_pair_twice_mints_one_version(
         first = client.post(
             f"/api/v1/tasks/{task_id}/plan/confirm-baseline", headers=owner, json=body
         )
+        # The longlist walk the first confirm stored has ended (it ran).
+        end_queued(engine, uuid.UUID(task_id))
         second = client.post(
             f"/api/v1/tasks/{task_id}/plan/confirm-baseline", headers=owner, json=body
         )
@@ -489,7 +485,7 @@ def test_confirm_baseline_does_not_apply_to_an_evidence_search_task(
     assert refused.status_code == 422, refused.text
 
 
-# --- the appetite patch re-proposes the shortlist (task 055, P10) -----------------------
+# --- the appetite patch re-proposes the shortlist ---------------------------------------
 
 
 def _with_longlist(engine: Engine, task_id: str) -> None:
@@ -507,17 +503,10 @@ def _patch(client: Any, owner: Any, task_id: str, scoping: dict[str, Any]) -> An
     return client.patch(f"/api/v1/tasks/{task_id}/plan", headers=owner, json={"scoping": scoping})
 
 
-def _executor_overrides(
-    executor: RecordingExecutor,
-) -> dict[Callable[..., object], Callable[..., object]]:
-    return {**_overrides(), get_executor: lambda: executor}
-
-
 def test_an_appetite_patch_with_a_longlist_opens_a_shortlist_walk(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor(status="succeeded")
-    with api_client(tmp_path, _executor_overrides(executor)) as (client, owner, _other):
+    with api_client(tmp_path, _overrides()) as (client, owner, _other):
         task_id = create_scoping_task(client, owner)
         to_ready(client, owner, task_id)
         _with_longlist(engine, task_id)
@@ -527,11 +516,12 @@ def test_an_appetite_patch_with_a_longlist_opens_a_shortlist_walk(
     body = patched.json()
     assert body["version"] == 2
     assert body["opened_run"] is not None
-    assert [str(c["capability_run_id"]) for c in executor.submitted] == [
+    stored = queued_runs(engine, uuid.UUID(task_id))
+    assert [str(row.capability_run_id) for row in stored] == [
         body["opened_run"]["capability_run_id"]
     ]
     (scope,) = _shortlist_scopes(engine, task_id)
-    assert scope["evidence_scope_id"] == executor.submitted[0]["evidence_scope_id"]
+    assert scope["evidence_scope_id"] == stored[0].evidence_scope_id
     assert "suggest" not in scope["context"]  # release the picks and propose again
     assert scope["plan_id"] == _plan_rows(engine, task_id)[1]["plan_id"]
 
@@ -539,15 +529,14 @@ def test_an_appetite_patch_with_a_longlist_opens_a_shortlist_walk(
 def test_an_appetite_patch_without_a_longlist_opens_nothing(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor(status="succeeded")
-    with api_client(tmp_path, _executor_overrides(executor)) as (client, owner, _other):
+    with api_client(tmp_path, _overrides()) as (client, owner, _other):
         task_id = create_scoping_task(client, owner)
         to_ready(client, owner, task_id)
         patched = _patch(client, owner, task_id, {"risk_appetite": "tried_only"})
         assert patched.status_code == 200, patched.text
     assert patched.json()["version"] == 2
     assert patched.json()["opened_run"] is None
-    assert executor.submitted == []
+    assert queued_runs(engine, uuid.UUID(task_id)) == []
     assert _shortlist_scopes(engine, task_id) == []
 
 
@@ -559,7 +548,7 @@ def test_the_version_commits_before_the_opener_and_a_refusal_leaves_the_proposal
     def refuse(engine_: Engine, *, task_id: uuid.UUID, **_: Any) -> uuid.UUID:
         # Read on a fresh connection: the patch's version is already committed.
         seen.append([row["version"] for row in _plan_rows(engine_, str(task_id))])
-        raise LonglistRefused("capacity", "the walk executor is at capacity")
+        raise LonglistRefused("user_capacity", "you already have 3 runs in progress")
 
     monkeypatch.setattr(task_agent_router, "open_shortlist_walk", refuse)
     with api_client(tmp_path, _overrides()) as (client, owner, _other):
@@ -582,8 +571,7 @@ def test_the_version_commits_before_the_opener_and_a_refusal_leaves_the_proposal
 def test_an_outcome_change_opens_no_shortlist_walk_and_asks_for_a_rebuild(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor(status="succeeded")
-    with api_client(tmp_path, _executor_overrides(executor)) as (client, owner, _other):
+    with api_client(tmp_path, _overrides()) as (client, owner, _other):
         task_id = create_scoping_task(client, owner)
         to_ready(client, owner, task_id)
         _with_longlist(engine, task_id)
@@ -598,7 +586,7 @@ def test_an_outcome_change_opens_no_shortlist_walk_and_asks_for_a_rebuild(
         )
         assert patched.status_code == 200, patched.text
     assert patched.json()["opened_run"] is None
-    assert executor.submitted == []
+    assert queued_runs(engine, uuid.UUID(task_id)) == []
     with engine.connect() as conn:
         served = repository.longlist_out(conn, uuid.UUID(task_id))
     assert served is not None
@@ -608,17 +596,16 @@ def test_an_outcome_change_opens_no_shortlist_walk_and_asks_for_a_rebuild(
 def test_a_second_caller_during_the_appetite_walk_is_run_active(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor(status="running")
-    with api_client(tmp_path, _executor_overrides(executor)) as (client, owner, _other):
+    with api_client(tmp_path, _overrides()) as (client, owner, _other):
         task_id = create_scoping_task(client, owner)
         to_ready(client, owner, task_id)
         _with_longlist(engine, task_id)
         first = _patch(client, owner, task_id, {"risk_appetite": "open_to_untested"})
         assert first.status_code == 200, first.text
-        assert first.json()["opened_run"]["status"] == "running"
+        assert first.json()["opened_run"]["status"] == "queued"
         suggest = client.post(f"/api/v1/tasks/{task_id}/shortlist/suggest", headers=owner)
         second = _patch(client, owner, task_id, {"risk_appetite": "tried_only"})
     for refused in (suggest, second):
         assert refused.status_code == 409, refused.text
         assert refused.json()["error"]["code"] == "run_active"
-    assert len(executor.submitted) == 1
+    assert len(queued_runs(engine, uuid.UUID(task_id))) == 1

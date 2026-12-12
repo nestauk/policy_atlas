@@ -10,6 +10,8 @@ use, such as a camera or microphone.
 from aws_cdk import Duration, aws_cloudfront as cloudfront
 from constructs import Construct
 
+from infra.naming import prefixed
+
 CSP_MODES = ("report-only", "enforce")
 CSP_MAX_LENGTH = 1783
 PERMISSIONS_POLICY = (
@@ -110,6 +112,7 @@ class SecurityHeaders(Construct):
         waf_captcha: Whether the API firewall enables AWS WAF CAPTCHA.
         posthog_host: The PostHog address the browser sends analytics to, or
             None for an environment without PostHog.
+        name_prefix: The environment's name prefix (infra/naming.py).
 
     Raises:
         ValueError: The CSP mode is missing or unknown, the PostHog host is not
@@ -130,6 +133,7 @@ class SecurityHeaders(Construct):
         cognito_hosted_domains: list[str],
         waf_captcha: bool,
         posthog_host: str | None = None,
+        name_prefix: str = "",
     ) -> None:
         super().__init__(scope, id)
         if csp_mode not in CSP_MODES:
@@ -166,7 +170,7 @@ class SecurityHeaders(Construct):
         self.policy = cloudfront.ResponseHeadersPolicy(
             self,
             "Policy",
-            response_headers_policy_name=POLICY_NAME,
+            response_headers_policy_name=prefixed(name_prefix, POLICY_NAME),
             security_headers_behavior=cloudfront.ResponseSecurityHeadersBehavior(
                 content_security_policy=csp_behavior,
                 content_type_options=cloudfront.ResponseHeadersContentTypeOptions(override=True),

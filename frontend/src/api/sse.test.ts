@@ -353,16 +353,144 @@ describe("nextBackoffDelayMs — capped exponential backoff with jitter", () => 
   });
 
   it("grows with attempt count before hitting the cap", () => {
-    const at0 = nextBackoffDelayMs(0, () => 1);
-    const at1 = nextBackoffDelayMs(1, () => 1);
-    const at2 = nextBackoffDelayMs(2, () => 1);
-    expect(at0).toBeLessThan(at1);
-    expect(at1).toBeLessThan(at2);
+    const at3 = nextBackoffDelayMs(3, () => 1);
+    const at4 = nextBackoffDelayMs(4, () => 1);
+    const at5 = nextBackoffDelayMs(5, () => 1);
+    expect(at3).toBeLessThan(at4);
+    expect(at4).toBeLessThan(at5);
   });
 
-  it("stays within the 1s floor at attempt 0", () => {
-    const delay = nextBackoffDelayMs(0, () => 0);
-    expect(delay).toBeGreaterThanOrEqual(500);
-    expect(delay).toBeLessThanOrEqual(1000);
+  it("spreads the first reconnect from half a second to five seconds", () => {
+    expect(nextBackoffDelayMs(0, () => 0)).toBe(500);
+    expect(nextBackoffDelayMs(0, () => 1)).toBe(5000);
+    expect(nextBackoffDelayMs(1, () => 0)).toBeGreaterThanOrEqual(2500);
+  });
+});
+
+describe("connectEventStream — keeping its place and its wait", () => {
+  /** A connect loop whose waits are recorded and pass at once. */
+  function start(fetchImpl: typeof fetch, extra: Partial<Parameters<typeof connectEventStream>[0]> = {}) {
+    const delays: number[] = [];
+    const connection = connectEventStream({
+      taskId: "proj-1",
+      fetchImpl,
+      getAccessToken: async () => "token",
+      onFrame: () => {},
+      sleepImpl: async (ms) => {
+        delays.push(ms);
+        await fastSleep();
+      },
+      random: () => 0,
+      ...extra,
+    });
+    return { connection, delays };
+  }
+
+  it("after a read that throws, reconnects after its last event", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    fetchMock.mockImplementationOnce(async () => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(FRAME_7));
+        },
+        pull(controller) {
+          controller.error(new TypeError("network error"));
+        },
+      });
+      return new Response(stream, { status: 200 });
+    });
+    fetchMock.mockImplementation(async () => openStream().response);
+    const onError = vi.fn();
+    const { connection } = start(fetchMock, { onError });
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    connection.close();
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[1][0])).toContain("cursor=7");
+  });
+
+  it("does not reset the wait for a connection that closes at once, and does for one that lived 30 s", async () => {
+    let clock = 0;
+    const fetchMock = vi.fn<typeof fetch>(async () => emptyStreamResponse());
+    const { connection, delays } = start(fetchMock, {
+      now: () => clock,
+      // The sixth connection lives 30 s; every other one closes at once.
+      onConnected: () => {
+        if (fetchMock.mock.calls.length === 6) clock += 30_000;
+      },
+    });
+
+    await vi.waitFor(() => expect(delays.length).toBeGreaterThanOrEqual(7));
+    connection.close();
+    expect(delays.slice(0, 7)).toEqual([500, 2500, 2500, 4000, 8000, 500, 2500]);
+  });
+
+  it("on a 429 is blocked: waits the Retry-After, then reconnects by itself", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "300" } }));
+    fetchMock.mockImplementation(async () => openStream().response);
+    const onBlocked = vi.fn();
+    const onAccessEnded = vi.fn();
+    const { connection, delays } = start(fetchMock, { onBlocked, onAccessEnded });
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    connection.close();
+    expect(onBlocked).toHaveBeenCalledTimes(1);
+    expect(delays[0]).toBe(300_000);
+    expect(onAccessEnded).not.toHaveBeenCalled();
+  });
+
+  it("on a 429 stream_limit is over the limit, not blocked: it waits the Retry-After and tries again", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { code: "stream_limit", message: "too many open event streams" } }), {
+        status: 429,
+        headers: { "Retry-After": "60" },
+      }),
+    );
+    fetchMock.mockImplementation(async () => openStream().response);
+    const onBlocked = vi.fn();
+    const onStreamLimit = vi.fn();
+    const { connection, delays } = start(fetchMock, { onBlocked, onStreamLimit });
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    connection.close();
+    expect(onStreamLimit).toHaveBeenCalledTimes(1);
+    expect(onBlocked).not.toHaveBeenCalled();
+    expect(delays[0]).toBe(60_000);
+  });
+
+  it("treats a blocked permission request, which the browser cannot read, as a network failure", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    fetchMock.mockImplementation(async () => openStream().response);
+    const onError = vi.fn();
+    const onAccessEnded = vi.fn();
+    const { connection, delays } = start(fetchMock, { onError, onAccessEnded });
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    connection.close();
+    expect(onError).toHaveBeenCalledTimes(2);
+    expect(delays).toEqual([500, 2500]);
+    expect(onAccessEnded).not.toHaveBeenCalled();
+  });
+
+  it("tells the caller when the backlog is done, and passes on a job's result frames", async () => {
+    const stream = openStream();
+    const fetchMock = vi.fn<typeof fetch>();
+    fetchMock.mockResolvedValueOnce(stream.response);
+    fetchMock.mockImplementation(async () => openStream().response);
+    const onReplayDone = vi.fn();
+    const onFrame = vi.fn();
+    const { connection } = start(fetchMock, { onReplayDone, onFrame });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    stream.push(FRAME_7 + ": replay.done\n\n");
+    stream.push('id:8\nevent:toc.review_changed\ndata:{"type":"toc.review_changed","reviewing":true,"occurred_at":"2026-11-05T10:00:00Z","sequence":8}\n\n');
+    stream.push('id:9\nevent:option.designed\ndata:{"type":"option.designed","job_id":"j1","option_id":"o1","occurred_at":"2026-11-05T10:00:00Z","sequence":9}\n\n');
+    await vi.waitFor(() => expect(onFrame).toHaveBeenCalledWith(expect.objectContaining({ type: "option.designed", option_id: "o1" })));
+    expect(onReplayDone).toHaveBeenCalledTimes(1);
+    expect(onFrame).toHaveBeenCalledWith(expect.objectContaining({ type: "toc.review_changed", reviewing: true }));
+    connection.close();
   });
 });

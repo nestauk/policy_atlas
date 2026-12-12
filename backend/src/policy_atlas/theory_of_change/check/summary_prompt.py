@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.runtime.task_agent_scoping_prompt import _fence_safe
@@ -147,7 +147,7 @@ documents, and the description and seen_in of every box.
 
 def build_summary_messages(
     *, plan: dict[str, object], theory: dict[str, object]
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the summary call's messages.
 
     Args:
@@ -160,7 +160,7 @@ def build_summary_messages(
             link keys).
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": TOC_SUMMARY_SYSTEM_PROMPT},

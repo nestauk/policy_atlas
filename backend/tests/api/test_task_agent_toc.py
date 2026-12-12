@@ -1,4 +1,4 @@
-"""The Task Agent on a theory-of-change task (task 054, step 1.3; S6, S7)."""
+"""The Task Agent on a theory-of-change task."""
 
 from __future__ import annotations
 
@@ -12,8 +12,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.deps import get_executor, get_task_agent_backend, get_title_backend
+from policy_atlas.api.deps import get_task_agent_backend, get_title_backend
 from policy_atlas.api.routers import runs as runs_router
+from policy_atlas.api.run_queue import queue_run
 from policy_atlas.api.toc_start import mint_scope
 from policy_atlas.core import events
 from policy_atlas.core.schema import task, task_agent_transcript, task_plan
@@ -29,7 +30,6 @@ from tests.api.resource_support import (
     task_agent_turn,
     task_agent_turn_ok,
 )
-from tests.api.test_longlist_start import RecordingExecutor
 from tests.helpers import seed_walk
 
 QUESTION = "Fewer children living with obesity in Leeds"
@@ -186,15 +186,11 @@ def _name_and_renames(engine: Engine, task_id: str) -> tuple[str, list[dict[str,
 def test_start_names_the_task_from_the_plan_question_unless_the_user_named_it(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Task 058, round 14, for the theory of change: Start confirms the question."""
+    """For the theory of change, Start confirms the question."""
     # The naming thread, run inline so the test reads its result.
     monkeypatch.setattr(runs_router, "in_background", lambda work, *, name: work())
     titles = StubAgentBackend(title_responses="Childhood obesity in Leeds")
-    overrides = {
-        **_overrides(),
-        get_title_backend: lambda: titles,
-        get_executor: lambda: RecordingExecutor(status="succeeded"),
-    }
+    overrides = {**_overrides(), get_title_backend: lambda: titles}
     with api_client(tmp_path, overrides) as (client, owner, _other):
         named = _toc_task(client, owner)
         task_agent_turn_ok(client, owner, named, QUESTION)
@@ -223,25 +219,22 @@ def test_start_names_the_task_from_the_plan_question_unless_the_user_named_it(
 def test_a_start_whose_walk_never_opens_names_nothing_and_frees_the_task(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The name waits for the walk's row: a Start that fails with 500 names nothing."""
+    """The name waits for the stored run: a Start that fails with 500 names
+    nothing, and nothing is held in memory, so the next Start is admitted."""
     monkeypatch.setattr(runs_router, "in_background", lambda work, *, name: work())
+    def never_stored(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("the run could not be stored")
 
-    def never_opens(*_args: Any, **_kwargs: Any) -> Any:
-        raise RuntimeError("executor did not create a capability run")
-
-    monkeypatch.setattr(runs_router, "_await_new_run", never_opens)
+    monkeypatch.setattr(runs_router, "queue_run", never_stored)
     titles = StubAgentBackend(title_responses="Childhood obesity in Leeds")
-    overrides = {
-        **_overrides(),
-        get_title_backend: lambda: titles,
-        get_executor: lambda: RecordingExecutor(status="succeeded"),
-    }
+    overrides = {**_overrides(), get_title_backend: lambda: titles}
     with api_client(tmp_path, overrides) as (client, owner, _other):
         task_id = _toc_task(client, owner)
         task_agent_turn_ok(client, owner, task_id, QUESTION)
         started = client.post(f"/api/v1/tasks/{task_id}/runs", headers=owner, json={})
         assert started.status_code == 500
-    assert titles.title_calls == []
-    assert _name_and_renames(engine, task_id) == ("Theory", [])
-    # The launch reservation is given back, so the task is not fenced until a restart.
-    assert uuid.UUID(task_id) not in runs_router._dispatching_tasks
+        assert titles.title_calls == []
+        assert _name_and_renames(engine, task_id) == ("Theory", [])
+        monkeypatch.setattr(runs_router, "queue_run", queue_run)
+        again = client.post(f"/api/v1/tasks/{task_id}/runs", headers=owner, json={})
+        assert again.status_code == 201, again.text

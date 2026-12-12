@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.core.model_routes import route
@@ -385,7 +385,7 @@ def _exemplars_json(exemplars: list[ExemplarRecord]) -> str:
     return json.dumps(records, ensure_ascii=False)
 
 
-def build_queries_messages(payload: QueriesPayload) -> list[ChatCompletionMessageParam]:
+def build_queries_messages(payload: QueriesPayload) -> list[EasyInputMessageParam]:
     """Assemble the two-message prompt for one query-generation call.
 
     Args:
@@ -409,7 +409,7 @@ def build_queries_messages(payload: QueriesPayload) -> list[ChatCompletionMessag
 
 def build_v2_openalex_queries_messages(
     payload: QueriesPayload,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble one OpenAlex-focused V2 generation prompt call.
 
     Args:
@@ -429,7 +429,7 @@ def build_v2_openalex_queries_messages(
 
 def build_v2_overton_queries_messages(
     payload: QueriesPayload,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble one Overton-focused V2 generation prompt call.
 
     Args:
@@ -449,7 +449,7 @@ def build_v2_overton_queries_messages(
 
 def build_reformulate_messages(
     payload: ReformulatePayload,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the two-message prompt for one reformulation call.
 
     Exemplars are sanitized and truncated at assembly; the caller owns
@@ -481,7 +481,7 @@ def build_reformulate_messages(
 
 def build_v2_openalex_reformulate_messages(
     payload: ReformulatePayload,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble one OpenAlex-focused V2 reformulation prompt call.
 
     Args:
@@ -506,7 +506,7 @@ def build_v2_openalex_reformulate_messages(
 
 def build_v2_overton_reformulate_messages(
     payload: ReformulatePayload,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble one Overton-focused V2 reformulation prompt call.
 
     Args:
@@ -529,7 +529,7 @@ def build_v2_overton_reformulate_messages(
     ]
 
 
-def build_suggest_messages(payload: SuggestPayload) -> list[ChatCompletionMessageParam]:
+def build_suggest_messages(payload: SuggestPayload) -> list[EasyInputMessageParam]:
     """Assemble the two-message prompt for one suggestion call.
 
     Args:

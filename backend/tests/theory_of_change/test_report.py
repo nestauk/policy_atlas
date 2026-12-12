@@ -28,6 +28,7 @@ from policy_atlas.theory_of_change.report_prompt import (
     ReportResponse,
     WhatToTestWire,
 )
+from tests.theory_of_change.conftest import FinishedWalk
 from tests.theory_of_change.test_check_steps import _run, _summary
 
 
@@ -176,10 +177,9 @@ def test_a_citation_names_the_first_author_et_al() -> None:
 
 
 def test_the_step_stores_the_report_and_the_read_serves_it(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, stub_walk: FinishedWalk
 ) -> None:
-    backend = StubTocBackend()
-    task_id = _run(engine, cleanup, backend)
+    task_id, backend = stub_walk
     with engine.connect() as conn:
         report = toc_graph_out(conn, task_id).report
     assert report is not None

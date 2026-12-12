@@ -55,4 +55,10 @@ interface ImportMetaEnv {
   readonly VITE_POSTHOG_PROJECT_TOKEN?: string;
   /** The PostHog address, e.g. `https://eu.i.posthog.com`. Required with the token. */
   readonly VITE_POSTHOG_HOST?: string;
+  /**
+   * The release this bundle is built as: a number that only grows. A tab
+   * that sees a newer one in the API's `X-Release` header reloads at a safe
+   * moment. Unset or 0 turns that off.
+   */
+  readonly VITE_RELEASE?: string;
 }

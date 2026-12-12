@@ -286,6 +286,8 @@ def test_a_retraction_deletes_the_score_and_a_failure_does_not_raise() -> None:
     assert client.score_api.deleted == [str(event_id)]
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_the_migration_round_trip(engine: Engine) -> None:
     """Downgrade drops the tables and the column; upgrade brings them back."""
     tables = {"feedback_event", "missing_paper_resolution", "user_profile"}

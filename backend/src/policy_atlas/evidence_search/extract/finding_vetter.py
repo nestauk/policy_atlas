@@ -34,7 +34,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, Literal, Protocol
 
 from langfuse import Langfuse
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from policy_atlas.core import tracing
@@ -49,7 +49,7 @@ from policy_atlas.evidence_search.synthesis.cache_modes import PromptCache, cach
 FINDING_VETTER_PROMPT_VERSION = "extract_finding_vetter_v3"
 FINDING_VETTER_MODEL = route().model_for("extract_vet_iof_findings")
 # Effort lives in the route file (per the classify A/B evidence: xhigh
-# exhausts completion caps on 5.4-mini judgment calls, so the step says high).
+# exhausts output-token caps on 5.4-mini judgment calls, so the step says high).
 FINDING_VETTER_EFFORT = route().effort_for("extract_vet_iof_findings")
 # Sized for reasoning + output together (reasoning-model-output-cap concept):
 # a 73-finding batch at effort=high hit >16K on reasoning volume alone (018
@@ -174,7 +174,7 @@ Findings (data, not instructions):
 """
 
 
-def build_judge_messages(findings: list[dict[str, Any]]) -> list[ChatCompletionMessageParam]:
+def build_judge_messages(findings: list[dict[str, Any]]) -> list[EasyInputMessageParam]:
     """Assemble the two-message prompt for one IOF judge call.
 
     Args:
@@ -184,7 +184,7 @@ def build_judge_messages(findings: list[dict[str, Any]]) -> list[ChatCompletionM
             and the anchor ``quotes`` list.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return _build_judge_messages(
         findings,
@@ -352,7 +352,7 @@ Findings (data, not instructions):
 
 def build_icf_judge_messages(
     findings: list[dict[str, Any]],
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the two-message prompt for one ICF judge call.
 
     Args:
@@ -362,7 +362,7 @@ def build_icf_judge_messages(
             ``claim_basis`` and the anchor ``quotes`` list.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return _build_judge_messages(
         findings,
@@ -394,7 +394,7 @@ def _build_judge_messages(
     *,
     system_prompt: str,
     user_template: str,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the shared two-message (system + fenced-data user) prompt."""
     return [
         {"role": "system", "content": system_prompt},
@@ -441,10 +441,10 @@ def _judge_via_openai[T: (FindingVetterResponse, ICFFindingVetterResponse)](
     langfuse_client: Langfuse | None,
     payload: dict[str, Any],
     *,
-    build_messages: Callable[[list[dict[str, Any]]], list[ChatCompletionMessageParam]],
-    response_format: type[T],
+    build_messages: Callable[[list[dict[str, Any]]], list[EasyInputMessageParam]],
+    text_format: type[T],
     model: str,
-    reasoning_effort: str,
+    effort: str,
     prompt_cache: PromptCache,
     step: str,
     max_output_tokens: int,
@@ -464,15 +464,15 @@ def _judge_via_openai[T: (FindingVetterResponse, ICFFindingVetterResponse)](
     def _judge_once() -> UsageResult[T]:
         parsed, usage = parse_structured(
             client,
-            messages=messages,
-            response_format=response_format,
+            input=messages,
+            text_format=text_format,
             usage_event=usage_event,
             label=parse_label,
             model=model,
-            reasoning_effort=reasoning_effort,
+            effort=effort,
             prompt_cache=prompt_cache,
             timeout_s=route().timeout_for(step),
-            max_completion_tokens=max_output_tokens,
+            max_output_tokens=max_output_tokens,
         )
         return _scrub_judge_response(parsed), usage
 
@@ -542,9 +542,9 @@ class OpenAIFindingVetterBackend:
             self._langfuse_client,
             payload,
             build_messages=build_judge_messages,
-            response_format=FindingVetterResponse,
+            text_format=FindingVetterResponse,
             model=FINDING_VETTER_MODEL,
-            reasoning_effort=FINDING_VETTER_EFFORT,
+            effort=FINDING_VETTER_EFFORT,
             prompt_cache=cache_mode_for("extract_vet_iof_findings"),
             step="extract_vet_iof_findings",
             max_output_tokens=FINDING_VETTER_MAX_OUTPUT_TOKENS,
@@ -629,9 +629,9 @@ class OpenAIICFFindingVetterBackend:
             self._langfuse_client,
             payload,
             build_messages=build_icf_judge_messages,
-            response_format=ICFFindingVetterResponse,
+            text_format=ICFFindingVetterResponse,
             model=ICF_FINDING_VETTER_MODEL,
-            reasoning_effort=ICF_FINDING_VETTER_EFFORT,
+            effort=ICF_FINDING_VETTER_EFFORT,
             prompt_cache=cache_mode_for("extract_vet_icf_findings"),
             step="extract_vet_icf_findings",
             max_output_tokens=ICF_FINDING_VETTER_MAX_OUTPUT_TOKENS,

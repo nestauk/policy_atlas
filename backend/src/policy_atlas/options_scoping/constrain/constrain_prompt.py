@@ -45,7 +45,7 @@ from __future__ import annotations
 import json
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 CONSTRAIN_PROMPT_VERSION = "constrain_v4"
@@ -433,7 +433,7 @@ def build_constrain_messages(
     requirements: list[dict[str, str]],
     preferences: list[dict[str, str]],
     options: list[dict[str, object]],
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble one constrain batch's prompt.
 
     Args:
@@ -449,7 +449,7 @@ def build_constrain_messages(
             coverage summary holds no ``where_tried``.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": CONSTRAIN_SYSTEM_PROMPT},
@@ -468,7 +468,7 @@ def build_constrain_messages(
 
 def build_distinct_messages(
     *, options: list[dict[str, object]]
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the distinct call's prompt over the whole list.
 
     Args:
@@ -477,7 +477,7 @@ def build_distinct_messages(
             ``origin`` (the reader's word for it) and ``relations``.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": DISTINCT_SYSTEM_PROMPT},
@@ -492,7 +492,7 @@ def build_distinct_messages(
 
 def build_authority_messages(
     *, considerations: list[str], options: list[dict[str, object]]
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the authority call's prompt over the whole list.
 
     Args:
@@ -505,7 +505,7 @@ def build_authority_messages(
             line).
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
 
     Raises:
         ValueError: If there is no consideration.

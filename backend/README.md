@@ -9,7 +9,9 @@ tests. The import name is `policy_atlas`. Set it up from the repository root wit
 | Path | What it holds |
 | --- | --- |
 | `src/policy_atlas/api/` | The web API (FastAPI): `contract/` (the request and response models that the OpenAPI documents are made from), `routers/`, `read_models/`, `settings.py` (every server setting and its environment variable), and the local sign-in issuer `dev_issuer.py` |
-| `src/policy_atlas/runtime/` | The Agent and the Task Agent, the capability runner, planning and steering |
+| `src/policy_atlas/runtime/` | The Agent and the Task Agent, the capability runner, the run worker (`worker.py`), planning and steering |
+| `src/policy_atlas/worker.py` | The worker process (`python -m policy_atlas.worker`): it takes runs from the run queue and walks them |
+| `src/policy_atlas/stubs/` | Load-test stubs that behave like the model and search providers (see `scripts/load/README.md`) |
 | `src/policy_atlas/evidence_search/` | The Evidence search Capability: `sourcing/`, `assess/`, `corpus/`, `extract/`, `group/`, `synthesis/` |
 | `src/policy_atlas/options_scoping/` | The Options scoping Capability |
 | `src/policy_atlas/theory_of_change/` | The Theory of change Capability |
@@ -19,7 +21,7 @@ tests. The import name is `policy_atlas`. Set it up from the repository root wit
 | `alembic/` | The database migrations (see [alembic/README](alembic/README)) |
 | `tests/` | The tests. `tests/data/` holds the fixtures (recorded provider records and full-text documents) |
 | `tutorials/` | Notebooks and notes that explain the Evidence search pipeline |
-| `Dockerfile` | The container image that the cloud deploy runs. The API and the ops service both run it |
+| `Dockerfile` | The container image that the cloud deploy runs. The API, the ops service and the worker service all run it |
 | `ops-ui/` | The built ops pages, which the ops service serves. `pnpm build:ops` in `frontend/` makes it. It is not committed |
 
 ## Rules
@@ -32,10 +34,10 @@ tests. The import name is `policy_atlas`. Set it up from the repository root wit
   `make drift-check` fails until you do.
 - The tests make no network calls. They run against their own database, never the dev database.
 
-## Two services from one codebase
+## Services from one codebase
 
-The same code and the same container image run two services. The environment variable
-`POLICY_ATLAS_SERVICE_ROLE` selects one:
+The same code and the same container image run the services. The environment variable
+`POLICY_ATLAS_SERVICE_ROLE` selects one of the two web services:
 
 - `api` (the default): the public web API that the web app uses.
 - `ops`: the ops service. It serves only the ops pages (from the folder that `OPS_UI_DIR`
@@ -44,7 +46,12 @@ The same code and the same container image run two services. The environment var
   tells a browser where a page may load content from) given in `OPS_CONTENT_SECURITY_POLICY`;
   `OPS_CSP_MODE=enforce` makes the browser block violations, any other value only reports them.
 
-Both answer `GET /healthz` (the process runs) and `GET /readyz` (the database answers). The ops service has its own OpenAPI document,
+A third, the worker service, runs `python -m policy_atlas.worker` and serves no web request.
+It takes runs from the run queue and walks them. With `WORKER_MODE=service` the API walks no run
+and the cloud runs worker processes; with `in_process` (the default) the API process walks the
+runs itself and the cloud runs no worker process. See [environment.md](../docs/agentic-ops/environment.md) § Local env vars.
+
+Both web services answer `GET /healthz` (the process runs) and `GET /readyz` (the database answers). The ops service has its own OpenAPI document,
 `frontend/openapi-ops.json`. Architecture decision record (ADR)
 [0046](../docs/adr/0046-ops-service-ops-pages-self-signup-and-ops-database-login.md) gives the
 design. [ADR 0045](../docs/adr/0045-per-user-run-cap-task-quota-offboarding.md) gives
@@ -60,7 +67,7 @@ Run these from the repository root. Each one calls the target of the same name i
 
 ```sh
 make test         # all tests, on a fresh test database
-make test-fast    # all tests except the slow full-text ingest tests
+make test-fast    # all tests except those marked slow
 make typecheck    # mypy on src and tests
 make lint         # ruff check on src and tests
 make build        # builds the Python package

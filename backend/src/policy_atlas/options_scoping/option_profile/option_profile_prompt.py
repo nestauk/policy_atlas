@@ -28,7 +28,7 @@ from __future__ import annotations
 import json
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 OPTION_PROFILE_PROMPT_VERSION = "option_profile_v5"
@@ -654,7 +654,7 @@ def build_line_messages(
     baseline: str,
     options: list[dict[str, object]],
     considerations: list[str] | None = None,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble one line call's prompt over the whole list.
 
     Args:
@@ -672,7 +672,7 @@ def build_line_messages(
             ``evidence_records``.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
 
     Raises:
         KeyError: If ``line_key`` is not a line key.
@@ -728,7 +728,7 @@ def build_potential_impact_messages(
     plan: dict[str, object],
     baseline: str,
     options: list[dict[str, object]],
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the Potential impact call's prompt over the whole list (task 055, item 6).
 
     Args:
@@ -742,7 +742,7 @@ def build_potential_impact_messages(
             or evaluate it).
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": POTENTIAL_IMPACT_SYSTEM_PROMPT},
@@ -763,7 +763,7 @@ def build_ambition_messages(
     plan: dict[str, object],
     baseline: str,
     options: list[dict[str, object]],
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the ambition call's prompt over the whole list.
 
     Args:
@@ -772,7 +772,7 @@ def build_ambition_messages(
         options: Every option as data, as for a line call.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": AMBITION_SYSTEM_PROMPT},
@@ -789,7 +789,7 @@ def build_ambition_messages(
 
 def build_setting_messages(
     *, plan: dict[str, object], options: list[dict[str, object]]
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the setting call's prompt over the whole list.
 
     Args:
@@ -797,7 +797,7 @@ def build_setting_messages(
         options: Every option as data, as for a line call.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": SETTING_SYSTEM_PROMPT},

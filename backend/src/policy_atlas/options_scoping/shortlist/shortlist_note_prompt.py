@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 SHORTLIST_NOTE_PROMPT_VERSION = "shortlist_note_v1"
@@ -83,7 +83,7 @@ def build_shortlist_note_messages(
     options: Sequence[Mapping[str, object]],
     places: Sequence[str],
     changes: Sequence[Mapping[str, object]] = (),
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the note call's prompt.
 
     Args:
@@ -96,7 +96,7 @@ def build_shortlist_note_messages(
             as ``added`` or ``removed``, ``reason``); empty on a refresh.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": SHORTLIST_NOTE_SYSTEM_PROMPT},

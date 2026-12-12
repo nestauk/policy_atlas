@@ -10,8 +10,9 @@ const record = (resolution: Resolution) => ({ feedback_event_id: "event-1", reso
 
 const state = vi.hoisted(() => ({
   reported: undefined as object | undefined,
-  polled: undefined as object | undefined,
-  gaveUp: false,
+  stored: undefined as object | undefined,
+  failed: false,
+  error: null as unknown,
   overrides: [] as Array<{ feedback_event_id: string; target_id: string }>,
   submit: vi.fn(),
   reset: vi.fn(),
@@ -25,7 +26,15 @@ vi.mock("../../api/feedback", () => ({
     isPending: false,
     isError: false,
   }),
-  useFeedbackRecord: () => ({ data: state.polled, gaveUp: state.gaveUp }),
+  useReportMissingPaper: () => ({
+    mutate: state.submit,
+    reset: state.reset,
+    data: state.reported,
+    stored: state.stored,
+    isPending: false,
+    isError: state.failed,
+    error: state.error,
+  }),
   useFeedback: () => ({ data: state.overrides }),
   useRetractFeedback: () => ({ mutate: state.retract, isPending: false, isError: false }),
 }));
@@ -40,8 +49,9 @@ function renderForm() {
 
 beforeEach(() => {
   state.reported = undefined;
-  state.polled = undefined;
-  state.gaveUp = false;
+  state.stored = undefined;
+  state.failed = false;
+  state.error = null;
   state.overrides = [];
   state.submit.mockReset();
   state.reset.mockReset();
@@ -49,8 +59,21 @@ beforeEach(() => {
 });
 
 describe("MissingPaperPrompt", () => {
+  it.each([
+    [{ status: 503, code: "busy" }, "Policy Atlas is busy. Try again in a moment."],
+    [{ status: 429 }, "Too many requests from your network. Try again in a minute."],
+    [{ status: 500, code: "internal" }, "We could not send this. Try again."],
+  ])("says busy or blocked when the server said so, else its own sentence (%o)", (error, words) => {
+    state.failed = true;
+    state.error = Object.assign(new Error("raw"), error);
+
+    renderForm();
+
+    expect(screen.getByRole("alert")).toHaveTextContent(words);
+  });
+
   it("says that it is checking while the resolution is pending", () => {
-    state.reported = record({ failure_stage: null, resolved_id: null });
+    state.stored = record({ failure_stage: null, resolved_id: null });
 
     renderForm();
 
@@ -58,8 +81,8 @@ describe("MissingPaperPrompt", () => {
   });
 
   it("says that the report is saved when the check did not finish", () => {
-    state.reported = record({ failure_stage: null, resolved_id: null });
-    state.gaveUp = true;
+    state.stored = record({ failure_stage: null, resolved_id: null });
+    state.failed = true;
 
     renderForm();
 
@@ -98,9 +121,9 @@ describe("MissingPaperPrompt", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
-  it("shows the stage that a later poll brings", () => {
-    state.reported = record({ failure_stage: null, resolved_id: null });
-    state.polled = record({ failure_stage: "not_retrieved", resolved_id: "10.1000/x" });
+  it("shows the stage that the lookup's answer brings", () => {
+    state.stored = record({ failure_stage: null, resolved_id: null });
+    state.reported = record({ failure_stage: "not_retrieved", resolved_id: "10.1000/x" });
 
     renderForm();
 

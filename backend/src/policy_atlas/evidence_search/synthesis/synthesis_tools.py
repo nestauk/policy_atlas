@@ -469,26 +469,21 @@ class PassThroughChunkReranker:
         return candidates
 
 
-#: Opens the connection one search reads through. Synthesis lends its own
-#: component connection (:func:`borrowed_connection`); chat passes
-#: ``engine.connect`` so every search is one short read on a fresh connection.
+#: Opens the connection one search reads through: synthesis passes its step's
+#: short reads (``io.read``) and chat ``engine.connect``, so every search is
+#: one short read.
 ConnectionFactory = Callable[[], AbstractContextManager[Connection]]
 
 
-def borrowed_connection(conn: Connection) -> ConnectionFactory:
-    """Return a connection factory that hands out ``conn`` and never closes it.
+def reading(source: Connection | ConnectionFactory) -> AbstractContextManager[Connection]:
+    """A connection to read through: a lent one as it is, or a short one from a factory.
 
-    Synthesis searches inside its component transaction (same isolation as every
-    other read there), so the retriever borrows that connection rather than
-    opening its own.
-
-    Args:
-        conn: The open connection to lend.
-
-    Returns:
-        A factory whose context manager yields ``conn`` and leaves it open.
+    The tool readers below take either, so a step can give them a factory of
+    short reads (``io.read``) instead of one connection held for the whole step.
     """
-    return lambda: nullcontext(conn)
+    if isinstance(source, Connection) or hasattr(source, "execute"):
+        return nullcontext(cast("Connection", source))
+    return source()
 
 
 @dataclass(frozen=True)
@@ -3150,7 +3145,7 @@ def available_lookup_kinds(
 
 
 def make_lookup_reader(
-    conn: Connection,
+    source: Connection | ConnectionFactory,
     *,
     task_id: uuid.UUID,
     scope_id: uuid.UUID,
@@ -3170,7 +3165,8 @@ def make_lookup_reader(
     since their run ids are the primary walk's.
 
     Args:
-        conn: Open database connection.
+        source: A connection to read on, or a factory of short reads (each
+            lookup then reads on a connection of its own).
         task_id: Task id scoping all reads.
         scope_id: Evidence scope id (the primary scope).
         characterisation_run_id: Optional referenced characterisation run.
@@ -3187,7 +3183,7 @@ def make_lookup_reader(
     """
     scope_ids = [scope_id, *(s for s in extra_scope_ids if s != scope_id)]
 
-    def reader(arguments: dict[str, Any]) -> dict[str, Any]:
+    def read(conn: Connection, arguments: dict[str, Any]) -> dict[str, Any]:
         kind = _ensure_kind(arguments)
         if kind in {"appraisal_by_doc", "classification_by_doc", "tags_by_doc"}:
             doc_id = _doc_id_for_scope(
@@ -3445,6 +3441,11 @@ def make_lookup_reader(
             }
 
         raise RuntimeError("unreachable lookup kind")
+
+
+    def reader(arguments: dict[str, Any]) -> dict[str, Any]:
+        with reading(source) as conn:
+            return read(conn, arguments)
 
     return reader
 
@@ -4046,14 +4047,16 @@ def source_short_name(metadata: Mapping[str, Any], locator: str | None) -> str:
     return UNTITLED_SOURCE
 
 
-def make_source_labeller(conn: Connection, *, task_id: uuid.UUID) -> SourceLabeller:
+def make_source_labeller(
+    source: Connection | ConnectionFactory, *, task_id: uuid.UUID
+) -> SourceLabeller:
     """Build a labeller that names a task's sources from the database, once each.
 
     Names are read on first use and remembered, so each source is read once
     per run.
 
     Args:
-        conn: Open database connection.
+        source: A connection to read on, or a factory of short reads.
         task_id: The task whose sources are named.
 
     Returns:
@@ -4075,20 +4078,23 @@ def make_source_labeller(conn: Connection, *, task_id: uuid.UUID) -> SourceLabel
             # An id that is not this task's source is remembered as unnamed,
             # so it is not read again.
             known.update({str(source_id): "" for source_id in wanted})
-            rows = conn.execute(
-                sa_select(
-                    task_source_snapshot.c.task_source_snapshot_id,
-                    source_snapshot.c.metadata,
-                    source_snapshot.c.source_locator,
+            with reading(source) as conn:
+                rows = list(
+                    conn.execute(
+                        sa_select(
+                            task_source_snapshot.c.task_source_snapshot_id,
+                            source_snapshot.c.metadata,
+                            source_snapshot.c.source_locator,
+                        )
+                        .join(
+                            source_snapshot,
+                            source_snapshot.c.source_snapshot_id
+                            == task_source_snapshot.c.source_snapshot_id,
+                        )
+                        .where(task_source_snapshot.c.task_id == task_id)
+                        .where(task_source_snapshot.c.task_source_snapshot_id.in_(wanted))
+                    )
                 )
-                .join(
-                    source_snapshot,
-                    source_snapshot.c.source_snapshot_id
-                    == task_source_snapshot.c.source_snapshot_id,
-                )
-                .where(task_source_snapshot.c.task_id == task_id)
-                .where(task_source_snapshot.c.task_source_snapshot_id.in_(wanted))
-            )
             for row in rows:
                 metadata = row.metadata if isinstance(row.metadata, Mapping) else {}
                 known[str(row.task_source_snapshot_id)] = source_short_name(

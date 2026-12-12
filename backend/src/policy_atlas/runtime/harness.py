@@ -20,7 +20,7 @@ from sqlalchemy.engine import Connection
 
 from policy_atlas.api.contract import StageKey
 from policy_atlas.api.stage_vocabulary import STAGE_BY_REGISTRY
-from policy_atlas.core import events, liveness
+from policy_atlas.core import events, liveness, tracing
 from policy_atlas.core.embeddings import EmbeddingBackend, StubEmbeddingBackend
 from policy_atlas.core.inference import InferenceProvider
 from policy_atlas.core.schema import evidence_scope, runs, task_plan
@@ -142,6 +142,7 @@ from policy_atlas.runtime.inherit import inherit_documents
 from policy_atlas.runtime.progress import ProgressEmitter
 from policy_atlas.runtime.run_spec import Config
 from policy_atlas.runtime.scoping_plan import ScopingPlan
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.runtime.task_plan import registry_component_for
 from policy_atlas.theory_of_change import report as toc_report
 from policy_atlas.theory_of_change.backend import StubTocBackend, TocBackend
@@ -183,7 +184,7 @@ class HarnessState(TypedDict):
     """Mutable state threaded through the harness graph nodes."""
 
     config: Config
-    conn: Connection
+    io: StepIO
     task_id: uuid.UUID
     run_id: uuid.UUID
     provider: InferenceProvider
@@ -213,6 +214,8 @@ class HarnessState(TypedDict):
     summary: dict[str, Any] | None
     progress_emitter: ProgressEmitter | None
     error: str | None
+    #: The ``component.failed`` payload of a failure the harness caught.
+    failure: dict[str, Any] | None
     #: The public stage the runner stamped on this run, or None.
     stage: StageKey | None
 
@@ -223,33 +226,57 @@ def _stamp(state: HarnessState) -> dict[str, Any]:
     return {"stage": stage} if stage is not None else {}
 
 
+def _throttled(exc: BaseException) -> str | None:
+    """``"throttled"`` when a call of the step stayed throttled, else ``None``.
+
+    The runner reads this reason and does not run the step again.
+    """
+    return tracing.Throttled.reason if tracing.throttled_in(exc) else None
+
+
+def _throttled_reason(exc: BaseException) -> dict[str, str]:
+    reason = _throttled(exc)
+    return {"reason": reason} if reason is not None else {}
+
+
+def _failed(state: HarnessState, error: str, payload: dict[str, Any]) -> HarnessState:
+    """A step failure the harness caught: recorded in the step's end transaction."""
+    return {**state, "error": error, "failure": payload}
+
+
+def _scope_row(state: HarnessState) -> Any:
+    """The walk's intent record, read in a short transaction, or ``None``."""
+    config = state["config"]
+    with state["io"].read() as conn:
+        return conn.execute(
+            select(evidence_scope)
+            .where(evidence_scope.c.evidence_scope_id == config.evidence_scope_id)
+            .where(evidence_scope.c.task_id == state["task_id"])
+        ).one_or_none()
+
+
+def _missing_scope(state: HarnessState, *, stamped: bool = True) -> HarnessState:
+    config = state["config"]
+    err = f"evidence_scope {config.evidence_scope_id!r} not found for task {state['task_id']!r}"
+    payload = {"component": config.component, "error": err}
+    return _failed(state, err, {**payload, **(_stamp(state) if stamped else {})})
+
+
+def _call_step(state: HarnessState, step: Callable[..., Any], context: Any) -> Any:
+    """Run a step on the walk's :class:`StepIO`."""
+    return step(state["io"], task_id=state["task_id"], run_id=state["run_id"], context=context)
+
+
 def _run_scope_component(
     state: HarnessState,
     context_cls: Callable[..., Any],
     sources_fn: Callable[..., dict[str, Any]],
 ) -> HarnessState:
     """Shared implementation for the scope-driven harness nodes (screen/classify/appraise)."""
-    conn = state["conn"]
-    task_id = state["task_id"]
-    run_id = state["run_id"]
     config = state["config"]
-
-    row = conn.execute(
-        select(evidence_scope)
-        .where(evidence_scope.c.evidence_scope_id == config.evidence_scope_id)
-        .where(evidence_scope.c.task_id == task_id)
-    ).one_or_none()
+    row = _scope_row(state)
     if row is None:
-        err = (
-            f"evidence_scope {config.evidence_scope_id!r} "
-            f"not found for task {task_id!r}"
-        )
-        events.append(
-            conn, task_id=task_id, run_id=run_id,
-            event_type="component.failed",
-            payload={"component": config.component, "error": err, **_stamp(state)},
-        )
-        return {**state, "error": err}
+        return _missing_scope(state)
 
     ctx = context_cls(
         scope_id=row.evidence_scope_id,
@@ -258,7 +285,7 @@ def _run_scope_component(
     )
 
     try:
-        counts = sources_fn(conn, task_id=task_id, run_id=run_id, context=ctx)
+        counts = _call_step(state, sources_fn, ctx)
     except Exception as exc:
         log.warning("harness.component_failed", component=config.component, exc_info=True)
         err = safe_error(exc)
@@ -266,16 +293,11 @@ def _run_scope_component(
         # "stage2_supersession_collision") must persist alongside the message —
         # the 013 rule: a persisted rejection must persist its reason, or the
         # halt-and-re-gate is undiagnosable from the record.
-        reason = getattr(exc, "reason", None)
+        reason = getattr(exc, "reason", None) or _throttled(exc)
         payload: dict[str, Any] = {"component": config.component, "error": err, **_stamp(state)}
         if reason is not None:
             payload["reason"] = reason
-        events.append(
-            conn, task_id=task_id, run_id=run_id,
-            event_type="component.failed",
-            payload=payload,
-        )
-        return {**state, "error": err}
+        return _failed(state, err, payload)
 
     return {**state, "summary": counts}
 
@@ -305,7 +327,19 @@ def _run_classify(state: HarnessState) -> HarnessState:
 
 
 def _run_appraise(state: HarnessState) -> HarnessState:
-    return _run_scope_component(state, AppraiseContext, appraise_sources)
+    return _run_scope_component(state, AppraiseContext, _appraise_step)
+
+
+def _appraise_step(
+    io: StepIO, *, task_id: uuid.UUID, run_id: uuid.UUID, context: AppraiseContext
+) -> dict[str, Any]:
+    """Appraise the scope's documents in one short write (no model call, no slow work).
+
+    Safe to run again: a document already appraised is left alone.
+    """
+    return io.write_item(
+        lambda conn: appraise_sources(conn, task_id=task_id, run_id=run_id, context=context)
+    )
 
 
 def _run_ingest_full_text(state: HarnessState) -> HarnessState:
@@ -313,25 +347,24 @@ def _run_ingest_full_text(state: HarnessState) -> HarnessState:
     reads_backend = state["reads_backend"]
 
     def sources_fn(
-        conn: Connection, *, task_id: uuid.UUID, run_id: uuid.UUID, context: IngestFullTextContext
+        io: StepIO, *, task_id: uuid.UUID, run_id: uuid.UUID, context: IngestFullTextContext
     ) -> dict[str, Any]:
         # An Options scoping walk (no embedding) starts its first read as documents land.
-        reader = (
-            landed_reader(
-                conn,
-                task_id=task_id,
-                run_id=run_id,
-                context=ScopeContext(
-                    scope_id=context.scope_id, intent=context.intent, context=context.context
-                ),
-                backend=reads_backend,
-                connect=connect,
-            )
-            if connect is not None
-            else None
-        )
+        reader = None
+        if connect is not None:
+            with io.read() as conn:
+                reader = landed_reader(
+                    conn,
+                    task_id=task_id,
+                    run_id=run_id,
+                    context=ScopeContext(
+                        scope_id=context.scope_id, intent=context.intent, context=context.context
+                    ),
+                    backend=reads_backend,
+                    connect=connect,
+                )
         return ingest_full_text_sources(
-            conn,
+            io,
             task_id=task_id,
             run_id=run_id,
             context=context,
@@ -358,7 +391,7 @@ def _run_select(state: HarnessState) -> HarnessState:
 
 
 def _run_directed_extract_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -372,7 +405,7 @@ def _run_directed_extract_scope(
     """Run extract with profiles parsed from scope context.
 
     Args:
-        conn: Open database connection.
+        io: The step's database access.
         task_id: Owning task id.
         run_id: Run writing the extraction result.
         context: Extract context carrying the merged scope directives.
@@ -390,7 +423,7 @@ def _run_directed_extract_scope(
     profiles, refresh = _parse_extraction_directive(directive)
     relevance_emphasis = parse_relevance_emphasis(directive)
     return extract_scope(
-        conn,
+        io,
         task_id=task_id,
         run_id=run_id,
         context=context,
@@ -467,7 +500,7 @@ def _scope_tagging_context(
 
 
 def _extract_interventions_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -478,7 +511,7 @@ def _extract_interventions_scope(
     """Run the intervention profile with the scope plan's tagging context.
 
     Args:
-        conn: Open database connection.
+        io: The step's database access.
         task_id: Owning task id.
         run_id: Run writing the extraction result.
         context: The selection-free extract context.
@@ -489,17 +522,17 @@ def _extract_interventions_scope(
     Returns:
         The extraction component summary.
     """
+    with io.read() as conn:
+        tagging = _scope_tagging_context(conn, task_id=task_id, scope_id=context.scope_id)
     return extract_scope(
-        conn,
+        io,
         task_id=task_id,
         run_id=run_id,
         context=context,
         extraction_backend=extraction_backend,
         interventions_backend=interventions_backend,
         profiles=(INTERVENTIONS_PROFILE_ID,),
-        interventions_context=_scope_tagging_context(
-            conn, task_id=task_id, scope_id=context.scope_id
-        ),
+        interventions_context=tagging,
         max_concurrent=SCOPING_EXTRACT_MAX_CONCURRENT,
     )
 
@@ -523,14 +556,20 @@ def _run_extract_interventions(state: HarnessState) -> HarnessState:
 
 
 def _inherit_sources(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
     context: ScopeContext,
 ) -> dict[str, Any]:
+    """Inherit the linked tasks' documents in one short write (no slow work).
+
+    Safe to run again: a document the task already holds is left alone.
+    """
     del context  # inherit reads the task's links, not the scope
-    return inherit_documents(conn, task_id=task_id, run_id=run_id).as_summary()
+    return io.write_item(
+        lambda conn: inherit_documents(conn, task_id=task_id, run_id=run_id).as_summary()
+    )
 
 
 #: The options-scoping nodes: the step and the state key of its backend.
@@ -611,8 +650,8 @@ def _scoping_node(name: str) -> Any:
     return run
 
 
-#: The theory-of-change steps, each ``(conn, *, task_id, run_id,
-#: context, backend)`` on the ToC backend, like the scoping steps;
+#: The theory-of-change steps, each ``(io, *, task_id, run_id, context,
+#: backend)`` on a :class:`StepIO` and the ToC backend, like the scoping steps;
 #: ``toc_select`` makes one small pick call per link.
 _TOC_STEPS: dict[str, Callable[..., dict[str, Any]]] = {
     "toc_draft": toc_draft_scope,
@@ -670,94 +709,53 @@ def _run_characterise(state: HarnessState) -> HarnessState:
     """Characterise node — not routed through ``_run_scope_component``: its generic
     except emits only {component, error}, and a ``CharacteriseFailure`` must carry
     coverage in the failure payload."""
-    conn = state["conn"]
-    task_id = state["task_id"]
-    run_id = state["run_id"]
     config = state["config"]
-
-    row = conn.execute(
-        select(evidence_scope)
-        .where(evidence_scope.c.evidence_scope_id == config.evidence_scope_id)
-        .where(evidence_scope.c.task_id == task_id)
-    ).one_or_none()
+    row = _scope_row(state)
     if row is None:
-        err = (
-            f"evidence_scope {config.evidence_scope_id!r} "
-            f"not found for task {task_id!r}"
-        )
-        events.append(
-            conn, task_id=task_id, run_id=run_id,
-            event_type="component.failed",
-            payload={"component": config.component, "error": err},
-        )
-        return {**state, "error": err}
+        return _missing_scope(state, stamped=False)
 
     ctx = CharacteriseContext(
         scope_id=row.evidence_scope_id,
         intent=row.intent,
         context=dict(row.context),
     )
-
+    step = functools.partial(
+        characterise_scope, theme_grouping_backend=state["theme_grouping_backend"]
+    )
     try:
-        summary = characterise_scope(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            context=ctx,
-            theme_grouping_backend=state["theme_grouping_backend"],
-        )
+        summary = _call_step(state, step, ctx)
     except CharacteriseFailure as exc:
-        events.append(
-            conn, task_id=task_id, run_id=run_id,
-            event_type="component.failed",
-            payload={"component": config.component, "error": exc.error, "coverage": exc.coverage},
+        return _failed(
+            state,
+            exc.error,
+            {
+                "component": config.component,
+                "error": exc.error,
+                "coverage": exc.coverage,
+                **_throttled_reason(exc),
+            },
         )
-        return {**state, "error": exc.error}
     except Exception as exc:
         # The event log only gets safe_error's text; the full exception goes
         # to the server log.
         log.warning("harness.component_failed", component=config.component, exc_info=True)
         err = safe_error(exc)
-        events.append(
-            conn, task_id=task_id, run_id=run_id,
-            event_type="component.failed",
-            payload={"component": config.component, "error": err},
+        return _failed(
+            state, err, {"component": config.component, "error": err, **_throttled_reason(exc)}
         )
-        return {**state, "error": err}
 
     return {**state, "summary": summary}
 
 
 def _run_synthesise(state: HarnessState) -> HarnessState:
-    """Synthesise node with structured block-aware failure payloads.
+    """Synthesise node: a ``SynthesiseFailure`` records its own short reason.
 
-    This mirrors ``_run_characterise`` instead of the generic
-    ``_run_scope_component`` so ``SynthesiseFailure`` can name any blocks
-    already persisted before a post-mint/post-block failure.
+    The report is saved whole or not at all, so a failure leaves no blocks.
     """
-    conn = state["conn"]
-    task_id = state["task_id"]
-    run_id = state["run_id"]
     config = state["config"]
-
-    row = conn.execute(
-        select(evidence_scope)
-        .where(evidence_scope.c.evidence_scope_id == config.evidence_scope_id)
-        .where(evidence_scope.c.task_id == task_id)
-    ).one_or_none()
+    row = _scope_row(state)
     if row is None:
-        err = (
-            f"evidence_scope {config.evidence_scope_id!r} "
-            f"not found for task {task_id!r}"
-        )
-        events.append(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            event_type="component.failed",
-            payload={"component": config.component, "error": err},
-        )
-        return {**state, "error": err}
+        return _missing_scope(state, stamped=False)
 
     ctx = SynthesiseContext(
         scope_id=row.evidence_scope_id,
@@ -768,44 +766,33 @@ def _run_synthesise(state: HarnessState) -> HarnessState:
         extraction_run_id=config.extraction_run_id,
         grouping_run_id=config.grouping_run_id,
     )
-
+    step = functools.partial(
+        synthesise_scope,
+        synthesis_backend=state["synthesis_backend"],
+        grounding_judge_backend=state["grounding_judge_backend"],
+        embedding_backend=state["embedding_backend"],
+        progress_emitter=state["progress_emitter"],
+    )
     try:
-        summary = synthesise_scope(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            context=ctx,
-            synthesis_backend=state["synthesis_backend"],
-            grounding_judge_backend=state["grounding_judge_backend"],
-            embedding_backend=state["embedding_backend"],
-            progress_emitter=state["progress_emitter"],
-        )
+        summary = _call_step(state, step, ctx)
     except SynthesiseFailure as exc:
-        events.append(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            event_type="component.failed",
-            payload={
+        return _failed(
+            state,
+            exc.error,
+            {
                 "component": config.component,
                 "error": exc.error,
-                "blocks_written": exc.blocks_written,
+                **_throttled_reason(exc),
             },
         )
-        return {**state, "error": exc.error}
     except Exception as exc:
         # Unexpected exceptions can carry provider/request detail that must
         # not land in the durable event log: safe_error, bounded to 200 chars.
         log.warning("harness.component_failed", component=config.component, exc_info=True)
         err = safe_error(exc)[:200]
-        events.append(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            event_type="component.failed",
-            payload={"component": config.component, "error": err},
+        return _failed(
+            state, err, {"component": config.component, "error": err, **_throttled_reason(exc)}
         )
-        return {**state, "error": err}
 
     return {**state, "summary": summary}
 
@@ -814,27 +801,51 @@ def _dispatch(state: HarnessState) -> str:
     return state["config"].component
 
 
-def _finish(state: HarnessState) -> HarnessState:
-    conn = state["conn"]
-    task_id = state["task_id"]
-    run_id = state["run_id"]
-    now = datetime.now(UTC)
+#: The step's end, from the runner: written in the step's end transaction after
+#: the attempt's status (``component.completed``, the walk's stored state).
+StepEnd = Callable[[Connection, "HarnessResult"], None]
 
-    if state.get("error"):
+
+class HarnessResult(TypedDict):
+    """How a step ended, as the harness hands it to the runner."""
+
+    summary: dict[str, Any] | None
+    error: str | None
+    #: The ``component.failed`` payload of a failure the harness caught.
+    failure: dict[str, Any] | None
+
+
+def _end_writes(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    run_id: uuid.UUID,
+    result: HarnessResult,
+    step_end: StepEnd | None,
+) -> None:
+    """The step's end: its failure record, the attempt's status, then the runner's writes."""
+    now = datetime.now(UTC)
+    if result["error"]:
+        if result["failure"] is not None:
+            events.append(
+                conn,
+                task_id=task_id,
+                run_id=run_id,
+                event_type="component.failed",
+                payload=result["failure"],
+            )
         status = "failed"
         event_type = "run.failed"
-        payload: dict[str, Any] = {"error": state["error"]}
+        payload: dict[str, Any] = {"error": result["error"]}
     else:
         status = "succeeded"
         event_type = "run.completed"
         payload = {}
 
-    result = conn.execute(
-        runs.update()
-        .where(runs.c.run_id == run_id)
-        .values(status=status, ended_at=now)
+    updated = conn.execute(
+        runs.update().where(runs.c.run_id == run_id).values(status=status, ended_at=now)
     )
-    assert result.rowcount == 1, f"Expected 1 run row updated, got {result.rowcount}"
+    assert updated.rowcount == 1, f"Expected 1 run row updated, got {updated.rowcount}"
     events.append(
         conn,
         task_id=task_id,
@@ -842,8 +853,9 @@ def _finish(state: HarnessState) -> HarnessState:
         event_type=event_type,
         payload=payload,
     )
+    if step_end is not None:
+        step_end(conn, result)
     log.info(event_type, run_id=str(run_id))
-    return state
 
 
 def build_graph() -> Any:
@@ -869,7 +881,7 @@ def build_graph() -> Any:
         g.add_node(name, _toc_node(name))
     g.add_node("group", _run_group)
     g.add_node("synthesise", _run_synthesise)
-    g.add_node("finish", _finish)
+    g.add_node("finish", lambda s: s)  # the step's end is written after the graph
 
     g.set_entry_point("dispatch")
     g.add_conditional_edges(
@@ -957,7 +969,7 @@ def _default_search_backends(search_backend_scope: str) -> list[SearchBackend]:
 
 
 def run_harness(
-    conn: Connection,
+    target: Connection | StepIO,
     *,
     config: Config,
     task_id: uuid.UUID,
@@ -988,11 +1000,13 @@ def run_harness(
     toc_backend: TocBackend | None = None,
     progress_emitter: ProgressEmitter | None = None,
     stage: StageKey | None = None,
-) -> dict[str, Any]:
+    step_end: StepEnd | None = None,
+) -> HarnessResult:
     """Run the compiled harness graph for one run, persisting its output.
 
     Args:
-        conn: Open database connection; all writes occur within its transaction.
+        target: The runner's :class:`StepIO` over the engine, or (tests, tools)
+            one open connection on which every write lands.
         config: Compiled execution spec naming the component and source.
         task_id: Owning task; must match the run's stored task.
         run_id: Pre-created run row to execute.
@@ -1071,6 +1085,9 @@ def run_harness(
         stage: The public stage the runner stamped on this run, when its walk
             names one other than the component's own (an uploaded theory's
             read); ``None`` uses the component's.
+        step_end: The runner's writes for the step's end transaction
+            (``component.completed``, the walk's stored state); ``None`` writes
+            only the attempt's status.
 
     Returns:
         Harness outcome with ``summary`` populated only after successful
@@ -1079,21 +1096,30 @@ def run_harness(
     Raises:
         ValueError: If ``run_id`` is unknown or belongs to another task.
     """
+    io = (
+        target
+        if isinstance(target, StepIO)
+        else StepIO.over_connection(target, task_id=task_id, run_id=run_id)
+    )
     # Guard: verify run belongs to this task before any write
-    stored_pid = conn.execute(
-        select(runs.c.task_id).where(runs.c.run_id == run_id)
-    ).scalar_one_or_none()
-    if stored_pid is None:
+    with io.read() as conn:
+        stored = conn.execute(
+            select(runs.c.task_id, runs.c.capability_run_id).where(runs.c.run_id == run_id)
+        ).one_or_none()
+    if stored is None:
         raise ValueError(f"run_id {run_id!r} not found")
-    if stored_pid != task_id:
+    if stored.task_id != task_id:
         raise ValueError(
-            f"run_id {run_id!r} belongs to task {stored_pid!r}, not {task_id!r}"
+            f"run_id {run_id!r} belongs to task {stored.task_id!r}, not {task_id!r}"
         )
+    # The walk this component run belongs to, so its ticks name it:
+    # a longlist walk's option searches run the same stages as the walk.
+    walk_id = stored.capability_run_id
 
     graph = build_graph()
     initial: HarnessState = {
         "config": config,
-        "conn": conn,
+        "io": io,
         "task_id": task_id,
         "run_id": run_id,
         "provider": provider,
@@ -1178,6 +1204,7 @@ def run_harness(
         "summary": None,
         "progress_emitter": progress_emitter,
         "error": None,
+        "failure": None,
         "stage": stage,
     }
     # Bind run/component correlation once for every log call this component
@@ -1189,11 +1216,6 @@ def run_harness(
     bound = stage if stage is not None else STAGE_BY_REGISTRY.get(
         registry_component_for(config.component)
     )
-    # The walk this component run belongs to, so its ticks name it:
-    # a longlist walk's option searches run the same stages as the walk.
-    walk_id = conn.execute(
-        select(runs.c.capability_run_id).where(runs.c.run_id == run_id)
-    ).scalar_one_or_none()
     try:
         with liveness.task_liveness(
             task_id, stage=bound, run_id=walk_id
@@ -1201,7 +1223,22 @@ def run_harness(
             task_id=str(task_id), run_id=str(run_id), component=config.component,
         ):
             final: HarnessState = graph.invoke(initial)
+            result: HarnessResult = {
+                "summary": final.get("summary"),
+                "error": final.get("error"),
+                "failure": final.get("failure"),
+            }
+            io.end(
+                functools.partial(
+                    _end_writes,
+                    task_id=task_id,
+                    run_id=run_id,
+                    result=result,
+                    step_end=step_end,
+                ),
+                succeeded=not result["error"],
+            )
     finally:
         if bound is not None:
             liveness.tick_hub.end_stage(task_id, bound, walk_id)
-    return {"summary": final.get("summary"), "error": final.get("error")}
+    return result

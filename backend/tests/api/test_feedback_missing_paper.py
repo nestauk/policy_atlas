@@ -1,16 +1,17 @@
 """In-app feedback routes for element B: ``missing_paper`` and ``screening_override``.
 
 One integration test per kind posts a record, then asserts the Postgres rows
-and the Langfuse score call on a fake client. The resolver's own branches are
-in ``test_missing_paper.py``.
+and the Langfuse score call on a fake client. A missing paper's lookup runs as
+a stored job on a one-thread pool, so a test waits for it by running one more
+task on that pool. The resolver's own branches are in ``test_missing_paper.py``.
 """
 
 from __future__ import annotations
 
 import threading
-import time
 import uuid
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -21,13 +22,18 @@ from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api import missing_paper
-from policy_atlas.api.deps import get_langfuse_client, get_paper_lookup
-from policy_atlas.api.routers import feedback as feedback_router
-from policy_atlas.core.schema import missing_paper_resolution
+from policy_atlas.api.deps import get_job_executor, get_langfuse_client, get_paper_lookup
+from policy_atlas.api.routers import sse
+from policy_atlas.core import events
+from policy_atlas.core.schema import missing_paper_resolution, model_job
 from tests.api.resource_support import api_client, create_task
 from tests.api.test_feedback import URL, _row
 from tests.api.test_missing_paper import WORK, FakeLookup
-from tests.feedback_support import FakeLangfuse, seed_component_run
+from tests.feedback_support import (
+    FakeLangfuse,
+    remove_tasks_and_feedback,  # noqa: F401 — autouse
+    seed_component_run,
+)
 from tests.helpers import seed_screening_result, seed_source, seed_walk
 
 SCREENED_OUT_DOI = "10.1000/screened-out"
@@ -45,14 +51,43 @@ Headers = dict[str, str]
 def missing_paper_client(
     tmp_path: Path, lookup: Any
 ) -> Iterator[tuple[TestClient, Headers, Headers, FakeLangfuse]]:
-    """Yield a client with element B on, a fake Langfuse and a fake OpenAlex lookup."""
+    """Yield a client with element B on, a fake Langfuse and a fake OpenAlex lookup.
+
+    The lookup jobs run on a pool of one thread, kept as ``app.state.test_jobs``
+    for :func:`_settle`.
+    """
     langfuse = FakeLangfuse()
-    with api_client(
-        tmp_path,
-        overrides={get_langfuse_client: lambda: langfuse, get_paper_lookup: lambda: lookup},
-        feedback_elements=frozenset({"missing_paper"}),
-    ) as (client, owner, other):
-        yield client, owner, other, langfuse
+    jobs = ThreadPoolExecutor(max_workers=1)
+    try:
+        with api_client(
+            tmp_path,
+            overrides={
+                get_langfuse_client: lambda: langfuse,
+                get_paper_lookup: lambda: lookup,
+                get_job_executor: lambda: jobs,
+            },
+            feedback_elements=frozenset({"missing_paper"}),
+        ) as (client, owner, other):
+            client.app.state.test_jobs = jobs  # type: ignore[attr-defined]
+            yield client, owner, other, langfuse
+    finally:
+        jobs.shutdown(wait=True)
+
+
+def _settle(client: TestClient) -> None:
+    """Wait until every lookup job started so far has ended."""
+    client.app.state.test_jobs.submit(lambda: None).result(timeout=30)  # type: ignore[attr-defined]
+
+
+def _reported(client: TestClient, headers: Headers, body: dict[str, Any]) -> dict[str, Any]:
+    """Report a missing paper, wait for its lookup, and read the record again."""
+    response = client.post(URL, headers=headers, json=body)
+    assert response.status_code == 201, response.text
+    _settle(client)
+    record = client.get(f"{URL}/{response.json()['feedback_event_id']}", headers=headers)
+    assert record.status_code == 200, record.text
+    found: dict[str, Any] = record.json()
+    return found
 
 
 def _seed_run(engine: Engine, task_id: str) -> dict[str, str]:
@@ -112,10 +147,9 @@ def test_a_missing_paper_is_stored_resolved_and_mirrored(tmp_path: Path, engine:
         seeded = _seed_run(engine, create_task(client, owner, question=QUESTION))
         body = _report(seeded, f"https://doi.org/{SCREENED_OUT_DOI}", why="The main UK trial.")
 
-        response = client.post(URL, headers=owner, json=body)
+        record = _reported(client, owner, body)
 
-        assert response.status_code == 201, response.text
-        event_id = response.json()["feedback_event_id"]
+        event_id = record["feedback_event_id"]
         row = _row(engine, event_id)
         assert (row["surface"], row["kind"]) == ("sources_tab", "missing_paper")
         assert (row["target_type"], row["target_id"]) == ("run", seeded["run_id"])
@@ -130,8 +164,8 @@ def test_a_missing_paper_is_stored_resolved_and_mirrored(tmp_path: Path, engine:
         assert resolution["resolved_id"] == seeded["source_id"]
         assert resolution["resolver_confidence"] == 1.0
         assert resolution["resolved_at"] is not None
-        assert response.json()["resolution"]["failure_stage"] == "screened_out_s1"
-        assert response.json()["resolution"]["resolved_id"] == seeded["source_id"]
+        assert record["resolution"]["failure_stage"] == "screened_out_s1"
+        assert record["resolution"]["resolved_id"] == seeded["source_id"]
         score = langfuse.scores[0]
         assert (score["name"], score["value"], score["score_id"]) == (
             "missing_paper",
@@ -148,17 +182,17 @@ def test_a_paper_outside_the_task_and_an_unmatched_input(tmp_path: Path, engine:
     with missing_paper_client(tmp_path, FakeLookup([WORK])) as (client, owner, _other, _langfuse):
         seeded = _seed_run(engine, create_task(client, owner))
 
-        outside = client.post(URL, headers=owner, json=_report(seeded, "10.1000/breakfast.1"))
-        unmatched = client.post(URL, headers=owner, json=_report(seeded, "that breakfast report"))
+        outside = _reported(client, owner, _report(seeded, "10.1000/breakfast.1"))
+        unmatched = _reported(client, owner, _report(seeded, "that breakfast report"))
 
-        assert outside.json()["resolution"] == {
+        assert outside["resolution"] == {
             "failure_stage": "not_retrieved",
             "resolved_id": "https://openalex.org/W100",
             "resolver_confidence": 1.0,
-            "resolved_at": outside.json()["resolution"]["resolved_at"],
+            "resolved_at": outside["resolution"]["resolved_at"],
         }
-        assert unmatched.json()["resolution"]["failure_stage"] == "unresolved"
-        assert unmatched.json()["resolution"]["resolved_id"] is None
+        assert unmatched["resolution"]["failure_stage"] == "unresolved"
+        assert unmatched["resolution"]["resolved_id"] is None
 
 
 def test_the_same_paper_is_one_record_in_a_run_and_separate_across_runs(
@@ -169,54 +203,79 @@ def test_the_same_paper_is_one_record_in_a_run_and_separate_across_runs(
         first_run = _seed_run(engine, create_task(client, owner))
         other_run = _seed_run(engine, create_task(client, owner))
 
-        first = client.post(URL, headers=owner, json=_report(first_run, SCREENED_OUT_DOI))
+        first = _reported(client, owner, _report(first_run, SCREENED_OUT_DOI))
         again = client.post(URL, headers=owner, json=_report(first_run, f" {SCREENED_OUT_DOI} "))
-        elsewhere = client.post(URL, headers=owner, json=_report(other_run, SCREENED_OUT_DOI))
+        elsewhere = _reported(client, owner, _report(other_run, SCREENED_OUT_DOI))
 
-        assert again.json()["feedback_event_id"] == first.json()["feedback_event_id"]
-        assert elsewhere.json()["feedback_event_id"] != first.json()["feedback_event_id"]
+        # The first report is resolved, so the repeat starts no lookup.
+        assert again.json()["feedback_event_id"] == first["feedback_event_id"]
+        assert again.json()["job_id"] is None
+        assert elsewhere["feedback_event_id"] != first["feedback_event_id"]
         assert len(langfuse.scores) == 2
 
 
-def test_a_slow_resolution_answers_pending_and_finishes_later(
-    tmp_path: Path, engine: Engine, monkeypatch: pytest.MonkeyPatch
+def test_a_report_answers_before_the_lookup_and_its_end_names_the_record(
+    tmp_path: Path, engine: Engine
 ) -> None:
-    """Past the time budget the response is pending; a later read has the stage."""
+    """The answer is pending with the job; ``feedback.paper_resolved`` follows, ids only."""
     release = threading.Event()
 
-    class SlowLookup(FakeLookup):
+    class HeldLookup(FakeLookup):
         def lookup_dois(self, dois: list[str]) -> list[dict[str, Any]]:
-            release.wait(timeout=10)
+            assert release.wait(timeout=30)
             return super().lookup_dois(dois)
 
-    monkeypatch.setattr(feedback_router, "RESOLVE_BUDGET_S", 0.05)
-    with missing_paper_client(tmp_path, SlowLookup([])) as (client, owner, other, langfuse):
+    with missing_paper_client(tmp_path, HeldLookup([])) as (client, owner, other, langfuse):
         seeded = _seed_run(engine, create_task(client, owner))
 
         response = client.post(URL, headers=owner, json=_report(seeded, SCREENED_OUT_DOI))
 
         assert response.status_code == 201, response.text
         event_id = response.json()["feedback_event_id"]
+        job_id = response.json()["job_id"]
+        assert job_id is not None
         assert response.json()["resolution"]["failure_stage"] is None
         assert langfuse.scores == []
-        assert client.get(f"{URL}/{event_id}", headers=other).status_code == 404
-
         release.set()
-        deadline = time.monotonic() + 5
-        stage = None
-        while stage is None and time.monotonic() < deadline:
-            stage = client.get(f"{URL}/{event_id}", headers=owner).json()["resolution"][
-                "failure_stage"
-            ]
-            time.sleep(0.02)
-        assert stage == "screened_out_s1"
+        _settle(client)
+        with engine.connect() as conn:
+            rows = events.read(conn, uuid.UUID(seeded["task_id"]))
+            frames = sse._map_rows(
+                conn, task_id=uuid.UUID(seeded["task_id"]), rows=rows, through=None
+            )
+        (frame,) = [frame for frame in frames if frame["type"].startswith("feedback.")]
+        assert frame["type"] == "feedback.paper_resolved"
+        assert (frame["job_id"], frame["feedback_event_id"]) == (job_id, event_id)
+        assert "resolution" not in frame and "failure_stage" not in frame
+        # The answer is the reporter's to read.
+        assert client.get(f"{URL}/{event_id}", headers=other).status_code == 404
+        mine = client.get(f"{URL}/{event_id}", headers=owner).json()
+        assert mine["resolution"]["failure_stage"] == "screened_out_s1"
         assert langfuse.scores[0]["value"] == "screened_out_s1"
 
 
-def test_an_openalex_failure_is_tried_again_and_then_leaves_the_record_pending(
+def test_a_report_on_a_task_the_caller_cannot_read_is_a_404_and_starts_no_lookup(
+    tmp_path: Path, engine: Engine
+) -> None:
+    """Only a reader of the task can report a paper on it; a refusal stores no job."""
+    with missing_paper_client(tmp_path, FakeLookup([])) as (client, owner, other, _langfuse):
+        seeded = _seed_run(engine, create_task(client, owner))
+
+        refused = client.post(URL, headers=other, json=_report(seeded, SCREENED_OUT_DOI))
+
+        assert refused.status_code == 404
+        with engine.connect() as conn:
+            jobs = conn.execute(
+                select(model_job).where(model_job.c.task_id == uuid.UUID(seeded["task_id"]))
+            ).all()
+        assert jobs == []
+
+
+def test_an_openalex_failure_is_tried_again_and_then_fails_the_lookup(
     tmp_path: Path, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A lookup that raises is not "unresolved"; the same submit later is the retry."""
+    """A lookup that raises is not "unresolved": the job fails, the record stays pending,
+    and the same submit later is the retry."""
 
     class FlakyLookup(FakeLookup):
         failures_left = 0
@@ -233,20 +292,36 @@ def test_an_openalex_failure_is_tried_again_and_then_leaves_the_record_pending(
         seeded = _seed_run(engine, create_task(client, owner))
 
         lookup.failures_left = missing_paper.LOOKUP_ATTEMPTS - 1
-        recovered = client.post(URL, headers=owner, json=_report(seeded, WORK["display_name"]))
-        assert recovered.json()["resolution"]["failure_stage"] == "not_retrieved"
+        recovered = _reported(client, owner, _report(seeded, WORK["display_name"]))
+        assert recovered["resolution"]["failure_stage"] == "not_retrieved"
 
         lookup.failures_left = missing_paper.LOOKUP_ATTEMPTS
         down = client.post(URL, headers=owner, json=_report(seeded, "that breakfast report"))
         assert down.status_code == 201, down.text
         event_id = down.json()["feedback_event_id"]
-        assert down.json()["resolution"]["failure_stage"] is None
+        _settle(client)
         assert _resolution(engine, event_id)["resolved_at"] is None
         assert len(langfuse.scores) == 1
+        with engine.connect() as conn:
+            failed = [
+                event["payload"]
+                for event in events.read(conn, uuid.UUID(seeded["task_id"]))
+                if event["event_type"] == "feedback.paper_failed"
+            ]
+        assert failed == [
+            {
+                "job_id": down.json()["job_id"],
+                "feedback_event_id": event_id,
+                "code": "lookup_failed",
+                "message": missing_paper.LookupUnavailable.message,
+            }
+        ]
 
         again = client.post(URL, headers=owner, json=_report(seeded, "that breakfast report"))
         assert again.json()["feedback_event_id"] == event_id
-        assert again.json()["resolution"]["failure_stage"] == "unresolved"
+        assert again.json()["job_id"] not in (None, down.json()["job_id"])
+        _settle(client)
+        assert _resolution(engine, event_id)["failure_stage"] == "unresolved"
         assert len(langfuse.scores) == 2
 
 

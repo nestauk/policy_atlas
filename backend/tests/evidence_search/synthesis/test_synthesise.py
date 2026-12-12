@@ -95,6 +95,7 @@ from policy_atlas.evidence_search.synthesis.synthesise import (
     synthesise_scope,
 )
 from policy_atlas.runtime.agent import persist_approved_plan
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.runtime.task_plan import TaskPlan
 from tests import progress_recorder
 from tests.evidence_search.group.test_group import (
@@ -830,7 +831,7 @@ def _run_synthesise(
     judge_backend: Any | None = None,
 ) -> dict[str, Any]:
     return synthesise_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=SynthesiseContext(
@@ -3853,9 +3854,10 @@ def test_each_section_start_publishes_its_number_title_and_sections_done(
 
     summary = _run_synthesise(conn, task_id=task_id, run_id=run_id, scope_id=scope_id)
 
-    # The section starts are the lines that count sections; the writer's other
-    # lines (task 058, N3) carry no count.
-    calls = [call for call in recorded if call.get("unit") == "sections"]
+    # The section starts are the lines that count sections and name one; the
+    # writer's other lines carry no count, and the summary pass's count
+    # sections without naming one.
+    calls = [call for call in recorded if call.get("unit") == "sections" and "section" in call]
     total = summary["section_count"]
     assert total >= 1
     assert [c["done"] for c in calls] == list(range(total))

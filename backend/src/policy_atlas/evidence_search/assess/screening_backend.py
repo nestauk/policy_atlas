@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any, Protocol
 
 from langfuse import Langfuse
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 
 from policy_atlas.core import tracing
 from policy_atlas.core.model_routes import route
@@ -112,24 +112,24 @@ class OpenAIScreeningBackend:
     def _parse_once(
         self,
         *,
-        messages: list[ChatCompletionMessageParam],
+        messages: list[EasyInputMessageParam],
         usage_event: str,
         model: str,
-        reasoning_effort: str,
+        effort: str,
         prompt_cache: PromptCache,
         step: str,
     ) -> UsageResult[ScreenRepWire]:
         parsed, usage = parse_structured(
             self._client,
-            messages=messages,
-            response_format=ScreenRepWire,
+            input=messages,
+            text_format=ScreenRepWire,
             usage_event=usage_event,
             label="screening",
             model=model,
-            reasoning_effort=reasoning_effort,
+            effort=effort,
             prompt_cache=prompt_cache,
             timeout_s=route().timeout_for(step),
-            max_completion_tokens=SCREEN_MAX_OUTPUT_TOKENS,
+            max_output_tokens=SCREEN_MAX_OUTPUT_TOKENS,
         )
         return _scrub_rep(parsed), usage
 
@@ -199,7 +199,7 @@ class OpenAIScreeningBackend:
                 messages=messages,
                 usage_event="screening.screen.usage",
                 model=SCREEN_MODEL,
-                reasoning_effort=SCREEN_EFFORT,
+                effort=SCREEN_EFFORT,
                 prompt_cache=cache_mode_for("screen_abstract"),
                 step="screen_abstract",
             ),
@@ -275,7 +275,7 @@ class OpenAIScreeningBackend:
                 messages=messages,
                 usage_event="screening.screen.usage",
                 model=SCREEN_FULL_MODEL,
-                reasoning_effort=SCREEN_FULL_EFFORT,
+                effort=SCREEN_FULL_EFFORT,
                 prompt_cache=cache_mode_for("screen_full"),
                 step="screen_full",
             ),

@@ -4,8 +4,8 @@ title: Tests that commit fixed subjects or addresses collide on a kept database 
 description: Tests that commit rows with fixed subjects or email addresses collide with leftovers on a kept database and with other tests on the same worker. Suffix them with a UUID. A module that reads a whole table gets its own listed domain and an autouse cleanup.
 tags: [testing, database, isolation, xdist, "065"]
 generated:
-  by: process:okf-migrate
-  at: 2026-11-17
+  by: claude-opus/5.5
+  at: 2026-12-12
 ---
 
 # Rule
@@ -24,6 +24,6 @@ So:
 - `backend/tests/api/test_tasks_router.py::test_task_with_a_run_reports_source_count_as_included_screens` now removes its screening rows; they had failed `test_screen_partition_parity.py`, which reads the whole screening table.
 
 - `backend/tests/ops/test_sweep.py`: `_DOMAIN = f"sweep-{uuid.uuid4().hex[:8]}.test"` and an autouse fixture at line 45.
-- `backend/tests/ops/test_ops_environment.py`: the helper that deletes every person first deletes `announcement_recipient` rows.
+- `backend/tests/ops/test_ops_environment.py`, `_empty_app_user`: the helper that deletes every person first deletes, in order, `announcement_recipient`, `missing_paper_resolution` (it points at `feedback_event`), `feedback_event`, `follow_up_shown` and `user_profile`. Each new table that points at `app_user` (directly or through another table) without a cascade joins that list, children before parents.
 - Related: [testing-database](testing-database.md), [parallel-agent-test-databases](parallel-agent-test-databases.md).
 

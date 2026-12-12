@@ -138,6 +138,8 @@ def _icf_values(
     return values
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_icf_migration_roundtrip(engine: Engine) -> None:
     """The ICF table and IOF setting rider upgrade and downgrade cleanly."""
     cfg = _alembic_cfg()

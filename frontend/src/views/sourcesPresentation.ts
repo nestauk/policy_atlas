@@ -304,11 +304,12 @@ export function useLiveStages(taskId: string): ReadonlySet<string> {
 
 /**
  * Refetch a view's reads every `LIVE_REFETCH_MS` while `active` (a stage
- * that feeds the view runs), so the placeholders give way to values as they
- * land; the interval stops when the stage ends.
+ * that feeds the view runs and the task's stream, whose ticks would say so,
+ * is not connected), so the placeholders give way to values as they land;
+ * the interval stops when the stage ends. A hidden tab skips its reads.
  *
  * Args:
- *   active: Whether a stage that feeds the view is running.
+ *   active: Whether to read on the timer.
  *   refetch: Refetches the view's reads.
  */
 export function useLiveRefetch(active: boolean, refetch: () => void): void {
@@ -318,7 +319,9 @@ export function useLiveRefetch(active: boolean, refetch: () => void): void {
   });
   useEffect(() => {
     if (!active) return undefined;
-    const id = window.setInterval(() => latest.current(), LIVE_REFETCH_MS);
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") latest.current();
+    }, LIVE_REFETCH_MS);
     return () => window.clearInterval(id);
   }, [active]);
 }

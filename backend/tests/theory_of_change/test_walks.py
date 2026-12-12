@@ -5,10 +5,10 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.routers.runs import _dispatch_run
 from policy_atlas.api.toc_start import DRAFT_LANDED_MESSAGE, STRESS_TEST_MESSAGE
 from policy_atlas.core.schema import (
     capability_run,
@@ -30,7 +30,7 @@ from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import StubTocBackend, stub_draft
 from policy_atlas.theory_of_change.draft_prompt import DraftResponse
 from policy_atlas.theory_of_change.graph import check_graph
-from tests.helpers import now, oa_record
+from tests.helpers import now, oa_record, start_and_run
 
 
 def toc_plan(**overrides: Any) -> TocPlan:
@@ -263,14 +263,7 @@ def test_a_draft_fixed_on_the_retry_lands(engine: Engine, cleanup: list[uuid.UUI
 def _start(
     engine: Engine, task_id: uuid.UUID, plan_row: dict[str, Any], backends: RunnerBackends
 ) -> None:
-    _dispatch_run(
-        engine,
-        task_id=task_id,
-        capability="theory_of_change",
-        plan_row=plan_row,
-        backends=backends,
-        user_id="test-user",
-    )
+    start_and_run(engine, task_id=task_id, plan_row=plan_row, backends=backends)
 
 
 def _walks(engine: Engine, task_id: uuid.UUID) -> list[Any]:
@@ -295,6 +288,27 @@ def _walks(engine: Engine, task_id: uuid.UUID) -> list[Any]:
         )
 
 
+def test_start_drafts_a_task_without_a_graph_and_checks_one_with_a_graph(
+    engine: Engine, cleanup: list[uuid.UUID], stub_walk: Any
+) -> None:
+    from policy_atlas.api.toc_start import start_scope
+
+    task_id, plan_row = seed_toc(engine)
+    cleanup.append(task_id)
+    with engine.connect() as conn, conn.begin() as transaction:
+        assert start_scope(conn, task_id=task_id, plan_row=plan_row) == plan_row[
+            "evidence_scope_id"
+        ]
+        drawn = dict(latest_approved_plan_row(conn, stub_walk.task_id) or {})
+        scope_id = start_scope(conn, task_id=stub_walk.task_id, plan_row=drawn)
+        context = conn.execute(
+            select(evidence_scope.c.context).where(evidence_scope.c.evidence_scope_id == scope_id)
+        ).scalar_one()
+        transaction.rollback()  # the shared walk is read only
+    assert scope_id != drawn["evidence_scope_id"] and context["toc_walk"] == "check"
+
+
+@pytest.mark.slow
 def test_start_drafts_then_checks_and_the_thread_stays_open(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
@@ -371,7 +385,7 @@ def test_start_drafts_then_checks_and_the_thread_stays_open(
 def test_a_check_already_following_the_draft_is_not_minted_twice(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
-    from policy_atlas.api.toc_start import run_toc_sequence
+    from policy_atlas.api.toc_start import follow_draft
 
     task_id, plan_row = seed_toc(engine)
     cleanup.append(task_id)
@@ -388,8 +402,12 @@ def test_a_check_already_following_the_draft_is_not_minted_twice(
         io=NullIO(),
         session_id=task_id,
     )
-    assert run_toc_sequence(engine, task_id=task_id, first_outcome=draft, backends=backends)
-    assert run_toc_sequence(engine, task_id=task_id, first_outcome=draft, backends=backends) is None
+    assert draft.capability_run_id is not None
+    for follows in (True, False):
+        with engine.begin() as conn:
+            assert follow_draft(
+                conn, task_id=task_id, walk_id=draft.capability_run_id, status=draft.status
+            ) is follows
     assert [w.context["toc_walk"] for w in _walks(engine, task_id)] == ["draft", "check"]
 
 

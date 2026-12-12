@@ -32,6 +32,11 @@ down_revision: str | Sequence[str] | None = "a4c7e19d5b32"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+#: Can the release before this one run on this schema? The deploy script takes
+#: the rolling path only when every new revision says True.
+#: No: it drops the profile columns the release before writes.
+compatible_with_previous = False
+
 TEAM_TYPES = "'policy', 'analysis_evidence', 'strategy_finance', 'private_office', 'other'"
 JOBS = "'j1', 'j2', 'j3', 'j4', 'j5', 'j6', 'j7', 'other'"
 RESET_ANSWERS = "UPDATE user_profile SET department = NULL, completed_at = NULL"

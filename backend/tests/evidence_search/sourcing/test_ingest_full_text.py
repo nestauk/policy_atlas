@@ -56,6 +56,8 @@ from policy_atlas.evidence_search.sourcing.ingest_queue import (
 )
 from policy_atlas.runtime.harness import run_harness
 from policy_atlas.runtime.run_spec import Plan, compile
+from policy_atlas.runtime.step_io import StepIO
+from tests.evidence_search.sourcing.light_corpus import light_corpus_dir, light_corpus_fetcher
 from tests.helpers import (
     delete_task_data,
     executed_calls_for,
@@ -101,12 +103,17 @@ def seed_corpus(conn: Connection) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
     ctx = AcquireContext(scope_id=scope_id, intent="test", context={})
     backends = [OpenAlexFixtureBackend(), OvertonFixtureBackend()]
     acquire_sources(
-        conn, task_id=task_id, run_id=run_id, context=ctx,
+        conn,
+        task_id=task_id,
+        run_id=run_id,
+        context=ctx,
         backends=cast("list[SearchBackend]", backends),
         executed_calls=executed_calls_for(backends, ctx.intent),
     )
     screen_sources(
-        conn, task_id=task_id, run_id=run_id,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
+        task_id=task_id,
+        run_id=run_id,
         context=ScreenContext(scope_id=scope_id, intent="test", context={}),
     )
     return task_id, run_id, scope_id
@@ -178,20 +185,21 @@ def run_ingest(
     scope_id: uuid.UUID,
     **kwargs: Any,
 ) -> dict[str, Any]:
-    """Run ingest_full_text_sources over the fixture fetcher with test-friendly defaults.
+    """Run ingest_full_text_sources over the light fixture corpus with test-friendly defaults.
 
     Without ``queue``/``connect`` the stage runs inline: every document on this
     connection, each write in a savepoint, so the rolled-back ``conn`` fixture
-    still rolls everything back (task 057).
+    still rolls everything back. Pass ``fetcher=FixtureFetcher()`` to parse the
+    committed corpus whole.
     """
-    kwargs.setdefault("fetcher", FixtureFetcher())
+    kwargs.setdefault("fetcher", light_corpus_fetcher())
     # Generous test-only headroom: outcome-distribution assertions must not flip on
     # machine load (4 concurrent parses + whatever else the host runs). Timeout
     # *semantics* are covered by the dedicated timeout test; the product default
     # stays PARSE_TIMEOUT_SECONDS in src.
     kwargs.setdefault("parse_timeout", 300.0)
     return ingest_full_text_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=IngestFullTextContext(scope_id=scope_id, intent="test", context={}),
@@ -210,9 +218,10 @@ def local_queue(
     """The in-process queue client on real threads, each with its own connections.
 
     Only for committed data: the worker threads cannot see a test's uncommitted rows.
+    The fetcher defaults to the light fixture corpus.
     """
     handler = make_ingest_handler(
-        fetcher if fetcher is not None else FixtureFetcher(),
+        fetcher if fetcher is not None else light_corpus_fetcher(),
         parse_fn=parse_fn,
         parse_timeout=parse_timeout,
     )
@@ -392,6 +401,18 @@ def _sleep_by_marker_parse(body: bytes, content_type: str, thin_min: int) -> dic
             "parse_profile": "p", "segmentation_policy": "s"}
 
 
+def _wait_for_release_parse(body: bytes, content_type: str, thin_min: int) -> dict[str, Any]:  # noqa: ARG001
+    """Spawn-picklable double: a ``hold:<dir>`` body writes ``<dir>/started``, then
+    waits until ``<dir>/release`` exists; any other body parses at once."""
+    if body.startswith(b"hold:"):
+        folder = Path(body[len(b"hold:"):].decode())
+        (folder / "started").touch()
+        while not (folder / "release").exists():
+            time.sleep(0.01)
+    return {"status": "ok", "chunks": [{"content": "x", "locator": {}}],
+            "parse_profile": "p", "segmentation_policy": "s"}
+
+
 # Openly licensed committed fixtures (licences in tests/data/fulltext_manifest.json):
 # three CC-BY-4.0 articles and the CC0 generated corrupt PDF (error path).
 _BYTE_IDENTITY_FILES = (
@@ -419,14 +440,13 @@ def _results_digest(results: dict[int, dict[str, Any]]) -> str:
     return hashlib.sha256(json.dumps(ordered, sort_keys=True).encode()).hexdigest()
 
 
-def test_parse_worker_output_is_byte_identical_serial_and_concurrent() -> None:
-    """Task 057 (N6; replaces the task 056 scheduler test): a parse in its own
-    worker process gives exactly the in-process result, whether the documents are
-    parsed one at a time or four at once on four threads (the in-process queue's
-    shape), and equals the committed parse profile v2 digest."""
+def _in_process_and_in_workers(
+    fulltext_dir: Path,
+) -> tuple[dict[int, dict[str, Any]], dict[int, dict[str, Any]]]:
+    """``_BYTE_IDENTITY_FILES`` parsed in this process, and four at once on four
+    threads, each in its own worker process (the in-process queue's shape)."""
     from concurrent.futures import ThreadPoolExecutor
 
-    fulltext_dir = Path(__file__).resolve().parents[2] / "data" / "fulltext"
     jobs = [
         (i, (fulltext_dir / name).read_bytes(), "application/pdf")
         for i, name in enumerate(_BYTE_IDENTITY_FILES)
@@ -438,41 +458,54 @@ def test_parse_worker_output_is_byte_identical_serial_and_concurrent() -> None:
         _, body, ct = job
         return run_parse_worker(parse_and_segment, body, ct, thin_min=thin, timeout=300.0)
 
-    serial = {i: parse((i, body, ct)) for i, body, ct in jobs}
     with ThreadPoolExecutor(max_workers=4) as pool:
-        concurrent = dict(zip([i for i, _, _ in jobs], pool.map(parse, jobs), strict=True))
-    assert serial == in_process
-    assert concurrent == in_process
+        in_workers = dict(zip([i for i, _, _ in jobs], pool.map(parse, jobs), strict=True))
+    return in_process, in_workers
+
+
+def test_parse_worker_output_is_identical_to_the_in_process_parse() -> None:
+    """A parse in its own worker process gives exactly the in-process result, on
+    the light corpus's two-page cuts of the pinned documents."""
+    in_process, in_workers = _in_process_and_in_workers(light_corpus_dir() / "fulltext")
+    assert in_workers == in_process
+    assert [r["status"] for _, r in sorted(in_process.items())] == ["ok", "ok", "ok", "error"]
+
+
+@pytest.mark.slow
+def test_parse_worker_output_on_the_whole_pinned_documents_matches_the_digest() -> None:
+    """The whole pinned documents: a parse in its own worker process gives exactly
+    the in-process result, and both equal the committed parse profile v2 digest."""
+    in_process, in_workers = _in_process_and_in_workers(
+        Path(__file__).resolve().parents[2] / "data" / "fulltext"
+    )
+    assert in_workers == in_process
     assert [r["status"] for _, r in sorted(in_process.items())] == ["ok", "ok", "ok", "error"]
     assert in_process[0]["parse_profile"] == "pymupdf4llm_v2"
     assert _results_digest(in_process) == _BYTE_IDENTITY_DIGEST
 
 
-def test_hung_parse_does_not_hold_back_a_concurrent_one() -> None:
-    """Task 057 (replaces the task 056 drain tests): each parse is its own process
-    with its own clock, so a hung parse on one thread is killed at its own timeout
-    while a parse started beside it returns its result, and no process is left."""
+def test_hung_parse_does_not_hold_back_a_concurrent_one(tmp_path: Path) -> None:
+    """Each parse is its own process: a parse started beside one that is stuck
+    returns its result while the stuck one is still running, and no process is
+    left. (A stuck parse killed at its timeout is
+    ``test_parse_timeout_terminates_worker_and_run_completes``.)"""
     import multiprocessing
     from concurrent.futures import ThreadPoolExecutor
 
-    finished: dict[str, float] = {}
-
-    def parse(body: bytes, timeout: float) -> dict[str, Any]:
-        result = run_parse_worker(
-            _sleep_by_marker_parse, body, "text/plain", thin_min=0, timeout=timeout
+    def parse(body: bytes) -> dict[str, Any]:
+        return run_parse_worker(
+            _wait_for_release_parse, body, "text/plain", thin_min=0, timeout=60.0
         )
-        finished[body.decode()] = time.monotonic()
-        return result
 
-    # Warm the forkserver first: its first start imports the parsers (seconds
-    # under a loaded suite), which would otherwise land on the fast job's clock.
-    assert parse(b"warm", 60.0)["status"] == "ok"
     with ThreadPoolExecutor(max_workers=2) as pool:
-        slow = pool.submit(parse, b"slow", 8.0)
-        fast = pool.submit(parse, b"fast", 60.0)
-        assert slow.result() == {"status": "error", "reason": "timeout"}
-        assert fast.result()["status"] == "ok"
-    assert finished["fast"] < finished["slow"]
+        stuck = pool.submit(parse, f"hold:{tmp_path}".encode())
+        while not (tmp_path / "started").exists():  # the stuck parse is running
+            assert not stuck.done(), stuck.result()
+            time.sleep(0.01)
+        assert pool.submit(parse, b"fast").result()["status"] == "ok"
+        assert not stuck.done()
+        (tmp_path / "release").touch()
+        assert stuck.result()["status"] == "ok"
     for proc in multiprocessing.active_children():
         proc.join(timeout=5)
     assert not multiprocessing.active_children(), "worker processes leaked"
@@ -589,6 +622,7 @@ def _is_table_chunk(chunk: dict[str, Any]) -> bool:
 _V1_MARKUP_BEARING_CHUNKS = 106
 
 
+@pytest.mark.slow
 def test_parse_profile_v2_on_the_fixture_corpus() -> None:
     """Parse profile v2 on every committed fixture that parses (8 PDFs, 2 HTML pages,
     3 JATS articles), in one test so the large PDFs are parsed once:
@@ -644,6 +678,25 @@ def test_parse_profile_v2_on_the_fixture_corpus() -> None:
                 path.read_bytes(), content_type, ingest_full_text.THIN_TEXT_MIN_CHARS
             )
             assert json.dumps(again, sort_keys=True) == json.dumps(ok[path.name][1], sort_keys=True)
+
+
+def test_a_long_pdf_is_parsed_to_its_last_page() -> None:
+    """No page cap: a generated 120-page PDF parses to its last page (the
+    committed 233-page report, ingested whole, is the slow
+    ``test_no_truncation_long_report``)."""
+    import pymupdf
+
+    doc = pymupdf.open()  # type: ignore[no-untyped-call]
+    for number in range(1, 121):
+        page = doc.new_page()
+        page.insert_text((72, 72), f"Page {number} of a long report, in plain words.")
+    result = parse_and_segment(
+        doc.tobytes(), "application/pdf", ingest_full_text.THIN_TEXT_MIN_CHARS  # type: ignore[no-untyped-call]
+    )
+    assert result["status"] == "ok"
+    pages = {p for chunk in result["chunks"] for p in chunk["locator"]["pages"]}
+    assert pages == set(range(1, 121))
+    assert "Page 120 of a long report" in result["chunks"][-1]["content"]
 
 
 def _socket_deny_parse(body: bytes, content_type: str, thin_min: int) -> dict[str, Any]:
@@ -1302,10 +1355,11 @@ def test_migration_roundtrip_and_checks(conn: Connection) -> None:
     # The ops and cohort tables, the three announcement tables, the five
     # options-scoping read and baseline tables, then the option assessment
     # and the scoping report, then the feature settings and defaults,
-    # then the two invite-link tables.
+    # then the two invite-link tables, then the worker, live-tick, model-job,
+    # token-day and deploy-state tables.
     # In-app feedback adds `feedback_event`, `follow_up_shown`,
     # `missing_paper_resolution` and `user_profile`.
-    assert len(metadata.tables) == 75
+    assert len(metadata.tables) == 80
     task_id, _ = seed_task_and_run(conn)
     snap_id, tss_id = seed_source(conn, task_id)
 
@@ -1662,7 +1716,9 @@ def test_delete_task_data_with_fulltext(conn: Connection) -> None:
 def test_downstream_unchanged(conn: Connection) -> None:
     task_id, run_id, scope_id = seed_small_corpus(conn)
     classify_sources(
-        conn, task_id=task_id, run_id=run_id,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
+        task_id=task_id,
+        run_id=run_id,
         context=ClassifyContext(scope_id=scope_id, intent="test", context={}),
     )
     appraise_sources(

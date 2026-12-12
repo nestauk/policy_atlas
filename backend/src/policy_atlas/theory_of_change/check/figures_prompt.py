@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.core.prompt_fields import sanitize_prompt_field
@@ -181,7 +181,7 @@ def build_figures_messages(
     title: str,
     year: int | None,
     text: str,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble one document's figures call for one link.
 
     Args:
@@ -198,7 +198,7 @@ def build_figures_messages(
         text: The abstract or page excerpt the judge read.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": TOC_FIGURES_SYSTEM_PROMPT},

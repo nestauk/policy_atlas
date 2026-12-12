@@ -43,8 +43,8 @@ def test_token_usage_from_provider_without_details_yields_cached_none() -> None:
 
 def test_usage_accumulator_add_sums_cached() -> None:
     acc = UsageAccumulator()
-    acc.add(TokenUsage(prompt=10, completion=5, total=15, cached=3))
-    acc.add(TokenUsage(prompt=10, completion=5, total=15, cached=4))
+    acc.add(TokenUsage(input=10, output=5, total=15, cached=3))
+    acc.add(TokenUsage(input=10, output=5, total=15, cached=4))
     assert acc.cached == 7
     assert acc.payload() == {
         "prompt": 20,
@@ -85,7 +85,7 @@ def test_usage_accumulator_add_payload_tolerates_missing_cached() -> None:
 
 
 def test_usage_metadata_includes_cached_tokens() -> None:
-    meta = usage_metadata(TokenUsage(prompt=1, completion=2, total=3, cached=4))
+    meta = usage_metadata(TokenUsage(input=1, output=2, total=3, cached=4))
     assert meta == {
         "prompt_tokens": 1,
         "completion_tokens": 2,
@@ -118,12 +118,12 @@ def test_token_usage_from_provider_rejects_boolean_fields() -> None:
 
     usage = token_usage_from_provider(_BoolUsage())
     assert usage is not None
-    assert usage.prompt is None
-    assert usage.completion == 10
+    assert usage.input is None
+    assert usage.output == 10
 
 
 def test_usage_details_uses_openai_shape_with_cached_detail() -> None:
-    assert usage_details(TokenUsage(prompt=100, completion=20, total=120, cached=7)) == {
+    assert usage_details(TokenUsage(input=100, output=20, total=120, cached=7)) == {
         "prompt_tokens": 100,
         "completion_tokens": 20,
         "total_tokens": 120,
@@ -132,7 +132,7 @@ def test_usage_details_uses_openai_shape_with_cached_detail() -> None:
 
 
 def test_usage_details_omits_cached_detail_when_absent_and_none_for_no_usage() -> None:
-    assert usage_details(TokenUsage(prompt=5, completion=1, total=6)) == {
+    assert usage_details(TokenUsage(input=5, output=1, total=6)) == {
         "prompt_tokens": 5,
         "completion_tokens": 1,
         "total_tokens": 6,
@@ -173,8 +173,8 @@ def test_provider_usage_with_both_details_reads_cache_write_and_reasoning() -> N
         )
     )
     assert usage == TokenUsage(
-        prompt=1000,
-        completion=300,
+        input=1000,
+        output=300,
         total=1300,
         cached=200,
         cache_write=500,
@@ -236,7 +236,7 @@ def test_provider_usage_with_neither_detail() -> None:
 
 
 def test_usage_details_omits_zero_breakdown_keys() -> None:
-    usage = TokenUsage(prompt=10, completion=5, total=15, cached=0, cache_write=0, reasoning=0)
+    usage = TokenUsage(input=10, output=5, total=15, cached=0, cache_write=0, reasoning=0)
     assert usage_details(usage) == {
         "prompt_tokens": 10,
         "completion_tokens": 5,
@@ -277,8 +277,8 @@ def test_real_openai_sdk_usage_keeps_undeclared_cache_write_field() -> None:
 
 def test_usage_accumulator_sums_cache_write_and_reasoning() -> None:
     acc = UsageAccumulator()
-    acc.add(TokenUsage(prompt=10, completion=5, total=15, cache_write=6, reasoning=2))
-    acc.add(TokenUsage(prompt=10, completion=5, total=15, cached=1, reasoning=3))
+    acc.add(TokenUsage(input=10, output=5, total=15, cache_write=6, reasoning=2))
+    acc.add(TokenUsage(input=10, output=5, total=15, cached=1, reasoning=3))
     acc.add(None)
     acc.add_payload({"prompt": 1, "completion": 1, "total": 2, "cache_write": 4, "reasoning": 1})
     assert acc.payload() == {
@@ -300,7 +300,7 @@ def test_usage_accumulator_add_payload_tolerates_missing_new_keys() -> None:
 
 def test_usage_metadata_includes_cache_write_and_reasoning() -> None:
     meta = usage_metadata(
-        TokenUsage(prompt=1, completion=2, total=3, cached=4, cache_write=5, reasoning=6)
+        TokenUsage(input=1, output=2, total=3, cached=4, cache_write=5, reasoning=6)
     )
     assert meta == {
         "prompt_tokens": 1,

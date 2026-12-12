@@ -13,6 +13,7 @@ from sqlalchemy.engine import Engine
 
 from policy_atlas.api.deps import Identity
 from policy_atlas.api.settings import Settings
+from policy_atlas.core import advisory_locks
 from policy_atlas.core.schema import (
     invite_link,
     ops_action,
@@ -44,9 +45,6 @@ _CANDIDATES_PER_TICK = 200
 #: request that keeps failing spends at most four of the hour's cap.
 RETRY_WAIT = timedelta(minutes=15)
 
-#: The PostgreSQL advisory-lock key that lets one tick run at a time. Outside
-#: the 32-bit range that ``hashtext`` keys elsewhere in the product use.
-_TICK_LOCK_KEY = 0x5357454550
 
 #: A second name for the request table, to count a link's uses inside the query.
 _redeemed = waitlist_entry.alias("redeemed")
@@ -110,13 +108,14 @@ def sweep_once(
     # hour's cap or a link's uses. AUTOCOMMIT, so the holder is never idle in a
     # transaction for the length of the tick.
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as lock:
-        if not lock.execute(select(func.pg_try_advisory_lock(_TICK_LOCK_KEY))).scalar_one():
+        tick = select(func.pg_try_advisory_lock(advisory_locks.SWEEP_TICK))
+        if not lock.execute(tick).scalar_one():
             log.info("ops.sweep_skipped", reason="tick_running")
             return SweepReport()
         try:
             return _tick(engine, identity, settings, now or datetime.now(UTC))
         finally:
-            lock.execute(select(func.pg_advisory_unlock(_TICK_LOCK_KEY)))
+            lock.execute(select(func.pg_advisory_unlock(advisory_locks.SWEEP_TICK)))
 
 
 def _candidates(tick_now: datetime) -> Select[Any]:

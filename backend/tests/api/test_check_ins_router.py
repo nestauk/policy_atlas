@@ -6,12 +6,14 @@ import uuid
 from pathlib import Path
 
 import jwt
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
 from policy_atlas.core.schema import capability_run, task
+from tests.api.org_support import make_task
 from tests.api.resource_support import api_client, create_task
 from tests.api.test_continuation_protocol import _park_walk
+from tests.helpers import delete_task_data, seed_walk
 from tests.runtime.test_runner import _cleanup
 
 
@@ -92,3 +94,47 @@ def test_an_expired_confirm_token_is_a_409_not_a_500(tmp_path: Path) -> None:
         )
         assert response.status_code == 409, response.text
         assert response.json()["error"]["code"] == "confirm_expired"
+
+
+def test_a_paused_run_continues_after_its_check_in_while_its_owner_is_at_the_run_limit(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """The owner's three other runs fill their limit; a new start is refused, the answer is not."""
+    created: list[uuid.UUID] = []
+    task_id: uuid.UUID | None = None
+    try:
+        with api_client(tmp_path) as (client, owner, _other):
+            owner_sub = jwt.decode(
+                owner["Authorization"].split(" ", 1)[1], options={"verify_signature": False}
+            )["sub"]
+            task_id, _scope_id, capability_run_id, check_in_id = _park_walk(engine)
+            with engine.begin() as conn:
+                conn.execute(
+                    update(task).where(task.c.task_id == task_id).values(owner_user_id=owner_sub)
+                )
+                for _ in range(3):
+                    created.append(make_task(conn, owner_user_id=owner_sub))
+                    seed_walk(conn, created[-1], capability="evidence_search", status="running")
+                created.append(make_task(conn, owner_user_id=owner_sub))
+            refused = client.post(f"/api/v1/tasks/{created[-1]}/runs", headers=owner, json={})
+            assert refused.status_code == 409
+            assert refused.json()["error"]["code"] == "user_capacity"
+
+            answered = client.post(
+                f"/api/v1/tasks/{task_id}/check-ins/{check_in_id}/response",
+                headers=owner,
+                json={"kind": "option", "option_id": "continue"},
+            )
+            assert answered.status_code < 300, answered.text
+            with engine.connect() as conn:
+                status = conn.execute(
+                    select(capability_run.c.status).where(
+                        capability_run.c.capability_run_id == capability_run_id
+                    )
+                ).scalar_one()
+            assert status == "queued"
+    finally:
+        _cleanup(engine, task_id)
+        with engine.begin() as conn:
+            for each in created:
+                delete_task_data(conn, each)

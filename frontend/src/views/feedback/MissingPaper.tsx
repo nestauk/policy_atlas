@@ -4,15 +4,15 @@
  *
  * The prompt takes a DOI, a URL or a title. The server works out which paper it
  * is and at which pipeline stage it was lost; the user never chooses a stage.
- * The answer can take longer than the request, so the prompt polls while the
- * resolution is pending.
+ * The answer can take longer than the request: the prompt says it is checking
+ * until the lookup's end arrives on the task's stream.
  */
 import { useId, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 
 import {
   useFeedback,
-  useFeedbackRecord,
+  useReportMissingPaper,
   useRetractFeedback,
   useSubmitFeedback,
   type FeedbackBody,
@@ -21,6 +21,7 @@ import {
 import { Button } from "../../ui/brand/Button";
 import { DocumentPlusIcon } from "../../ui/brand/icons";
 import { PROSE_LINK_CLASS, QUIET_CONTROL_CLASS } from "../../ui/brand/inlineActions";
+import { actionFailedNotice } from "../../lib/errors";
 import { feedbackEnabled } from "../../lib/feedback";
 import { usePublicView } from "../publicView";
 
@@ -63,16 +64,28 @@ const CONFIRMATIONS: Readonly<Record<FailureStage, { text: string; found: boolea
   },
 };
 
-/** The line that replaces the prompt after a report: pending, then the stage's words. */
-function Confirmation({ taskId, record }: { taskId: string; record: FeedbackRecord }) {
-  // The first answer can be "pending"; this read polls until the stage is known.
-  const polled = useFeedbackRecord(record.feedback_event_id, record);
-  const latest = polled.data ?? record;
+/**
+ * The line that replaces the prompt after a report: pending, then the stage's words.
+ *
+ * Args:
+ *   taskId: The task.
+ *   record: The newest read of the record.
+ *   gaveUp: True when the lookup failed or no word of it came.
+ */
+function Confirmation({
+  taskId,
+  record: latest,
+  gaveUp,
+}: {
+  taskId: string;
+  record: FeedbackRecord;
+  gaveUp: boolean;
+}) {
   const stage = latest.resolution?.failure_stage ?? null;
   if (stage === null) {
     return (
       <p role="status" className="text-meta text-grey">
-        {polled.gaveUp
+        {gaveUp
           ? "We couldn't check this just now. Your report is saved."
           : "Checking where this paper went…"}
       </p>
@@ -121,13 +134,13 @@ export function MissingPaperPrompt({
   surface: MissingPaperBody["surface"];
 }) {
   const uid = useId();
-  const submit = useSubmitFeedback(taskId);
+  const submit = useReportMissingPaper(taskId);
   const [rawInput, setRawInput] = useState("");
   const [why, setWhy] = useState("");
   const [whyOpen, setWhyOpen] = useState(false);
   // "Add another" puts the input back; the keyboard's focus goes with it.
   const [again, setAgain] = useState(false);
-  const reported = submit.data;
+  const reported = submit.data ?? submit.stored;
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -153,7 +166,7 @@ export function MissingPaperPrompt({
   if (reported !== undefined) {
     return (
       <div data-testid="missing-paper-prompt" className={`mt-4 print:hidden ${frame} flex flex-wrap items-center gap-4`}>
-        <Confirmation taskId={taskId} record={reported} />
+        <Confirmation taskId={taskId} record={reported} gaveUp={submit.isError} />
         <button type="button" onClick={addAnother} className={`text-meta ${QUIET_CONTROL_CLASS}`}>
           Add another
         </button>
@@ -205,7 +218,7 @@ export function MissingPaperPrompt({
         )}
         {submit.isError && (
           <p role="alert" className="text-meta text-red">
-            We could not send this. Try again.
+            {actionFailedNotice(submit.error, "We could not send this. Try again.")}
           </p>
         )}
       </div>

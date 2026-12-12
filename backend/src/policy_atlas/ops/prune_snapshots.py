@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Delete old full-text snapshots that no task links to any more.
 
 What this is for, in plain terms: when the app fetches a document's full text it
@@ -7,9 +6,10 @@ parses it once and keeps the result in a shared *document store* (a
 ``chunk_embedding``). Tasks point at those stored texts through *link rows*
 (``task_source_snapshot``: either column ``source_snapshot_id`` or
 ``full_text_snapshot_id``). Because the store is shared between tasks, removing a
-task never removes the text. A stored full text that no link row points at, and
-has not for a while, is dead weight. The contract's retention rule says such
-a snapshot is deleted after 90 days by this script.
+task never removes the text. A stored full text that no link row points at now
+is dead weight. The contract's retention rule says this script deletes such a
+snapshot once it was created more than 90 days ago (the age counts from when
+the text was stored, not from when the last link to it went).
 
 What it deletes: ``source_snapshot`` rows with ``text_basis = 'full_text'``,
 created more than ``--older-than-days`` days ago (default 90), that no link row
@@ -41,19 +41,21 @@ rare cost of the rule; it never leaves a link row pointing at a deleted snapshot
 Nothing is deleted unless you pass ``--apply``. The default (``--dry-run``) prints
 how many snapshots, chunks and embeddings would go and changes nothing.
 
-When and how an operator runs it: by hand, against the database named by
-``DATABASE_URL``, whenever the store needs tidying (for example once a quarter, or
-before a storage review). There is no scheduler for it in this slice. Run the dry
-run first, read the counts, then run it again with ``--apply``::
+When it runs: the scheduled function (``ops/scheduled.py``) runs it once a
+day, with ``--apply``'s behaviour. An operator can also run it by hand, against
+the database named by ``DATABASE_URL``. Run the dry run first, read the counts,
+then run it again with ``--apply``::
 
     DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:5432/DBNAME \\
-        uv run --project backend python scripts/prune_unlinked_snapshots.py
-    DATABASE_URL=... uv run --project backend python \\
-        scripts/prune_unlinked_snapshots.py --apply [--older-than-days 90] [--batch-size 500]
+        uv run --project backend python -m policy_atlas.ops.prune_snapshots
+    DATABASE_URL=... uv run --project backend python -m policy_atlas.ops.prune_snapshots \\
+        --apply [--older-than-days 90] [--batch-size 500]
 
 Exit codes: ``0`` on success (including nothing to delete), ``2`` when the flags
 are refused (``--older-than-days`` below 1, ``--batch-size`` below 1).
 """
+
+# ruff: noqa: T201 - run by hand, it reports to the person at the terminal
 
 from __future__ import annotations
 
@@ -372,7 +374,7 @@ def run(
 def main() -> int:
     """Entry point: parse the flags and run against ``$DATABASE_URL``."""
     parser = argparse.ArgumentParser(
-        description="Delete old full-text snapshots that no task links to (task 057 D3)."
+        description="Delete old full-text snapshots that no task links to."
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(

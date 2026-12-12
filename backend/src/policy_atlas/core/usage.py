@@ -16,19 +16,19 @@ class TokenUsage:
     """Token counts for one model call.
 
     Args:
-        prompt: Prompt/input token count, when provided by the backend.
-        completion: Completion/output token count, when provided by the backend.
+        input: Input token count, when provided by the backend.
+        output: Output token count, when provided by the backend.
         total: Total token count, when provided by the backend.
-        cached: Cached prompt token count (provider prompt-cache hits, "cache reads"),
-            when provided by the backend. Part of ``prompt``, not extra to it.
-        cache_write: Prompt tokens the provider wrote into its prompt cache on this
-            call ("cache writes"), when provided. Part of ``prompt``, not extra to it.
+        cached: Cached input token count (provider prompt-cache hits, "cache reads"),
+            when provided by the backend. Part of ``input``, not extra to it.
+        cache_write: Input tokens the provider wrote into its prompt cache on this
+            call ("cache writes"), when provided. Part of ``input``, not extra to it.
         reasoning: Hidden "thinking" tokens the model generated before answering,
-            when provided. Part of ``completion``, not extra to it.
+            when provided. Part of ``output``, not extra to it.
     """
 
-    prompt: int | None
-    completion: int | None
+    input: int | None
+    output: int | None
     total: int | None
     cached: int | None = None
     cache_write: int | None = None
@@ -42,8 +42,8 @@ class UsageAccumulator:
     """Mutable accumulator for component-level token totals."""
 
     def __init__(self) -> None:
-        self.prompt = 0
-        self.completion = 0
+        self.input = 0
+        self.output = 0
         self.total = 0
         self.cached = 0
         self.cache_write = 0
@@ -57,8 +57,8 @@ class UsageAccumulator:
         """
         if usage is None:
             return
-        self.prompt += usage.prompt or 0
-        self.completion += usage.completion or 0
+        self.input += usage.input or 0
+        self.output += usage.output or 0
         self.total += usage.total or 0
         self.cached += usage.cached or 0
         self.cache_write += usage.cache_write or 0
@@ -68,13 +68,13 @@ class UsageAccumulator:
         """Add a pre-aggregated usage payload.
 
         Args:
-            totals: Mapping with ``prompt``, ``completion``, and ``total`` keys, plus
+            totals: Mapping with ``prompt`` (input), ``completion`` (output), ``total``, plus
                 optional ``cached``, ``cache_write`` and ``reasoning`` keys (a missing
                 key counts as zero, so payloads stored before those keys existed still
                 add up).
         """
-        self.prompt += int(totals.get("prompt", 0))
-        self.completion += int(totals.get("completion", 0))
+        self.input += int(totals.get("prompt", 0))
+        self.output += int(totals.get("completion", 0))
         self.total += int(totals.get("total", 0))
         self.cached += int(totals.get("cached", 0))
         self.cache_write += int(totals.get("cache_write", 0))
@@ -85,11 +85,13 @@ class UsageAccumulator:
 
         Returns:
             ``{"prompt", "completion", "total", "cached", "cache_write", "reasoning"}``,
-            each an ``int``.
+            each an ``int``. The keys keep the older words ``prompt`` and
+            ``completion`` for input and output: these totals are stored in event
+            payloads, and earlier runs' payloads are read with the same keys.
         """
         return {
-            "prompt": self.prompt,
-            "completion": self.completion,
+            "prompt": self.input,
+            "completion": self.output,
             "total": self.total,
             "cached": self.cached,
             "cache_write": self.cache_write,
@@ -121,8 +123,8 @@ def add_token_usage(first: TokenUsage | None, second: TokenUsage | None) -> Toke
         return (a or 0) + (b or 0)
 
     return TokenUsage(
-        prompt=_sum(first.prompt, second.prompt),
-        completion=_sum(first.completion, second.completion),
+        input=_sum(first.input, second.input),
+        output=_sum(first.output, second.output),
         total=_sum(first.total, second.total),
         cached=_sum(first.cached, second.cached),
         cache_write=_sum(first.cache_write, second.cache_write),
@@ -148,15 +150,15 @@ def token_usage_from_provider(usage: Any | None) -> TokenUsage | None:
     """
     if usage is None:
         return None
-    prompt_details = getattr(usage, "input_tokens_details", None)
-    completion_details = getattr(usage, "output_tokens_details", None)
+    input_details = getattr(usage, "input_tokens_details", None)
+    output_details = getattr(usage, "output_tokens_details", None)
     return TokenUsage(
-        prompt=_int_or_none(getattr(usage, "input_tokens", None)),
-        completion=_int_or_none(getattr(usage, "output_tokens", None)),
+        input=_int_or_none(getattr(usage, "input_tokens", None)),
+        output=_int_or_none(getattr(usage, "output_tokens", None)),
         total=_int_or_none(getattr(usage, "total_tokens", None)),
-        cached=_detail(prompt_details, "cached_tokens"),
-        cache_write=_detail(prompt_details, "cache_write_tokens"),
-        reasoning=_detail(completion_details, "reasoning_tokens"),
+        cached=_detail(input_details, "cached_tokens"),
+        cache_write=_detail(input_details, "cache_write_tokens"),
+        reasoning=_detail(output_details, "reasoning_tokens"),
     )
 
 
@@ -188,8 +190,8 @@ def _token_usage_metadata(usage: TokenUsage | None) -> dict[str, int | None]:
             "reasoning_tokens": None,
         }
     return {
-        "prompt_tokens": usage.prompt,
-        "completion_tokens": usage.completion,
+        "prompt_tokens": usage.input,
+        "completion_tokens": usage.output,
         "total_tokens": usage.total,
         "cached_tokens": usage.cached,
         "cache_write_tokens": usage.cache_write,
@@ -240,8 +242,8 @@ def usage_details(usage: TokenUsage | None) -> dict[str, Any] | None:
     if usage is None:
         return None
     details: dict[str, Any] = {
-        "prompt_tokens": usage.prompt or 0,
-        "completion_tokens": usage.completion or 0,
+        "prompt_tokens": usage.input or 0,
+        "completion_tokens": usage.output or 0,
         "total_tokens": usage.total or 0,
     }
     prompt_details: dict[str, int] = {}

@@ -45,6 +45,8 @@ export function attachedContext(task: Task | undefined, page: string, now: Date)
     page,
     stepReached: run?.stage_label ?? run?.stage ?? null,
     stepStatus: run?.status ?? null,
+    endReason: run?.end_reason ?? null,
+    stopRequested: run?.stop_requested ?? false,
     browser: navigator.userAgent,
     time: now,
   };
@@ -140,7 +142,14 @@ function ProblemForm({ task, onClose }: { task: Task | undefined; onClose: () =>
       "Step reached",
       context.stepReached === null && context.stepStatus === null
         ? "None"
-        : [context.stepReached, context.stepStatus].filter(Boolean).join(" · "),
+        : [
+            context.stepReached,
+            context.stepStatus,
+            context.endReason,
+            context.stopRequested ? "stop requested" : null,
+          ]
+            .filter(Boolean)
+            .join(" · "),
     ],
     ["Browser", context.browser],
     ["Time", context.time.toLocaleString()],

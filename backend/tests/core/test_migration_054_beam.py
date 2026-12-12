@@ -27,6 +27,8 @@ PRE_REVISION = "80f4e6c430b0"
 _AT = datetime(2026, 10, 1, tzinfo=UTC)
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_old_judgements_map_to_support_and_relevance_and_back(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

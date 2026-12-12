@@ -156,10 +156,10 @@ REASONING_EFFORT: str | None = (
 
 
 def set_reasoning_effort(effort: str | None) -> None:
-    """Forward ``reasoning_effort`` on every generation call, without touching the backend.
+    """Forward ``effort`` on every generation call, without touching the backend.
 
     The backend's ``_parse_once`` calls ``parse_structured`` by its module-level name and
-    does not pass ``reasoning_effort``, so the model runs at its default effort. Wrapping
+    does not pass ``effort``, so the model runs at its default effort. Wrapping
     that name in this process adds the argument for the experiment only.
     """
     global REASONING_EFFORT
@@ -169,7 +169,7 @@ def set_reasoning_effort(effort: str | None) -> None:
     original = search_generation.parse_structured
 
     def with_effort(*args: Any, **kwargs: Any) -> Any:
-        return original(*args, reasoning_effort=effort, **kwargs)
+        return original(*args, effort=effort, **kwargs)
 
     search_generation.parse_structured = with_effort
 
@@ -400,8 +400,8 @@ def generated_queries(
                 },
             ],
             model=model,
-            reasoning_effort="medium",  # Every call states its effort
-            response_format=ConceptBlocksWire,
+            effort="medium",  # Every call states its effort
+            text_format=ConceptBlocksWire,
             prompt_version="openalex_concepts_exp",
             usage_event="search_generation.queries.usage",
             trace_name="search:generate_concepts",

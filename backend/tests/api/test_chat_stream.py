@@ -506,3 +506,144 @@ def test_the_first_turn_streams_the_chats_new_title(
         assert [event["type"] for event in events].count("completed") == 1
     finally:
         _cleanup(engine, task_id)
+
+
+def test_more_chat_streams_than_the_shared_thread_pool_all_make_progress(
+    engine: Engine, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Four streams wait at once on a loop whose shared pool has two threads, and all four
+    get their first line: a waiting stream holds no thread."""
+    import asyncio
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tests.api.test_streams import _api
+
+    release = threading.Event()
+
+    class Held(StubChatBackend):
+        """Answers a turn's first call (its progress line follows); holds the rest."""
+
+        first = True
+
+        def chat_turn(self, *args: Any, **kwargs: Any) -> Any:
+            if not self.first:
+                release.wait(30)
+            self.first = False
+            return super().chat_turn(*args, **kwargs)
+
+    monkeypatch.setattr(answer_core, "build_section_tools", _citable_tools)
+    # One person holds all four turns at once: lift their own cap of two.
+    monkeypatch.setattr(chat_turns, "_USER_PENDING_CAP", 4)
+    chats: list[tuple[uuid.UUID, uuid.UUID, uuid.UUID]] = []
+
+    async def exercise() -> list[str]:
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=2))
+        async with _api(tmp_path) as api:
+            api.app.dependency_overrides[get_chat_backend] = Held
+            api.app.dependency_overrides[get_chat_embedding_backend] = StubEmbeddingBackend
+            for _ in range(4):
+                task_id, scope_id, conversation_id = _chat(engine, owner=api.owner_id)
+                _walk(engine, task_id=task_id, scope_id=scope_id, status="succeeded")
+                chats.append((task_id, scope_id, conversation_id))
+            contexts = [
+                api.client.stream(
+                    "POST",
+                    f"/api/v1/conversations/{conversation_id}/turns",
+                    headers=api.headers,
+                    json={"message": "What works?", "client_turn_id": str(uuid.uuid4())},
+                )
+                for _task, _scope, conversation_id in chats
+            ]
+            # The answer's headers wait for its first line, so entering waits too.
+            responses = [
+                await asyncio.wait_for(context.__aenter__(), timeout=10) for context in contexts
+            ]
+            try:
+                firsts = [
+                    await asyncio.wait_for(anext(response.aiter_lines()), timeout=10)
+                    for response in responses
+                ]
+            finally:
+                release.set()
+                for context in contexts:
+                    await context.__aexit__(None, None, None)
+            return firsts
+
+    try:
+        firsts = asyncio.run(exercise())
+    finally:
+        release.set()
+        for task_id, _scope, _conversation in chats:
+            _cleanup(engine, task_id)
+    assert [json.loads(line)["type"] for line in firsts] == ["progress"] * 4
+
+
+def test_a_chat_cancel_that_reaches_another_api_process_cancels_the_turn(
+    engine: Engine, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The process that gets the cancel does not hold the turn: it writes the row, and the
+    process streaming the turn ends it as cancelled."""
+    import asyncio
+    import threading
+
+    from tests.api.test_streams import _api
+
+    inside = threading.Event()
+    release = threading.Event()
+
+    calls: list[int] = []
+
+    class Held(StubChatBackend):
+        def chat_turn(self, *args: Any, **kwargs: Any) -> Any:
+            calls.append(1)
+            # Held from the second call on: the first call's tool use has sent the stream
+            # its first line by then.
+            if len(calls) > 1:
+                inside.set()
+                release.wait(30)
+            return super().chat_turn(*args, **kwargs)
+
+    monkeypatch.setattr(answer_core, "build_section_tools", _citable_tools)
+    chats: list[uuid.UUID] = []
+
+    async def exercise() -> list[dict[str, Any]]:
+        async with _api(tmp_path) as api:
+            api.app.dependency_overrides[get_chat_backend] = Held
+            api.app.dependency_overrides[get_chat_embedding_backend] = StubEmbeddingBackend
+            task_id, scope_id, conversation_id = _chat(engine, owner=api.owner_id)
+            chats.append(task_id)
+            _walk(engine, task_id=task_id, scope_id=scope_id, status="succeeded")
+            context = api.client.stream(
+                "POST",
+                f"/api/v1/conversations/{conversation_id}/turns",
+                headers=api.headers,
+                json={"message": "What works?", "client_turn_id": str(uuid.uuid4())},
+            )
+            response = await context.__aenter__()
+            lines = response.aiter_lines()
+            first = json.loads(await asyncio.wait_for(anext(lines), timeout=10))
+            assert await asyncio.to_thread(inside.wait, 10)
+            with engine.connect() as conn:
+                turn_id = conn.execute(
+                    select(chat_turn.c.id).where(chat_turn.c.conversation_id == conversation_id)
+                ).scalar_one()
+            # This process does not hold the turn's live handle, as another process would not.
+            monkeypatch.setattr(conversations_router, "_live_cancel", lambda _turn: None)
+            cancelled = await api.client.post(
+                f"/api/v1/conversations/{conversation_id}/turns/{turn_id}/cancel",
+                headers=api.headers,
+            )
+            assert cancelled.status_code == 200, cancelled.text
+            release.set()
+            rest = [json.loads(line) async for line in lines if line]
+            await context.__aexit__(None, None, None)
+            return [first, *rest]
+
+    try:
+        events = asyncio.run(exercise())
+    finally:
+        release.set()
+        for task_id in chats:
+            _cleanup(engine, task_id)
+    assert events[-1]["type"] == "cancelled"

@@ -488,6 +488,8 @@ task = Table(
     ),
     CheckConstraint("visibility IN ('org', 'private')", name="ck_task_visibility"),
     Index("ix_task_org_visibility_status", "org_id", "visibility", "status"),
+    # The stream of a person's run statuses finds that person's tasks by it.
+    Index("ix_task_owner", "owner_user_id"),
 )
 
 artefact = Table(
@@ -511,6 +513,7 @@ artefact = Table(
         name="fk_artefact_capability_run_task",
         match="SIMPLE",
     ),
+    Index("ix_artefact_task_created", "task_id", "created_at"),
 )
 
 conversation = Table(
@@ -615,6 +618,10 @@ runs = Table(
     # the composite FK below binds only once it's set (MATCH SIMPLE, per
     # synthesis_result's optional-reference precedent).
     Column("capability_run_id", UUID(as_uuid=True), nullable=True),
+    # The step this attempt ran, and its slot: the walk's n-th planned run of that
+    # step. Empty on attempts written before steps recorded them.
+    Column("component", Text, nullable=True),
+    Column("slot", Integer, nullable=True),
     # The Langfuse trace of this component run, written when its span opens, so
     # that a feedback event can join to the trace. NULL for a run made with
     # tracing off, and for every run made before this column existed.
@@ -630,6 +637,21 @@ runs = Table(
         name="fk_runs_capability_run_task",
     ),
     # Deferred: persisting plan/config on the run (compiled config travels in plan.compiled event)
+    Index("ix_runs_capability_run", "capability_run_id"),
+)
+
+#: The event types a person's stream of run statuses reads: every event that
+#: sets a run's status, and ``run.resumed`` (a run a deploy handed back runs
+#: again). The partial index ``ix_event_log_run_status`` holds exactly these
+#: rows, so that stream's read uses it (``events.USER_STATUS_EVENTS``).
+USER_STATUS_EVENT_TYPES = (
+    "run.queued",
+    "run.opened",
+    "run.parked",
+    "run.interrupted",
+    "run.finished",
+    "continuation.claimed",
+    "run.resumed",
 )
 
 event_log = Table(
@@ -653,6 +675,16 @@ event_log = Table(
     ),
     # Ordering key: (task_id, sequence) — not occurred_at (ties/clock skew)
     UniqueConstraint("task_id", "sequence", name="uq_event_log_task_sequence"),
+    # The stream of a person's run statuses reads each task's recent run status
+    # events; the types are ``USER_STATUS_EVENT_TYPES``.
+    Index(
+        "ix_event_log_run_status",
+        "task_id",
+        "occurred_at",
+        postgresql_where=text(
+            "event_type IN (" + ", ".join(f"'{kind}'" for kind in USER_STATUS_EVENT_TYPES) + ")"
+        ),
+    ),
 )
 
 # --- Corpus / source model ---
@@ -1033,6 +1065,7 @@ source_appraisal_result = Table(
         name="ck_sar_unrated_consistent",
     ),
     Index("ix_sar_scope_score", "evidence_scope_id", "quality_score"),
+    Index("ix_sar_task_source", "task_id", "task_source_snapshot_id"),
 )
 
 # --- Acquisition model ---
@@ -1087,6 +1120,7 @@ search_coverage_record = Table(
     ),
     CheckConstraint("jsonb_typeof(backends) = 'array'", name="ck_scov_backends_array"),
     CheckConstraint("jsonb_typeof(scope_filters) = 'object'", name="ck_scov_filters_object"),
+    Index("ix_scov_task_scope", "task_id", "evidence_scope_id"),
 )
 
 # --- Characterise model ---
@@ -1142,6 +1176,7 @@ characterisation_result = Table(
         name="fk_char_run_task",
     ),
     UniqueConstraint("evidence_scope_id", "run_id", name="uq_char_scope_run"),
+    Index("ix_char_task_run", "task_id", "run_id"),
 )
 
 # --- Select model ---
@@ -1232,6 +1267,7 @@ source_tag = Table(
         f"tag_type IN ('{TOPIC_THEME}', '{METHODOLOGICAL_STRUCTURAL}')",
         name="ck_stag_tag_type",
     ),
+    Index("ix_stag_task_theme", "task_id", "theme_id"),
 )
 
 # Shared bound for untrusted scope-context directive strings (select's selection
@@ -1409,6 +1445,8 @@ intervention_outcome_finding = Table(
     CheckConstraint("jsonb_typeof(stratum_qualifiers) = 'array'", name="ck_iof_strata_array"),
     CheckConstraint("jsonb_typeof(grounding) = 'array'", name="ck_iof_grounding_array"),
     Index("ix_iof_record", "extraction_record_id"),
+    Index("ix_iof_task_record", "task_id", "extraction_record_id"),
+    Index("ix_iof_task_created", "task_id", "created_at", "finding_id"),
 )
 
 implementation_context_finding = Table(
@@ -1461,6 +1499,8 @@ implementation_context_finding = Table(
     ),
     CheckConstraint("jsonb_typeof(grounding) = 'array'", name="ck_icf_grounding_array"),
     Index("ix_icf_record", "extraction_record_id"),
+    Index("ix_icf_task_record", "task_id", "extraction_record_id"),
+    Index("ix_icf_task_created", "task_id", "created_at", "finding_id"),
 )
 
 # --- The options-scoping intervention profile (ADR 0039 decision 6) ---
@@ -1548,6 +1588,7 @@ intervention_profile_record = Table(
     CheckConstraint("jsonb_typeof(components) = 'array'", name="ck_ipr_components_array"),
     CheckConstraint("jsonb_typeof(grounding) = 'array'", name="ck_ipr_grounding_array"),
     Index("ix_ipr_record", "extraction_record_id"),
+    Index("ix_ipr_task_record", "task_id", "extraction_record_id"),
 )
 
 #: The union view of the three finding tables: the alembic
@@ -1607,6 +1648,7 @@ extraction_result = Table(
     ),
     # Run-local roll-up: same-run re-execution is a loud error, retry = new run.
     UniqueConstraint("evidence_scope_id", "run_id", name="uq_exr_scope_run"),
+    Index("ix_exr_task_run", "task_id", "run_id"),
 )
 
 # --- Group / facet-level theming ---
@@ -1799,6 +1841,9 @@ task_agent_transcript = Table(
     Column("status", Text, nullable=False),  # pending|completed|failed
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("completed_at", DateTime(timezone=True), nullable=True),
+    # Who asked for the turn (a user id), and the process that runs it.
+    Column("caller", Text, nullable=True),
+    Column("owner_process", UUID(as_uuid=True), nullable=True),
     UniqueConstraint("task_id", "client_turn_id", name="uq_tat_task_client_turn"),
     UniqueConstraint("task_id", "turn_index", name="uq_tat_task_turn_index"),
     CheckConstraint(
@@ -1840,6 +1885,24 @@ capability_run = Table(
     # chat verb *add*. Composite with ``task_id``: a parent is always a walk
     # of the same task.
     Column("parent_capability_run_id", UUID(as_uuid=True), nullable=True),
+    # Who caused the start (a user id), and from where.
+    Column("started_by", Text, nullable=True),
+    Column("start_surface", Text, nullable=True),
+    # What a worker needs to take the run that the row lacks; JSON with its own
+    # version number under the key ``v``.
+    Column("queue_payload", JSONB, nullable=True),
+    # When a worker first took the run; empty while it waits.
+    Column("first_claimed_at", DateTime(timezone=True), nullable=True),
+    # The worker that holds the run (no foreign key: worker rows are deleted), and
+    # the fencing number that rises at every claim.
+    Column("claimed_by", UUID(as_uuid=True), nullable=True),
+    Column("fence", BigInteger, nullable=False, server_default=text("0")),
+    # Rises only when a claim follows a worker whose lease ran out.
+    Column("crash_resumes", Integer, nullable=False, server_default=text("0")),
+    # Why the run was asked to stop: ``cancel`` or ``deploy``; empty otherwise.
+    Column("stop_reason", Text, nullable=True),
+    # The state a worker needs to carry the run on; JSON with its version under ``v``.
+    Column("run_state", JSONB, nullable=True),
     # Cross-task FK guard, per the selection-result precedent.
     ForeignKeyConstraint(
         ["evidence_scope_id", "task_id"],
@@ -1859,12 +1922,131 @@ capability_run = Table(
         name="ck_capr_capability",
     ),
     CheckConstraint(
-        "status IN ('running', 'paused', 'succeeded', 'degraded', 'failed', "
+        "status IN ('queued', 'running', 'paused', 'succeeded', 'degraded', 'failed', "
         "'aborted', 'interrupted')",
         name="ck_capr_status",
     ),
+    CheckConstraint(
+        "stop_reason IS NULL OR stop_reason IN ('cancel', 'deploy')",
+        name="ck_capr_stop_reason",
+    ),
     Index("ix_capr_parent", "parent_capability_run_id"),
+    Index("ix_capr_task_status", "task_id", "status"),
+    # One active parentless walk for each task: a second start is refused here.
+    Index(
+        "uq_capr_one_active",
+        "task_id",
+        unique=True,
+        postgresql_where=text(
+            "parent_capability_run_id IS NULL AND status IN ('queued', 'running', 'paused')"
+        ),
+    ),
+    # The claim scan: parentless walks that wait or run, oldest first.
+    Index(
+        "ix_capr_claim_scan",
+        "started_at",
+        postgresql_where=text(
+            "parent_capability_run_id IS NULL AND status IN ('queued', 'running')"
+        ),
+    ),
 )
+
+# --- Workers, live ticks, jobs, tokens and deploys ---
+
+#: One row for each live process: its heartbeat is the lease on the runs it holds.
+worker = Table(
+    "worker",
+    metadata,
+    Column("worker_id", UUID(as_uuid=True), primary_key=True),
+    Column("kind", Text, nullable=False),
+    Column("runs_walks", Boolean, nullable=False),
+    # The release number of the image the process runs; only grows.
+    Column("release", BigInteger, nullable=False),
+    Column("heartbeat_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
+    Column("draining", Boolean, nullable=False, server_default=text("false")),
+    Column("started_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
+    CheckConstraint("kind IN ('api', 'worker')", name="ck_worker_kind"),
+)
+
+#: The latest live progress of a walk, one row for each (kind, key); a late reader
+#: catches up from here. Rows go when the walk ends.
+live_tick = Table(
+    "live_tick",
+    metadata,
+    Column("capability_run_id", UUID(as_uuid=True), primary_key=True),
+    Column("kind", Text, primary_key=True),
+    Column("key", Text, primary_key=True),
+    Column("task_id", UUID(as_uuid=True), nullable=False),
+    Column("attempt", Integer, nullable=False, server_default=text("0")),
+    Column("payload", JSONB, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
+    # Cascade: the scripts that remove a task's rows delete its walks and do not
+    # know this table.
+    ForeignKeyConstraint(
+        ["capability_run_id", "task_id"],
+        ["capability_run.capability_run_id", "capability_run.task_id"],
+        name="fk_live_tick_capr_task",
+        ondelete="CASCADE",
+    ),
+    Index("ix_live_tick_task", "task_id"),
+)
+
+#: A model call a route answered with 202 and runs in the API process.
+model_job = Table(
+    "model_job",
+    metadata,
+    Column("job_id", UUID(as_uuid=True), primary_key=True),
+    Column(
+        "task_id",
+        UUID(as_uuid=True),
+        ForeignKey("task.task_id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("kind", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("caller", Text, nullable=False),  # the user id that asked
+    Column("owner_process", UUID(as_uuid=True), nullable=True),
+    # A compile's check-in, an upload's upload, or a paper lookup's feedback record.
+    Column("subject_id", UUID(as_uuid=True), nullable=True),
+    Column("result", JSONB, nullable=True),
+    Column("error_code", Text, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
+    Column("finished_at", DateTime(timezone=True), nullable=True),
+    CheckConstraint(
+        "kind IN ('compile', 'plan_patch', 'review', 'option_design', 'upload',"
+        " 'paper_lookup', 'shortlist_note')",
+        name="ck_model_job_kind",
+    ),
+    CheckConstraint(
+        "status IN ('pending', 'completed', 'failed')", name="ck_model_job_status"
+    ),
+    Index("ix_model_job_task_kind_status", "task_id", "kind", "status"),
+)
+
+#: The account's weighted model tokens for one UTC day, as last read from AWS.
+token_day = Table(
+    "token_day",
+    metadata,
+    Column("day", Date, primary_key=True),
+    Column("weighted_tokens", BigInteger, nullable=False),
+    Column("read_at", DateTime(timezone=True), nullable=False),
+)
+
+#: One row: whether workers may take runs (cleared after a full-stop deploy).
+#: The first deploy's take-over writes the row; no row means it has not run.
+deploy_state = Table(
+    "deploy_state",
+    metadata,
+    Column("id", SmallInteger, primary_key=True),
+    Column("no_claims", Boolean, nullable=False, server_default=text("false")),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
+    CheckConstraint("id = 1", name="ck_deploy_state_one_row"),
+)
+
+# Two triggers (made by migration, not by this metadata) send ``pg_notify`` on
+# channel ``policy_atlas_access`` with the ids only, when a column that decides
+# who may read a task changes: ``trg_task_access_notify`` on ``task``
+# ({"task_id"}) and ``trg_app_user_access_notify`` on ``app_user`` ({"user_id"}).
 
 # --- Links between tasks (ADR 0037 decision 2) -------------------
 #
@@ -2705,6 +2887,7 @@ toc_item_evidence = Table(
         "relevance_override IS NULL OR relevance_override BETWEEN 0 AND 3",
         name="ck_toc_item_evidence_relevance_override",
     ),
+    Index("ix_toc_evidence_task_link_hash", "task_id", "link_id", "item_hash"),
 )
 
 #: Edits Policy Atlas suggests (the review after edits, the Task Agent's chat), each

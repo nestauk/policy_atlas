@@ -376,6 +376,17 @@ def failure_stage(
     return "not_retrieved"
 
 
+class LookupUnavailable(Exception):
+    """The paper could not be looked up just now, so the record stays pending.
+
+    The lookup job ends with this as its failure: ``code`` and ``message`` go
+    in the failure frame.
+    """
+
+    code = "lookup_failed"
+    message = "We couldn't check this paper just now. Your report is saved."
+
+
 def resolve_and_store(
     engine: Engine,
     langfuse: Langfuse | None,
@@ -385,14 +396,13 @@ def resolve_and_store(
 ) -> None:
     """Resolve one stored missing-paper record and write the answer.
 
-    Runs on a worker thread, so that a slow OpenAlex lookup does not hold the
-    request. It never raises: a failure is logged and the record stays
-    pending, with its row safe in Postgres.
+    It runs as a stored job (a ``paper_lookup`` model job), after the route has
+    answered, so that a slow OpenAlex lookup does not hold the request.
 
     When the OpenAlex lookup fails and the task's own documents do not match
-    the input, the record also stays pending. A stage written then would say
-    "no such paper" when the true answer is "not known yet". A later submit of
-    the same input runs this function again.
+    the input, the record stays pending and this raises. A stage written then
+    would say "no such paper" when the true answer is "not known yet". A later
+    submit of the same input runs this function again.
 
     The steps: read the record; resolve the paper (a network call, outside any
     transaction); find the document and the stage; store the resolution row;
@@ -404,67 +414,65 @@ def resolve_and_store(
         langfuse: Langfuse client, or ``None`` when tracing is off.
         lookup: The OpenAlex lookups, or ``None`` when no key is configured.
         feedback_event_id: The ``missing_paper`` record.
+
+    Raises:
+        LookupUnavailable: The lookup failed and nothing matched; the record
+            stays pending.
     """
+    with engine.connect() as conn:
+        event = conn.execute(
+            select(
+                feedback_event.c.payload,
+                feedback_event.c.surface,
+                feedback_event.c.trace_id,
+                feedback_event.c.capability_run_id,
+                capability_run.c.task_id,
+            )
+            .join(
+                capability_run,
+                capability_run.c.capability_run_id == feedback_event.c.capability_run_id,
+            )
+            .where(feedback_event.c.feedback_event_id == feedback_event_id)
+        ).one()
+        artefact_id = conn.execute(
+            select(artefact.c.artefact_id)
+            .where(artefact.c.capability_run_id == event.capability_run_id)
+            .order_by(artefact.c.created_at.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+    raw_input = event.payload["raw_input"]
+    paper, looked_up = lookup_paper(raw_input, lookup)
+    with engine.begin() as conn:
+        document_id = find_document(conn, task_id=event.task_id, paper=paper, raw_input=raw_input)
+        if document_id is None and not looked_up:
+            raise LookupUnavailable
+        stage = failure_stage(
+            paper,
+            document_id,
+            run_membership(conn, task_id=event.task_id, artefact_id=artefact_id),
+        )
+        if document_id is not None:
+            resolved_id: str | None = str(document_id)
+            confidence: float | None = (
+                paper.confidence if paper is not None else EXACT_MATCH_CONFIDENCE
+            )
+        else:
+            resolved_id = paper.external_id if paper is not None else None
+            confidence = paper.confidence if paper is not None else None
+        conn.execute(
+            missing_paper_resolution.update()
+            .where(missing_paper_resolution.c.feedback_event_id == feedback_event_id)
+            .values(
+                resolved_id=resolved_id,
+                failure_stage=stage,
+                resolver_confidence=confidence,
+                resolved_at=datetime.now(UTC),
+            )
+        )
+    if stage == "acquired_only":
+        # The brief: "should be impossible; log it".
+        log.warning("feedback.missing_paper.acquired_only", resolved_id=resolved_id)
     try:
-        with engine.connect() as conn:
-            event = conn.execute(
-                select(
-                    feedback_event.c.payload,
-                    feedback_event.c.surface,
-                    feedback_event.c.trace_id,
-                    feedback_event.c.capability_run_id,
-                    capability_run.c.task_id,
-                )
-                .join(
-                    capability_run,
-                    capability_run.c.capability_run_id == feedback_event.c.capability_run_id,
-                )
-                .where(feedback_event.c.feedback_event_id == feedback_event_id)
-            ).one()
-            artefact_id = conn.execute(
-                select(artefact.c.artefact_id)
-                .where(artefact.c.capability_run_id == event.capability_run_id)
-                .order_by(artefact.c.created_at.desc())
-                .limit(1)
-            ).scalar_one_or_none()
-        raw_input = event.payload["raw_input"]
-        paper, looked_up = lookup_paper(raw_input, lookup)
-        with engine.begin() as conn:
-            document_id = find_document(
-                conn, task_id=event.task_id, paper=paper, raw_input=raw_input
-            )
-            if document_id is None and not looked_up:
-                log.warning(
-                    "feedback.missing_paper.left_pending",
-                    feedback_event_id=str(feedback_event_id),
-                )
-                return
-            stage = failure_stage(
-                paper,
-                document_id,
-                run_membership(conn, task_id=event.task_id, artefact_id=artefact_id),
-            )
-            if document_id is not None:
-                resolved_id: str | None = str(document_id)
-                confidence: float | None = (
-                    paper.confidence if paper is not None else EXACT_MATCH_CONFIDENCE
-                )
-            else:
-                resolved_id = paper.external_id if paper is not None else None
-                confidence = paper.confidence if paper is not None else None
-            conn.execute(
-                missing_paper_resolution.update()
-                .where(missing_paper_resolution.c.feedback_event_id == feedback_event_id)
-                .values(
-                    resolved_id=resolved_id,
-                    failure_stage=stage,
-                    resolver_confidence=confidence,
-                    resolved_at=datetime.now(UTC),
-                )
-            )
-        if stage == "acquired_only":
-            # The brief: "should be impossible; log it".
-            log.warning("feedback.missing_paper.acquired_only", resolved_id=resolved_id)
         tracing.score_feedback(
             langfuse,
             feedback_event_id=feedback_event_id,
@@ -478,9 +486,9 @@ def resolve_and_store(
                 "resolved_id": resolved_id,
             },
         )
-    except Exception as exc:  # noqa: BLE001 - a worker thread must not die silently
+    except Exception as exc:  # noqa: BLE001 - the stored answer stands without its mirror
         log.warning(
-            "feedback.missing_paper.resolution_failed",
+            "feedback.missing_paper.score_failed",
             feedback_event_id=str(feedback_event_id),
             error=type(exc).__name__,
         )

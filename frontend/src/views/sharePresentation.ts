@@ -1,4 +1,4 @@
-import { conflictSentences, isConflictCode } from "../lib/errors";
+import { busyOrBlockedNotice, conflictSentences, isConflictCode } from "../lib/errors";
 import { PROJECT, TASK } from "../lib/vocabulary";
 
 /**
@@ -57,6 +57,8 @@ const GENERIC_FORBIDDEN = "action is not permitted";
  */
 export function refusalSentence(error: unknown, fallback: string): string {
   const { code, message } = (error ?? {}) as { code?: string; message?: string };
+  const busyOrBlocked = busyOrBlockedNotice(error);
+  if (busyOrBlocked !== null) return busyOrBlocked;
   if (isConflictCode(code)) return conflictSentences[code];
   if (code === "forbidden" && typeof message === "string" && message.trim() !== "" && message !== GENERIC_FORBIDDEN) {
     return message;

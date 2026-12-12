@@ -56,8 +56,9 @@ def trace_id_for(
 
     A user-facing run (``capability_run``) has one component run (``runs`` row)
     for each pipeline step, and each component run has its own trace. The
-    ``runs`` table does not name its step, so the step comes from the
-    ``component.started`` event of the component run.
+    step comes from the ``component.started`` event of the component run, not
+    from ``runs.component``: rows written before that column existed leave it
+    empty, and they still need their trace.
 
     Args:
         conn: Open database connection.

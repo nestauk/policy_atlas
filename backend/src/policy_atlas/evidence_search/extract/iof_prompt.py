@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import json
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 
 from policy_atlas.core.model_routes import route
 from policy_atlas.evidence_search.extract.iof_records import (
@@ -50,7 +50,7 @@ EXTRACTION_EFFORT = route().effort_for("extract_iof_findings")
 UNCLASSIFIED_EVIDENCE_TYPE = "Unclassified"
 # Explicit cap — V2's uncapped calls truncated mid-JSON and silently emptied
 # stages. 32K, not the plan's initial 8192: gpt-5.4-mini is a reasoning model, so
-# max_completion_tokens covers reasoning + output tokens, and the first live run
+# max_output_tokens covers reasoning + output tokens, and the first live run
 # truncated 5 of 9 full-text docs at 8192 (honest window_failed:
 # LengthFinishReasonError, but a tuning miss). The cap is a fingerprint
 # component, so the change creates records alongside, never stale reuse.
@@ -364,7 +364,7 @@ def segments_json(segments: list[SegmentRecord]) -> str:
 
 def build_extract_messages(
     payload: ExtractionWindowPayload,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the two-message prompt for one extraction window.
 
     Every call — single or windowed — carries the document's envelope as one
@@ -377,9 +377,9 @@ def build_extract_messages(
         payload: The window's basis segments plus envelope context.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
-    messages: list[ChatCompletionMessageParam] = [
+    messages: list[EasyInputMessageParam] = [
         {"role": "system", "content": EXTRACT_SYSTEM_PROMPT},
         {
             "role": "user",

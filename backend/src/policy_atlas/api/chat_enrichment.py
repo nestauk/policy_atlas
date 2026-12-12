@@ -11,6 +11,7 @@ import structlog
 from sqlalchemy import select, update
 from sqlalchemy.engine import Connection, Engine
 
+from policy_atlas.core import tracing
 from policy_atlas.core.schema import (
     chat_turn,
     conversation,
@@ -400,10 +401,15 @@ def _judge_with_retry(judge_backend: GroundingJudgeBackend, envelope: dict[str, 
         worker.start()
         worker.join(JUDGE_TIMEOUT_SECONDS)
         if worker.is_alive():
+            # The call goes on in its thread, inside the one retry layer: a
+            # second call now would run beside it.
             last_error = TimeoutError("chat grounding judge timed out")
-            continue
+            break
         if "error" in outcome:
             last_error = outcome["error"]
+            if tracing.is_transport_failure(last_error):
+                # Already retried by the one retry layer: not tried again here.
+                break
             continue
         return outcome["result"]
     raise ChatEnrichmentError("chat grounding judge failed") from last_error

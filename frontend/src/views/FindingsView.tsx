@@ -7,7 +7,7 @@ import { useApiClient, useFindings, useGroups, useTask } from "../api/queries";
 import { HighlightedContext } from "./ArtefactView";
 import { OutputRating } from "./feedback/OutputRating";
 import { track } from "../lib/analytics";
-import { errorCode } from "../lib/errors";
+import { apiError, errorCode } from "../lib/errors";
 import { scrub } from "../lib/scrub";
 import { useDocumentTitle } from "../lib/title";
 import { Chip } from "../ui/brand/Chip";
@@ -105,7 +105,7 @@ function ExactWords({
     retry: false,
     staleTime: 5 * 60 * 1000,
     queryFn: async () => {
-      const { data, error } = await client.GET(
+      const { data, error, response } = await client.GET(
         "/api/v1/tasks/{task_id}/chunks/{chunk_id}/context",
         {
           params: {
@@ -114,7 +114,7 @@ function ExactWords({
           },
         },
       );
-      if (data === undefined) throw error;
+      if (data === undefined) throw apiError(error, response);
       return data;
     },
   });

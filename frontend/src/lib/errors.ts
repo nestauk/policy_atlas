@@ -5,7 +5,6 @@ import { PROJECT, TASK } from "./vocabulary";
  *  `task_agent.py`, `check_ins.py`). */
 type ConflictCode =
   | "run_active"
-  | "capacity"
   | "task_agent_turn_in_progress"
   | "stale_turn"
   | "already_answered"
@@ -33,7 +32,6 @@ type ConflictCode =
  *  copy lives; call sites wire it in rather than inlining their own. */
 export const conflictSentences: Record<ConflictCode, string> = {
   run_active: `A run is already active for this ${TASK.lower}. Refresh to see its current progress.`,
-  capacity: "This run cannot start yet because the workspace is at capacity. Try again shortly.",
   task_agent_turn_in_progress: "That Task Agent turn is still being prepared. Refresh to see the completed turn.",
   stale_turn: "That Task Agent turn is no longer the latest one. Refresh the Task Agent conversation and try again.",
   already_answered: "This check-in has already been answered. Refresh to see the recorded decision.",
@@ -91,31 +89,150 @@ export const suggestConflictSentences: Partial<Record<ConflictCode, string>> = {
   plan_stale: "The plan has changed since the longlist was built. Rebuild the longlist first.",
 };
 
-/** A failed action's notice: the action's own sentence for the code when
- *  `overrides` has one, else the API's conflict sentence when the thrown
- *  error names one, else the action's own fallback. */
+/** An action the server was too busy for (503 `busy`). The control stays enabled. */
+export const BUSY_NOTICE = "Policy Atlas is busy. Try again in a moment.";
+/** An action the firewall blocked (a 429 with none of the API's own codes). */
+export const BLOCKED_NOTICE = "Too many requests from your network. Try again in a minute.";
+
+/** A Theory of change review that failed, or was lost when the server stopped. */
+export const TOC_REVIEW_NOT_FINISHED = "The review did not finish. Run it again.";
+
+/** The plan change whose result never came (`lost`). */
+export const PLAN_CHANGE_LOST = "The plan change did not finish. Try again.";
+
+/**
+ * The notice for an action the server was busy for, or the firewall blocked.
+ *
+ * Args:
+ *   error: What the action threw.
+ *
+ * Returns:
+ *   The busy or blocked sentence, or null for any other failure.
+ */
+export function busyOrBlockedNotice(error: unknown): string | null {
+  const { status, code } = apiErrorInfo(error);
+  if (status === 503 && code === "busy") return BUSY_NOTICE;
+  if (status === 429 && !isConflictCode(code)) return BLOCKED_NOTICE;
+  return null;
+}
+
+/** A failed action's notice: busy or blocked when the server said so
+ *  (`busyOrBlockedNotice`), else the action's own sentence for the code when
+ *  `overrides` has one (`lost` included), else the API's conflict sentence
+ *  when the thrown error names one, else the action's own fallback. */
 export function actionFailedNotice(
   error: unknown,
   fallback: string,
-  overrides: Partial<Record<ConflictCode, string>> = {},
+  overrides: Partial<Record<string, string>> = {},
 ): string {
-  const code = (error as { code?: string } | null | undefined)?.code;
-  if (!isConflictCode(code)) return fallback;
-  return overrides[code] ?? conflictSentences[code];
+  const busyOrBlocked = busyOrBlockedNotice(error);
+  if (busyOrBlocked !== null) return busyOrBlocked;
+  const { code } = apiErrorInfo(error);
+  if (code !== undefined && overrides[code] !== undefined) return overrides[code];
+  return isConflictCode(code) ? conflictSentences[code] : fallback;
 }
 
 /**
- * Extract the API's machine-readable error `code` from a thrown
- * query/mutation error envelope (`{ error: { code, message } }`).
+ * The server's own words on a failed request, when they are fit to show: a
+ * refusal of the API's own (a conflict or a limit sentence). A job that
+ * failed inside (`model_failed`) or sent no word (`lost`), or a failure with
+ * no message, has none: the surface says its own sentence instead.
+ *
+ * Args:
+ *   error: The `error` thrown by a mutation function.
+ *
+ * Returns:
+ *   The message, or null.
+ */
+export function refusalMessage(error: unknown): string | null {
+  const { code } = apiErrorInfo(error);
+  if (code === "model_failed" || code === "lost") return null;
+  const message = error instanceof Error ? error.message : "";
+  return message !== "" ? message : null;
+}
+
+/** What a failed API call says, whichever shape it was thrown in. */
+export interface ApiErrorInfo {
+  /** The HTTP status; absent for a network failure. */
+  status?: number;
+  /** The envelope's machine-readable code. */
+  code?: string;
+  /** The server's `Retry-After`, in milliseconds. */
+  retryAfterMs?: number;
+}
+
+/**
+ * Build the error a read throws: an `Error` that keeps the response's
+ * envelope (`error.error.code`) and adds its `status`, `code` and
+ * `retryAfterMs`.
+ *
+ * Args:
+ *   body: The parsed error body the API client returned.
+ *   response: The response it came from.
+ *
+ * Returns:
+ *   The error to throw.
+ */
+export function apiError(body: unknown, response: Response): Error & ApiErrorInfo {
+  const envelope = isRecord(body) && isRecord(body.error) ? body.error : undefined;
+  const message = typeof envelope?.message === "string" ? envelope.message : `Request failed with status ${response.status}`;
+  const info: ApiErrorInfo = { status: response.status };
+  if (typeof envelope?.code === "string") info.code = envelope.code;
+  const wait = retryAfterMs(response.headers.get("Retry-After"));
+  if (wait !== null) info.retryAfterMs = wait;
+  return Object.assign(new Error(message), isRecord(body) ? body : {}, info);
+}
+
+/**
+ * Read what a failed call says from either thrown shape: an action's
+ * `Error{code,status}`, a read's `apiError`, or a bare envelope
+ * (`{ error: { code } }`).
  *
  * Args:
  *   error: The `error` thrown by a query or mutation function.
  *
  * Returns:
- *   The envelope's `code`, or `undefined` if the shape doesn't match.
+ *   The status, code and wait it carries; empty for a network failure.
+ */
+export function apiErrorInfo(error: unknown): ApiErrorInfo {
+  if (!isRecord(error)) return {};
+  const info: ApiErrorInfo = {};
+  if (typeof error.status === "number") info.status = error.status;
+  const code = typeof error.code === "string" ? error.code : isRecord(error.error) ? error.error.code : undefined;
+  if (typeof code === "string") info.code = code;
+  if (typeof error.retryAfterMs === "number") info.retryAfterMs = error.retryAfterMs;
+  return info;
+}
+
+/**
+ * Extract the API's machine-readable error `code` from a thrown
+ * query or mutation error, whichever shape it was thrown in.
+ *
+ * Args:
+ *   error: The `error` thrown by a query or mutation function.
+ *
+ * Returns:
+ *   The `code`, or `undefined` if the shape doesn't match.
  */
 export function errorCode(error: unknown): string | undefined {
-  return (error as { error?: { code?: string } } | null | undefined)?.error?.code;
+  return apiErrorInfo(error).code;
+}
+
+/**
+ * Read a `Retry-After` header as a wait in milliseconds.
+ *
+ * Args:
+ *   value: The header: whole seconds, or an HTTP date.
+ *
+ * Returns:
+ *   The wait (0 or more), or `null` when the header is absent or unreadable.
+ */
+export function retryAfterMs(value: string | null | undefined): number | null {
+  if (value === null || value === undefined || value.trim() === "") return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const at = Date.parse(value);
+  return Number.isNaN(at) ? null : Math.max(0, at - Date.now());
 }
 
 /** Field-indexed messages suitable for input-adjacent rendering. */

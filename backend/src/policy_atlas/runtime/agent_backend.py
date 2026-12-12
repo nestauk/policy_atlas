@@ -47,7 +47,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 import structlog
 from langfuse import Langfuse
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel
 
 from policy_atlas.core.model_routes import route
@@ -418,7 +418,7 @@ class OpenAIAgentBackend:
         messages = build_router_messages(utterance, pause_context)
         parsed = self._parse(
             messages,
-            response_format=RouterCompileTransport,
+            text_format=RouterCompileTransport,
             step="agent_route",
             max_output_tokens=ROUTER_MAX_OUTPUT_TOKENS,
             usage_event="agent.route.usage",
@@ -444,7 +444,7 @@ class OpenAIAgentBackend:
         )
         parsed = self._parse(
             messages,
-            response_format=WatchTriageWire,
+            text_format=WatchTriageWire,
             step="agent_triage",
             max_output_tokens=WATCH_TRIAGE_MAX_OUTPUT_TOKENS,
             usage_event="agent.triage.usage",
@@ -471,7 +471,7 @@ class OpenAIAgentBackend:
         )
         parsed = self._parse(
             messages,
-            response_format=WatchDecisionTransport,
+            text_format=WatchDecisionTransport,
             step="agent_decide",
             max_output_tokens=WATCH_DECISION_MAX_OUTPUT_TOKENS,
             usage_event="agent.decide.usage",
@@ -499,7 +499,7 @@ class OpenAIAgentBackend:
         )
         parsed = self._parse(
             messages,
-            response_format=TitleWire,
+            text_format=TitleWire,
             step="task_title" if task else "chat_title",
             max_output_tokens=TITLE_MAX_OUTPUT_TOKENS,
             usage_event="task_agent.title.usage" if task else "chat.title.usage",
@@ -521,7 +521,7 @@ class OpenAIAgentBackend:
         messages = build_gate_sort_messages(utterance, offered_options)
         parsed = self._parse(
             messages,
-            response_format=GateSortWire,
+            text_format=GateSortWire,
             step="agent_gate_sort",
             max_output_tokens=GATE_SORT_MAX_OUTPUT_TOKENS,
             usage_event="agent.gate_sort.usage",
@@ -544,7 +544,7 @@ class OpenAIAgentBackend:
         messages = build_longlist_verbs_messages(utterance, options, pending=pending)
         parsed = self._parse(
             messages,
-            response_format=LonglistVerbWire,
+            text_format=LonglistVerbWire,
             step="agent_longlist_sort",
             max_output_tokens=LONGLIST_VERBS_MAX_OUTPUT_TOKENS,
             usage_event="agent.longlist_sort.usage",
@@ -570,7 +570,7 @@ class OpenAIAgentBackend:
         )
         return self._parse(
             messages,
-            response_format=OptionDesignWire,
+            text_format=OptionDesignWire,
             step="agent_option_design",
             max_output_tokens=OPTION_DESIGN_MAX_OUTPUT_TOKENS,
             usage_event="agent.option_design.usage",
@@ -598,7 +598,7 @@ class OpenAIAgentBackend:
         )
         return self._parse(
             messages,
-            response_format=SuggestResponse,
+            text_format=SuggestResponse,
             step="agent_suggest",
             max_output_tokens=SUGGEST_MAX_OUTPUT_TOKENS,
             usage_event="agent.suggest.usage",
@@ -610,9 +610,9 @@ class OpenAIAgentBackend:
 
     def _parse[T: BaseModel](
         self,
-        messages: list[ChatCompletionMessageParam],
+        messages: list[EasyInputMessageParam],
         *,
-        response_format: type[T],
+        text_format: type[T],
         step: str,
         max_output_tokens: int,
         usage_event: str,
@@ -625,11 +625,11 @@ class OpenAIAgentBackend:
         parsed, _usage = traced_parse(
             self._client,
             self._langfuse_client,
-            messages=messages,
-            response_format=response_format,
+            input=messages,
+            text_format=text_format,
             model=route().model_for(step),
             step=step,
-            reasoning_effort=route().effort_for(step),
+            effort=route().effort_for(step),
             timeout_s=route().timeout_for(step),
             prompt_cache=cache_mode_for(step),
             max_output_tokens=max_output_tokens,

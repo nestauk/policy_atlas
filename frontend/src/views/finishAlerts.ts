@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router";
 
 import { useApiClient, useTasks } from "../api/queries";
+import { hasResult } from "../ui/brand/taskStatus";
 import { activeRun } from "./scopingActivity";
 import type { CheckStatus } from "./toc/types";
 
@@ -40,6 +41,10 @@ export function useFinishAlerts(): void {
     for (const task of list) {
       const now = activeRun(task)?.status ?? null;
       const before = seen.current.get(task.task_id);
+      // The user stream marks a run ended before the list is read again (it
+      // asks for that read at once): wait for the read, which says why the
+      // run ended.
+      if (now === null && before != null && task.latest_run?.ended_at === null) continue;
       seen.current.set(task.task_id, now);
       // The first sighting only records; an alert needs a change seen in this session.
       if (before === undefined || before === now || before === null) continue;
@@ -59,6 +64,8 @@ export function useFinishAlerts(): void {
         continue;
       }
       if (now !== null) continue;
+      // The person stopped it: they know, so no alert.
+      if (task.latest_run?.end_reason === "cancelled") continue;
       if (task.capability === "theory_of_change") {
         void client
           .GET("/api/v1/tasks/{task_id}/toc", { params: { path: { task_id: task.task_id } } })
@@ -69,7 +76,7 @@ export function useFinishAlerts(): void {
         continue;
       }
       const status = task.latest_run?.status;
-      show(status === "succeeded" || status === "degraded" ? "Your results are ready." : "The run stopped before finishing.");
+      show(hasResult(status) ? "Your results are ready." : "The run stopped before finishing.");
     }
   }, [tasks.data, client, navigate]);
 }

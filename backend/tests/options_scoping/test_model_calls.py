@@ -8,8 +8,8 @@ from policy_atlas.options_scoping.model_calls import call_with_retry
 
 
 def test_the_usage_of_a_cut_off_attempt_is_kept() -> None:
-    spent = TokenUsage(prompt=100, completion=4000, total=4100)
-    answered = TokenUsage(prompt=100, completion=50, total=150)
+    spent = TokenUsage(input=100, output=4000, total=4100)
+    answered = TokenUsage(input=100, output=50, total=150)
     attempts: list[Exception | UsageResult[str]] = [
         AnswerCutOff("test", spent),
         ("an answer", answered),

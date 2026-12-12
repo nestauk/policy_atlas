@@ -30,6 +30,10 @@ down_revision: str | Sequence[str] | None = "a9d2c4e6f8b1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+#: The release before reads a profile through a closed list of professions: a stored
+#: ``none`` written by this release would fail that read, so it does not run on this schema.
+compatible_with_previous = False
+
 OLD_PROFESSIONS = (
     "'operational_delivery', 'policy', "
     # Functional professions.

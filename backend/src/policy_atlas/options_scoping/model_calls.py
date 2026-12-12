@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import structlog
 from pydantic import ValidationError
 
+from policy_atlas.core import tracing
 from policy_atlas.core.usage import TokenUsage, UsageResult
 
 log = structlog.get_logger()
@@ -46,8 +47,11 @@ def call_with_retry[R, T](
 ) -> CallOutcome[T]:
     """Make one model call and one retry; never raises.
 
-    A call that raises or whose answer ``check`` refuses (returns ``None``)
-    is tried once more. Safe to run in a worker thread: it touches no shared
+    A call whose answer ``check`` refuses (returns ``None``), or that raised
+    for another reason than its transport, is tried once more. A timeout, a
+    dropped connection, a server error or a throttle is not: the one retry
+    layer (``core/tracing.py``) has already sent the request again as often
+    as its rule allows. Safe to run in a worker thread: it touches no shared
     state.
 
     Args:
@@ -59,11 +63,9 @@ def call_with_retry[R, T](
             ``final_check`` accepts it on the final attempt).
         retry_errors: When False, only an answer that arrived and was refused
             (by ``check``, or because it does not fit its model) is tried
-            again; a call that failed for any other reason (a timeout, a lost
-            connection, which the client has already retried) ends the
-            attempts. A function is asked about each such failure and says
-            whether to try again, so a call site can retry only what the
-            client does not.
+            again; a call that failed for any other reason ends the attempts.
+            A function is asked about each such failure and says whether to
+            try again. Transport failures are never tried again here.
         event: The log event prefix (``"<event>.call_failed"``,
             ``"<event>.call_malformed"``).
 
@@ -82,7 +84,9 @@ def call_with_retry[R, T](
             if (spent := getattr(exc, "usage", None)) is not None:
                 usages.append(spent)
             again = retry_errors(exc) if callable(retry_errors) else retry_errors
-            if not again and not isinstance(exc, ValidationError):
+            if tracing.is_transport_failure(exc) or (
+                not again and not isinstance(exc, ValidationError)
+            ):
                 return CallOutcome(name=name, value=None, attempts=attempt, usages=usages)
             continue
         usages.append(usage)

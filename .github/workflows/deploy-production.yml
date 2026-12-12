@@ -70,6 +70,9 @@ jobs:
       cancel-in-progress: false
     env:
       CDK_DEFAULT_ACCOUNT: ${{ secrets.AWS_ACCOUNT_ID }}
+      # The release number the image carries: this workflow's run number, which
+      # only grows. A worker that sees a newer release running drains.
+      RELEASE: ${{ github.run_number }}
     steps:
       - name: Check out released commit
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

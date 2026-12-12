@@ -16,7 +16,12 @@ from sqlalchemy import delete, select
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.core import events
-from policy_atlas.core.schema import capability_run, feedback_event, runs
+from policy_atlas.core.schema import (
+    capability_run,
+    feedback_event,
+    missing_paper_resolution,
+    runs,
+)
 from tests.api.resource_support import all_task_ids, delete_committed_tasks
 from tests.helpers import now, seed_run
 
@@ -61,7 +66,7 @@ def seed_component_run(
     trace_id: str | None,
     age_minutes: int = 0,
 ) -> uuid.UUID:
-    """Insert a component run with its ``component.started`` event and trace id.
+    """Insert a component run with its stored ``component.started`` event and trace id.
 
     Args:
         conn: Open database connection.
@@ -88,6 +93,8 @@ def seed_component_run(
         event_type="component.started",
         payload={"component": component},
     )
+    # Written now, as a run that ran earlier left it.
+    events.flush(conn)
     return run_id
 
 
@@ -104,14 +111,18 @@ def remove_tasks_and_feedback(engine: Engine) -> Iterator[None]:
     before = all_task_ids(engine)
     yield
     created = list(all_task_ids(engine) - before)
+    walks = select(capability_run.c.capability_run_id).where(
+        capability_run.c.task_id.in_(created)
+    )
     with engine.begin() as conn:
         conn.execute(
-            delete(feedback_event).where(
-                feedback_event.c.capability_run_id.in_(
-                    select(capability_run.c.capability_run_id).where(
-                        capability_run.c.task_id.in_(created)
+            delete(missing_paper_resolution).where(
+                missing_paper_resolution.c.feedback_event_id.in_(
+                    select(feedback_event.c.feedback_event_id).where(
+                        feedback_event.c.capability_run_id.in_(walks)
                     )
                 )
             )
         )
+        conn.execute(delete(feedback_event).where(feedback_event.c.capability_run_id.in_(walks)))
     delete_committed_tasks(engine, created)

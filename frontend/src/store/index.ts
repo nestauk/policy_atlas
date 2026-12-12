@@ -17,6 +17,7 @@ export type {
   LiveTheme,
   PlanDraft,
   ResolvedDecision,
+  Resume,
   RunStatus,
   RunStreamState,
   StageEntry,

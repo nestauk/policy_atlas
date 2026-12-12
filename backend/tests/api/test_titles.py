@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 import uuid
 from collections.abc import Iterator
 
@@ -13,10 +15,10 @@ from policy_atlas.api.lifecycle import rename_task
 from policy_atlas.api.routers.task_agent import _confirmed_question
 from policy_atlas.api.titles import name_chat_from_message, name_task_from_question
 from policy_atlas.core import events
-from policy_atlas.core.schema import conversation, task
+from policy_atlas.core.schema import conversation, runs, task
 from policy_atlas.runtime.agent_backend import StubAgentBackend
 from policy_atlas.runtime.title_prompt import TASK_TITLE_PROMPT_VERSION, TITLE_MAX_CHARS
-from tests.helpers import delete_task_data, now, seed_task_and_run
+from tests.helpers import a_session_waits_on_a_lock, delete_task_data, now, seed_task_and_run
 
 QUESTION = "What works to reduce childhood obesity in primary schools in Leeds?"
 
@@ -164,3 +166,39 @@ def test_a_chats_first_message_is_titled_in_place_of_its_cut(
         is None
     )
     assert title() == "Attendance and weight trials"
+
+
+def test_a_rename_holding_the_task_row_and_a_walk_s_event_both_land(
+    engine: Engine, task_id: uuid.UUID
+) -> None:
+    """The rename holds the task row ``FOR UPDATE``, as a title write does; a walk event waits."""
+    with engine.connect() as conn:
+        run_id = conn.execute(select(runs.c.run_id).where(runs.c.task_id == task_id)).scalar_one()
+    walk_errors: list[BaseException] = []
+
+    def walk_event() -> None:
+        try:
+            with engine.begin() as walk:
+                events.append(
+                    walk, task_id=task_id, run_id=run_id, event_type="component.completed",
+                    payload={},
+                )
+        except BaseException as exc:  # noqa: BLE001 - recorded for the assertion
+            walk_errors.append(exc)
+
+    with engine.begin() as rename:
+        rename.execute(select(task.c.name).where(task.c.task_id == task_id).with_for_update())
+        walk = threading.Thread(target=walk_event)
+        walk.start()
+        # The walk's event has been written, or waits for the task row.
+        deadline = time.monotonic() + 60
+        while walk.is_alive() and not a_session_waits_on_a_lock(engine):
+            assert time.monotonic() < deadline, "the walk's event neither landed nor waited"
+            time.sleep(0.01)
+        rename_task(rename, task_id, "Renamed", "user-1")
+    walk.join(timeout=60)
+
+    assert walk_errors == []
+    with engine.connect() as conn:
+        written = [e["event_type"] for e in events.read(conn, task_id)]
+    assert sorted(written) == ["component.completed", "task.renamed"]

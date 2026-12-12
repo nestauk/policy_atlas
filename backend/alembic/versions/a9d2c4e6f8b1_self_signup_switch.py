@@ -30,6 +30,10 @@ down_revision: str | Sequence[str] | None = "e7b3a9c5d1f2"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+#: The release before writes domains without ``enabled`` (the default fills it) and
+#: never reads the new table, so it runs on this schema.
+compatible_with_previous = True
+
 
 def upgrade() -> None:
     """Add the two switches and the operations login's grants on them."""

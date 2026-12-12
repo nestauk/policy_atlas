@@ -19,10 +19,13 @@ from aws_cdk import (
     aws_elasticloadbalancingv2 as elbv2,
     aws_certificatemanager as acm,
     aws_cloudwatch as cloudwatch,
+    aws_cloudwatch_actions as cloudwatch_actions,
 )
 
 from cdk_fck_nat import FckNatInstanceProvider, FckNatInstanceProps
 
+from .components.alerts import Alerts
+from .naming import prefixed
 from .components.nesta_ssm_endpoints import SsmConnectivity, SsmVpcEndpoints
 
 # NAT traffic alarm. NetworkOut counts every byte a NAT instance
@@ -36,7 +39,8 @@ NAT_NETWORK_OUT_ALARM_PERIODS = 3
 
 class NetworkStack(Stack):
     def __init__(self, scope: Stack, id: str,
-                 network_config: dict, aws_region: str, env_name: str, **kwargs,) -> None:
+                 network_config: dict, aws_region: str, env_name: str,
+                 name_prefix: str = "", **kwargs,) -> None:
         super().__init__(scope, id, **kwargs)
 
         fck_nat_config = network_config['fck_nat']
@@ -48,7 +52,7 @@ class NetworkStack(Stack):
         vpc = ec2.Vpc(self, "PolicyAtlasVPC",
             max_azs=network_config['azs'],
             nat_gateway_provider=fck_nat,
-            vpc_name=f"policy-atlas-v3-vpc-{env_name}",
+            vpc_name=prefixed(name_prefix, f"policy-atlas-v3-vpc-{env_name}"),
             enable_dns_hostnames=True,
             enable_dns_support=True,
             subnet_configuration=[
@@ -61,6 +65,13 @@ class NetworkStack(Stack):
                     subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS,
                 )
             ]
+        )
+
+        # S3 traffic (image layers, uploads) takes this free gateway route
+        # instead of the NAT instances.
+        vpc.add_gateway_endpoint("S3Endpoint",
+            service=ec2.GatewayVpcEndpointAwsService.S3,
+            subnets=[ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS)],
         )
 
         ssm_connectivity_mode = network_config["ssm_connectivity"]
@@ -88,9 +99,14 @@ class NetworkStack(Stack):
             iam.ManagedPolicy.from_aws_managed_policy_name("AmazonSSMManagedInstanceCore")
         )
 
+        # The alarm topic lives here because this stack deploys first; the
+        # other stacks read its ARN from Parameter Store.
+        alerts_config = network_config["alerts"]
+        alerts = Alerts(self, "Alerts", alerts_config=alerts_config, name_prefix=name_prefix)
+
         # One fck-nat auto scaling group per availability zone; alarm when the
-        # busiest one sustains near its baseline bandwidth. No action: the
-        # stacks have no alarm topic yet (the state shows in CloudWatch).
+        # busiest one sustains near its baseline bandwidth. It emails only
+        # where every alarm notifies (production).
         nat_metrics = {
             f"nat{index}": cloudwatch.Metric(
                 namespace="AWS/EC2",
@@ -101,11 +117,11 @@ class NetworkStack(Stack):
             )
             for index, asg in enumerate(fck_nat.auto_scaling_groups)
         }
-        cloudwatch.Alarm(self, "NatNetworkOutAlarm",
-            alarm_name="policy-atlas-v3-nat-network-out",
+        nat_alarm = cloudwatch.Alarm(self, "NatNetworkOutAlarm",
+            alarm_name=prefixed(name_prefix, "policy-atlas-v3-nat-network-out"),
             alarm_description=(
-                "A NAT instance sent over 1 GB per 5 minutes for 15 minutes, near a "
-                "t4g.nano's baseline bandwidth. Threshold to review on staging (task 057)."
+                "Act this week: a NAT instance sent over 1 GB per 5 minutes for 15 minutes, "
+                "near a t4g.nano's baseline bandwidth. Runbook: docs/runbooks/nat-network-out.md"
             ),
             metric=cloudwatch.MathExpression(
                 expression=f"MAX([{', '.join(nat_metrics)}])",
@@ -118,17 +134,19 @@ class NetworkStack(Stack):
             comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
             treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
         )
+        if alerts_config["notify_all_alarms"]:
+            nat_alarm.add_alarm_action(cloudwatch_actions.SnsAction(alerts.topic))
 
         # Output the VPC ID into SSM for reference later.
         ssm.StringParameter(self, "VPCIdParameter",
-            parameter_name="/policy_atlas_v3/vpc_id",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/vpc_id"),
             string_value=vpc.vpc_id
         )
 
         # Retain the fck-nat security group ID for network diagnostics. Database
         # access is granted only to application, migration, and jumpbox SGs.
         ssm.StringParameter(self, "FckNatSGParameter",
-            parameter_name="/policy_atlas_v3/network/fck_nat_sg_id",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/network/fck_nat_sg_id"),
             string_value=fck_nat.security_group.security_group_id
         )
 
@@ -150,7 +168,7 @@ class NetworkStack(Stack):
             vpc=vpc,
             internet_facing=True,
             security_group=shared_alb_sg,
-            load_balancer_name="pa-v3-alb",
+            load_balancer_name=prefixed(name_prefix, "pa-v3-alb"),
             # Keep connections alive for at least four SSE heartbeat intervals.
             idle_timeout=Duration.seconds(120),
         )
@@ -186,22 +204,22 @@ class NetworkStack(Stack):
 
         # Export ALB attributes so consuming stacks can import and attach targets.
         ssm.StringParameter(self, "SharedALBArnParameter",
-            parameter_name="/policy_atlas_v3/shared_alb/arn",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/shared_alb/arn"),
             string_value=shared_alb.load_balancer_arn,
         )
         ssm.StringParameter(self, "SharedALBSGParameter",
-            parameter_name="/policy_atlas_v3/shared_alb/security_group_id",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/shared_alb/security_group_id"),
             string_value=shared_alb_sg.security_group_id,
         )
         ssm.StringParameter(self, "SharedALBDnsParameter",
-            parameter_name="/policy_atlas_v3/shared_alb/dns_name",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/shared_alb/dns_name"),
             string_value=shared_alb.load_balancer_dns_name,
         )
         ssm.StringParameter(self, "SharedALBZoneParameter",
-            parameter_name="/policy_atlas_v3/shared_alb/canonical_hosted_zone_id",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/shared_alb/canonical_hosted_zone_id"),
             string_value=shared_alb.load_balancer_canonical_hosted_zone_id,
         )
         ssm.StringParameter(self, "SharedHTTPSListenerArnParameter",
-            parameter_name="/policy_atlas_v3/shared_alb/https_listener_arn",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/shared_alb/https_listener_arn"),
             string_value=https_listener.listener_arn,
         )

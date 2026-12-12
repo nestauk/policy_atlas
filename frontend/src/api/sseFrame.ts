@@ -7,6 +7,8 @@ export type SseFrame = components["schemas"]["SseFrame"];
 // list is dropped before the reducer sees it.
 const SSE_FRAME_TYPE_RECORD: Record<SseFrame["type"], true> = {
   "run.status": true,
+  "run.resumed": true,
+  "stage.restarted": true,
   "stage.started": true,
   "stage.completed": true,
   "stage.failed": true,
@@ -27,6 +29,21 @@ const SSE_FRAME_TYPE_RECORD: Record<SseFrame["type"], true> = {
   "search.query": true,
   "characterise.themes": true,
   "toc.sketch": true,
+  "agent_turn.delta": true,
+  "agent_turn.completed": true,
+  "agent_turn.failed": true,
+  "checkin.compiled": true,
+  "checkin.compile_failed": true,
+  "plan.patch_failed": true,
+  "toc.review_changed": true,
+  "option.designed": true,
+  "option.design_failed": true,
+  "toc.upload_read": true,
+  "toc.upload_failed": true,
+  "feedback.paper_resolved": true,
+  "feedback.paper_failed": true,
+  "shortlist.note_written": true,
+  "shortlist.note_failed": true,
 };
 const SSE_FRAME_TYPES: ReadonlySet<string> = new Set(Object.keys(SSE_FRAME_TYPE_RECORD));
 

@@ -16,7 +16,7 @@ from policy_atlas.core.usage import TokenUsage, UsageResult
 from policy_atlas.evidence_search.synthesis.synthesis_tools import CarriedCall, ToolExchange
 from policy_atlas.runtime.chat_prompt import ChatAnswerWire, ChatCitationWire, ChatClaimWire
 
-_NO_USAGE = TokenUsage(prompt=None, completion=None, total=None)
+_NO_USAGE = TokenUsage(input=None, output=None, total=None)
 
 
 class ChatTurn(TypedDict):

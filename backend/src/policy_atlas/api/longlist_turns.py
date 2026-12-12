@@ -39,7 +39,6 @@ from __future__ import annotations
 
 import re
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -512,7 +511,6 @@ def dispatch_longlist_turn(
     chat_backend: ChatBackend,
     embedding_backend: EmbeddingBackend,
     runner_backends: RunnerBackends,
-    executor: ThreadPoolExecutor,
     user_cap: int | None,
 ) -> TaskAgentTurnOut:
     """Sort one turn taken at the longlist and carry out what it turned out to be.
@@ -529,8 +527,7 @@ def dispatch_longlist_turn(
         chat_backend: Chat writer seam for an answer.
         embedding_backend: Retrieval embedder seam for an answer.
         runner_backends: Runner bundle for the walk *add* or *assess* opens.
-        executor: The walk executor *assess* submits the assessment to.
-        user_cap: The task owner's run limit, for *assess*'s admission;
+        user_cap: The task owner's run limit, for the admission of *add* and *assess*;
             ``None`` for no limit.
 
     Returns:
@@ -558,7 +555,6 @@ def dispatch_longlist_turn(
                 pending=pending,
                 user_id=user_id,
                 runner_backends=runner_backends,
-                executor=executor,
                 user_cap=user_cap,
                 base=base,
             )
@@ -574,7 +570,6 @@ def dispatch_longlist_turn(
                 pending=pending,
                 user_id=user_id,
                 runner_backends=runner_backends,
-                executor=executor,
                 user_cap=user_cap,
                 base=base,
             )
@@ -802,7 +797,6 @@ def _apply(
     pending: PendingAction,
     user_id: str,
     runner_backends: RunnerBackends,
-    executor: ThreadPoolExecutor,
     user_cap: int | None,
     base: dict[str, Any],
 ) -> TaskAgentTurnOut:
@@ -822,7 +816,6 @@ def _apply(
             pending=pending,
             user_id=user_id,
             runner_backends=runner_backends,
-            executor=executor,
             user_cap=user_cap,
             base=base,
         )
@@ -834,6 +827,7 @@ def _apply(
             pending=pending,
             user_id=user_id,
             runner_backends=runner_backends,
+            user_cap=user_cap,
             base=base,
         )
     option_id = cast(uuid.UUID, pending.option_id)
@@ -900,6 +894,7 @@ def _apply_add(
     pending: PendingAction,
     user_id: str,
     runner_backends: RunnerBackends,
+    user_cap: int | None,
     base: dict[str, Any],
 ) -> TaskAgentTurnOut:
     """Apply a confirmed *add*: the option, its History event and this turn in one commit.
@@ -941,6 +936,8 @@ def _apply_add(
             design=design,
             backends=runner_backends,
             user_id=user_id,
+            user_cap=user_cap,
+            start_surface="chat",
             in_commit=complete_in_commit,
         )
     except LonglistRefused as exc:
@@ -967,7 +964,6 @@ def _apply_assess(
     pending: PendingAction,
     user_id: str,
     runner_backends: RunnerBackends,
-    executor: ThreadPoolExecutor,
     user_cap: int | None,
     base: dict[str, Any],
 ) -> TaskAgentTurnOut:
@@ -1010,10 +1006,9 @@ def _apply_assess(
         opened = open_assessment_walk(
             engine,
             task_id=task_id,
-            backends=runner_backends,
-            executor=executor,
             user_id=user_id,
             user_cap=user_cap,
+            start_surface="chat",
         )
     except AssessmentRefused as exc:
         refused = TaskAgentTurnOut(reply=_sentence(exc.message), kind="reply", **base)

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 LONGLIST_STATUS_PROMPT_VERSION = "longlist_status_v3"
@@ -164,7 +164,7 @@ def build_longlist_status_messages(
     powers_json: str,
     measures_json: str,
     options_json: str,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the status call's prompt.
 
     Args:
@@ -176,7 +176,7 @@ def build_longlist_status_messages(
         options_json: The options to mark, as JSON text.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": LONGLIST_STATUS_SYSTEM_PROMPT},

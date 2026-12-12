@@ -16,8 +16,8 @@ The pieces, one line each:
 * **Dead-letter queue**: a second queue where a message lands after its second
   failed try, so it stops being retried and a person can look at it.
 * **Event-source mapping**: the AWS-managed poller that reads the queue and
-  starts the function, one message per start, at most ``MAX_CONCURRENCY``
-  copies at a time.
+  starts the function, one message per start, at most ``max_concurrency``
+  copies at a time (the fetch cap, set for each environment in the config).
 * **Lambda function**: the backend container image, started with a different
   command (the handler below) instead of the web server.
 
@@ -40,6 +40,8 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+from infra.naming import prefixed
+
 # The infra tests pin each of these.
 FUNCTION_TIMEOUT = Duration.seconds(180)
 FUNCTION_MEMORY_MB = 1769  # one full CPU core in Lambda
@@ -50,7 +52,6 @@ QUEUE_VISIBILITY_TIMEOUT = Duration.seconds(180 + 30)
 QUEUE_RETENTION = Duration.days(4)
 DEAD_LETTER_RETENTION = Duration.days(14)
 MAX_RECEIVE_COUNT = 2  # the second failed try moves the message to the dead-letter queue
-MAX_CONCURRENCY = 20  # raised only on a staging measurement
 HANDLER_COMMAND = ["python", "-m", "awslambdaric", "policy_atlas.ops.ingest_worker.handler"]
 
 QUEUE_NAME = "policy-atlas-v3-ingest"
@@ -82,13 +83,16 @@ class IngestWorker(Construct):
         db_secret: secretsmanager.ISecret,
         db_security_group: ec2.ISecurityGroup,
         model_route: str,
+        max_concurrency: int,
+        name_prefix: str = "",
+        tracing: bool = False,
     ) -> None:
         super().__init__(scope, id)
 
         self.dead_letter_queue = sqs.Queue(
             self,
             "DeadLetterQueue",
-            queue_name=DEAD_LETTER_QUEUE_NAME,
+            queue_name=prefixed(name_prefix, DEAD_LETTER_QUEUE_NAME),
             encryption=sqs.QueueEncryption.SQS_MANAGED,
             enforce_ssl=True,
             retention_period=DEAD_LETTER_RETENTION,
@@ -96,7 +100,7 @@ class IngestWorker(Construct):
         self.queue = sqs.Queue(
             self,
             "Queue",
-            queue_name=QUEUE_NAME,
+            queue_name=prefixed(name_prefix, QUEUE_NAME),
             encryption=sqs.QueueEncryption.SQS_MANAGED,
             enforce_ssl=True,
             retention_period=QUEUE_RETENTION,
@@ -140,7 +144,7 @@ class IngestWorker(Construct):
         log_group = logs.LogGroup(
             self,
             "LogGroup",
-            log_group_name=LOG_GROUP_NAME,
+            log_group_name=prefixed(name_prefix, LOG_GROUP_NAME),
             retention=logs.RetentionDays.ONE_MONTH,
         )
 
@@ -149,7 +153,7 @@ class IngestWorker(Construct):
         self.function = lambda_.DockerImageFunction(
             self,
             "Function",
-            function_name=FUNCTION_NAME,
+            function_name=prefixed(name_prefix, FUNCTION_NAME),
             code=lambda_.DockerImageCode.from_ecr(
                 image_asset.repository,
                 tag_or_digest=image_asset.image_tag,
@@ -163,6 +167,9 @@ class IngestWorker(Construct):
             vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS),
             security_groups=[self.security_group],
             log_group=log_group,
+            # Tracing on (staging): AWS X-Ray records each invocation; the
+            # image's OpenTelemetry set-up adds the spans inside it.
+            tracing=lambda_.Tracing.ACTIVE if tracing else lambda_.Tracing.DISABLED,
             environment={
                 # The ARN only: the function fetches the secret at cold start.
                 "POLICY_ATLAS_DB_SECRET_ARN": db_secret.secret_arn,
@@ -177,20 +184,19 @@ class IngestWorker(Construct):
                 self.queue,
                 batch_size=1,
                 max_batching_window=Duration.seconds(0),
-                max_concurrency=MAX_CONCURRENCY,
+                max_concurrency=max_concurrency,
                 report_batch_item_failures=True,
             )
         )
 
-        # No action: the stacks have no alarm topic yet; the alarm shows its
-        # state in the CloudWatch console.
+        # Emails in every environment: the stack adds the alarm topic.
         self.dead_letter_alarm = cloudwatch.Alarm(
             self,
             "DeadLetterAlarm",
-            alarm_name=DEAD_LETTER_ALARM_NAME,
+            alarm_name=prefixed(name_prefix, DEAD_LETTER_ALARM_NAME),
             alarm_description=(
-                "A document message failed twice and sits in the ingest dead-letter "
-                "queue. Drain and inspect it: infra/DEPLOYMENT.md, ingest function."
+                "Act now: a document message failed twice and sits in the ingest "
+                "dead-letter queue. Runbook: docs/runbooks/ingest-dlq-depth.md"
             ),
             metric=self.dead_letter_queue.metric_approximate_number_of_messages_visible(
                 period=Duration.minutes(5),

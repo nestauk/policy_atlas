@@ -11,8 +11,8 @@ Four core CloudFormation stacks, plus a staging-only analytics stack:
 
 | Stack | Region | Contents |
 | --- | --- | --- |
-| `PaV3NetworkStack` | `eu-west-2` | VPC, fck-nat, shared ALB + wildcard ACM cert, NAT traffic alarm |
-| `PaV3DatabaseStack` | `eu-west-2` | Aurora Postgres cluster, generated credentials secret, `load_secret` Lambda, SSM jumpbox, writer CPU-credit alarm |
+| `PaV3NetworkStack` | `eu-west-2` | VPC, fck-nat, S3 gateway endpoint, shared ALB + wildcard ACM cert, NAT traffic alarm, alarm email topic, monthly budget, cost anomaly detection |
+| `PaV3DatabaseStack` | `eu-west-2` | Aurora Postgres cluster (writer with its own parameter group, Postgres log group), generated credentials secret, `load_secret` Lambda, SSM jumpbox, writer CPU-credit alarm |
 | `PaV3AppStack` | `eu-west-2` | ECS Fargate API service + migration task, document-ingest queue + Lambda function (§ 4, "The ingest function"), Cognito, S3 + CloudFront frontend, font bucket |
 | `PaV3CertStack` | `us-east-1` | CloudFront's ACM certificate (AWS requires this region for CloudFront certs) |
 | `PaV3AnalyticsStack` (staging only) | `eu-west-2` | Metabase Fargate service, dedicated RDS PostgreSQL application database, secrets, shared-ALB route + DNS |
@@ -215,9 +215,12 @@ session. Once gate B passes, GitHub Actions owns steady-state `deploy-update` ru
    - `OPENALEX_API_KEY`
    - `OPENALEX_EMAIL`
    - `OVERTON_API_KEY`
-   - `AWS_BEARER_TOKEN_BEDROCK`: needed only once an environment's
-     `backend.model_route` in `pa_config.json` is a Bedrock route (§ 5, Switching
-     to Bedrock); ECS refuses to start a task that names a missing field.
+   - `AWS_BEARER_TOKEN_BEDROCK`: needed only where an environment's
+     `backend.model_route` in `pa_config.json` is a Bedrock route and it sets no
+     `backend.bedrock_key_source` (that is, `stored`; § 5, Switching to Bedrock);
+     ECS (AWS's container service) refuses to start a task that names a missing
+     field. Staging and production set `role` and do not read it; keep the field
+     for a switch back (§ 4, "The services' Bedrock key").
    - `POSTHOG_PROJECT_TOKEN`: needed only once an environment's `posthog_host` is
      set in `pa_config.json` (see `docs/posthog.md`, "On staging and production").
      The deploy reads the field before it changes anything, and stops if the field
@@ -308,7 +311,9 @@ synth-time context query and must not run before the VPC exists.
    cdk deploy -c env_name=staging -c stage=all --all
    ```
 
-   The API service is created at `desired_count=0` — nothing serves traffic yet.
+   The API service starts at one process (its autoscaling range); the worker
+   service is created at 0. The database is still empty, so `deploy.sh` then
+   takes the first-deploy path of § 4, which stops the API before it migrates.
 
 3. **Gate B** (now satisfiable, since the buckets/pool exist). On a genuinely
    fresh account `deploy.sh bootstrap` deliberately fails loud at this gate —
@@ -426,19 +431,12 @@ synth-time context query and must not run before the VPC exists.
      SES (see [Pool email through SES (task 065)](#pool-email-through-ses-task-065)).
      Either way it needs a real deliverable mailbox.
 
-4. **Migration task** — one-shot ECS task running the backend image
-   (`alembic upgrade head`), invoked with a fail-loud wait on the task's exit
-   code via `describe-tasks`.
-
-5. **Scale service to 1:**
-
-   ```bash
-   aws ecs update-service --cluster policy-atlas-v3-cluster \
-     --service policy-atlas-v3-api-service --desired-count 1
-   ```
-
-6. **Frontend publish** — `vite build` (with `VITE_*` baked at build time) →
-   `aws s3 sync` → CloudFront invalidation.
+4. **The first-deploy path of § 4** — stop the API, publish the frontend
+   (`vite build` with `VITE_*` baked at build time → `aws s3 sync` →
+   CloudFront invalidation), run the migration task (`alembic upgrade head`, a
+   one-shot ECS task from `PaV3MigrateStack` with a fail-loud wait on its exit
+   code) and the take-over, then start the services by putting their
+   autoscaling ranges back.
 
 ### Staging Metabase first-admin setup
 
@@ -608,42 +606,231 @@ link gets an account without an operator. Things to know:
 
 A rollback never drops a table while a service that reads it is running.
 
-## 4. Steady-state deploys + the deploy invariant
+## 4. Steady-state deploys: three services, three paths
 
-**`desired_count=0` is template-pinned.** A `cdk deploy` that changes the app
-stack stops the API service as part of the CloudFormation update. **Exception
-(E.2 finding):** CloudFormation only re-asserts a template value on a *changed*
-deploy — a no-op deploy leaves the scaled-up service running, so the script
-also scales to 0 explicitly before its stop-wait. The steady-state order
-(`deploy.sh update`):
+Policy Atlas runs three long-lived services from one image: the **API** (web
+requests), the **workers** (they walk runs taken from the queue) and **ops**
+(the operator pages). A setting in `pa_config.json`, `worker_mode`, says where
+runs are walked: `in_process` (inside the API process; the worker service is
+held at zero) or `service` (in the worker service; the API then runs no walk
+and is smaller, 1 vCPU and 2 GiB). Both environments are `in_process` until
+production's rollout turns the worker service on. Before that rollout lets an
+environment run more than one worker, set its run ceiling ("The run ceiling and
+more than one worker", in § 4 below).
 
-0. when the environment's `backend.waf.captcha` is on: look up the CAPTCHA
-   script URL and API key in the account (`aws wafv2 list-api-keys`) and fail
-   if the key is missing — *before* `cdk deploy`, so a missing key or
-   permission changes nothing (task 064b; see "The firewall" below)
-1. `cdk deploy` (new task definition registered; service → 0 if the stack changed)
-2. resolve + validate the frontend publish config (SSM exports, production
-   build guard, which also requires the two CAPTCHA values when the CAPTCHA is
-   on) — fail-fast, *before* any outage-inducing step
-3. explicit scale to 0, then wait for tasks stopped
-4. migration task + fail-loud wait on exit code (`describe-tasks`, polled every
-   15 s up to `MIGRATION_WAIT_MAX_S`; see "Waiting for the migration task" below)
-5. scale to 1 (`aws ecs update-service --desired-count 1` — deliberate,
-   documented drift from the template until the next deploy)
-6. fonts injection → `vite build` → `s3 sync` (no `--delete`) → CloudFront
-   invalidation (waited) → pruning `s3 sync --delete`
+**Autoscaling owns the counts.** The templates set no count for the API and
+the workers (the worker service is pinned at 0 only while it is unused).
+Application Auto Scaling, AWS's service that adds and removes copies of a
+service, keeps each between a smallest and a largest count from config
+(`backend.min_count`/`max_count`, `worker.min_count`/`max_count`):
 
-Abort at the first non-zero step.
+| Service | Grows on | Worker mode `in_process` | Worker mode `service` |
+|---|---|---|---|
+| API | processor load, aim 60%; one process removed at most every 10 minutes | 1 to 1 | config, both environments 1 to 2 |
+| Workers | `RunsPerLiveWorker` (runs queued or running ÷ live workers, a metric the app publishes; namespace `PolicyAtlas`, dimension `Environment`), aim 80% of `run_executor_max` | 0 to 0 | config: staging 1 to 2; production 1 to 2 until the load test sets the largest |
+| Ops | no autoscaling: the template pins 0, `deploy.sh` sets `ops.desired_count` | — | — |
 
-**Recovery from a failed deploy:** any failure between steps 3 and 5 leaves the
-service at desired count 0 (the outage persists — ECS cannot self-heal to a
-count the template pins at 0). Fix the cause and rerun `deploy.sh update`, or
-restore service manually with
-`aws ecs update-service --cluster policy-atlas-v3-cluster --service policy-atlas-v3-api-service --desired-count 1`
-(only if the migration step had already passed).
+A worker that holds runs turns on ECS task protection (a flag that stops ECS
+from stopping that task), so scaling in removes only idle workers, and a deploy
+leaves an old worker running until it has finished or its drain time
+(`drain_seconds`: 1,800 s production, 300 s staging) is up. As built, in the app:
 
-**Waiting for the migration task (task 057).** `deploy.sh` asks ECS for the
-migration task's status (`aws ecs describe-tasks`) every 15 seconds until it
+- **Protection.** A worker holding at least one run asks the ECS agent on its
+  own host for 15 minutes of protection and asks again every 5 minutes; when it
+  holds none, it turns protection off. A failed or refused call is logged
+  (`worker.protection_failed`, `worker.protection_refused`) and tried again 10 s
+  later; it never stops the worker. Only the worker service does this (the API
+  never protects itself), and only where ECS sets `ECS_AGENT_URI`.
+- **Drain.** Every 10 s a worker looks at the other workers' rows. When a worker
+  of a newer release is alive, it takes no new run, marks its own row
+  `draining`, and protects itself no longer than the drain time. When the drain
+  time is up it tells its runs to stop at their step end; each goes back to the
+  queue whole (with `run_resume` on) and a new worker goes on from its last
+  finished step. If the newer release has gone for 60 s (a rollback), the old
+  worker takes runs again.
+- **Stop signal** (ECS sends it when protection has ended, at scale-in of an
+  idle worker, or at a full-stop deploy). The process takes no new run, tells
+  its runs to stop at their step end and waits up to 90 s for them, then stops.
+  A run still inside its step then is given up with the process: another worker
+  takes it at once and repeats that step (with `run_resume` off it ends
+  `interrupted`). ECS kills the container 120 s after the signal.
+- **API** (worker mode `in_process`): the same stop at a step end when the web
+  server stops. The server has 100 s to close its connections
+  (`--timeout-graceful-shutdown 100`), inside the 120 s stop time.
+
+**Which path a deploy takes.** Every Alembic migration file states, as a
+module-level line, whether the release *before* it can run on the schema it
+leaves:
+
+```python
+compatible_with_previous = True   # or False; a file that says nothing counts as False
+```
+
+Before anything changes, `deploy.sh update` deploys the small migration stack
+(`PaV3MigrateStack`, only the migration task definition) so the new image's
+migrations are in place, then runs `scripts/deploy_path_check.py` in a one-off
+task from it. That script compares the database's current revision with the
+new migrations and answers with its exit code:
+
+| Answer | When | Path |
+|---|---|---|
+| 0 | every migration the database has not run says `True` (or there is none) | rolling |
+| 10 | at least one says `False` or says nothing, or "no claims" is still set (an earlier full stop did not finish) | full stop |
+| 20 | the database has no `deploy_state` table (the running release predates the run queue), or the table has no row (the first deploy's take-over has not finished) | first deploy |
+
+Every path starts the same way: the CAPTCHA and PostHog values are looked up,
+the ops allowlist is checked and the ops pages are built, all before AWS
+changes (a missing key or permission changes nothing). `RELEASE`, the release
+number the image carries, must be set: the workflows pass their run number,
+which only grows; from a laptop, pass a number above the one running
+(`RELEASE=<n> make deploy-update DEPLOY_ENV=staging`).
+
+**Rolling path** (the release that is running keeps serving):
+
+1. Wait until the worker tasks all run one release (at most two releases ever
+   run side by side), up to the drain time plus 5 minutes.
+2. Run the migration.
+3. `cdk deploy --all`. CloudFormation rolls the API (in `service` mode: new
+   processes start before the old ones stop, 100% / 200%; in `in_process`
+   mode: the old process stops first, as before) and the workers (new ones
+   start; old ones are stopped later, when their protection ends: "deferred
+   clean-up"). The ops service drops to 0 if the stack changed.
+4. Put both autoscaling ranges back to config.
+5. Wait for the API and worker **service deployments** to succeed and their
+   tasks to run, then ask the API's `/readyz` (which opens a database
+   connection). Not `aws ecs wait services-stable`: while an old worker drains,
+   ECS never reports the service steady.
+6. Publish the frontend.
+7. Ops: check its database login in a one-off task, then start it.
+
+**Full-stop path** (no process of the old release runs while the schema
+changes):
+
+1. `python -m policy_atlas.ops.deploy_stop --wait <drain_seconds>` in a one-off
+   task: it sets "no claims" (no worker takes a new run), tells every active run
+   to stop at its next step end, and waits up to the drain time. A stopped run
+   is queued again with its state kept (with `run_resume` off it ends
+   `interrupted`).
+2. Both autoscaling ranges to 0, ops to 0; wait until no task of the three is
+   left (each task's own status is read: a stopping task no longer shows in
+   the running count).
+3. Publish the frontend.
+4. Run the migration.
+5. `cdk deploy --all` (the services are at 0, so nothing starts yet).
+6. Put both ranges back to config; the new API and workers start. Wait as in
+   the rolling path, then `/readyz`.
+7. `python -m policy_atlas.ops.deploy_resume` in a one-off task: claiming
+   starts again.
+8. Ops, as in the rolling path.
+
+**First deploy of the run queue** (the release before it cannot read the new
+shape, so this is a full stop that cannot ask the old release to stop its
+runs). `deploy.sh` refuses it unless config holds `worker_mode: in_process`,
+`run_resume: false` and `auto_rollback: false`. Announce it and ask people to
+reload open tabs afterwards. Then:
+
+1. Stop the API and ops by count (they have no autoscaling range yet).
+2. Publish the new frontend (the old one cannot show a queued run).
+3. Run the migration, then `python -m policy_atlas.ops.takeover` in a one-off
+   task (it moves the old release's waiting work into the queue, then writes
+   the one row of `deploy_state`, the record that it ran). The take-over runs
+   in this path only. Never run it by hand after the new workers are live: it
+   would end every running run as `interrupted`.
+4. `cdk deploy --all`: creates the worker service (at 0) and the autoscaling
+   ranges; the API starts at 1.
+5. Put both ranges back to config, wait, `/readyz`, then ops.
+
+There is no older image to go back to after step 3: the way back is the
+settings (`events_notify` off; worker mode and resume are already at their
+safe values) and a fix forward. `bootstrap` (an empty account) takes this path
+too, after it has created the stacks.
+
+**Automatic rollback.** Both the API and the worker service have ECS's
+deployment circuit breaker: when new tasks keep failing their health checks,
+ECS puts the previous release back without a person, `cdk deploy` fails and the
+script stops before the frontend. `auto_rollback` in config turns the rollback
+half on; it is off for the first deploy (nothing older can run on the new
+schema) and turned on afterwards. A worker's health check is
+`python -m policy_atlas.worker --healthy` (`worker.health_command`), which
+answers from the worker's heartbeat.
+
+**Stopping a process.** API and worker containers get 120 s between the stop
+signal and being killed (the Fargate maximum); the API's target group gives an
+old process 60 s to finish its requests, and open event streams reconnect to a
+new one.
+
+**Recovery from a failed deploy.** The script stops at the first step that
+fails and prints that step's name. Fix the cause, then:
+
+- *Rolling:* nothing was stopped. If the circuit breaker rolled a service
+  back, the previous release is serving. Run the deploy again.
+- *Full stop:* "no claims" may still be set, and the API and workers may be
+  at 0. Run the deploy again (with the same image, or with the previous image
+  if the migration step had not started). While "no claims" is set, the path
+  check always chooses the full-stop path, even when no migration is left to
+  run, so the second run goes through the whole full-stop list again: it stops
+  the runs (nothing left to stop), sets both ranges to 0 (already 0), skips
+  the migrations already run, starts the services, and its step 7
+  (`deploy_resume`) clears "no claims". Every step is safe to repeat.
+- *Full stop, and only "clear no claims" failed:* the new services are already
+  running. Do not run the whole deploy again (it would stop the site a second
+  time). Run only that step:
+  `PA_DEPLOY_ENV_NAME=<environment> bash scripts/deploy.sh resume`.
+- *First deploy:* run the deploy again. The take-over writes the one row of
+  `deploy_state` as its very last step. Until that row exists, the path check
+  chooses the first-deploy path again, whatever failed before: a step before
+  the migration, one of the migrations, the take-over itself. The take-over
+  then runs again from the start, which is safe because no new process has
+  started. If the deploy failed after the take-over (for example in
+  `cdk deploy`), the row is there and the next run takes the rolling path,
+  which finishes the stacks and starts the services. Deploy the **same
+  release** again in that case. A newer release whose migration needs a full
+  stop would try to set the range of a worker service that does not exist
+  yet, and fail there on every run.
+
+To bring the running release back by hand without a new deploy (full stop
+only, and only if the migration step had not started), put the ranges back,
+then clear "no claims" with `PA_DEPLOY_ENV_NAME=<environment> bash scripts/deploy.sh resume`:
+
+```bash
+aws application-autoscaling register-scalable-target --service-namespace ecs \
+  --scalable-dimension ecs:service:DesiredCount \
+  --resource-id service/policy-atlas-v3-cluster/policy-atlas-v3-api-service \
+  --min-capacity 1 --max-capacity 1          # the API's range from config
+# the same for policy-atlas-v3-worker-service with the workers' range
+```
+
+On the first deploy the old release has no range and "no claims" was never
+set: start its API with
+`aws ecs update-service --cluster policy-atlas-v3-cluster --service policy-atlas-v3-api-service --desired-count 1`,
+and only if the migration step had not started.
+
+**The migration runs one at a time.** The migration command takes a Postgres
+advisory lock (a named lock held for the length of the migration), so a second
+migration started by an overlapping deploy waits for the first. The GitHub
+concurrency group already keeps two workflow deploys apart; the lock also
+covers a deploy from a laptop.
+
+**New rights for the GitHub deploy role.** The role is made by hand, outside
+CDK, so the DevOps engineer adds these before the first deploy that uses this
+script:
+
+| Right | Used for |
+|---|---|
+| `application-autoscaling:RegisterScalableTarget`, `application-autoscaling:DescribeScalableTargets` | setting the ranges to 0 and back |
+| `ecs:ListServiceDeployments`, `ecs:DescribeServiceDeployments` | waiting on service deployments |
+| `ecs:ListTasks`, `ecs:DescribeTasks`, `ecs:DescribeServices` on the worker service too | stop waits, the two-release wait |
+| `ecs:RunTask` on the `policy-atlas-v3-migrate` task definition with command overrides, and `iam:PassRole` for its task and execution roles (now in `PaV3MigrateStack`) | the path check, the deploy stop and resume, the take-over |
+| `ssm:GetParameter` on `/policy_atlas_v3/deploy/migrate_task_def_arn` | finding the migration task |
+
+CloudFormation changes themselves still go through CDK's own deploy roles. The
+GitHub runner's AWS command line must be recent enough to know
+`list-service-deployments` (older versions, such as 2.25, also hide
+`earlySuccessCriteria` in `describe-services`).
+
+**Waiting for a one-off task (task 057).** `deploy.sh` asks ECS for the
+migration task's status (and the other one-off tasks', which share the waiter)
+(`aws ecs describe-tasks`) every 15 seconds until it
 reports `STOPPED`, then fails the deploy unless the container exited with code 0,
 printing the exit code and ECS's `stoppedReason`. It gives up after
 `MIGRATION_WAIT_MAX_S` seconds, 5,400 (90 minutes) by default; set the variable
@@ -657,14 +844,14 @@ call counts as one more poll, not a failure. The previous
 057's backfill. `make deploy-migration-wait-test` checks the loop against a
 stubbed `aws`.
 
-**Readiness check after the service is stable (task 064a, Q4).** The load
-balancer's health check now asks the API only "is the process alive"
-(`/healthz`), not "can you reach the database" (`/readyz`). That is deliberate:
-with the old check a short database outage made ECS replace the only container
-and kill every run on it. The price is that a deploy with a broken database
-secret would look healthy. So after `services-stable`, `deploy.sh` calls
-`/readyz` once (up to ten tries, 15 seconds apart) and fails the deploy if it
-never returns 200. `/readyz` stays available for diagnosis.
+**Readiness check after the deployments (task 064a, Q4).** The load
+balancer's health check asks the API only "is the process alive" (`/healthz`),
+not "can you reach the database" (`/readyz`): with the old check a short
+database outage made ECS replace the only container and kill every run on it.
+The price is that a deploy with a broken database secret would look healthy.
+So once the service deployments have succeeded, `deploy.sh` calls `/readyz`
+(up to ten tries, 15 seconds apart) and fails the deploy if it never returns
+200.
 
 **Before each deploy: who is at the task quota (task 064a, Q8).** Each person
 may create at most `backend.task_quota_per_year` tasks (50) in any rolling
@@ -778,9 +965,12 @@ bash scripts/deploy.sh update        # migrate → scale → publish on the fres
 
 **Operational caveats (verbatim from the contract):**
 
-- Deploys interrupt executing runs — deploy in quiet windows. The hard-kill
-  is recovered cleanly: the boot sweep marks interrupted runs `interrupted` on
-  the next boot; this is not a data-loss condition.
+- A deploy stops a running run only at a step end (§ 4), so deploy in quiet
+  windows. A process killed hard is recovered too: its runs stay held until
+  their lease (60 s after the last heartbeat) runs out, then a live worker takes
+  each one again. With `run_resume` on, the run goes on from its last finished
+  step; with it off, the run ends `interrupted`. Nothing that was saved is
+  lost.
 - **Blocker preflight before the 033 migration.** The 033 migration takes
   `ACCESS EXCLUSIVE` on `task`, `project` and `conversation` with
   `lock_timeout = '5s'`, so any held lock aborts the migration rather than
@@ -818,6 +1008,339 @@ bash scripts/deploy.sh update        # migrate → scale → publish on the fres
   deploy re-resolves them, though, so always redeploy the consumer stacks after
   replacing an SSM-exported resource; `--force` is a harmless belt-and-braces
   on that path and the Aurora encryption runbook above keeps it.
+
+### Alarm email, budget and cost anomalies
+
+Each environment has one SNS topic (Simple Notification Service: AWS's way to
+send one message to many receivers), `policy-atlas-v3-alarms`, in the network
+stack. It sends email to one address. The alarms, the monthly AWS Budgets alerts
+(at 50%, 80% and 100% of `alerts.monthly_budget_usd` in `network_config.json`)
+and AWS Cost Anomaly Detection (an email when the bill grows unusually, by
+20 USD or more) all publish to it. `alerts.notify_all_alarms` in
+`network_config.json` decides which alarms email: `true` in production (every
+alarm), `false` in staging (the dead-letter alarm and a failed deploy only).
+
+**The address is never in the repository.** A person stores it once in each
+account, in Parameter Store (AWS Systems Manager's small key-value store), and
+CloudFormation reads it at every deploy. Do this **before** the first deploy
+that contains the topic, or the deploy fails:
+
+```bash
+export AWS_PROFILE=<the environment's profile>
+aws ssm put-parameter --region eu-west-2 --type String \
+  --name /policy_atlas_v3/alerts/email --value '<the address>'
+```
+
+After that deploy, AWS sends a "Subscription Confirmation" email to the address.
+**Click its link**: until then nothing is delivered. To change the address, put
+the new value with `--overwrite` and deploy; confirm the new email again.
+
+To check that email arrives, set an alarm's state by hand for a moment (it goes
+back at its next check):
+
+```bash
+aws cloudwatch set-alarm-state --region eu-west-2 \
+  --alarm-name policy-atlas-v3-ingest-dlq-depth \
+  --state-value ALARM --state-reason "Test of the alarm email"
+```
+
+An account allows only one cost anomaly monitor of AWS services. If someone made
+one in the console, the deploy fails on `AnomalyMonitor`: delete the console one
+(`aws ce get-anomaly-monitors --region us-east-1` lists them) and deploy again.
+
+### The alarms, the failed-deploy notice and the dashboard
+
+Every alarm is one of two kinds. **Act now**: something users feel. **Act this
+week**: a cause or a limit getting close. Production emails every alarm to the
+topic above; staging emails only a failed deploy and the dead-letter queue (its
+other alarms exist and change state, but send nothing). Each threshold is in
+`alarms` and `token_day` in `pa_config.json` and is **provisional until the
+load test** measures real values. Each alarm's description names its runbook:
+`docs/runbooks/<slug>.md`, where the slug is the alarm name without
+`policy-atlas-v3-`.
+
+The application's own figures are published by the app as Embedded Metric
+Format (EMF: a JSON log line that CloudWatch turns into a metric) in namespace
+`PolicyAtlas`, dimension `Environment` (`staging`, `prod`). Until the app
+publishes a figure, its alarm sees no data and stays quiet, except
+`token-day-stale`: no token figure at all means it is stale, so that alarm fires.
+
+| Alarm (`policy-atlas-v3-…`) | Kind | Watches | Fires when (provisional) | Runbook |
+|---|---|---|---|---|
+| `api-5xx-rate` | act now | load balancer `HTTPCode_Target_5XX_Count` ÷ `RequestCount`, API target group | over 5% of requests for 3 × 5 min (only with 20 or more requests) | `docs/runbooks/api-5xx-rate.md` |
+| `runs-failed-rate` | act now | app `RunsFinished` by `Outcome` | over 20% of the runs that ended in an hour failed or were interrupted (only with 5 or more) | `docs/runbooks/runs-failed-rate.md` |
+| `runs-waiting` | act now | app `RunsWaiting` (maximum) | over 20 runs waiting in 15 min | `docs/runbooks/runs-waiting.md` |
+| `queue-wait-p95` | act now | app `QueueWaitSeconds`, 95th percentile | over 600 s for 2 × 15 min | `docs/runbooks/queue-wait-p95.md` |
+| `first-event-p95` | act now | app `TimeToFirstEventSeconds`, 95th percentile | over 60 s for 2 × 15 min | `docs/runbooks/first-event-p95.md` |
+| `api-no-tasks` | act now | ECS `CPUUtilization` sample count, API service | no running task for 10 min (a full-stop deploy sets it off) | `docs/runbooks/api-no-tasks.md` |
+| `worker-no-tasks` | act now | the same, worker service (only with `worker_mode: service`) | no running task for 10 min | `docs/runbooks/worker-no-tasks.md` |
+| `ingest-dlq-depth` | act now | dead-letter queue messages (exists; both environments email) | 1 or more | `docs/runbooks/ingest-dlq-depth.md` |
+| `deploy-failed-ecs`, `deploy-failed-stack` (EventBridge rules, not alarms) | act now | an ECS deployment failed or rolled back; a `PaV3…` stack create or update failed | at once; both environments email | `docs/runbooks/deploy-failed.md` |
+| `db-free-memory` | act this week | database writer `FreeableMemory` | under 512 MiB for 15 min | `docs/runbooks/db-free-memory.md` |
+| `db-swap` | act this week | writer `SwapUsage` | over 256 MiB for 15 min | `docs/runbooks/db-swap.md` |
+| `db-connections` | act this week | writer `DatabaseConnections` | over 50 for 15 min | `docs/runbooks/db-connections.md` |
+| `db-cpu` | act this week | writer `CPUUtilization` | over 80% for 15 min | `docs/runbooks/db-cpu.md` |
+| `db-writer-cpu-credits` | act this week | writer CPU credit balance (exists, database stack) | under 50 | `docs/runbooks/db-writer-cpu-credits.md` |
+| `ingest-queue-age` | act this week | ingest queue `ApproximateAgeOfOldestMessage` | over 900 s for 15 min | `docs/runbooks/ingest-queue-age.md` |
+| `ingest-function-errors` | act this week | ingest function `Errors` | over 5 in 15 min | `docs/runbooks/ingest-function-errors.md` |
+| `ingest-function-throttles` | act this week | ingest function `Throttles` | over 10 in 15 min | `docs/runbooks/ingest-function-throttles.md` |
+| `scheduled-function-errors` | act this week | scheduled function `Errors` | 3 or more in 15 min (every token read failed) | `docs/runbooks/scheduled-function-errors.md` |
+| `nat-network-out` | act this week | NAT instances' network out (exists, network stack) | over 1 GB per 5 min for 15 min | `docs/runbooks/nat-network-out.md` |
+| `token-day-share` | act this week | app `WeightedTokensDay` | over 85% of the daily cap (production 310 million, staging 600 million); new runs wait | `docs/runbooks/token-day-share.md` |
+| `token-day-stale` | act this week | app `TokenDayAgeSeconds` | over 1,200 s, or no figure at all for 5 min (the guard then lets runs through) | `docs/runbooks/token-day-stale.md` |
+
+The failed-deploy rules publish to the topic through EventBridge, so the topic
+admits `events.amazonaws.com` as well as CloudWatch, Budgets and cost alerts.
+
+**The dashboard** `policy-atlas-v3` (CloudWatch → Dashboards) shows the same
+figures: API requests and errors, runs by outcome, runs waiting and per
+worker, the two waits at the 95th and 99th percentiles, each service's tasks,
+processor and memory, the database writer, the ingest queue, function errors,
+and the day's tokens against the cap.
+
+### The scheduled function: the day's tokens and the pruning
+
+`policy-atlas-v3-scheduled` is the backend image started with
+`policy_atlas.ops.scheduled.handler`, in the private network with database
+access (as the ingest function). EventBridge Scheduler (AWS's timer service)
+calls it with one of two jobs, and never retries a failed call:
+
+- `{"job": "token_day"}` every 5 minutes: it adds up the account's Bedrock
+  tokens for the current day in UTC (input + cache writes + 10 × output, the
+  account's `AWS/Bedrock` metrics with no dimension), writes the `token_day`
+  row the run queue reads, and publishes `WeightedTokensDay` and
+  `TokenDayAgeSeconds`.
+- `{"job": "prune_snapshots"}` at 03:30 London time: it deletes stored full
+  texts that no task has linked to for 90 days (by hand, from `backend/`:
+  `uv run python -m policy_atlas.ops.prune_snapshots --apply`, with
+  `DATABASE_URL` set; without `--apply` it only counts).
+
+Its logs are in `/policy_atlas_v3/scheduled`. To run a job by hand:
+`aws lambda invoke --function-name policy-atlas-v3-scheduled --payload '{"job": "token_day"}' --cli-binary-format raw-in-base64-out out.json`.
+
+### The run ceiling and more than one worker
+
+The **run ceiling** is the most runs the whole deployment walks at once, across
+every worker. A worker takes no new run while the deployment holds this many.
+It is `backend.limits.run_ceiling` in `pa_config.json` (the `RUN_CEILING`
+setting). Each worker's own cap is `backend.run_executor_max`.
+
+With no value, the ceiling equals one worker's cap. Then a second worker adds
+no room: the two workers share the same number of runs.
+
+**Set the ceiling before an environment's worker service runs more than one
+worker** (a `worker.max_count` above 1). The committed config has no
+`run_ceiling` in either environment, and both have `worker.max_count` 2, so
+`run_ceiling` must be added before `worker_mode` goes to `service`: the stack
+refuses to build (synthesise) with `worker_mode: service`, a `max_count`
+above 1 and no `run_ceiling`. Make it the worker cap times the
+largest worker count, and check that the database connections and the model
+provider's limits can carry that many runs at once. The workers' autoscaling
+rule assumes this: it adds a worker when the workers average more than 80% of
+their cap. If the ceiling equals one worker's cap, the rule adds a worker just
+when no worker may take another run.
+
+The same block may set the run queue's timings: `lease_seconds`,
+`heartbeat_seconds`, `claim_scan_seconds`, `claim_streak_seconds` and
+`step_end_write_wait_seconds`. Each reaches the API and the workers only when
+it is set; with no value, the app's default applies (`api/settings.py` lists
+them).
+
+### The limits on model calls
+
+`backend.limits` in `pa_config.json` may set, for each environment, how many model calls
+of each tier may run at the same moment across the whole deployment: `model_calls_fast`,
+`model_calls_standard`, `model_calls_frontier` and `model_calls_embed`. A tier with no
+value has no limit (today's behaviour in both environments).
+
+Each process (the API and every worker) takes a share: the tier's limit divided by the
+number of processes that are alive, and never less than the tier's **floor**. The floor
+is the widest single step of that tier, so that one step can never wait on itself:
+`fast` 48, `standard` 16, `frontier` 1, and for `embed` the embedding pool's width (12
+on Bedrock). A value below the floor stops the process at start, with a message that
+names the setting.
+
+**The rule when you set a limit: make it at least the tier's floor times the largest
+number of processes the environment can run** (the API's `max_count` plus the worker's
+`max_count`). Below that, every process still takes the floor, and together they pass
+the limit. Example: `model_calls_fast` 96 with 4 processes lets 4 × 48 = 192 calls run.
+The app does not check this at start. The provider's own throttle and the app's waits
+on a throttle bound the rest.
+
+Two more things follow from the shares. When a process joins, the others shrink their
+share at their next recount (every 10 s), so for that moment the total can be over the
+limit by one share. When a process dies, the others keep counting it for the 60 s lease,
+so for about 70 s the total stays under the limit.
+
+### Log groups no stack owns
+
+CDK makes a few small helper functions (Lambda functions that do one set-up
+job during a deploy). AWS makes a log group for each when it first runs. No
+stack owns these, so their retention period (how long CloudWatch keeps the
+logs) is unset: forever. In each account there are three, a few KB each. Set
+a period by hand, or leave them. To find them and set 30 days:
+
+```bash
+aws logs describe-log-groups --log-group-name-prefix /aws/lambda/ \
+  --query 'logGroups[?retentionInDays==null].logGroupName' --output text
+aws logs put-retention-policy --log-group-name <name> --retention-in-days 30
+```
+
+### Tracing
+
+`tracing.enabled` in `pa_config.json` (true in both environments) adds the CloudWatch agent beside the API and worker
+containers. The app sends OpenTelemetry traces to it on `localhost:4318`; the
+agent sends them to AWS X-Ray, and Transaction Search keeps every span in the
+log group `aws/spans`. `tracing.model_io` (`TRACE_MODEL_IO`) decides whether
+model calls' prompt and answer text go on their spans too (yes in both
+environments). The ingest function gets X-Ray's active tracing.
+
+With `model_io` on, the spans hold what users asked and text from their
+documents. So the log group `aws/spans` is personal data: in each account, set
+how long it is kept (its retention) and check who can read it, as for the
+application logs. To stop the text for one environment, set its `model_io` to
+`false` and deploy; the timings and ids still arrive.
+
+**By hand, not in CDK** (each exists on staging already, made in November; a
+CloudFormation create would collide with it, so it is recorded here instead).
+Production needs the same two steps once, **before its first deploy with
+tracing on**; without Transaction Search the spans reach X-Ray only and are not
+kept in `aws/spans`:
+
+- Transaction Search: on, destination CloudWatch Logs, 1% indexing
+  (`aws xray get-trace-segment-destination` shows `ACTIVE`). To turn it on in
+  an account: `aws xray update-trace-segment-destination --destination CloudWatchLogs`.
+- The CloudWatch Omni space and its dataset integration, with the two roles the
+  console made (`CloudWatchOmniSpaceAccessRole-…`,
+  `CloudWatchOmniDatasetIntegrationExecutionRole-…`). Sign-in through IAM
+  Identity Center is the DevOps engineer's (an AWS Organization setting).
+
+### The database writer: size, lock-wait log, Postgres log
+
+- **Size.** `writer_instance_size` in `db_config.json`, per environment:
+  production `t4g.large` (8 GiB of memory), staging `t3.medium`. Staging is
+  raised to production's size by this one value for a load-test window, then
+  put back.
+- **Lock waits.** The writer uses a parameter group of our own (a parameter
+  group is the database's settings file in RDS, Amazon's managed database
+  service). It logs every wait for a lock longer than 1 second
+  (`log_lock_waits` on, `deadlock_timeout` 1 s).
+- **Postgres log.** The cluster sends its Postgres log to CloudWatch, log group
+  `/aws/rds/cluster/policy-atlas-v3-db-cluster/postgresql`, kept 30 days.
+
+**Restarts.** Changing the writer's size restarts it: a few minutes in which the
+API cannot reach the database. CloudFormation applies it during `cdk deploy`, so
+run that deploy in a quiet hour. Moving the writer onto our own parameter group
+the first time also needs a restart before the settings apply: if the size
+changes in the same deploy, that restart covers it. Afterwards check:
+
+```bash
+aws rds describe-db-instances --region eu-west-2 \
+  --db-instance-identifier policy-atlas-v3-db-writer \
+  --query 'DBInstances[0].[DBInstanceClass,DBParameterGroups[0].ParameterApplyStatus]'
+```
+
+`in-sync` means the settings are live. `pending-reboot` means a person restarts
+the writer in a quiet hour (`aws rds reboot-db-instance --db-instance-identifier
+policy-atlas-v3-db-writer`). Staging, whose size does not change, is likely to show
+`pending-reboot` after its first deploy with the new group.
+
+### Bedrock callers in staging: one user each, keys made by hand
+
+Staging's `pa_config.json` has a `bedrock_identities` block, so the deploy adds
+`PaV3BedrockIdentitiesStack`: one IAM user (an AWS identity) for the staging
+deployment, one for each developer and one for evaluations. The names are opaque
+ids from the config (`pa-bedrock-dev-1` and so on), never a person's name; keep a
+private note of who holds which id. The deployment user may call only the models
+of the `bedrock` route in `backend/src/policy_atlas/model_routes.toml`; the
+others may call any Bedrock model and nothing else in AWS. Each user carries a
+`bedrock-caller` tag, so spend can be split by caller once that tag is turned on
+for cost reports (a billing setting made from the organisation's main account).
+
+The stack makes no key. A person makes each key by hand after the deploy, with
+an end date of 90 days, and hands it over privately:
+
+```bash
+export AWS_PROFILE=<the staging profile>
+aws iam create-service-specific-credential --user-name pa-bedrock-dev-1 \
+  --service-name bedrock.amazonaws.com --credential-age-days 90
+```
+
+The output's `ServiceCredentialSecret` is the key: it is shown once. Never put it
+in a file in the repository. To stop a key early: `aws iam delete-service-specific-credential`.
+
+The developer and evaluation users keep their 90-day keys made by hand. The
+deployment user is no longer used by the staging service (next section); it stays
+for now as an easy way back to a stored key.
+
+### The services' Bedrock key: made from the task role (staging and production)
+
+Both environments set `backend.bedrock_key_source` to `role` in `pa_config.json`.
+The API and worker containers then make a short-term Bedrock key themselves from
+the AWS credentials their ECS task role already has (the task role is the
+identity AWS gives a running container; ECS is AWS's container service). Nobody
+makes, stores or renews a key for the services.
+
+- **How long a key lasts.** At most 12 hours, and never longer than the role's own
+  credentials (AWS renews those every few hours). The app makes a new key about 5
+  minutes before the current one ends (`backend/src/policy_atlas/core/bedrock_key.py`).
+  If making a new key fails, the app keeps using the current one while it is still
+  valid and logs `bedrock_key.renew_failed` with the error's type (never the key).
+- **What the task roles may do.** Call the models the environment's model route
+  names in `backend/src/policy_atlas/model_routes.toml` (through their inference
+  profiles, the Bedrock addresses that route a call to a model), and
+  `bedrock:CallWithBearerToken`, the right to use a Bedrock API key. Nothing else
+  in Bedrock. Staging's deployment user has the same rights.
+- **What the containers no longer get.** `AWS_BEARER_TOKEN_BEDROCK`. The field
+  stays in the `policy_atlas_v3/app` secret in each account, unused, so a switch
+  back needs no new key if the old one has not ended.
+
+**Order of the first deploy (the owner deploys each environment by hand):**
+
+1. Deploy staging. In its logs (`/policy_atlas_v3/application`), check that model
+   calls answer and that `bedrock_key.renewed` appears at the first model call
+   (once in each process: the API, and each worker when workers run separately).
+2. Watch staging until at least one renewal has happened: a second
+   `bedrock_key.renewed` line, followed by model calls that still answer. This can
+   take up to 12 hours (usually less: the key ends with the role's credentials).
+3. Then deploy production, and check its first model calls the same way.
+
+**To switch one environment back to a stored key:** make sure the environment's
+`policy_atlas_v3/app` secret holds a valid key in `AWS_BEARER_TOKEN_BEDROCK` (make a
+new one if it has ended: for staging with the deployment user, as above), then
+remove `bedrock_key_source` from that environment's block in `pa_config.json` (no
+value means `stored`) and deploy that environment. The other environment is not
+affected.
+
+### A second copy of the stacks in one account: the name prefix
+
+`name_prefix` in `pa_config.json` is empty for staging and production; their
+templates are then exactly what they were before the prefix existed (a test pins
+every fixed name). A copy of the stacks for a load test can live in the staging
+account under its own environment block with a short prefix such as `load`
+(1 to 8 lowercase letters or digits; not `policy` or `pa`, the first words of
+the fixed names). Every fixed name then changes: stack names
+(`load-PaV3AppStack`), Parameter Store paths (`/load/policy_atlas_v3/...`), the
+load balancer, database, services, queues, log groups, alarms, the alarm topic
+and the Bedrock users (`load-...`).
+
+The copy's block must also change what is globally unique or made by hand, as
+config values: its own `domain_name` with a hosted zone, `cognito_domain_prefix`
+and `upload_bucket_name`; `email.enabled` false, `waf.captcha` false, no
+`sign_in.domain`, `deploy_analytics` false, no `bedrock_identities`, and no
+`monthly_budget_usd` (an account holds one cost anomaly monitor, which staging
+already has). `backend.backend_mode` (`live` by default, or `stub`: no model or
+search calls) lets the copy run without model spend.
+
+Not covered by the prefix yet: `scripts/deploy.sh` still uses today's fixed
+names, and a sub-domain such as `load.v3.policyatlas.uk` has no hosted zone of
+its own. Removing a copy leaves what CloudFormation keeps on purpose (the user
+pool, the database's final snapshot, the uploads bucket, log groups): delete
+those by hand.
+
+The load test on a copy has its own preconditions (a counts file, the sign-in
+pool's settings, the database name, a documents bucket, the stub profile):
+`scripts/load/README.md`, "What a person must supply before the live check".
 
 ### The ingest function (task 057)
 
@@ -870,13 +1393,14 @@ web server.
 
 **Which environments use it.** `backend.ingest_mode` in `pa_config.json`, per
 environment: `queued` sends documents to the function, `in_process` reads them
-inside the API task as before. Today staging is `queued` and production is
-`in_process`. The queue and function exist in both; in `in_process` mode nothing
+inside the API task as before. Today both staging and production are `queued`.
+The queue and function exist in both; in `in_process` mode nothing
 is sent to them. Changing the value is a config edit plus a deploy.
 
-**Alarms.** Three CloudWatch alarms watch this work. None sends a notification
-yet (the stacks have no alarm topic); check their state in the CloudWatch
-console, Alarms page.
+**Alarms.** Three CloudWatch alarms watch this work. They email through the
+alarm topic (see "Alarm email, budget and cost anomalies" above): in production
+all three email; in staging only the dead-letter alarm does. The state of every
+alarm shows in the CloudWatch console, Alarms page.
 
 | Alarm | Stack | Fires when |
 | --- | --- | --- |
@@ -927,7 +1451,8 @@ shared load balancer and looks at every request before the API sees it. Its
 rules live in one object, the **web ACL** (`policy-atlas-v3-api`, built by
 `infra/infra/components/waf.py` in the app stack and attached to the load
 balancer). Each rule can **count** a request (note that it matched and let it
-through), **block** it (answer 403), or ask for a **CAPTCHA** (answer 405 until
+through), **block** it (answer 403; the general rate rule answers 429 instead,
+see below), or ask for a **CAPTCHA** (answer 405 until
 the browser presents a solved-puzzle token). The general rules are scoped to
 three hosts on that load balancer: the API, the ops pages and (where it is
 deployed) Metabase. The waitlist rules are scoped to the waitlist path. The ops
@@ -939,7 +1464,11 @@ the reasoning.
 header `x-amzn-waf-action: captcha`); `waitlist-rate` (more than 50 waitlist
 posts in 5 minutes from one address are blocked, always); `general-rate` (more
 than 6,000 requests in 5 minutes from one address to the three hosts
-together);
+together; in block mode it answers **429** with `Retry-After: 300`, the API's
+error envelope with code `rate_limited`, and the cross-origin headers
+`Access-Control-Allow-Origin: https://<domain>` and
+`Access-Control-Expose-Headers: Retry-After`, so the app's page can read the
+answer and back off);
 `managed-common`, `managed-known-bad-inputs`, `managed-ip-reputation` (AWS's
 own rule groups for common web attacks, known bad inputs and bad-reputation
 addresses, applied to the three hosts except `/healthz` and `/readyz`, so the
@@ -1392,7 +1921,8 @@ fixture corpus are intentionally omitted from the deployed task.
 | `OIDC_JWKS_CACHE_TTL_SECONDS` | omitted (application default: 300) | `api/settings.py` |
 | `OIDC_JWKS_PATH` | omitted (development issuer only; mutually exclusive with JWKS URL) | `api/settings.py` |
 | `OIDC_JWKS_URL` | config value: Cognito JWKS URL | `api/settings.py` |
-| `AWS_BEARER_TOKEN_BEDROCK` | Secrets Manager field: `policy_atlas_v3/app` `AWS_BEARER_TOKEN_BEDROCK`, passed only on a Bedrock route | `core/model_routes.py` (via the route's key variable), `boto3` |
+| `AWS_BEARER_TOKEN_BEDROCK` | Secrets Manager field: `policy_atlas_v3/app` `AWS_BEARER_TOKEN_BEDROCK`, passed only on a Bedrock route whose key source is `stored` (neither staging nor production today) | `core/model_routes.py` (via the route's key variable), `boto3` |
+| `POLICY_ATLAS_BEDROCK_KEY_SOURCE` | config value: `backend.bedrock_key_source`, passed only when it is `role` (staging and production). Absent means `stored`: the key above | `core/bedrock_key.py`, `core/model_routes.py` |
 | `OPENAI_API_KEY` | Secrets Manager field: `policy_atlas_v3/app` `OPENAI_API_KEY` | `core/model_routes.py` (read on `openai-direct`), `core/openai_client.py` |
 | `OPENALEX_API_KEY` | Secrets Manager field: `policy_atlas_v3/app` `OPENALEX_API_KEY` | `api/deps.py`, `evidence_search/sourcing/search_live.py` |
 | `OPENALEX_EMAIL` | Secrets Manager field: `policy_atlas_v3/app` `OPENALEX_EMAIL` | `evidence_search/sourcing/search_live.py` |
@@ -1406,6 +1936,7 @@ fixture corpus are intentionally omitted from the deployed task.
 | `POSTHOG_HOST` | config value: `posthog_host`, passed only when it is set (staging and production today) | `api/settings.py` |
 | `POSTHOG_PROJECT_TOKEN` | Secrets Manager field: `policy_atlas_v3/app` `POSTHOG_PROJECT_TOKEN`, passed only when `posthog_host` is set. `scripts/deploy.sh` gives the same two values to the frontend build as `VITE_POSTHOG_PROJECT_TOKEN` and `VITE_POSTHOG_HOST` | `api/settings.py`, `frontend/src/lib/analytics.ts` |
 | `RUN_EXECUTOR_MAX` | config value: `backend.run_executor_max` | `api/settings.py` |
+| `RUN_CEILING`, `LEASE_SECONDS`, `HEARTBEAT_SECONDS`, `CLAIM_SCAN_SECONDS`, `CLAIM_STREAK_SECONDS`, `STEP_END_WRITE_WAIT_SECONDS` | config value: the same names in lower case under `backend.limits`, passed only when set (neither environment sets them; the app's defaults apply) | `api/settings.py` |
 | `RUNS_PER_USER` | config value: `backend.runs_per_user` (3 in both environments; task 064a, Q7): how many runs one person may have running at once; administrators are exempt | `api/settings.py` |
 | `TASK_QUOTA_PER_YEAR` | config value: `backend.task_quota_per_year` (50 in both environments; task 064a, Q8): how many tasks one person may create in a rolling 365 days; administrators are exempt | `api/settings.py` |
 | `SSE_HEARTBEAT_SECONDS` | omitted (application default: 15) | `api/settings.py` |
@@ -1436,6 +1967,10 @@ ignored with a warning; models are chosen in the route file.
 To switch back, set the route to `openai-direct` and deploy; the Bedrock field can
 stay in the secret. Rotating the Bedrock key is a secret edit plus a forced new
 deployment, like any other secret.
+
+With `backend.bedrock_key_source` set to `role` (staging and production), step 1
+is not needed: the containers make their own short-term key from the task role
+(§ 4, "The services' Bedrock key", which also says how to switch back).
 
 **Capacity values** (sized together for a 10-concurrent-run ceiling):
 `RUN_EXECUTOR_MAX=10`, `DB_POOL_SIZE=15`, `DB_MAX_OVERFLOW=10`, task 2 vCPU /
@@ -1538,8 +2073,42 @@ pages show a fallback font and the console says "Failed to decode downloaded
 font", the bundle has no fonts: the ops service answered the font request with
 the page itself.
 
+**Upload the fonts as `woff2` (once per environment).** The pages ask for
+`woff2` files first (a compressed web font format), and the build adds a
+preload hint (a line that tells the browser to fetch the font early) only for
+a `woff2` file it finds. The licence covers web use. From a folder holding the
+licensed `.otf` files:
+
+```bash
+# 1. Convert the five Averta files to woff2 (fontTools, run once with uvx).
+for weight in Light Regular Semibold Bold ExtraBold; do
+  uvx --from fonttools --with brotli fonttools ttLib.woff2 compress "Averta-${weight}.otf"
+done
+# 2. Copy them into the environment's fonts bucket, beside the .otf files.
+FONTS_BUCKET="$(aws ssm get-parameter --name /policy_atlas_v3/deploy/fonts_bucket_name \
+  --query Parameter.Value --output text)"
+aws s3 cp . "s3://${FONTS_BUCKET}/" --recursive --exclude '*' --include 'Averta-*.woff2'
+```
+
+Do it with each environment's credentials (staging, then production). The next
+deploy copies the files into the build.
+
 ## 8. Rollback
 
+- **The run queue (workers, resume, notices): settings, never an older
+  image.** No image from before the run queue can run on its schema. So
+  "deploy the previous image", as older entries below say, is not a way back
+  past it. The way back is three settings in `infra/pa_config.json`, under the
+  environment's `policy_atlas_config`, then a normal deploy:
+  - `"worker_mode": "in_process"`: the API walks the runs again and the worker
+    service drops to 0.
+  - `"run_resume": false`: a run that lost its process ends `interrupted`
+    instead of going on from its last finished step.
+  - `"events_notify": false`: event streams read the table on a short timer
+    instead of being woken by the database.
+
+  Set one, two or all three, as far back as the problem needs. Anything else is
+  a fix forward.
 - **Task 033 (organisations): roll forward, not back.** The 033 migration's
   downgrade is schema-reversible but **data-destructive and chat-exposing**:
   it drops `conversation.created_by`, so every colleague's chat authorship

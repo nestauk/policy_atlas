@@ -25,7 +25,11 @@ import { RunStatusBar } from "./RunStatusBar";
 import { TaskLiveProvider, useTaskLive, withTabMarks } from "./taskLive";
 import { useTabOptions } from "./taskResult";
 import { ErrorBoundary } from "../ui/feedback/ErrorBoundary";
+import { NotFoundView } from "../ui/feedback/NotFoundView";
 import { RunStreamProvider } from "../store";
+import { useTaskStreamConnected } from "../store/streamPresence";
+import { useUserStream } from "../store/userStream";
+import { useReloadForNewRelease } from "../lib/release";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/radix/Popover";
 import { MENU_ITEM_CLASS, moveMenuFocus } from "../ui/radix/menu";
 import { ICON_HEADER, UserIcon } from "../ui/brand/icons";
@@ -42,6 +46,7 @@ import { ToastProvider, useToast } from "../ui/radix/Toast";
 import { TooltipProvider } from "../ui/radix/Tooltip";
 import { NameMenu, useAddToProjectStep } from "./NameMenu";
 import { useForgetReportExpandOnLeave } from "./ArtefactOutline";
+import { runInProgress } from "../ui/brand/taskStatus";
 
 /**
  * The task header's left side: the name at
@@ -289,7 +294,7 @@ function ShellPlanPanel({ taskId }: { taskId: string }) {
         placement="side"
         readOnly
         closing={plan.closing}
-        runActive={status === "running" || status === "paused"}
+        runActive={runInProgress(status)}
         onClose={plan.closePlan}
         overlay={{}}
         onOverlayChange={() => undefined}
@@ -311,7 +316,10 @@ export function AppShell() {
   // already invalidates this query on `stage.completed` / `run.status`, but
   // polling covers a reconnect gap so lifecycle locking stays honest.
   const task = useTask(taskId ?? "", { pollWhileRunning: true });
-  const base = taskId === undefined ? null : `/tasks/${taskId}`;
+  // The task's read answers 404 (it is gone, or access ended while the tab
+  // was open): the page is the unavailable view with no task name or tabs.
+  const taskGone = task.isError && (task.error as { status?: number } | null)?.status === 404;
+  const base = taskId === undefined || taskGone ? null : `/tasks/${taskId}`;
   // Public-leg access: a signed-in outsider reading a public Task
   // gets the same two-tab view as an anonymous visitor — no chat, no SSE,
   // no Plan/Share/History (their URLs redirect in LifecycleRoute).
@@ -321,6 +329,10 @@ export function AppShell() {
   // a public Task briefly opened the run stream and mounted the chat panel
   // before access was known. Both gate on the query having resolved.
   const taskResolved = task.data !== undefined;
+  // A tab left open reloads for a newer release at a moment that loses nothing.
+  useReloadForNewRelease(location.pathname);
+  // The user's own stream keeps the task lists and the finish alerts current.
+  useUserStream(auth.status === "authenticated");
   // Browser alerts when a task's work finishes, on any page.
   useFinishAlerts();
   const inWorkspace = base !== null && location.pathname === base;
@@ -357,9 +369,12 @@ export function AppShell() {
   // A scoping task's Result tab unlocks on its baseline, not
   // on the walk's ending (`ArtefactView` shares the read's cache entry).
   const tabOptions = useTabOptions(taskId ?? "");
+  // The task's stream says when a check-in opens or closes; the timer runs
+  // only while it is not connected.
+  const streamConnected = useTaskStreamConnected(taskId ?? "");
   const pendingCheckIns = useCheckIns(taskId ?? "", "pending", {
     enabled: base !== null && !inWorkspace && isOwner,
-    refetchInterval: 15_000,
+    refetchInterval: streamConnected ? false : 15_000,
   });
   const hasPendingCheckIn =
     base !== null && !inWorkspace && isOwner && (pendingCheckIns.data?.data.length ?? 0) > 0;
@@ -555,7 +570,7 @@ export function AppShell() {
             )}
           >
             <ErrorBoundary key={location.pathname}>
-              <Outlet />
+              {taskGone ? <NotFoundView /> : <Outlet />}
             </ErrorBoundary>
             {footerInScrollPane && <AppFooter />}
           </div>

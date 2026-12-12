@@ -43,16 +43,15 @@ from tests.helpers import (
 )
 
 _USAGE = response_usage(input_tokens=11, output_tokens=7, cached=4, cache_write=2, reasoning=3)
-_TOKENS = TokenUsage(prompt=11, completion=7, total=18, cached=4, cache_write=2, reasoning=3)
+_TOKENS = TokenUsage(input=11, output=7, total=18, cached=4, cache_write=2, reasoning=3)
 _PARAMETERS = {"type": "object", "properties": {"q": {"type": "string"}}}
 _TOOLS = [
     {
         "type": "function",
-        "function": {
-            "name": "lookup",
-            "description": "Look a thing up.",
-            "parameters": _PARAMETERS,
-        },
+        "name": "lookup",
+        "description": "Look a thing up.",
+        "parameters": _PARAMETERS,
+        "strict": False,
     }
 ]
 
@@ -107,10 +106,10 @@ def _streaming(events: list[Any]) -> Callable[[], httpx.Response]:
 
 def _stream(events: list[Any]) -> Any:
     client, _sent = _client(_streaming(events))
-    return stream_turn(client, label="test stream", model="gpt-test", messages=[])
+    return stream_turn(client, label="test stream", model="gpt-test", input=[])
 
 
-def test_send_turn_translates_the_request_and_reads_text_tool_calls_and_usage() -> None:
+def test_send_turn_sends_the_request_and_reads_text_tool_calls_and_usage() -> None:
     answer = tool_call_response(("lookup", {"q": "x"}), text="thinking aloud", usage=_USAGE)
     client, sent = _client(lambda: httpx.Response(200, json=answer.to_dict()))
 
@@ -118,17 +117,17 @@ def test_send_turn_translates_the_request_and_reads_text_tool_calls_and_usage() 
         client,
         label="test turn",
         model="gpt-test",
-        messages=[
+        input=[
             {"role": "system", "content": "be brief"},
             {"role": "user", "content": "find x"},
         ],
-        reasoning_effort="low",
+        reasoning={"effort": "low"},
         timeout=30,
         extra_body={"prompt_cache_options": {"mode": "explicit"}},
         tools=_TOOLS,
         tool_choice="required",
         parallel_tool_calls=True,
-        max_completion_tokens=500,
+        max_output_tokens=500,
     )
 
     assert turn == ModelTurn(
@@ -177,19 +176,19 @@ def test_parse_structured_sends_the_class_schema_and_parses_the_answer_text() ->
 
     parsed, usage = parse_structured(
         client,
-        messages=[{"role": "user", "content": "say hi"}],
-        response_format=_Answer,
+        input=[{"role": "user", "content": "say hi"}],
+        text_format=_Answer,
         usage_event="test.usage",
         label="test parse",
         model="gpt-test",
-        reasoning_effort="none",
+        effort="none",
         prompt_cache="auto",
         timeout_s=20,
-        max_completion_tokens=100,
+        max_output_tokens=100,
     )
 
     assert parsed == _Answer(text="hi")
-    assert usage == TokenUsage(prompt=10, completion=5, total=15, cached=0, reasoning=0)
+    assert usage == TokenUsage(input=10, output=5, total=15, cached=0, reasoning=0)
     text_format = sent[0]["text"]["format"]
     assert (text_format["type"], text_format["name"], text_format["strict"]) == (
         "json_schema",
@@ -206,12 +205,12 @@ def test_parse_structured_with_no_answer_text_is_not_parsed() -> None:
     with pytest.raises(RuntimeError, match="test parse response was not parsed"):
         parse_structured(
             client,
-            messages=[{"role": "user", "content": "say hi"}],
-            response_format=_Answer,
+            input=[{"role": "user", "content": "say hi"}],
+            text_format=_Answer,
             usage_event="test.usage",
             label="test parse",
             model="gpt-test",
-            reasoning_effort="none",
+            effort="none",
             prompt_cache="auto",
             timeout_s=20,
         )
@@ -224,10 +223,9 @@ def test_a_completed_stream_yields_text_pieces_in_order_and_usage_after_the_loop
         client,
         label="test stream",
         model="gpt-test",
-        messages=[{"role": "user", "content": "hi"}],
-        reasoning_effort="low",
+        input=[{"role": "user", "content": "hi"}],
+        reasoning={"effort": "low"},
         timeout=30,
-        stream_options={"include_usage": True},
     )
 
     assert list(stream) == ["Hel", "lo"]
@@ -247,7 +245,7 @@ def test_a_stream_cut_off_hands_out_its_text_then_raises_answer_cut_off() -> Non
     assert pieces == ["cut ", "off"]
     assert stream.usage == _TOKENS
     assert (caught.value.label, caught.value.usage) == ("test stream", _TOKENS)
-    assert not tracing._retryable(caught.value)
+    assert tracing.failure_kind(caught.value) is None
 
 
 def test_a_refused_stream_raises_model_refusal_when_the_loop_ends() -> None:
@@ -256,18 +254,18 @@ def test_a_refused_stream_raises_model_refusal_when_the_loop_ends() -> None:
     with pytest.raises(ModelRefusal) as caught:
         list(stream)
     assert caught.value.label == "test stream"
-    assert not tracing._retryable(caught.value)
+    assert tracing.failure_kind(caught.value) is None
 
 
 def _parse(client: openai.OpenAI) -> Any:
     return parse_structured(
         client,
-        messages=[{"role": "user", "content": "say hi"}],
-        response_format=_Answer,
+        input=[{"role": "user", "content": "say hi"}],
+        text_format=_Answer,
         usage_event="test.usage",
         label="test parse",
         model="gpt-test",
-        reasoning_effort="none",
+        effort="none",
         prompt_cache="auto",
         timeout_s=20,
     )
@@ -281,8 +279,8 @@ def test_parse_structured_cut_off_raises_answer_cut_off_and_logs_usage() -> None
     with capture_logs() as logs, pytest.raises(AnswerCutOff) as caught:
         _parse(client)
     assert (caught.value.label, caught.value.usage) == ("test parse", _TOKENS)
-    assert [entry["event"] for entry in logs] == ["test.usage"]
-    assert not tracing._retryable(caught.value)
+    assert [entry["event"] for entry in logs] == ["test.usage", "model_call.at_cap"]
+    assert tracing.failure_kind(caught.value) is None
 
 
 def test_parse_structured_refusal_raises_model_refusal() -> None:
@@ -296,16 +294,16 @@ def test_parse_structured_refusal_raises_model_refusal() -> None:
 def _parse_streamed(client: openai.OpenAI) -> Any:
     return parse_structured(
         client,
-        messages=[{"role": "user", "content": "say hi"}],
-        response_format=_Answer,
+        input=[{"role": "user", "content": "say hi"}],
+        text_format=_Answer,
         usage_event="test.usage",
         label="test parse",
         model="gpt-test",
-        reasoning_effort="none",
+        effort="none",
         prompt_cache="auto",
         timeout_s=20,
         stream=True,
-        max_completion_tokens=100,
+        max_output_tokens=100,
     )
 
 
@@ -322,15 +320,15 @@ def test_a_streamed_structured_call_gathers_its_pieces_into_the_same_answer() ->
 
     plain, _usage = parse_structured(
         plain_client,
-        messages=[{"role": "user", "content": "say hi"}],
-        response_format=_Answer,
+        input=[{"role": "user", "content": "say hi"}],
+        text_format=_Answer,
         usage_event="test.usage",
         label="test parse",
         model="gpt-test",
-        reasoning_effort="none",
+        effort="none",
         prompt_cache="auto",
         timeout_s=20,
-        max_completion_tokens=100,
+        max_output_tokens=100,
     )
     assert parsed == plain == _Answer(text="hi there")
     assert usage == _TOKENS
@@ -347,8 +345,8 @@ def test_a_streamed_structured_call_cut_off_raises_answer_cut_off_and_logs_usage
     with capture_logs() as logs, pytest.raises(AnswerCutOff) as caught:
         _parse_streamed(client)
     assert (caught.value.label, caught.value.usage) == ("test parse", _TOKENS)
-    assert [entry["event"] for entry in logs] == ["test.usage"]
-    assert not tracing._retryable(caught.value)
+    assert sorted(entry["event"] for entry in logs) == ["model_call.at_cap", "test.usage"]
+    assert tracing.failure_kind(caught.value) is None
 
 
 class _SilentAfter(httpx.SyncByteStream):
@@ -363,7 +361,7 @@ class _SilentAfter(httpx.SyncByteStream):
         raise httpx.ReadTimeout("no piece within the timeout")
 
 
-def test_a_streamed_structured_call_that_goes_silent_mid_answer_is_not_tried_again_here(
+def test_a_streamed_structured_call_that_goes_silent_mid_answer_is_a_passing_failure(
 ) -> None:
     events = [event.to_dict() for event in text_stream_events(['{"text": '], usage=_USAGE)[:-1]]
     client, _sent = _client(
@@ -374,7 +372,8 @@ def test_a_streamed_structured_call_that_goes_silent_mid_answer_is_not_tried_aga
 
     with pytest.raises(httpx.ReadTimeout) as caught:
         _parse_streamed(client)
-    assert not tracing._retryable(caught.value)
+    # The one retry layer sends it again; no text of a structured call reached anyone.
+    assert tracing.failure_kind(caught.value) == "transient"
 
 
 def test_send_turn_cut_off_raises_answer_cut_off() -> None:
@@ -383,7 +382,7 @@ def test_send_turn_cut_off_raises_answer_cut_off() -> None:
     )
 
     with pytest.raises(AnswerCutOff) as caught:
-        send_turn(client, label="test turn", model="gpt-test", messages=[])
+        send_turn(client, label="test turn", model="gpt-test", input=[])
     assert (caught.value.label, caught.value.usage) == ("test turn", _TOKENS)
 
 
@@ -391,7 +390,7 @@ def test_send_turn_refusal_raises_model_refusal() -> None:
     client, _sent = _client(lambda: httpx.Response(200, json=refusal_response().to_dict()))
 
     with pytest.raises(ModelRefusal) as caught:
-        send_turn(client, label="test turn", model="gpt-test", messages=[])
+        send_turn(client, label="test turn", model="gpt-test", input=[])
     assert caught.value.label == "test turn"
 
 
@@ -411,7 +410,7 @@ def test_a_failed_stream_raises_a_provider_error_that_is_not_tried_again(final: 
     with pytest.raises(openai.APIError) as caught:
         next(pieces)
     assert not isinstance(caught.value, openai.APIConnectionError)
-    assert not tracing._retryable(caught.value)
+    assert tracing.failure_kind(caught.value) is None
 
 
 def test_a_stream_with_no_final_event_raises_a_connection_error() -> None:
@@ -419,7 +418,7 @@ def test_a_stream_with_no_final_event_raises_a_connection_error() -> None:
 
     with pytest.raises(openai.APIConnectionError) as caught:
         list(stream)
-    assert tracing._retryable(caught.value)
+    assert tracing.failure_kind(caught.value) == "transient"
 
 
 @pytest.mark.parametrize("call", [send_turn, stream_turn])
@@ -427,7 +426,7 @@ def test_an_unknown_request_key_raises_type_error(call: Callable[..., Any]) -> N
     client, sent = _client(lambda: httpx.Response(500))
 
     with pytest.raises(TypeError, match="temperature"):
-        call(client, label="test", model="gpt-test", messages=[], temperature=0)
+        call(client, label="test", model="gpt-test", input=[], temperature=0)
     assert sent == []
 
 
@@ -483,8 +482,8 @@ def test_a_failed_answer_raises_a_provider_error_with_its_message() -> None:
     client, _sent = _client(lambda: httpx.Response(200, json=failed.to_dict()))
 
     with pytest.raises(openai.APIError, match="The model failed") as caught:
-        send_turn(client, label="test turn", model="gpt-test", messages=[])
-    assert not tracing._retryable(caught.value)
+        send_turn(client, label="test turn", model="gpt-test", input=[])
+    assert tracing.failure_kind(caught.value) is None
 
 
 def test_an_answer_stopped_by_the_content_filter_raises_model_refusal() -> None:
@@ -494,12 +493,96 @@ def test_an_answer_stopped_by_the_content_filter_raises_model_refusal() -> None:
     client, _sent = _client(lambda: httpx.Response(200, json=answer.to_dict()))
 
     with pytest.raises(ModelRefusal, match="content_filter"):
-        send_turn(client, label="test turn", model="gpt-test", messages=[])
+        send_turn(client, label="test turn", model="gpt-test", input=[])
 
 
 def test_extra_body_keys_other_than_the_prompt_cache_options_raise_type_error() -> None:
     client, sent = _client(lambda: httpx.Response(500))
 
     with pytest.raises(TypeError, match="store"):
-        send_turn(client, label="test", model="gpt-test", messages=[], extra_body={"store": True})
+        send_turn(client, label="test", model="gpt-test", input=[], extra_body={"store": True})
     assert sent == []
+
+
+def test_a_tool_that_does_not_state_strict_raises_type_error() -> None:
+    client, sent = _client(lambda: httpx.Response(500))
+    tool = {key: value for key, value in _TOOLS[0].items() if key != "strict"}
+
+    with pytest.raises(TypeError, match="strict"):
+        send_turn(client, label="test", model="gpt-test", input=[], tools=[tool])
+    assert sent == []
+
+
+def _metric_names(out: str) -> list[str]:
+    return [
+        json.loads(line)["_aws"]["CloudWatchMetrics"][0]["Metrics"][0]["Name"]
+        for line in out.splitlines()
+        if line.startswith('{"_aws"')
+    ]
+
+
+def _screen_call(body: dict[str, Any]) -> Any:
+    client, _sent = _client(lambda: httpx.Response(200, json=body))
+    return tracing.traced_attempts(
+        None, name="screen:call", step="screen_abstract", call=lambda: _parse(client)
+    )
+
+
+def test_an_answer_that_ends_at_its_cap_fails_as_a_cut_answer_logged_and_counted_once(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from policy_atlas.core.model_routes import route
+
+    monkeypatch.setenv("METRICS_NAMESPACE", "PolicyAtlas")
+    body = {**cut_off_response('{"text": "h', usage=_USAGE).to_dict(), "max_output_tokens": 200}
+
+    with capture_logs() as logs, pytest.raises(AnswerCutOff):
+        _screen_call(body)
+
+    at_cap = [entry for entry in logs if entry["event"] == "model_call.at_cap"]
+    assert at_cap == [
+        {
+            "event": "model_call.at_cap",
+            "log_level": "warning",
+            "step": "screen_abstract",
+            "tier": route().tier_for("screen_abstract"),
+            "cap": 200,
+        }
+    ]
+    assert at_cap[0]["tier"] is not None
+    names = _metric_names(capsys.readouterr().out)
+    assert names.count("model.calls_at_cap") == 1
+
+
+def test_an_answer_that_ends_normally_is_neither_logged_nor_counted_at_its_cap(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("METRICS_NAMESPACE", "PolicyAtlas")
+    body = structured_response(_Answer(text="hi")).to_dict()
+
+    with capture_logs() as logs:
+        _screen_call(body)
+
+    assert "model_call.at_cap" not in [entry["event"] for entry in logs]
+    assert "model.calls_at_cap" not in _metric_names(capsys.readouterr().out)
+
+
+def test_each_answer_counts_its_weighted_tokens_by_tier(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from policy_atlas.core.model_routes import route
+
+    monkeypatch.setenv("METRICS_NAMESPACE", "PolicyAtlas")
+    body = structured_response(_Answer(text="hi"), usage=_USAGE).to_dict()
+
+    _screen_call(body)
+
+    (line,) = [
+        json.loads(line)
+        for line in capsys.readouterr().out.splitlines()
+        if '"WeightedTokens"' in line
+    ]
+    # 11 prompt tokens: 4 read from the cache (not counted), 2 written to it, 5 plain;
+    # 7 output tokens at a weight of 10.
+    assert line["WeightedTokens"] == 5 + 2 + 70
+    assert line["Tier"] == route().tier_for("screen_abstract")

@@ -41,6 +41,7 @@ from policy_atlas.evidence_search.extract.extract import (
 )
 from policy_atlas.evidence_search.extract.extraction_backend import StubExtractionBackend
 from policy_atlas.evidence_search.extract.iof_prompt import EXTRACT_SYSTEM_PROMPT
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import (
     EVIDENCE_TYPE,
     delete_task_data,
@@ -1112,16 +1113,20 @@ def test_same_run_reexecution_raises(conn: Connection) -> None:
     scope_id = seed_scope(conn, task_id)
     _seed_selection(conn, task_id, sel_run, scope_id, [])
     run_id = seed_run(conn, task_id)
-    ctx = ExtractContext(
-        scope_id=scope_id, intent="unused", context={}, selection_run_id=sel_run
-    )
+    ctx = ExtractContext(scope_id=scope_id, intent="unused", context={}, selection_run_id=sel_run)
     extract_scope(
-        conn, task_id=task_id, run_id=run_id, context=ctx,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
+        task_id=task_id,
+        run_id=run_id,
+        context=ctx,
         extraction_backend=StubExtractionBackend(),
     )
     with pytest.raises(IntegrityError, match="uq_exr_scope_run"), conn.begin_nested():
         extract_scope(
-            conn, task_id=task_id, run_id=run_id, context=ctx,
+            StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
+            task_id=task_id,
+            run_id=run_id,
+            context=ctx,
             extraction_backend=StubExtractionBackend(),
         )
 

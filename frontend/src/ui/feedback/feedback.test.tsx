@@ -2,6 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { fieldErrorsFromEnvelope } from "../../lib/errors";
+import { noteResponse, resetNetworkBlocked } from "../../api/networkBlocked";
 import { AuthContext } from "../../auth/AuthContext";
 import {
   FieldErrors,
@@ -62,5 +63,28 @@ describe("feedback error surfaces", () => {
     render(<ReconnectingBanner connectionStatus="reconnecting" />);
     act(() => vi.advanceTimersByTime(30_000));
     expect(screen.getByRole("status")).toHaveTextContent("Updates may be stale");
+  });
+});
+
+describe("the connection notice while the firewall blocks this browser", () => {
+  afterEach(() => resetNetworkBlocked());
+
+  it("says so, ahead of the reconnecting line, and clears when a request succeeds", () => {
+    noteResponse(429, undefined);
+    const view = render(<ReconnectingBanner connectionStatus="reconnecting" />);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Too many requests from your network. Policy Atlas will reconnect by itself.",
+    );
+    expect(screen.getByRole("status")).not.toHaveTextContent("Reconnecting");
+    act(() => noteResponse(200, undefined));
+    expect(screen.getByRole("status")).toHaveTextContent("Reconnecting to live updates…");
+    view.unmount();
+  });
+
+  it("never shows for busy, or for the API's own refusals", () => {
+    noteResponse(503, "busy");
+    noteResponse(429, "stream_limit");
+    render(<ReconnectingBanner connectionStatus="connected" />);
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });

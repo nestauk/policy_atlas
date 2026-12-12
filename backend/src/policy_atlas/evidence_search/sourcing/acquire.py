@@ -23,8 +23,9 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.stage_vocabulary import activity
-from policy_atlas.core import events, liveness
+from policy_atlas.core import advisory_locks, events, liveness
 from policy_atlas.core.embeddings import (
+    ConnectFactory,
     EmbeddingBackend,
     StubEmbeddingBackend,
     embed_pending_chunks,
@@ -634,8 +635,14 @@ def acquire_sources(
     caps: dict[str, int] | None = None,
     round_index: int = 1,
     search_found: int | None = None,
+    embed: bool = True,
 ) -> dict[str, Any]:
     """Acquire metadata-only sources for an evidence scope over the given backends.
+
+    Takes the task's acquire lock (a transaction lock) before it reads the
+    documents the task already holds, so two acquires on one task never both
+    store the same document: the second waits for the first to commit, then
+    finds its documents held.
 
     Performs no search egress itself; it consumes the pre-executed
     ``executed_calls`` call stream from the search strategy layer, in order,
@@ -671,6 +678,9 @@ def acquire_sources(
         search_found: The distinct records the search returned, when it
             counted them; the progress line then reads "keeping
             {kept} of {search_found} candidates".
+        embed: Embed the new chunks on ``conn`` before returning. ``False``
+            leaves that to the caller (:func:`embed_acquired`), after its
+            write commits, so no connection is held through the provider calls.
 
     Returns:
         Counts dict: ``acquired``, ``already_acquired``, ``skipped_unusable``,
@@ -709,6 +719,10 @@ def acquire_sources(
     ]
     if unknown_call_backends:
         raise ValueError(f"executed call references unknown backend(s): {unknown_call_backends}")
+
+    # One acquire at a time on a task: the identity preload below and the
+    # writes after it happen under this lock, held to the transaction's end.
+    advisory_locks.take(conn, advisory_locks.acquire(task_id))
 
     # Preload the task's existing identity keys — dedup is then in-memory,
     # and also catches duplicates within this call's own result stream.
@@ -1148,7 +1162,7 @@ def acquire_sources(
 
     # A scope with embedding off writes no vector at all.
     embed_counts: dict[str, int] = {"off": 1}
-    if scope_embeds(context.context):
+    if embed and scope_embeds(context.context):
         embed_counts = embed_pending_chunks(
             conn,
             embedder=embedder if embedder is not None else StubEmbeddingBackend(),
@@ -1165,3 +1179,38 @@ def acquire_sources(
         "coverage_record_id": str(coverage_record_id),
         "acquired_tss_by_verb": acquired_tss_by_verb,
     }
+
+
+def embed_acquired(
+    connect: ConnectFactory,
+    *,
+    context: AcquireContext,
+    embedder: EmbeddingBackend | None,
+    task_id: uuid.UUID,
+    run_id: uuid.UUID,
+) -> dict[str, int]:
+    """Embed the task's chunks that have no vector yet, after the acquire's write committed.
+
+    Each batch's vectors commit on their own (``on conflict do nothing``), so
+    a stop part way leaves whole batches and a rerun embeds only the rest.
+    No connection is held while the provider is called.
+
+    Args:
+        connect: Opens one short write transaction (the step's ``io.ingest_connect``).
+        context: The scope; a scope with embedding off writes nothing.
+        embedder: The embedding backend; ``None`` is the stub.
+        task_id: The task.
+        run_id: The attempt, for the log lines.
+
+    Returns:
+        ``embed_pending_chunks``'s counts, or ``{"off": 1}``.
+    """
+    if not scope_embeds(context.context):
+        return {"off": 1}
+    return embed_pending_chunks(
+        None,
+        connect=connect,
+        embedder=embedder if embedder is not None else StubEmbeddingBackend(),
+        task_id=task_id,
+        run_id=run_id,
+    )

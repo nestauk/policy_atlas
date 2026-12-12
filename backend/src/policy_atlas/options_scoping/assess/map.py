@@ -20,7 +20,6 @@ from sqlalchemy.engine import Connection
 
 from policy_atlas.core.embeddings import ConnectFactory
 from policy_atlas.core.prompt_fields import scrub_nul_deep
-from policy_atlas.core.schema import option_assessment
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.options_scoping.assess.inputs import (
     first_reads,
@@ -35,13 +34,18 @@ from policy_atlas.options_scoping.assess.map_prompt import (
     build_option_map_messages,
 )
 from policy_atlas.options_scoping.assess.scheme_ledger import known_handles
-from policy_atlas.options_scoping.assess.store import assessment_for_step, stored_for_option
+from policy_atlas.options_scoping.assess.store import (
+    assessment_for_step,
+    set_assessment,
+    stored_for_option,
+)
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import call_with_retry
 from policy_atlas.options_scoping.reads.handles import document_handle
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -96,7 +100,7 @@ def option_catalogue(
 
 
 def option_map_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -107,7 +111,8 @@ def option_map_scope(
     """Write the map of the option's documents and store it.
 
     Args:
-        conn: The step's connection; the map commits with the step.
+        io: The step's database access. The
+            call runs holding no connection; the map commits with the step's end.
         task_id: The task.
         run_id: This component run.
         context: The option walk's intent record; it names the assessment row.
@@ -123,26 +128,28 @@ def option_map_scope(
         RuntimeError: If the call fails after its retry.
     """
     del connect
-    row = assessment_for_step(conn, task_id=task_id, context=context)
-    stored = stored_for_option(
-        conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
-    )
     usage = UsageAccumulator()
     catalogue: list[dict[str, Any]] = []
+    with io.read() as conn:
+        row = assessment_for_step(conn, task_id=task_id, context=context)
+        stored = stored_for_option(
+            conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
+        )
+        if stored.map is None:
+            plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+            held = held_documents(conn, task_id=task_id, scope_id=context.scope_id)
+            catalogue = option_catalogue(
+                conn, task_id=task_id, held=held, screened=(row.basis or {}).get("documents", {})
+            )
+            messages = build_option_map_messages(
+                question=plan.question,
+                where=plan.where.text,
+                option=option_text(option_row(conn, task_id=task_id, option_id=row.option_id)),
+                catalogue_json=json.dumps(catalogue, ensure_ascii=False, indent=1),
+            )
     if stored.map is not None:
         mapped = dict(stored.map)
     else:
-        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-        held = held_documents(conn, task_id=task_id, scope_id=context.scope_id)
-        catalogue = option_catalogue(
-            conn, task_id=task_id, held=held, screened=(row.basis or {}).get("documents", {})
-        )
-        messages = build_option_map_messages(
-            question=plan.question,
-            where=plan.where.text,
-            option=option_text(option_row(conn, task_id=task_id, option_id=row.option_id)),
-            catalogue_json=json.dumps(catalogue, ensure_ascii=False, indent=1),
-        )
         outcome = call_with_retry(
             OPTION_MAP_STEP,
             lambda: backend.structured(
@@ -177,11 +184,10 @@ def option_map_scope(
                 core.append({**item, "id": kept[0]})
         mapped["core"] = core
         mapped["dropped_handles"] = dropped
-    conn.execute(
-        option_assessment.update()
-        .where(option_assessment.c.task_id == task_id)
-        .where(option_assessment.c.option_assessment_id == row.option_assessment_id)
-        .values(map=mapped)
+    io.at_end(
+        lambda conn: set_assessment(
+            conn, task_id=task_id, option_assessment_id=row.option_assessment_id, map=mapped
+        )
     )
     summary = {
         "themes": sum(len(question["themes"]) for question in mapped.get("questions", [])),

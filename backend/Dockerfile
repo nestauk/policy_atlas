@@ -55,6 +55,14 @@ COPY --from=builder --chown=app:app /app/ops-ui ./ops-ui
 RUN python -m compileall -q /app/.venv /app/src
 
 ENV PATH="/app/.venv/bin:$PATH"
+# Log and metric lines go out as they are written: none is held in a buffer when the process stops.
+ENV PYTHONUNBUFFERED=1
+
+# The release number (scripts/deploy.sh passes the deploy workflow's run
+# number, which only grows). A worker that sees a newer release running stops
+# taking runs and drains.
+ARG RELEASE=0
+ENV RELEASE=${RELEASE}
 
 EXPOSE 8000
 
@@ -64,5 +72,7 @@ USER app
 # is 5 s, which closed them first and caused 502 errors; 125 s outlasts the
 # balancer. --proxy-headers gives the real client address (from X-Forwarded-For,
 # trusted only from FORWARDED_ALLOW_IPS). --no-server-header stops the
-# "server: uvicorn" response header.
-CMD ["uvicorn", "policy_atlas.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--timeout-keep-alive", "125", "--proxy-headers", "--no-server-header"]
+# "server: uvicorn" response header. --timeout-graceful-shutdown 100: on the stop
+# signal the server waits at most 100 s for open requests, so its shutdown code
+# (runs stopped at a step end, traces flushed) runs inside the 120 s stop time.
+CMD ["uvicorn", "policy_atlas.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--timeout-keep-alive", "125", "--timeout-graceful-shutdown", "100", "--proxy-headers", "--no-server-header"]

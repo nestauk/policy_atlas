@@ -52,8 +52,6 @@ vi.mock("../api/queries", () => ({
       is_owner: taskState.isOwner,
       latest_run: null,
     },
-    isError: false,
-    error: null,
   }),
   useConversations: (_taskId: string, query: { status?: string; kind?: string }) => ({
     data: {

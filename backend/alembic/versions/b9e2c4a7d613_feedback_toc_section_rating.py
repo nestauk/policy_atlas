@@ -28,6 +28,10 @@ down_revision: str | Sequence[str] | None = "a3d8e6f1b702"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+#: The release before never writes ``toc_section`` and answers a record of a type it
+#: does not know with a 404, so it runs on this schema.
+compatible_with_previous = True
+
 OLD_TARGET_TYPES = (
     "'document', 'run', 'report', 'claim', 'task', "
     "'chat_answer', 'section', 'finding', 'toc_link', 'assessment', 'source'"

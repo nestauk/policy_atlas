@@ -10,6 +10,7 @@ import structlog
 from sqlalchemy import select, update
 from sqlalchemy.engine import Connection
 
+from policy_atlas.api.locks import task_for_update
 from policy_atlas.core import events
 from policy_atlas.core.schema import task
 
@@ -132,14 +133,10 @@ def archive_task(
     Raises:
         LookupError: If ``task_id`` does not identify a task.
     """
-    status = conn.execute(
-        select(task.c.status)
-        .where(task.c.task_id == task_id)
-        .with_for_update()
-    ).scalar_one_or_none()
-    if status is None:
+    locked = task_for_update(conn, task_id)
+    if locked is None:
         raise LookupError(f"unknown task id: {task_id}")
-    if status == "archived":
+    if locked["status"] == "archived":
         return False
 
     timestamp = datetime.now(UTC)

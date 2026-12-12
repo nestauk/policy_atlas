@@ -10,14 +10,14 @@ its context listing the run's ``option_assessment`` rows). Just before its
   child runs under its own intent record (purpose ``assessment``, context
   naming its row), so its steps find their option and row there;
 - one wait for all of them, outside any transaction, publishing the built
-  tick ("n of M options done"). Each child may run ``ASSESS_WALK_LIMIT_S``
+  tick ("n of M options done"). Each child may run ``assess_walk_limit_s``
   from when a pool worker starts it (time queued for the shared pool does not
   count); a child over it is marked ``interrupted`` and its row ``failed``
-  with that reason at once. The whole wait stops at ``ASSESS_WAIT_CEILING_S``;
+  with that reason at once. The whole wait stops at ``assess_wait_ceiling_s``;
   a child still running then ends the same way, and one that never started
   is failed as not started.
 
-A child's own end (:func:`end_assessment_walk`, from the runner's finish)
+A child's own end (:func:`end_reason`, from the runner's finish)
 marks its row ``failed`` with a plain reason when the walk did not leave it
 ``assessed``; the others go on. The fan-out and the wait reuse the option
 search's barriers (:mod:`policy_atlas.runtime.option_search`), under their own
@@ -27,22 +27,23 @@ stage.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 import structlog
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
+from policy_atlas.core import limits, run_status
 from policy_atlas.core.schema import evidence_scope, option, option_assessment
 from policy_atlas.options_scoping.assess.inputs import option_text
-from policy_atlas.options_scoping.assess.limits import ASSESS_WAIT_CEILING_S, ASSESS_WALK_LIMIT_S
 from policy_atlas.options_scoping.assess.store import (
     OPTION_ASSESSMENT_KEY,
     UNFINISHED_STATES,
     fail_unfinished,
     listed_assessment_ids,
 )
+from policy_atlas.runtime import fencing
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING
 from policy_atlas.runtime.option_search import (
     OPTION_ASSESSMENTS_STAGE,
@@ -51,7 +52,6 @@ from policy_atlas.runtime.option_search import (
     _fan_out,
     dispatched_children,
     join_option_searches,
-    run_child_search,
     unattended_plan,
 )
 from policy_atlas.runtime.scoping_plan import ASSESSMENT_PURPOSE, scoping_scope_context
@@ -66,8 +66,15 @@ log = structlog.get_logger()
 def _fail_rows_of_walks(
     engine: Engine, *, task_id: uuid.UUID, walk_ids: Sequence[uuid.UUID], reason: str
 ) -> None:
-    """Fail the unfinished assessment rows the given option walks were running."""
-    with engine.begin() as conn:
+    """Fail the unfinished assessment rows the given option walks were running.
+
+    A fenced write: a worker that no longer holds the run writes nothing.
+
+    Raises:
+        FenceLost: Another worker holds the run now.
+    """
+
+    def fail_rows(conn: Connection) -> None:
         fail_unfinished(
             conn,
             task_id=task_id,
@@ -81,6 +88,27 @@ def _fail_rows_of_walks(
             reason=reason,
         )
 
+    fencing.fenced_write(engine, fail_rows, name="assessment.rows_failed")
+
+
+def _walk_request(row: Any, *, plan: Any, plan_row: Mapping[str, Any]) -> ChildSearchRequest:
+    """One option's walk: its own intent record, naming its assessment row."""
+    return ChildSearchRequest(
+        intent=option_text(row),
+        context=scoping_scope_context(
+            {
+                "capability": OPTIONS_SCOPING,
+                "option_id": str(row.option_id),
+                OPTION_ASSESSMENT_KEY: str(row.option_assessment_id),
+            }
+        ),
+        plan=plan,
+        plan_id=uuid.UUID(str(plan_row["plan_id"])),
+        pool=assess_pool,
+        purpose=ASSESSMENT_PURPOSE,
+        unattended=True,
+    )
+
 
 def run_option_assessments(
     engine: Engine,
@@ -91,11 +119,13 @@ def run_option_assessments(
     plan_row: Mapping[str, Any],
     backends: RunnerBackends,
     session_id: uuid.UUID | None,
+    on_end: Callable[[Connection], None] | None = None,
 ) -> JoinOutcome:
     """Start an option walk for each queued row of the run, wait for all, record the ends.
 
     Idempotent: a fan-out that already ran (its stage event is stored) is not
-    run again; its children are waited for.
+    run again; its children are waited for. The rows the wait leaves
+    unfinished end in the transaction that records the wait's end.
 
     Args:
         engine: Database engine.
@@ -105,6 +135,7 @@ def run_option_assessments(
         plan_row: The plan version (``plan_id``, ``version``, ``payload``).
         backends: The runner backend bundle, passed to every child.
         session_id: The walk's tracing session.
+        on_end: Called inside that same transaction (the parent stores its state there).
 
     Returns:
         The wait's counts.
@@ -145,30 +176,6 @@ def run_option_assessments(
         queued.sort(key=lambda row: order[row.option_assessment_id])
         plan = unattended_plan(plan_row["payload"])
 
-        def start(row: Any) -> uuid.UUID:
-            return run_child_search(
-                engine,
-                task_id=task_id,
-                request=ChildSearchRequest(
-                    intent=option_text(row),
-                    context=scoping_scope_context(
-                        {
-                            "capability": OPTIONS_SCOPING,
-                            "option_id": str(row.option_id),
-                            OPTION_ASSESSMENT_KEY: str(row.option_assessment_id),
-                        }
-                    ),
-                    plan=plan,
-                    plan_id=uuid.UUID(str(plan_row["plan_id"])),
-                    pool=assess_pool,
-                    purpose=ASSESSMENT_PURPOSE,
-                ),
-                plan_row=plan_row,
-                parent_capability_run_id=parent_id,
-                backends=backends,
-                user_id=None,
-            )
-
         children = _fan_out(
             engine,
             task_id=task_id,
@@ -176,33 +183,19 @@ def run_option_assessments(
             plan_row=plan_row,
             session_id=session_id,
             stage=OPTION_ASSESSMENTS_STAGE,
-            items=queued,
-            start=start,
+            requests=[_walk_request(row, plan=plan, plan_row=plan_row) for row in queued],
+            backends=backends,
             log_event="assessment.fan_out",
         )
-    joined = join_option_searches(
-        engine,
-        task_id=task_id,
-        parent_id=parent_id,
-        child_ids=children,
-        stage=OPTION_ASSESSMENTS_STAGE,
-        timeout=ASSESS_WAIT_CEILING_S,
-        walk_timeout=ASSESS_WALK_LIMIT_S,
-        on_walks_cut=lambda walks: _fail_rows_of_walks(
-            engine,
-            task_id=task_id,
-            walk_ids=walks,
-            reason=(
-                f"Stopped: this option was still being assessed {round(ASSESS_WALK_LIMIT_S / 60)} "
-                "minutes after it started, the most one option may take."
-            ),
-        ),
-    )
-    with engine.begin() as conn:
+    now_limits = limits.current()
+    left: list[Any] = []
+
+    def end_rows(conn: Connection, _outcome: JoinOutcome) -> None:
         # A walk the wait's ceiling cut off, or one that never opened, leaves
         # its row on its way: it ends here. A child's own end, or its own time
         # limit, has already failed the rest.
-        left = list(
+        # Replaced, not added to: the transaction may run again.
+        left[:] = list(
             conn.execute(
                 select(
                     option_assessment.c.option_assessment_id,
@@ -219,7 +212,7 @@ def run_option_assessments(
             ids=[row.option_assessment_id for row in left if row.capability_run_id is not None],
             reason=(
                 "Stopped: this option was still being assessed after "
-                f"{round(ASSESS_WAIT_CEILING_S / 3600)} hours, the most the run waits."
+                f"{round(now_limits.assess_wait_ceiling_s / 3600)} hours, the most the run waits."
             ),
         )
         fail_unfinished(
@@ -228,6 +221,29 @@ def run_option_assessments(
             ids=[row.option_assessment_id for row in left if row.capability_run_id is None],
             reason="This option's assessment did not start.",
         )
+        if on_end is not None:
+            on_end(conn)
+
+    joined = join_option_searches(
+        engine,
+        task_id=task_id,
+        parent_id=parent_id,
+        child_ids=children,
+        stage=OPTION_ASSESSMENTS_STAGE,
+        timeout=now_limits.assess_wait_ceiling_s,
+        walk_timeout=now_limits.assess_walk_limit_s,
+        on_walks_cut=lambda walks: _fail_rows_of_walks(
+            engine,
+            task_id=task_id,
+            walk_ids=walks,
+            reason=(
+                "Stopped: this option was still being assessed "
+                f"{round(now_limits.assess_walk_limit_s / 60)} minutes after it started, "
+                "the most one option may take."
+            ),
+        ),
+        on_end=end_rows,
+    )
     log.info(
         "assessment.joined",
         task_id=str(task_id),
@@ -271,41 +287,28 @@ def attach_walk(
     )
 
 
-def end_assessment_walk(
-    conn: Connection,
-    *,
-    task_id: uuid.UUID,
-    scope_context: Mapping[str, Any],
-    status: str,
-    outcomes: Sequence[RunStepOutcome],
-) -> None:
-    """Fail the rows an assessment walk leaves unfinished, with a plain reason.
+def end_reason(
+    scope_context: Mapping[str, Any], *, status: str, outcomes: Sequence[RunStepOutcome]
+) -> str:
+    """Why an assessment walk that finished leaves its unfinished assessments ``failed``.
 
     An option walk fails its own row; the parent fails every row it listed
-    that is still on its way (it ended before the wait, or raised). A row
-    already ``assessed`` or ``failed`` is left as it is.
+    that is still on its way (it ended before the wait, or raised). The rows
+    are failed by the walk's end (``api.run_end.end_run``).
 
     Args:
-        conn: The walk-finishing transaction.
-        task_id: The task.
         scope_context: The walk's intent-record context.
         status: The walk's end status.
         outcomes: The walk's step outcomes, in order.
+
+    Returns:
+        The reason shown on each row.
     """
-    own = scope_context.get(OPTION_ASSESSMENT_KEY)
-    if own is None:
-        fail_unfinished(
-            conn,
-            task_id=task_id,
-            ids=listed_assessment_ids(scope_context),
-            reason="The assessment run ended before this option was assessed.",
-        )
-        return
+    if scope_context.get(OPTION_ASSESSMENT_KEY) is None:
+        return "The assessment run ended before this option was assessed."
     failed = next((step for step in reversed(outcomes) if step.status == "failed"), None)
     if failed is not None:
-        reason = f"The {failed.component.replace('_', ' ')} step failed: {failed.reason}"
-    elif status in ("succeeded", "degraded"):
-        reason = "The option's walk ended before its page was written."
-    else:
-        reason = "The option's walk was stopped before it finished."
-    fail_unfinished(conn, task_id=task_id, ids=[uuid.UUID(str(own))], reason=reason)
+        return f"The {failed.component.replace('_', ' ')} step failed: {failed.reason}"
+    if status in run_status.WITH_RESULT:
+        return "The option's walk ended before its page was written."
+    return "The option's walk was stopped before it finished."

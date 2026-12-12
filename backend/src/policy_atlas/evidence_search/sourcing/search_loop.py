@@ -31,6 +31,7 @@ from policy_atlas.core.schema import (
     DIRECTIVE_STRING_MAX,
     evidence_scope,
     search_coverage_record,
+    task_source_snapshot,
 )
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.evidence_search.sourcing import acquire, pool
@@ -48,6 +49,7 @@ from policy_atlas.evidence_search.sourcing.search_prompts import (
     QueriesPayload,
     validated_queries,
 )
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -2115,7 +2117,7 @@ USER_DOIS_KEY = "lookup_dois"
 
 
 def _acquire_user_dois(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -2144,15 +2146,24 @@ def _acquire_user_dois(
         status="ok" if error is None else "error",
         error=error,
     )
-    counts = acquire.acquire_sources(
-        conn,
-        task_id=task_id,
-        run_id=run_id,
-        context=context,
-        backends=openalex,
-        embedder=embedder,
-        executed_calls=[call],
-        depth="link",
+
+    def save_sources(conn: Connection) -> dict[str, Any]:
+        counts = acquire.acquire_sources(
+            conn,
+            task_id=task_id,
+            run_id=run_id,
+            context=context,
+            backends=openalex,
+            embedder=embedder,
+            executed_calls=[call],
+            depth="link",
+            embed=False,
+        )
+        return counts
+
+    counts = io.write_item(save_sources)
+    counts["embed"] = acquire.embed_acquired(
+        io.ingest_connect, context=context, embedder=embedder, task_id=task_id, run_id=run_id
     )
     counts["search"] = {
         "depth": "link",
@@ -2164,8 +2175,47 @@ def _acquire_user_dois(
     return counts
 
 
+def _saved_acquire(
+    conn: Connection, io: StepIO, *, task_id: uuid.UUID, scope_id: uuid.UUID
+) -> dict[str, Any] | None:
+    """The counts of this slot's acquire when an earlier try of it already saved its rows.
+
+    A try that died after its write committed (before its end) left its
+    documents and its coverage record; the rerun searches nothing again.
+    """
+    record = conn.execute(
+        select(search_coverage_record)
+        .where(search_coverage_record.c.task_id == task_id)
+        .where(search_coverage_record.c.evidence_scope_id == scope_id)
+        .where(search_coverage_record.c.acquired_by_run_id.in_(io.slot_runs()))
+    ).first()
+    if record is None:
+        return None
+    acquired = conn.execute(
+        select(func.count())
+        .select_from(task_source_snapshot)
+        .where(task_source_snapshot.c.task_id == task_id)
+        .where(task_source_snapshot.c.run_id.in_(io.slot_runs()))
+    ).scalar_one()
+    return {
+        "acquired": acquired,
+        "already_acquired": 0,
+        "skipped_unusable": 0,
+        "dropped_over_cap": 0,
+        "results_returned": acquired,
+        "tags_materialised": 0,
+        "by_backend": {},
+        "stop_condition": record.stop_condition,
+        "adequacy_verdict": record.adequacy_verdict,
+        "coverage_record_id": str(record.search_coverage_record_id),
+        "acquired_tss_by_verb": {},
+        "search": {"resumed": True, "generation_calls": 0},
+        "usage_totals": UsageAccumulator().payload(),
+    }
+
+
 def run_search(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -2183,8 +2233,14 @@ def run_search(
     call runs; there is no wall clock. Volume is bounded by the
     caps at acquisition and by the logical-call budgets here.
 
+    The search and the query-writing call hold no database connection; the
+    documents, their events and the coverage record are then written in one
+    short transaction (under the task's acquire lock), and the new chunks are
+    embedded after it commits. A rerun of a slot whose write already
+    committed searches nothing again: it embeds what is left and returns.
+
     Args:
-        conn: Open database connection; writes are delegated to acquire.
+        io: The step's database access.
         task_id: Owning task.
         run_id: The acquire run id.
         context: Scope-level acquire context.
@@ -2199,10 +2255,19 @@ def run_search(
         SearchDirectiveError: If the search directive or filters are malformed.
         RuntimeError: If generation fails.
     """
+    with io.read() as conn:
+        saved = _saved_acquire(conn, io, task_id=task_id, scope_id=context.scope_id)
+        round_index = count_search_runs(conn, task_id=task_id, scope_id=context.scope_id) + 1
+        option_search = _is_option_search(conn, context.scope_id)
+    if saved is not None:
+        saved["embed"] = acquire.embed_acquired(
+            io.ingest_connect, context=context, embedder=embedder, task_id=task_id, run_id=run_id
+        )
+        return saved
     user_dois = context.context.get(USER_DOIS_KEY)
     if user_dois:
         return _acquire_user_dois(
-            conn,
+            io,
             task_id=task_id,
             run_id=run_id,
             context=context,
@@ -2220,7 +2285,6 @@ def run_search(
     variants = {name: _filter_variants(name, validated[name]) for name in names}
     wires = {name: [to_wire_params(name, item) for item in variants[name]] for name in names}
     scope_wire_params = _scope_wire_params_payload(wires) if raw_filters is not None else None
-    round_index = count_search_runs(conn, task_id=task_id, scope_id=context.scope_id) + 1
     record_cap = parse_record_cap(context.context)
     link_scale = parse_link_scale(context.context)
     reformulate = parse_reformulate(context.context)
@@ -2229,7 +2293,7 @@ def run_search(
     # written, then counts what the queries find as each comes back.
     # Option searches (options scoping's targeted scopes) publish no query
     # frames: only the run the user started shows its queries.
-    live = _LiveSearch(round_index, publish_queries=not _is_option_search(conn, context.scope_id))
+    live = _LiveSearch(round_index, publish_queries=not option_search)
     live.writing_queries()
 
     usage_totals = UsageAccumulator()
@@ -2347,27 +2411,39 @@ def run_search(
     if scope_wire_params is not None and local_filters:
         scope_wire_params["semantic_local_filters"] = local_filters
 
-    counts = acquire.acquire_sources(
-        conn,
-        task_id=task_id,
-        run_id=run_id,
-        context=context,
-        backends=backends,
-        embedder=embedder,
-        executed_calls=executed,
-        pools=pools,
-        # The cap cuts the ranked list; records the ranking left out never fill it.
-        # A directive `record_cap` (the options-scoping baseline, longlist and
-        # option searches) is one fixed target for both backends.
-        caps={
-            "openalex": min(record_cap or constants["papers_cap"], ranked_count.get("openalex", 0)),
-            "overton": min(record_cap or constants["policy_cap"], ranked_count.get("overton", 0)),
-        },
-        depth=depth,
-        scope_wire_params=scope_wire_params,
-        search_guidance=guidance,
-        round_index=round_index,
-        search_found=live.found,
+    def save_sources(conn: Connection) -> dict[str, Any]:
+        counts = acquire.acquire_sources(
+            conn,
+            task_id=task_id,
+            run_id=run_id,
+            context=context,
+            backends=backends,
+            embedder=embedder,
+            embed=False,
+            executed_calls=executed,
+            pools=pools,
+            # The cap cuts the ranked list; records the ranking left out never fill it.
+            # A directive `record_cap` (the options-scoping baseline, longlist and
+            # option searches) is one fixed target for both backends.
+            caps={
+                "openalex": min(
+                    record_cap or constants["papers_cap"], ranked_count.get("openalex", 0)
+                ),
+                "overton": min(
+                    record_cap or constants["policy_cap"], ranked_count.get("overton", 0)
+                ),
+            },
+            depth=depth,
+            scope_wire_params=scope_wire_params,
+            search_guidance=guidance,
+            round_index=round_index,
+            search_found=live.found,
+        )
+        return counts
+
+    counts = io.write_item(save_sources)
+    counts["embed"] = acquire.embed_acquired(
+        io.ingest_connect, context=context, embedder=embedder, task_id=task_id, run_id=run_id
     )
     legs = {name: summaries.get(name, _LegSummary()) for name in names}
     counts["search"] = {

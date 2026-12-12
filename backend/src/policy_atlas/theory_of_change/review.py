@@ -18,6 +18,7 @@ import structlog
 from sqlalchemy import func, select
 from sqlalchemy.engine import Connection, Engine, Row
 
+from policy_atlas.core import events
 from policy_atlas.core.hashing import content_hash
 from policy_atlas.core.schema import event_log, runs, toc_proposal
 from policy_atlas.runtime.capability_registry import (
@@ -185,6 +186,9 @@ def report_stale(conn: Connection, task_id: uuid.UUID) -> bool:
     Returns:
         ``False`` when there is no report.
     """
+    def by_reader(payload: dict[str, Any]) -> bool:
+        return payload.get("step") in _READER_STEPS and payload.get(store.LAYOUT_KEY) is not True
+
     report_run = conn.execute(
         select(event_log.c.run_id)
         .where(event_log.c.task_id == task_id)
@@ -218,7 +222,11 @@ def report_stale(conn: Connection, task_id: uuid.UUID) -> bool:
         .where(event_log.c.payload[store.LAYOUT_KEY].as_boolean().is_not(True))
         .limit(1)
     ).first()
-    return changed is not None
+    # A change this transaction has not written yet comes after every written event.
+    return changed is not None or any(
+        by_reader(entry["payload"])
+        for entry in events.unwritten(conn, task_id, [store.TOC_CHANGED_EVENT])
+    )
 
 
 def _report(conn: Connection, task_id: uuid.UUID) -> dict[str, Any] | None:

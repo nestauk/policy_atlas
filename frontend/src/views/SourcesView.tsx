@@ -4,7 +4,7 @@ import { useParams, useSearchParams } from "react-router";
 import { useApiClient, useCoverage, useLonglist, useEvidence, useFindings, useLandscape, useTask, useSourceDossier, useSourceRecords } from "../api/queries";
 import type { components } from "../api/gen/types";
 import { track } from "../lib/analytics";
-import { errorCode } from "../lib/errors";
+import { apiError, errorCode } from "../lib/errors";
 import { feedbackEnabled } from "../lib/feedback";
 import { Figures } from "../lib/figures";
 import { safeHref } from "../lib/safeHref";
@@ -68,13 +68,13 @@ import { MissingPaperPrompt, ScreeningOverrideButton } from "./feedback/MissingP
 import { StrengthFlag } from "./feedback/StrengthFlag";
 import { usePublicView } from "./publicView";
 import { isScoping } from "./scopingActivity";
-import { isFinished } from "./workspace/runProgress";
 import { normaliseGeographies } from "../ui/charts/EvidenceDistributionChart";
 import "./sources.css";
 import { formatCount } from "../lib/format";
 import { LIST_CONTROL_CLASS, ListEmpty, ListError } from "../ui/brand/list/ListStates";
 import { ListFootRow, Pagination } from "../ui/brand/list/ListFoot";
 import { ExternalLink } from "../ui/brand/ExternalLink";
+import { hasResult, runInProgress } from "../ui/brand/taskStatus";
 
 const STATUS_FILTERS = [
   { key: "all", label: "All" },
@@ -120,9 +120,9 @@ export function SourcesView() {
   // once screening has finished. Before that the screened-in set is empty or
   // partial, so the default is All.
   const screened = stream.run !== null
-    ? isFinished(stream.run.status) ||
+    ? hasResult(stream.run.status) ||
       stream.stages.some((entry) => entry.stage === "screen" && entry.status === "completed")
-    : task.data?.latest_run?.status !== "running" && task.data?.latest_run?.status !== "paused";
+    : !runInProgress(task.data?.latest_run?.status);
   const statusFilter =
     STATUS_FILTERS.find((filter) => filter.key === requestedStatus)?.key ??
     (screened || isScoping(task.data) ? "Included" : "all");
@@ -234,7 +234,8 @@ export function SourcesView() {
     feedsSources(live),
   );
   const firstPaintDone = useFirstPaintDone(evidence.data !== undefined, `${taskId}?${viewKey}`);
-  useLiveRefetch(feedsSources(live), () => {
+  // The stream's ticks refresh these while it is connected.
+  useLiveRefetch(feedsSources(live) && stream.connectionStatus !== "connected", () => {
     void evidence.refetch();
     void landscape.refetch();
   });
@@ -941,10 +942,10 @@ function DownloadSourcesButton({ taskId, taskName }: { taskId: string; taskName?
       // ponytail: offset pagination, no snapshot — a source arriving mid-download
       // can shift pages; add a cursor if downloads during active runs matter.
       for (let page = 1; ; page += 1) {
-        const { data, error } = await client.GET("/api/v1/tasks/{task_id}/evidence", {
+        const { data, error, response } = await client.GET("/api/v1/tasks/{task_id}/evidence", {
           params: { path: { task_id: taskId }, query: { page, page_size: 200 } },
         });
-        if (data === undefined) throw error;
+        if (data === undefined) throw apiError(error, response);
         rows.push(...data.data);
         if (page * data.pagination.page_size >= data.pagination.total_items) break;
       }

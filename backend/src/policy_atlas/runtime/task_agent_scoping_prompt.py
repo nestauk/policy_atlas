@@ -47,7 +47,7 @@ from __future__ import annotations
 import json
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.core.prompt_fields import sanitize_prompt_field
@@ -869,7 +869,7 @@ def build_scoping_messages(
     *,
     linked_context: list[LinkedTaskContext] | None = None,
     baseline_state: str = "no baseline built yet",
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the scoping Task Agent prompt as a message array.
 
     Layout (prompting.md rule 3): system instructions, then the fenced
@@ -892,12 +892,12 @@ def build_scoping_messages(
             being built".
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     bounded = turns[-PLANNER_HISTORY_TURNS_MAX:]
     draft_json = json.dumps(previous_draft, ensure_ascii=False)
     state = sanitize_prompt_field(baseline_state, max_chars=PLANNER_TURN_MAX)
-    messages: list[ChatCompletionMessageParam] = [
+    messages: list[EasyInputMessageParam] = [
         {"role": "system", "content": TASK_AGENT_SCOPING_SYSTEM_PROMPT},
     ]
     linked = render_linked_context(linked_context or [])

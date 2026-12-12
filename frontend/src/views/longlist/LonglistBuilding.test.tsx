@@ -43,7 +43,7 @@ function renderBuilding(
     state.run = { id: "w", status: "running", startedAt: "2026-11-05T10:00:00Z" };
     state.stages = [{ stage: stage.key as never, label: stage.label, status: "started", startedAt: "2026-11-05T10:00:00Z" }];
     if (stage.activity) {
-      state.liveness = { [stage.key]: { activity: stage.activity, heartbeat: false, dropped: 0, occurredAt: new Date().toISOString() } };
+      state.liveness = { [stage.key]: { activity: stage.activity, heartbeat: false, occurredAt: new Date().toISOString() } };
     }
   }
   Object.assign(state, named);

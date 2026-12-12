@@ -26,7 +26,12 @@ from sqlalchemy.pool import NullPool
 from structlog.testing import capture_logs
 
 from policy_atlas.core.schema import chunk as chunk_table
-from policy_atlas.core.schema import chunk_embedding, source_snapshot, task_source_snapshot
+from policy_atlas.core.schema import (
+    chunk_embedding,
+    runs,
+    source_snapshot,
+    task_source_snapshot,
+)
 from policy_atlas.evidence_search.sourcing.ingest_full_text import FetchResult
 from policy_atlas.evidence_search.sourcing.ingest_queue import new_message
 from policy_atlas.ops import ingest_worker
@@ -34,7 +39,7 @@ from tests.evidence_search.sourcing.test_ingest_full_text import (
     _ScriptedFetcher,
     _seed_relevant_acquired,
 )
-from tests.helpers import delete_task_data, seed_scope, seed_task_and_run
+from tests.helpers import delete_task_data, seed_scope, seed_task_and_run, seed_walk
 
 
 class _PgError(Exception):
@@ -173,6 +178,32 @@ def test_ingested_then_a_redelivery_is_not_queued(engine: Engine, use_worker: An
         [done] = [e for e in logs if e["event"] == "ingest_worker.done"]
         assert done["resolution"] == "not_queued"
         assert doc.row(engine).full_text_snapshot_id == row.full_text_snapshot_id
+    finally:
+        _cleanup(engine, doc, [body])
+
+
+def test_the_log_lines_carry_the_trace_id_of_the_run_the_step_belongs_to(
+    engine: Engine, use_worker: Any
+) -> None:
+    """The step sits in a child walk; the trace id is the parentless walk's id."""
+    body = _body_text()
+    doc = _Doc(engine, FetchResult(status="ok", content_type="text/plain", body=body))
+    try:
+        with _committed(engine) as c:
+            root = seed_walk(c, doc.task_id, capability="evidence_search", status="running")
+            child = seed_walk(
+                c, doc.task_id, capability="evidence_search", status="running",
+                parent=root.walk_id,
+            )
+            c.execute(
+                runs.update().where(runs.c.run_id == doc.run_id)
+                .values(capability_run_id=child.walk_id)
+            )
+        use_worker(doc.fetcher)
+        with capture_logs(processors=[structlog.contextvars.merge_contextvars]) as logs:
+            assert ingest_worker.handler(_event(doc.body, attempt=1), _Context()) == NO_FAILURES
+        [done] = [e for e in logs if e["event"] == "ingest_worker.done"]
+        assert done["trace_id"] == format(root.walk_id.int, "032x")
     finally:
         _cleanup(engine, doc, [body])
 

@@ -1,10 +1,12 @@
 """Synthesise component: terminal evidence artefact composition.
 
 This module owns the terminus component. It resolves optional upstream
-references, mints the artefact, proposes sections, runs the capped section
-agent loop, validates typed claims, judges cited/reasoning claims, performs the
-single bounded repair pass, writes the 001 substrate rows and finally writes the
-``synthesis_result`` roll-up as the last database statement.
+references, proposes sections, runs the capped section agent loop, validates
+typed claims, judges cited/reasoning claims and performs the single bounded
+repair pass, holding the report's rows in memory. It then saves the whole
+report (artefact, blocks, claims, citations and the ``synthesis_result``
+roll-up) in one short transaction, and writes the navigation summaries in the
+step's end transaction. No database connection is held during a model call.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ import json
 import re
 import uuid
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import cached_property
@@ -24,7 +26,7 @@ import structlog
 from sqlalchemy import case as sa_case
 from sqlalchemy import select as sa_select
 from sqlalchemy import update as sa_update
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection
 
 from policy_atlas.api.stage_vocabulary import activity
 from policy_atlas.core import liveness
@@ -74,6 +76,8 @@ from policy_atlas.evidence_search.synthesis.grounding_judge import (
 )
 from policy_atlas.evidence_search.synthesis.live_citations import (
     ReferenceNumbering,
+    SavedIds,
+    saved_ids,
     source_names,
 )
 from policy_atlas.evidence_search.synthesis.section_prompt import (
@@ -121,12 +125,12 @@ from policy_atlas.evidence_search.synthesis.synthesis_tools import (
     SYNTH_CHUNK_CHAR_BUDGET,
     SYNTH_CHUNK_TOP_K,
     ChunkRetriever,
+    ConnectionFactory,
     MalformedEmissionError,
     PassThroughChunkReranker,
     SynthesisDirectiveError,
     ToolExchange,
     available_lookup_kinds,
-    borrowed_connection,
     build_retrieval_scope,
     build_section_tools,
     chunk_text_basis_case,
@@ -142,6 +146,7 @@ from policy_atlas.evidence_search.synthesis.synthesis_tools import (
     source_labelling,
 )
 from policy_atlas.runtime.progress import INTRO_SECTION_LINE, ProgressEmitter
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -354,22 +359,18 @@ class SynthesiseFailure(Exception):
 
     Attributes:
         error: Short reason code/message safe for event-log persistence.
-        blocks_written: Block ids already persisted before the failure.
     """
 
     error: str
-    blocks_written: list[str]
 
-    def __init__(self, error: str, *, blocks_written: list[str] | None = None) -> None:
+    def __init__(self, error: str) -> None:
         """Create a synthesis failure.
 
         Args:
             error: Short reason code/message, never raw provider response bodies.
-            blocks_written: Already-persisted block ids, if any.
         """
         super().__init__(error)
         self.error = error
-        self.blocks_written = list(blocks_written or [])
 
 
 @dataclass(frozen=True)
@@ -4101,8 +4102,40 @@ def _annotation_payload(claim: ClaimDraft, substrate: SubstrateView) -> dict[str
     return payload
 
 
+class _ReportRows:
+    """The report's blocks, claims and citations, held in memory until the whole report is saved.
+
+    Sections are written one after another with model calls between them, so
+    their rows wait here; :meth:`save` writes them all in one short
+    transaction, after the artefact row and before the roll-up.
+    """
+
+    def __init__(self) -> None:
+        self.blocks: list[dict[str, Any]] = []
+        self.units: list[dict[str, Any]] = []
+        self.annotations: list[dict[str, Any]] = []
+        self.citations: list[dict[str, Any]] = []
+
+    def saved_ids(self, block_id: str) -> SavedIds:
+        """The ids one section's citations and claims will be saved under."""
+        return saved_ids(
+            block_id, units=self.units, annotations=self.annotations, citations=self.citations
+        )
+
+    def save(self, conn: Connection) -> None:
+        """Write every held row on ``conn`` (the artefact row must be written first)."""
+        for table, rows in (
+            (block, self.blocks),
+            (addressable_unit, self.units),
+            (annotation, self.annotations),
+            (citation_table, self.citations),
+        ):
+            if rows:
+                conn.execute(table.insert(), rows)
+
+
 def _write_section(
-    conn: Connection,
+    rows: _ReportRows,
     *,
     artefact_id: uuid.UUID,
     prose: str,
@@ -4115,15 +4148,13 @@ def _write_section(
     # addressable unit locates its bound span, and unit.content == prose[span].
     content = prose
     block_id = uuid.uuid4()
-    conn.execute(
-        block.insert().values(
-            block_id=block_id,
-            artefact_id=artefact_id,
-            content=content,
-            content_hash=content_hash(content),
-            created_at=created_at,
-        )
-    )
+    block_row = {
+        "block_id": block_id,
+        "artefact_id": artefact_id,
+        "content": content,
+        "content_hash": content_hash(content),
+        "created_at": created_at,
+    }
     unit_rows: list[dict[str, Any]] = []
     annotation_rows: list[dict[str, Any]] = []
     citation_rows: list[dict[str, Any]] = []
@@ -4198,11 +4229,11 @@ def _write_section(
                 "created_at": created_at,
             }
         )
-    if unit_rows:
-        conn.execute(addressable_unit.insert(), unit_rows)
-        conn.execute(annotation.insert(), annotation_rows)
-    if citation_rows:
-        conn.execute(citation_table.insert(), citation_rows)
+    # Held only once the whole section is valid: a failure above adds nothing.
+    rows.blocks.append(block_row)
+    rows.units.extend(unit_rows)
+    rows.annotations.extend(annotation_rows)
+    rows.citations.extend(citation_rows)
     return str(block_id)
 
 
@@ -4582,7 +4613,7 @@ def _gap_restatement_seeds(ledger: Sequence[Mapping[str, Any]]) -> list[dict[str
 
 
 def _key_findings_pass(
-    conn: Connection,
+    rows: _ReportRows,
     *,
     artefact_id: uuid.UUID,
     intent: str,
@@ -4708,7 +4739,7 @@ def _key_findings_pass(
     )
     usage_totals.add_payload(section_usage)
     block_id = _write_section(
-        conn,
+        rows,
         artefact_id=artefact_id,
         prose=final_prose,
         claims=claims,
@@ -4998,7 +5029,7 @@ def _ground_case_study_card(
 
 
 def _case_studies_pass(
-    conn: Connection,
+    rows: _ReportRows,
     *,
     artefact_id: uuid.UUID,
     intent: str,
@@ -5137,7 +5168,7 @@ def _case_studies_pass(
     )
 
     block_id = _write_section(
-        conn,
+        rows,
         artefact_id=artefact_id,
         prose=final_prose,
         claims=claims,
@@ -5427,7 +5458,7 @@ def _write_full_report_intro(
 
 
 def synthesise_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -5440,8 +5471,23 @@ def synthesise_scope(
 ) -> dict[str, Any]:
     """Run the synthesise component for one evidence scope.
 
+    In three parts, none of which holds a database connection during a model
+    call:
+
+    1. The report: short reads, then the section, key-findings, case-studies,
+       notes and introduction calls, with every row held in memory; then one
+       short transaction saves the artefact, its blocks, claims and citations
+       and the ``synthesis_result`` roll-up together.
+    2. The navigation summaries: short reads of the saved report, then the
+       summary calls.
+    3. The summaries are written in the step's end transaction.
+
+    A try that runs again in the same slot after a stop (a killed worker)
+    finds the report its slot already saved, writes no second one and makes
+    no report call again; it only writes the summaries.
+
     Args:
-        conn: Open database connection; all writes use its active transaction.
+        io: The step's database access.
         task_id: Owning task.
         run_id: Current run id.
         context: Scope and optional upstream references.
@@ -5449,37 +5495,102 @@ def synthesise_scope(
         grounding_judge_backend: Grounding judge backend.
         embedding_backend: Embedding backend for chunk search.
         chunk_reranker: Optional chunk reranker; defaults to pass-through.
-        progress_emitter: Optional independently-transactional presentation
-            event emitter. It never writes through ``conn``.
+        progress_emitter: Optional presentation event emitter; each of its
+            events is a short transaction of its own.
 
     Returns:
-        Component summary for ``component.completed``.
+        Component summary for ``component.completed``: the report's summary,
+        with ``usage_totals`` covering the summary calls too and
+        ``summary_usage_totals`` the summary calls alone.
 
     Raises:
-        SynthesiseFailure: Structural/backend failure. Roll-up is never written
-            on failure; post-block failures carry already-written block ids.
+        SynthesiseFailure: Structural/backend failure. Nothing of the report
+            is saved on failure.
     """
-    # Loud before any write: a same-run re-execution must fail while the
-    # transaction is still healthy so the failure event can persist. The
-    # uq_synr_scope_run unique stays as the concurrent-writer backstop.
-    existing_rollup = conn.execute(
-        sa_select(synthesis_result.c.run_id).where(
-            synthesis_result.c.evidence_scope_id == context.scope_id,
-            synthesis_result.c.run_id == run_id,
+    with io.read() as conn:
+        # Loud before any write: a same-run re-execution must fail.
+        # The uq_synr_scope_run unique stays as the concurrent-writer backstop.
+        rerun = conn.execute(
+            sa_select(synthesis_result.c.run_id).where(
+                synthesis_result.c.evidence_scope_id == context.scope_id,
+                synthesis_result.c.run_id == run_id,
+            )
+        ).first()
+        if rerun is not None:
+            raise SynthesiseFailure(
+                f"same_run_reexecution: synthesis_result already exists for "
+                f"scope {context.scope_id} run {run_id}"
+            )
+        saved = conn.execute(
+            sa_select(synthesis_result).where(
+                synthesis_result.c.task_id == task_id,
+                synthesis_result.c.run_id.in_(io.slot_runs()),
+            )
+        ).first()
+    if saved is not None:
+        report_run_id = saved.run_id
+        summary = _saved_report_summary(saved)
+    else:
+        report_run_id = run_id
+        summary = _write_report(
+            io,
+            task_id=task_id,
+            run_id=run_id,
+            context=context,
+            synthesis_backend=synthesis_backend,
+            grounding_judge_backend=grounding_judge_backend,
+            embedding_backend=embedding_backend,
+            chunk_reranker=chunk_reranker,
+            progress_emitter=progress_emitter,
         )
-    ).first()
-    if existing_rollup is not None:
-        raise SynthesiseFailure(
-            f"same_run_reexecution: synthesis_result already exists for "
-            f"scope {context.scope_id} run {run_id}"
-        )
+    accounting, write = summarise_report(
+        io.read, task_id=task_id, run_id=report_run_id, synthesis_backend=synthesis_backend
+    )
+    io.at_end(write)
+    usage = UsageAccumulator()
+    usage.add_payload(summary["usage_totals"])
+    usage.add_payload(accounting["usage_totals"])
+    summary["usage_totals"] = usage.payload()
+    summary["summary_usage_totals"] = accounting["usage_totals"]
+    return summary
+
+
+def _saved_report_summary(row: Any) -> dict[str, Any]:
+    """The component summary of a report an earlier try of this slot saved.
+
+    Its calls were that try's: this try's usage starts at zero.
+    """
+    provenance = row.synthesis_provenance
+    return {
+        "artefact_id": str(row.artefact_id),
+        "section_count": len(provenance["section_set"]["sections"]),
+        "counts": row.counts,
+        "flags": row.flags,
+        "substrate_profile": provenance["substrate_profile"],
+        "usage_totals": UsageAccumulator().payload(),
+    }
+
+
+def _write_report(
+    io: StepIO,
+    *,
+    task_id: uuid.UUID,
+    run_id: uuid.UUID,
+    context: SynthesiseContext,
+    synthesis_backend: SynthesisBackend,
+    grounding_judge_backend: GroundingJudgeBackend,
+    embedding_backend: Any,
+    chunk_reranker: Any,
+    progress_emitter: ProgressEmitter | None,
+) -> dict[str, Any]:
+    """Write the report and save it whole; see :func:`synthesise_scope`."""
     reranker = chunk_reranker if chunk_reranker is not None else PassThroughChunkReranker()
     # The backend's fallback counter lives for the whole process (one backend
     # serves every run), so this run's count is the difference at the rollup.
     # ponytail: two synthesis runs at once in one process can each count the
     # other's fallback; counting inside the loop's own accounting is the upgrade.
     fallbacks_before = getattr(synthesis_backend, "stream_fallbacks", 0)
-    blocks_written: list[str] = []
+    block_ids: list[str] = []
     call_counts = {
         "proposal": 0,
         "proposal_repair": 0,
@@ -5502,113 +5613,107 @@ def synthesise_scope(
         "full_report_intro": 0,
     }
     usage_totals = UsageAccumulator()
-    refs = _resolve_references(conn, task_id=task_id, context=context)
-    corpus = _load_corpus_profile(conn, task_id=task_id, scope_id=context.scope_id)
-    if not refs.any_resolved() and corpus.screened_docs == 0:
-        raise SynthesiseFailure("no_groundable_substrate")
+    with io.read() as conn:
+        refs = _resolve_references(conn, task_id=task_id, context=context)
+        corpus = _load_corpus_profile(conn, task_id=task_id, scope_id=context.scope_id)
+        if not refs.any_resolved() and corpus.screened_docs == 0:
+            raise SynthesiseFailure("no_groundable_substrate")
 
-    selected_tss_id_strings = _selected_tss_ids(refs.selection_row)
-    selected_tss_ids = {uuid.UUID(tss_id) for tss_id in selected_tss_id_strings}
-    group_ids_for_directive = None
-    grouping_summary = _grouping_summary(refs.grouping_row)
-    if grouping_summary is not None:
-        group_ids_for_directive = {
-            str(group["group_id"])
-            for group in grouping_summary["groups"]
-            if isinstance(group.get("group_id"), str)
-        }
-    try:
-        directive = parse_synthesis_directive(
-            context.context, grouping_group_ids=group_ids_for_directive
-        )
-    except SynthesisDirectiveError as exc:
-        raise SynthesiseFailure(f"synthesis_directive_invalid: {exc}") from exc
+        selected_tss_id_strings = _selected_tss_ids(refs.selection_row)
+        selected_tss_ids = {uuid.UUID(tss_id) for tss_id in selected_tss_id_strings}
+        group_ids_for_directive = None
+        grouping_summary = _grouping_summary(refs.grouping_row)
+        if grouping_summary is not None:
+            group_ids_for_directive = {
+                str(group["group_id"])
+                for group in grouping_summary["groups"]
+                if isinstance(group.get("group_id"), str)
+            }
+        try:
+            directive = parse_synthesis_directive(
+                context.context, grouping_group_ids=group_ids_for_directive
+            )
+        except SynthesisDirectiveError as exc:
+            raise SynthesiseFailure(f"synthesis_directive_invalid: {exc}") from exc
 
-    retrieval_scope = None
-    retriever: ChunkRetriever | None = None
-    if corpus.screened_docs > 0:
-        # Searches read through this run's own connection: inside
-        # the component transaction, like every other read here.
-        retrieval_scope = build_retrieval_scope(
+        retrieval_scope = None
+        retriever: ChunkRetriever | None = None
+        if corpus.screened_docs > 0:
+            # Each search is one short read of its own.
+            retrieval_scope = build_retrieval_scope(
+                conn,
+                task_id=task_id,
+                scope_id=context.scope_id,
+                selected_tss_ids=selected_tss_ids,
+                connect=io.read,
+            )
+            retriever = ChunkRetriever(
+                retrieval_scope,
+                embedder=embedding_backend,
+                directive=directive,
+                reranker=reranker,
+                selection_reference_resolved=refs.selection_run_id is not None,
+            )
+
+        selected_tss_ids_str = {str(item) for item in selected_tss_ids}
+        chunk_by_id, chunks_by_tss_id, chunk_bases = _load_screened_chunks(
             conn,
             task_id=task_id,
             scope_id=context.scope_id,
-            selected_tss_ids=selected_tss_ids,
-            connect=borrowed_connection(conn),
+            selected_tss_ids=selected_tss_ids_str,
+            appraised_tss_ids=corpus.appraised_tss_ids,
         )
-        retriever = ChunkRetriever(
-            retrieval_scope,
-            embedder=embedding_backend,
-            directive=directive,
-            reranker=reranker,
-            selection_reference_resolved=refs.selection_run_id is not None,
+        # ADR 0023: this run's relevance marks, read run-scoped from the
+        # extraction provenance. Empty when the run carried no emphasis / the
+        # annotator failed open. Threaded into every finding surface so member
+        # findings and query_findings results carry the mark; the priority block
+        # renders only when marks are present.
+        relevance_annotations = _relevance_annotations(refs.extraction_row)
+        priority_block_active = bool(relevance_annotations)
+        finding_by_id, icf_finding_by_id, icf_profile_available, finding_bases = _load_findings(
+            conn,
+            task_id=task_id,
+            extraction_row=refs.extraction_row,
+            relevance_annotations=relevance_annotations,
         )
-
-    selected_tss_ids_str = {str(item) for item in selected_tss_ids}
-    chunk_by_id, chunks_by_tss_id, chunk_bases = _load_screened_chunks(
-        conn,
-        task_id=task_id,
-        scope_id=context.scope_id,
-        selected_tss_ids=selected_tss_ids_str,
-        appraised_tss_ids=corpus.appraised_tss_ids,
-    )
-    # ADR 0023: this run's relevance marks, read run-scoped from the
-    # extraction provenance. Empty when the run carried no emphasis / the
-    # annotator failed open. Threaded into every finding surface so member
-    # findings and query_findings results carry the mark; the priority block
-    # renders only when marks are present.
-    relevance_annotations = _relevance_annotations(refs.extraction_row)
-    priority_block_active = bool(relevance_annotations)
-    finding_by_id, icf_finding_by_id, icf_profile_available, finding_bases = _load_findings(
-        conn,
-        task_id=task_id,
-        extraction_row=refs.extraction_row,
-        relevance_annotations=relevance_annotations,
-    )
-    group_doc_ids_by_group_id = _group_doc_ids_by_group_id(
-        grouping_summary,
-        {**finding_by_id, **icf_finding_by_id},
-    )
-    basis_by_snapshot = {**chunk_bases, **finding_bases}
-    coverage_records = _load_coverage_records(
-        conn, task_id=task_id, scope_id=context.scope_id
-    )
-    substrate = SubstrateView(
-        characterisation=_characterisation_summary(refs.characterisation_row),
-        selection=_selection_summary(refs.selection_row),
-        extraction=_extraction_summary(refs.extraction_row),
-        grouping=_grouping_summary(refs.grouping_row),
-        corpus=corpus,
-        coverage_records=coverage_records,
-        chunk_by_id=chunk_by_id,
-        chunks_by_tss_id=chunks_by_tss_id,
-        finding_by_id=finding_by_id,
-        icf_finding_by_id=icf_finding_by_id,
-        icf_profile_available=icf_profile_available,
-        basis_by_snapshot_id=basis_by_snapshot,
-        selected_tss_ids=selected_tss_ids_str,
-    )
-    summaries = _substrate_summaries(refs, corpus)
-    section_substrate = {
-        key: value for key, value in summaries.items() if key != "corpus"
-    }
-    corpus_summary = summaries.get("corpus", {})
+        group_doc_ids_by_group_id = _group_doc_ids_by_group_id(
+            grouping_summary,
+            {**finding_by_id, **icf_finding_by_id},
+        )
+        basis_by_snapshot = {**chunk_bases, **finding_bases}
+        coverage_records = _load_coverage_records(
+            conn, task_id=task_id, scope_id=context.scope_id
+        )
+        substrate = SubstrateView(
+            characterisation=_characterisation_summary(refs.characterisation_row),
+            selection=_selection_summary(refs.selection_row),
+            extraction=_extraction_summary(refs.extraction_row),
+            grouping=_grouping_summary(refs.grouping_row),
+            corpus=corpus,
+            coverage_records=coverage_records,
+            chunk_by_id=chunk_by_id,
+            chunks_by_tss_id=chunks_by_tss_id,
+            finding_by_id=finding_by_id,
+            icf_finding_by_id=icf_finding_by_id,
+            icf_profile_available=icf_profile_available,
+            basis_by_snapshot_id=basis_by_snapshot,
+            selected_tss_ids=selected_tss_ids_str,
+        )
+        summaries = _substrate_summaries(refs, corpus)
+        section_substrate = {
+            key: value for key, value in summaries.items() if key != "corpus"
+        }
+        corpus_summary = summaries.get("corpus", {})
+        capability_run_id = conn.execute(
+            sa_select(runs.c.capability_run_id)
+            .where(runs.c.run_id == run_id)
+            .where(runs.c.task_id == task_id)
+        ).scalar_one_or_none()
 
     created_at = datetime.now(UTC)
     artefact_id = uuid.uuid4()
-    conn.execute(
-        artefact.insert().values(
-            artefact_id=artefact_id,
-            task_id=task_id,
-            capability_run_id=conn.execute(
-                sa_select(runs.c.capability_run_id)
-                .where(runs.c.run_id == run_id)
-                .where(runs.c.task_id == task_id)
-            ).scalar_one_or_none(),
-            title=derive_artefact_title(context.intent),
-            created_at=created_at,
-        )
-    )
+    # The report's rows wait here until it is saved whole.
+    rows = _ReportRows()
 
     proposal_normalisations: list[str] = []
     if directive.sections is not None:
@@ -5629,7 +5734,6 @@ def synthesise_scope(
                 # construction (never raw response bodies) — carry them: the
                 # failure event is the only diagnosable record.
                 f"{type(exc).__name__}: {str(exc)[:200]}",
-                blocks_written=blocks_written,
             ) from exc
         grouping_group_ids = substrate.grouping_group_ids if substrate.grouping else None
         sections, reasons, proposal_normalisations = _validate_sections(
@@ -5650,7 +5754,6 @@ def synthesise_scope(
             except RuntimeError as exc:
                 raise SynthesiseFailure(
                     f"{type(exc).__name__}: {str(exc)[:200]}",
-                    blocks_written=blocks_written,
                 ) from exc
             sections, reasons, proposal_normalisations = _validate_sections(
                 repaired,
@@ -5663,7 +5766,6 @@ def synthesise_scope(
                     # failure event is the only diagnosable record of WHY the
                     # bounded repair could not converge.
                     "section_proposal_invalid: " + "; ".join(reasons)[:600],
-                    blocks_written=blocks_written,
                 )
         if proposal_normalisations:
             log.info(
@@ -5702,22 +5804,24 @@ def synthesise_scope(
     groups_unsectioned_by_facet = _groups_unsectioned_by_facet(substrate, assigned_groups)
     groups_unsectioned = sum(groups_unsectioned_by_facet.values())
 
-    findings_reader = (
-        make_findings_reader(
-            conn,
-            task_id=task_id,
-            extraction_run_id=refs.extraction_run_id,
-            evidence_scope_id=context.scope_id,
-            grouping_groups=cast("list[dict[str, Any]]", grouping_summary["groups"])
-            if grouping_summary is not None
-            else None,
-            relevance_annotations=relevance_annotations,
+    with io.read() as conn:
+        findings_reader = (
+            make_findings_reader(
+                conn,
+                task_id=task_id,
+                extraction_run_id=refs.extraction_run_id,
+                evidence_scope_id=context.scope_id,
+                grouping_groups=cast("list[dict[str, Any]]", grouping_summary["groups"])
+                if grouping_summary is not None
+                else None,
+                relevance_annotations=relevance_annotations,
+            )
+            if refs.extraction_run_id is not None
+            else None
         )
-        if refs.extraction_run_id is not None
-        else None
-    )
+
     lookup_reader = make_lookup_reader(
-        conn,
+        io.read,
         task_id=task_id,
         scope_id=context.scope_id,
         characterisation_run_id=refs.characterisation_run_id,
@@ -5754,10 +5858,10 @@ def synthesise_scope(
     repair_count_mismatch_any = False
     repair_unparseable_any = False
 
-    source_labeller = make_source_labeller(conn, task_id=task_id)
+    source_labeller = make_source_labeller(io.read, task_id=task_id)
     # Each completed section carries its citations, with
     # the reference numbers the saved report will give them.
-    reference_numbering = ReferenceNumbering(conn, task_id=task_id)
+    reference_numbering = ReferenceNumbering(io.read, task_id=task_id)
     # What each id the sections could cite is from, so the key
     # findings' streamed citations can be marked (they run transcript-free).
     kf_sources: tuple[dict[str, tuple[str, str | None]], dict[str, tuple[str, str | None]]] = (
@@ -5850,10 +5954,10 @@ def synthesise_scope(
                 )
             usage_totals.add_payload(loop_result["usage_totals"])
         except RuntimeError as exc:
-            raise SynthesiseFailure(type(exc).__name__, blocks_written=blocks_written) from exc
+            raise SynthesiseFailure(type(exc).__name__) from exc
         call_counts["section_turns"] += int(loop_result["turns_used"])
         if _generation_call_count(call_counts) > budget_max:
-            raise SynthesiseFailure("budget_exceeded", blocks_written=blocks_written)
+            raise SynthesiseFailure("budget_exceeded")
         transcript = loop_result["transcript"]
         ids = gathered_ids(transcript)
         citable_finding_ids = member_finding_ids | ids["finding_ids"]
@@ -5897,16 +6001,16 @@ def synthesise_scope(
             usage_totals.add_payload(section_usage)
         except SynthesiseFailure as exc:
             raise SynthesiseFailure(
-                exc.error, blocks_written=blocks_written or exc.blocks_written
+                exc.error
             ) from exc
         except RuntimeError as exc:
-            raise SynthesiseFailure(type(exc).__name__, blocks_written=blocks_written) from exc
+            raise SynthesiseFailure(type(exc).__name__) from exc
         for phase, count in section_call_counts.items():
             call_counts[phase] += count
         if _generation_call_count(call_counts) > budget_max:
-            raise SynthesiseFailure("budget_exceeded", blocks_written=blocks_written)
+            raise SynthesiseFailure("budget_exceeded")
         block_id = _write_section(
-            conn,
+            rows,
             artefact_id=artefact_id,
             prose=final_prose,
             claims=claims,
@@ -5914,14 +6018,15 @@ def synthesise_scope(
             substrate=substrate,
             created_at=created_at,
         )
-        blocks_written.append(block_id)
-        section_citations = reference_numbering.citations(claims, block_id=block_id)
+        block_ids.append(block_id)
+        section_saved = rows.saved_ids(block_id)
+        section_citations = reference_numbering.citations(claims, saved=section_saved)
         if progress_emitter is not None:
             progress_emitter.section_completed(
                 section_index,
                 prose=final_prose,
                 citations=section_citations,
-                claims=reference_numbering.claim_verdicts(claims, block_id=block_id),
+                claims=reference_numbering.claim_verdicts(claims, saved=section_saved),
             )
         total_chunk_rejections += accounting.chunk_claims_rejected
         total_structural_rejections += accounting.claims_rejected_structural
@@ -5977,7 +6082,7 @@ def synthesise_scope(
         # the sections' are.
         with source_labelling(source_labeller):
             key_findings_result = _key_findings_pass(
-                conn,
+                rows,
                 artefact_id=artefact_id,
                 intent=context.intent,
                 section_claim_groups=section_claim_groups,
@@ -5998,11 +6103,11 @@ def synthesise_scope(
             )
     except SynthesiseFailure as exc:
         raise SynthesiseFailure(
-            exc.error, blocks_written=blocks_written or exc.blocks_written
+            exc.error
         ) from exc
     except RuntimeError as exc:
         raise SynthesiseFailure(
-            type(exc).__name__, blocks_written=blocks_written
+            type(exc).__name__
         ) from exc
     call_counts["key_findings"] += int(key_findings_result.get("emission_calls", 0))
     usage_totals.add_payload(
@@ -6018,7 +6123,7 @@ def synthesise_scope(
         # Roll-up order is presentation order: the key-findings block leads.
         # Production order stays evidenced by provenance (written last).
         section_rollups.insert(0, key_findings_result["block_rollup"])
-        blocks_written.append(key_findings_result["block_id"])
+        block_ids.append(key_findings_result["block_id"])
         total_chunk_rejections += kf_accounting.chunk_claims_rejected
         total_structural_rejections += kf_accounting.claims_rejected_structural
         total_gap_degraded += kf_accounting.gap_claims_degraded
@@ -6037,16 +6142,13 @@ def synthesise_scope(
         all_claims.extend(kf_claims)
         key_findings_present = True
         key_findings_rollup = {"present": True}
-        kf_citations = reference_numbering.citations(
-            kf_claims, block_id=key_findings_result["block_id"]
-        )
+        kf_saved = rows.saved_ids(key_findings_result["block_id"])
+        kf_citations = reference_numbering.citations(kf_claims, saved=kf_saved)
         if progress_emitter is not None:
             progress_emitter.key_findings_completed(
                 prose=key_findings_result["prose"],
                 citations=kf_citations,
-                claims=reference_numbering.claim_verdicts(
-                    kf_claims, block_id=key_findings_result["block_id"]
-                ),
+                claims=reference_numbering.claim_verdicts(kf_claims, saved=kf_saved),
             )
     else:
         key_findings_rollup = {
@@ -6057,13 +6159,14 @@ def synthesise_scope(
             progress_emitter.key_findings_completed(prose="")
 
     # --- Case studies pass ---
-    doc_meta = _build_doc_meta(conn, task_id, substrate)
+    with io.read() as conn:
+        doc_meta = _build_doc_meta(conn, task_id, substrate)
     case_studies_rollup: dict[str, Any]
     if progress_emitter is not None:
         progress_emitter.case_studies_started()
     try:
         case_studies_result = _case_studies_pass(
-            conn,
+            rows,
             artefact_id=artefact_id,
             intent=context.intent,
             section_claim_groups=section_claim_groups,
@@ -6107,22 +6210,19 @@ def synthesise_scope(
         # Insert after key_findings when present
         kf_insert = 1 if key_findings_present else 0
         section_rollups.insert(kf_insert, case_studies_result["block_rollup"])
-        blocks_written.append(case_studies_result["block_id"])
+        block_ids.append(case_studies_result["block_id"])
         total_chunk_rejections += cs_accounting.chunk_claims_rejected
         total_structural_rejections += cs_accounting.claims_rejected_structural
         repair_path_taken = repair_path_taken or cs_accounting.repair_taken
         all_claims.extend(cs_claims)
         case_studies_rollup = {"present": True}
-        cs_citations = reference_numbering.citations(
-            cs_claims, block_id=case_studies_result["block_id"]
-        )
+        cs_saved = rows.saved_ids(case_studies_result["block_id"])
+        cs_citations = reference_numbering.citations(cs_claims, saved=cs_saved)
         if progress_emitter is not None:
             progress_emitter.case_studies_completed(
                 prose=case_studies_result["prose"],
                 citations=cs_citations,
-                claims=reference_numbering.claim_verdicts(
-                    cs_claims, block_id=case_studies_result["block_id"]
-                ),
+                claims=reference_numbering.claim_verdicts(cs_claims, saved=cs_saved),
             )
     else:
         case_studies_rollup = {
@@ -6137,14 +6237,14 @@ def synthesise_scope(
     mrs_notes: list[dict[str, Any]] = []
     try:
         top_sources = _ranked_top_sources(all_claims, substrate, doc_meta)
-        mrs_notes, mrs_note_calls, mrs_note_usage = _write_mrs_notes(
-            top_sources,
-            synthesis_backend,
-            names=source_names(
+        with io.read() as conn:
+            names = source_names(
                 conn,
                 task_id=task_id,
                 source_ids=[str(source["source_id"]) for source in top_sources],
-            ),
+            )
+        mrs_notes, mrs_note_calls, mrs_note_usage = _write_mrs_notes(
+            top_sources, synthesis_backend, names=names
         )
         call_counts["mrs_notes"] += mrs_note_calls
         usage_totals.add_payload(mrs_note_usage)
@@ -6302,25 +6402,42 @@ def synthesise_scope(
         repair_unparseable=repair_unparseable_any,
     )
 
-    conn.execute(
-        synthesis_result.insert().values(
-            synthesis_result_id=uuid.uuid4(),
-            task_id=task_id,
-            evidence_scope_id=context.scope_id,
-            run_id=run_id,
-            characterisation_run_id=refs.characterisation_run_id,
-            selection_run_id=refs.selection_run_id,
-            extraction_run_id=refs.extraction_run_id,
-            grouping_run_id=refs.grouping_run_id,
-            artefact_id=artefact_id,
-            synthesis_provenance=provenance,
-            blocks=section_rollups,
-            counts=counts,
-            flags=flags,
-            created_at=created_at,
+    # The whole report in one short transaction: a reader sees all of it or
+    # none of it, and a rerun of this slot finds it and does not write it again.
+    result_id = uuid.uuid4()
+
+    def save_report(conn: Connection) -> None:
+        conn.execute(
+            artefact.insert().values(
+                artefact_id=artefact_id,
+                task_id=task_id,
+                capability_run_id=capability_run_id,
+                title=derive_artefact_title(context.intent),
+                created_at=created_at,
+            )
         )
-    )
-    log.info("synthesise.completed", blocks_written=len(blocks_written), flags=flags)
+        rows.save(conn)
+        conn.execute(
+            synthesis_result.insert().values(
+                synthesis_result_id=result_id,
+                task_id=task_id,
+                evidence_scope_id=context.scope_id,
+                run_id=run_id,
+                characterisation_run_id=refs.characterisation_run_id,
+                selection_run_id=refs.selection_run_id,
+                extraction_run_id=refs.extraction_run_id,
+                grouping_run_id=refs.grouping_run_id,
+                artefact_id=artefact_id,
+                synthesis_provenance=provenance,
+                blocks=section_rollups,
+                counts=counts,
+                flags=flags,
+                created_at=created_at,
+            )
+        )
+
+    io.write_item(save_report)
+    log.info("synthesise.completed", blocks_written=len(block_ids), flags=flags)
     return {
         "artefact_id": str(artefact_id),
         "section_count": len(sections),
@@ -6334,32 +6451,63 @@ def synthesise_scope(
 SUMMARY_REGENERATE_CAP = 2
 
 
-def write_summaries_after_commit(
-    engine: Engine,
+def summarise_report(
+    read: ConnectionFactory,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
     synthesis_backend: SynthesisBackend,
-) -> dict[str, Any]:
-    """Write navigation summaries after the synthesise transaction commits.
+) -> tuple[dict[str, Any], Callable[[Connection], None]]:
+    """Write the navigation summaries of a saved report: one per block and one for the report.
 
-    Every summary operates over persisted raw prose and annotations, and every
-    status write owns a short transaction. This deliberately sits outside the
-    component transaction: provider or summary-storage failure cannot roll back
-    a grounded artefact or fail its run.
+    The saved prose and annotations are read in short reads; the writer and
+    judge calls run with no connection held. Nothing is written here: the
+    returned write saves each summary and its status, and the accounting under
+    ``synthesis_provenance.summaries``, in the caller's transaction. Each
+    status write runs in its own savepoint (a point inside the transaction that
+    a failure rolls back to), so a provider or summary-storage failure cannot
+    undo the report or fail its run. Any other failure of the pass is logged
+    and leaves the report without summaries.
 
     Args:
-        engine: Database engine used for independent summary transactions.
+        read: Opens one short read.
         task_id: Owning task.
-        run_id: Completed synthesise run.
+        run_id: The synthesise run that saved the report.
         synthesis_backend: Shared live or stub writer/judge seam.
 
     Returns:
-        Summary call/usage accounting suitable for the component event. Details
-        are persisted under ``synthesis_provenance.summaries``.
+        The summary call and usage accounting, and the write to run in the
+        step's end transaction.
     """
     try:
-        source = _summary_source(engine, task_id=task_id, run_id=run_id)
+        return _summarise(
+            read, task_id=task_id, run_id=run_id, synthesis_backend=synthesis_backend
+        )
+    except Exception as exc:  # noqa: BLE001 - summaries never fail synthesise
+        log.warning(
+            "synthesise.summaries_degraded",
+            task_id=str(task_id),
+            run_id=str(run_id),
+            error=type(exc).__name__,
+            exc_info=True,
+        )
+        return _empty_summary_accounting(source_error=False), _no_write
+
+
+def _no_write(conn: Connection) -> None:
+    del conn
+
+
+def _summarise(
+    read: ConnectionFactory,
+    *,
+    task_id: uuid.UUID,
+    run_id: uuid.UUID,
+    synthesis_backend: SynthesisBackend,
+) -> tuple[dict[str, Any], Callable[[Connection], None]]:
+    try:
+        with read() as conn, conn.begin_nested():
+            source = _summary_source(conn, task_id=task_id, run_id=run_id)
     except Exception as exc:  # noqa: BLE001 - summaries must never fail a run
         log.warning(
             "synthesise.summary_source_failed",
@@ -6367,13 +6515,17 @@ def write_summaries_after_commit(
             run_id=str(run_id),
             error=type(exc).__name__,
         )
-        return _empty_summary_accounting(source_error=True)
+        return _empty_summary_accounting(source_error=True), _no_write
     if source is None:
-        return _empty_summary_accounting(source_error=False)
+        return _empty_summary_accounting(source_error=False), _no_write
 
     artefact_id, artefact_title, question, block_specs = source
+    with read() as conn:
+        details = {spec["block_id"]: _block_summary_detail(conn, spec) for spec in block_specs}
     liveness.publish_progress(activity=activity("synthesise.summaries"))
     records: list[dict[str, Any]] = []
+    # (target, id, status, summary) of each summary, written at the step's end.
+    statuses: list[tuple[str, uuid.UUID, str, str | None]] = []
     totals = UsageAccumulator()
     call_counts = {"writer": 0, "judge": 0}
     consecutive_provider_failures = 0
@@ -6402,11 +6554,9 @@ def write_summaries_after_commit(
                     "usage_totals": UsageAccumulator().payload(),
                 }
             )
-            _safe_persist_summary_status(
-                engine, target="block", target_id=uuid.UUID(spec["block_id"]), status="failed"
-            )
+            statuses.append(("block", uuid.UUID(spec["block_id"]), "failed", None))
             continue
-        detail = _block_summary_detail(engine, spec)
+        detail = details[spec["block_id"]]
         result = _write_and_judge_summary(
             synthesis_backend=synthesis_backend,
             seed=detail,
@@ -6442,19 +6592,13 @@ def write_summaries_after_commit(
             "usage_totals": result["usage_totals"],
         }
         records.append(record)
-        _safe_persist_summary_status(
-            engine,
-            target="block",
-            target_id=uuid.UUID(spec["block_id"]),
-            status=status,
-            summary=summary,
-        )
+        statuses.append(("block", uuid.UUID(spec["block_id"]), status, summary))
 
     artefact_detail = _artefact_summary_detail(
         title=artefact_title,
         question=question,
         block_specs=block_specs,
-        engine=engine,
+        details=details,
     )
     if provider_disabled:
         artefact_result = _disabled_summary_result("provider_disabled")
@@ -6490,13 +6634,7 @@ def write_summaries_after_commit(
             "usage_totals": artefact_result["usage_totals"],
         }
     )
-    _safe_persist_summary_status(
-        engine,
-        target="artefact",
-        target_id=artefact_id,
-        status=artefact_status,
-        summary=artefact_summary,
-    )
+    statuses.append(("artefact", artefact_id, artefact_status, artefact_summary))
 
     accounting = {
         "prompt_versions": {
@@ -6508,10 +6646,15 @@ def write_summaries_after_commit(
         "per_summary": records,
         "provider_disabled": provider_disabled,
     }
-    _persist_summary_provenance(
-        engine, task_id=task_id, run_id=run_id, accounting=accounting
-    )
-    return accounting
+
+    def write(conn: Connection) -> None:
+        for target, target_id, status, summary in statuses:
+            _safe_persist_summary_status(
+                conn, target=target, target_id=target_id, status=status, summary=summary
+            )
+        _persist_summary_provenance(conn, task_id=task_id, run_id=run_id, accounting=accounting)
+
+    return accounting, write
 
 
 def _empty_summary_accounting(*, source_error: bool) -> dict[str, Any]:
@@ -6529,27 +6672,26 @@ def _empty_summary_accounting(*, source_error: bool) -> dict[str, Any]:
 
 
 def _summary_source(
-    engine: Engine, *, task_id: uuid.UUID, run_id: uuid.UUID
+    conn: Connection, *, task_id: uuid.UUID, run_id: uuid.UUID
 ) -> tuple[uuid.UUID, str, str, list[dict[str, str]]] | None:
-    with engine.connect() as conn:
-        row = conn.execute(
-            sa_select(
-                synthesis_result.c.artefact_id,
-                artefact.c.title,
-                evidence_scope.c.intent,
-                synthesis_result.c.blocks,
+    row = conn.execute(
+        sa_select(
+            synthesis_result.c.artefact_id,
+            artefact.c.title,
+            evidence_scope.c.intent,
+            synthesis_result.c.blocks,
+        )
+        .select_from(
+            synthesis_result.join(
+                artefact, artefact.c.artefact_id == synthesis_result.c.artefact_id
+            ).join(
+                evidence_scope,
+                evidence_scope.c.evidence_scope_id == synthesis_result.c.evidence_scope_id,
             )
-            .select_from(
-                synthesis_result.join(
-                    artefact, artefact.c.artefact_id == synthesis_result.c.artefact_id
-                ).join(
-                    evidence_scope,
-                    evidence_scope.c.evidence_scope_id == synthesis_result.c.evidence_scope_id,
-                )
-            )
-            .where(synthesis_result.c.task_id == task_id)
-            .where(synthesis_result.c.run_id == run_id)
-        ).first()
+        )
+        .where(synthesis_result.c.task_id == task_id)
+        .where(synthesis_result.c.run_id == run_id)
+    ).first()
     if row is None:
         return None
     raw_blocks = row.blocks if isinstance(row.blocks, list) else []
@@ -6565,28 +6707,27 @@ def _summary_source(
     return row.artefact_id, row.title, row.intent, specs
 
 
-def _block_summary_detail(engine: Engine, spec: dict[str, str]) -> dict[str, Any]:
+def _block_summary_detail(conn: Connection, spec: dict[str, str]) -> dict[str, Any]:
     block_id = uuid.UUID(spec["block_id"])
-    with engine.connect() as conn:
-        prose = conn.execute(
-            sa_select(block.c.content).where(block.c.block_id == block_id)
-        ).scalar_one()
-        annotations = conn.execute(
-            sa_select(
-                addressable_unit.c.content,
-                annotation.c.annotation_type,
-                annotation.c.payload,
+    prose = conn.execute(
+        sa_select(block.c.content).where(block.c.block_id == block_id)
+    ).scalar_one()
+    annotations = conn.execute(
+        sa_select(
+            addressable_unit.c.content,
+            annotation.c.annotation_type,
+            annotation.c.payload,
+        )
+        .select_from(
+            annotation.join(
+                addressable_unit,
+                (addressable_unit.c.block_id == annotation.c.block_id)
+                & (addressable_unit.c.unit_id == annotation.c.unit_id),
             )
-            .select_from(
-                annotation.join(
-                    addressable_unit,
-                    (addressable_unit.c.block_id == annotation.c.block_id)
-                    & (addressable_unit.c.unit_id == annotation.c.unit_id),
-                )
-            )
-            .where(annotation.c.block_id == block_id)
-            .order_by(annotation.c.created_at, annotation.c.annotation_id)
-        ).all()
+        )
+        .where(annotation.c.block_id == block_id)
+        .order_by(annotation.c.created_at, annotation.c.annotation_id)
+    ).all()
     epistemic_annotations: list[dict[str, Any]] = []
     for row in annotations:
         payload = dict(row.payload) if isinstance(row.payload, dict) else {}
@@ -6620,9 +6761,9 @@ def _artefact_summary_detail(
     title: str,
     question: str,
     block_specs: Sequence[dict[str, str]],
-    engine: Engine,
+    details: Mapping[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    blocks = [_block_summary_detail(engine, spec) for spec in block_specs]
+    blocks = [details[spec["block_id"]] for spec in block_specs]
     return {
         "title": title,
         "question": question,
@@ -6759,7 +6900,7 @@ def _disabled_summary_result(reason: str) -> dict[str, Any]:
 
 
 def _persist_summary_status(
-    engine: Engine,
+    conn: Connection,
     *,
     target: str,
     target_id: uuid.UUID,
@@ -6767,7 +6908,7 @@ def _persist_summary_status(
     summary: str | None = None,
 ) -> None:
     try:
-        with engine.begin() as conn:
+        with conn.begin_nested():
             table = block if target == "block" else artefact
             identifier = table.c.block_id if target == "block" else table.c.artefact_id
             conn.execute(
@@ -6785,7 +6926,7 @@ def _persist_summary_status(
 
 
 def _safe_persist_summary_status(
-    engine: Engine,
+    conn: Connection,
     *,
     target: str,
     target_id: uuid.UUID,
@@ -6795,7 +6936,7 @@ def _safe_persist_summary_status(
     """Contain unexpected status-transaction faults to one summary target."""
     try:
         _persist_summary_status(
-            engine,
+            conn,
             target=target,
             target_id=target_id,
             status=status,
@@ -6811,14 +6952,14 @@ def _safe_persist_summary_status(
 
 
 def _persist_summary_provenance(
-    engine: Engine,
+    conn: Connection,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
     accounting: dict[str, Any],
 ) -> None:
     try:
-        with engine.begin() as conn:
+        with conn.begin_nested():
             row = conn.execute(
                 sa_select(synthesis_result.c.synthesis_provenance)
                 .where(synthesis_result.c.task_id == task_id)

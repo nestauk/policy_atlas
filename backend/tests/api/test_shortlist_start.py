@@ -1,4 +1,4 @@
-"""Opening a shortlist walk (task 055, P8).
+"""Opening a shortlist walk.
 
 The opener takes the longlist walk's admission: its intent record has
 ``purpose = 'shortlist'``, the current approved ``plan_id`` and, for Suggest
@@ -18,17 +18,16 @@ from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api import longlist_start
-from policy_atlas.api.routers import runs as runs_router
 from policy_atlas.core.schema import evidence_scope, longlist_result, option, runs, task_plan
 from policy_atlas.runtime.scoping_plan import ScopingPlan
-from tests.api.test_longlist_start import RecordingExecutor, _scope_of
+from tests.api.test_longlist_start import _scope_of, queued_runs, started_runs
 from tests.helpers import now, seed_walk
 from tests.runtime.test_baseline_gate import (
     insert_scoping_plan_row,
     scoping_plan,
     seed_scoping_task,
 )
-from tests.runtime.test_runner import _cleanup, _runner_backends
+from tests.runtime.test_runner import _cleanup
 
 
 def _seed(engine: Engine, *, plan: ScopingPlan | None = None) -> tuple[uuid.UUID, uuid.UUID]:
@@ -129,24 +128,21 @@ def _new_version(engine: Engine, task_id: uuid.UUID, plan: ScopingPlan) -> None:
         )
 
 
-def _open(engine: Engine, task_id: uuid.UUID, *, suggest: bool) -> tuple[uuid.UUID, Any]:
-    executor = RecordingExecutor()
-    walk_id = longlist_start.open_shortlist_walk(
+def _open(engine: Engine, task_id: uuid.UUID, *, suggest: bool) -> uuid.UUID:
+    return longlist_start.open_shortlist_walk(
         engine,
         task_id=task_id,
-        backends=_runner_backends(),
-        executor=executor,  # type: ignore[arg-type]
         user_id="dev-user",
         user_cap=99,
         suggest=suggest,
     )
-    return walk_id, executor
 
 
 def _refused(engine: Engine, task_id: uuid.UUID, *, suggest: bool) -> str:
+    before = started_runs(engine, task_id)
     with pytest.raises(longlist_start.LonglistRefused) as caught:
         _open(engine, task_id, suggest=suggest)
-    assert runs_router._dispatching_tasks.isdisjoint({task_id})
+    assert started_runs(engine, task_id) == before
     return caught.value.reason
 
 
@@ -157,16 +153,17 @@ def test_the_opener_mints_a_shortlist_intent_record(engine: Engine, suggest: boo
         task_id, plan_id = _seed(engine)
         _longlist(engine, task_id, plan_id)
         _option(engine, task_id)
-        walk_id, executor = _open(engine, task_id, suggest=suggest)
+        walk_id = _open(engine, task_id, suggest=suggest)
         record = _scope_of(engine, walk_id)
         assert record["purpose"] == "shortlist"
         assert record["plan_id"] == plan_id
         assert record["context"].get("suggest") is (True if suggest else None)
-        assert [call["evidence_scope_id"] for call in executor.submitted] == [
-            record["evidence_scope_id"]
+        stored = queued_runs(engine, task_id)
+        assert [(row.capability_run_id, row.evidence_scope_id) for row in stored] == [
+            (walk_id, record["evidence_scope_id"])
         ]
-        assert runs_router._dispatching_tasks.isdisjoint({task_id})
-        # A second open while the walk runs is refused.
+        assert stored[0].start_surface == "shortlist"
+        # A second open while the walk waits is refused.
         assert _refused(engine, task_id, suggest=suggest) == "run_active"
     finally:
         _cleanup(engine, task_id)
@@ -207,7 +204,7 @@ def test_a_longlist_input_change_is_plan_stale_an_appetite_change_is_not(
         _new_version(
             engine, other_id, scoping_plan().model_copy(update={"risk_appetite": "tried_only"})
         )
-        walk_id, _ = _open(engine, other_id, suggest=False)
+        walk_id = _open(engine, other_id, suggest=False)
         assert _scope_of(engine, walk_id)["purpose"] == "shortlist"
     finally:
         _cleanup(engine, task_id)
@@ -224,7 +221,7 @@ def test_nothing_to_propose_is_refused_for_suggest_more_only(engine: Engine) -> 
         _option(engine, task_id, shortlist_state="set_aside")
         _option(engine, task_id, state="excluded")  # not a candidate either
         assert _refused(engine, task_id, suggest=True) == "nothing_to_propose"
-        walk_id, _ = _open(engine, task_id, suggest=False)
+        walk_id = _open(engine, task_id, suggest=False)
         assert _scope_of(engine, walk_id)["context"].get("suggest") is None
     finally:
         _cleanup(engine, task_id)

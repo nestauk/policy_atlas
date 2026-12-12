@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import threading
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor, wait
@@ -14,6 +15,7 @@ import structlog
 from sqlalchemy import exists, func
 from sqlalchemy import select as sa_select
 from sqlalchemy.engine import Connection
+from sqlalchemy.sql import Select
 from sqlalchemy.sql.selectable import Subquery
 
 from policy_atlas.api.stage_vocabulary import activity
@@ -23,6 +25,7 @@ from policy_atlas.core.openai_client import CallBudget
 from policy_atlas.core.prompt_fields import clamp_reason, metadata_dict
 from policy_atlas.core.schema import (
     chunk,
+    evidence_scope,
     source_screening_result,
     source_snapshot,
     task_source_snapshot,
@@ -41,6 +44,7 @@ from policy_atlas.evidence_search.assess.screening_backend import (
     ScreeningBackend,
     StubScreeningBackend,
 )
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -405,6 +409,42 @@ def _next_screen_generation(conn: Connection, *, scope_id: uuid.UUID) -> int:
     return int(current) + 1
 
 
+#: Scope-context key for the generation each re-screen slot writes at.
+_GENERATION_PINS_KEY = "screen_generations"
+
+
+def _pinned_generation(io: StepIO, *, scope_id: uuid.UUID) -> int:
+    """The generation a re-screen writes at, the same for every try of one slot.
+
+    Kept in the walk's intent record (its context), so a re-screen that runs
+    again after a stop finishes the generation it began instead of opening a
+    new one. Outside a walk a fresh generation is taken each time.
+    """
+    if io.capability_run_id is None or io.slot is None:
+        with io.read() as conn:
+            return _next_screen_generation(conn, scope_id=scope_id)
+    key = f"{io.capability_run_id}:{io.component}:{io.slot}"
+
+    def pin(conn: Connection) -> int:
+        stored = conn.execute(
+            sa_select(evidence_scope.c.context)
+            .where(evidence_scope.c.evidence_scope_id == scope_id)
+            .with_for_update()
+        ).scalar_one()
+        scope_context = dict(stored or {})
+        pins = dict(scope_context.get(_GENERATION_PINS_KEY) or {})
+        if key not in pins:
+            pins[key] = _next_screen_generation(conn, scope_id=scope_id)
+            conn.execute(
+                evidence_scope.update()
+                .where(evidence_scope.c.evidence_scope_id == scope_id)
+                .values(context={**scope_context, _GENERATION_PINS_KEY: pins})
+            )
+        return int(pins[key])
+
+    return io.write_item(pin)
+
+
 def _insert_screen_row(
     conn: Connection,
     *,
@@ -432,6 +472,56 @@ def _insert_screen_row(
             screen_generation=generation,
             screened_at=datetime.now(UTC),
         )
+    )
+
+
+def _save_screened(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    run_id: uuid.UUID,
+    scope_id: uuid.UUID,
+    source_snapshot_id: uuid.UUID,
+    tss_id: uuid.UUID,
+    status: ScreenStatus,
+    basis: ScreenBasis | None,
+    confidence: float | None,
+    stage: Literal[1, 2],
+    reps: list[dict[str, Any]],
+    agreement: dict[str, int],
+    flags: list[str],
+    generation: int,
+) -> None:
+    """Save one document's screening: its row and its event (stage 2 checks stage 1 first)."""
+    if stage == 2:
+        _assert_stage1_relevant(conn, scope_id=scope_id, tss_id=tss_id, generation=generation)
+    _insert_screen_row(
+        conn,
+        task_id=task_id,
+        run_id=run_id,
+        scope_id=scope_id,
+        tss_id=tss_id,
+        status=status,
+        basis=basis,
+        confidence=confidence,
+        stage=stage,
+        generation=generation,
+    )
+    _append_screened_event(
+        conn,
+        task_id=task_id,
+        run_id=run_id,
+        scope_id=scope_id,
+        source_snapshot_id=source_snapshot_id,
+        tss_id=tss_id,
+        status=status,
+        basis=basis,
+        confidence=confidence,
+        stage=stage,
+        reps=reps,
+        agreement=agreement,
+        flags=flags,
+        generation=generation,
     )
 
 
@@ -480,6 +570,7 @@ def _load_stage1_docs(
     scope_id: uuid.UUID,
     intent: str,
     rescreen: bool = False,
+    generation: int | None = None,
 ) -> list[_Stage1Doc]:
     query = (
         sa_select(
@@ -496,18 +587,22 @@ def _load_stage1_docs(
     # Normal runs skip docs that already carry a non-failed stage-1 row (any
     # generation): stage-1 is idempotent. A re-screen re-run bypasses the skip
     # entirely — every scope doc re-screens into the fresh generation.
-    if not rescreen:
-        query = query.where(
-            ~exists().where(
-                (source_screening_result.c.evidence_scope_id == scope_id)
-                & (
-                    source_screening_result.c.task_source_snapshot_id
-                    == task_source_snapshot.c.task_source_snapshot_id
-                )
-                & (source_screening_result.c.status != "failed")
-                & (source_screening_result.c.screen_stage == 1)
+    # A re-screen run again after a stop skips what it already wrote at its
+    # own generation.
+    if not rescreen or generation is not None:
+        saved = (
+            exists()
+            .where(source_screening_result.c.evidence_scope_id == scope_id)
+            .where(
+                source_screening_result.c.task_source_snapshot_id
+                == task_source_snapshot.c.task_source_snapshot_id
             )
+            .where(source_screening_result.c.status != "failed")
+            .where(source_screening_result.c.screen_stage == 1)
         )
+        if rescreen:
+            saved = saved.where(source_screening_result.c.screen_generation == generation)
+        query = query.where(~saved)
     rows = conn.execute(query.order_by(task_source_snapshot.c.ingested_at)).fetchall()
 
     docs: list[_Stage1Doc] = []
@@ -606,6 +701,9 @@ def _run_stage1_calls(
                 batch_errors[key] = exc
 
         for key in list(batch_errors):
+            if tracing.is_transport_failure(batch_errors[key]):
+                # A transport failure was already retried by the one retry layer.
+                continue
             if not budget.reserve():
                 continue
             retry_count[0] += 1
@@ -723,7 +821,7 @@ def _exclude_retracted_docs(
 
 
 def _run_stage1(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -734,22 +832,31 @@ def _run_stage1(
 ) -> dict[str, Any]:
     # Generation is fixed once per run: a re-screen writes the whole batch at
     # max+1; a normal run stays at the inert generation 0.
-    generation = _next_screen_generation(conn, scope_id=context.scope_id) if rescreen else 0
-    all_docs = _load_stage1_docs(
-        conn,
-        task_id=task_id,
-        scope_id=context.scope_id,
-        intent=effective_intent,
-        rescreen=rescreen,
-    )
-    docs, retracted_docs = _exclude_retracted_docs(
-        conn,
-        task_id=task_id,
-        run_id=run_id,
-        context=context,
-        all_docs=all_docs,
-        generation=generation,
-    )
+    generation = _pinned_generation(io, scope_id=context.scope_id) if rescreen else 0
+    with io.read() as conn:
+        all_docs = _load_stage1_docs(
+            conn,
+            task_id=task_id,
+            scope_id=context.scope_id,
+            intent=effective_intent,
+            rescreen=rescreen,
+            generation=generation if rescreen else None,
+        )
+    # Retracted documents are excluded in a short transaction of their own,
+    # before any call, with their events.
+    def exclude_retracted(conn: Connection) -> tuple[list[_Stage1Doc], list[_Stage1Doc]]:
+        docs, retracted_docs = _exclude_retracted_docs(
+            conn,
+            task_id=task_id,
+            run_id=run_id,
+            context=context,
+            all_docs=all_docs,
+            generation=generation,
+        )
+        return docs, retracted_docs
+
+    docs, retracted_docs = io.write_item(exclude_retracted)
+    # The calls hold no connection; each verdict is then saved on its own.
     outcomes_by_doc, retries, usage_totals = _run_stage1_calls(
         docs, screening_backend=screening_backend
     )
@@ -793,33 +900,23 @@ def _run_stage1(
         for flag in flags:
             counts[flag] += 1
 
-        _insert_screen_row(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            scope_id=context.scope_id,
-            tss_id=doc.tss_id,
-            status=status,
-            basis=basis,
-            confidence=confidence,
-            stage=1,
-            generation=generation,
-        )
-        _append_screened_event(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            scope_id=context.scope_id,
-            source_snapshot_id=doc.source_snapshot_id,
-            tss_id=doc.tss_id,
-            status=status,
-            basis=basis,
-            confidence=confidence,
-            stage=1,
-            reps=reps_payload,
-            agreement=agreement,
-            flags=flags,
-            generation=generation,
+        io.write_item(
+            functools.partial(
+                _save_screened,
+                task_id=task_id,
+                run_id=run_id,
+                scope_id=context.scope_id,
+                source_snapshot_id=doc.source_snapshot_id,
+                tss_id=doc.tss_id,
+                status=status,
+                basis=basis,
+                confidence=confidence,
+                stage=1,
+                reps=reps_payload,
+                agreement=agreement,
+                flags=flags,
+                generation=generation,
+            )
         )
 
         counts[status] += 1
@@ -984,6 +1081,7 @@ def _load_stage2_docs(
     task_id: uuid.UUID,
     scope_id: uuid.UUID,
     rescreen: bool = False,
+    own_runs: Select[Any] | None = None,
 ) -> tuple[list[_Stage2Doc], int]:
     effective = effective_screen_rows()
     query = (
@@ -1052,6 +1150,21 @@ def _load_stage2_docs(
                 & (source_screening_result.c.screen_generation == effective.c.screen_generation)
             )
         )
+        if own_runs is not None:
+            # A re-screen run again after a stop skips the documents this
+            # slot's earlier try already wrote (they are no collision).
+            query = query.where(
+                ~exists().where(
+                    (source_screening_result.c.evidence_scope_id == scope_id)
+                    & (
+                        source_screening_result.c.task_source_snapshot_id
+                        == task_source_snapshot.c.task_source_snapshot_id
+                    )
+                    & (source_screening_result.c.screen_stage == 2)
+                    & (source_screening_result.c.status != "failed")
+                    & source_screening_result.c.screened_by_run_id.in_(own_runs)
+                )
+            )
     rows = conn.execute(query.order_by(task_source_snapshot.c.ingested_at)).fetchall()
 
     candidate_records: list[tuple[uuid.UUID, uuid.UUID, uuid.UUID, dict[str, Any], int]] = []
@@ -1224,6 +1337,9 @@ def _run_stage2_reps(
 
     retry_count = 0
     for doc_index in list(errors):
+        if tracing.is_transport_failure(errors[doc_index]):
+            # A transport failure was already retried by the one retry layer.
+            continue
         if not budget.reserve():
             continue
         retry_count += 1
@@ -1271,7 +1387,7 @@ def _assert_stage1_relevant(
 
 
 def _run_stage2(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -1280,9 +1396,14 @@ def _run_stage2(
     screening_backend: ScreeningBackend,
     rescreen: bool = False,
 ) -> dict[str, Any]:
-    docs, skipped_no_fulltext = _load_stage2_docs(
-        conn, task_id=task_id, scope_id=context.scope_id, rescreen=rescreen
-    )
+    with io.read() as conn:
+        docs, skipped_no_fulltext = _load_stage2_docs(
+            conn,
+            task_id=task_id,
+            scope_id=context.scope_id,
+            rescreen=rescreen,
+            own_runs=io.slot_runs() if rescreen else None,
+        )
     payloads: dict[int, ScreenFullTextPayload] = {}
     empty_fulltext: set[int] = set()
     for doc_index, doc in enumerate(docs):
@@ -1338,46 +1459,30 @@ def _run_stage2(
         # Stage-2 ALWAYS writes at the effective stage-1 generation (ADR 0022):
         # it confirms/demotes that generation's stage-1 verdict, never mints a
         # new generation of its own.
-        _assert_stage1_relevant(
-            conn,
-            scope_id=context.scope_id,
-            tss_id=doc.tss_id,
-            generation=doc.stage1_generation,
-        )
-        _insert_screen_row(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            scope_id=context.scope_id,
-            tss_id=doc.tss_id,
-            status=status,
-            basis=basis,
-            confidence=confidence,
-            stage=2,
-            generation=doc.stage1_generation,
-        )
-        _append_screened_event(
-            conn,
-            task_id=task_id,
-            run_id=run_id,
-            scope_id=context.scope_id,
-            source_snapshot_id=doc.source_snapshot_id,
-            tss_id=doc.tss_id,
-            status=status,
-            basis=basis,
-            confidence=confidence,
-            stage=2,
-            reps=reps_payload,
-            agreement=agreement,
-            flags=flags,
-            generation=doc.stage1_generation,
+        io.write_item(
+            functools.partial(
+                _save_screened,
+                task_id=task_id,
+                run_id=run_id,
+                scope_id=context.scope_id,
+                source_snapshot_id=doc.source_snapshot_id,
+                tss_id=doc.tss_id,
+                status=status,
+                basis=basis,
+                confidence=confidence,
+                stage=2,
+                reps=reps_payload,
+                agreement=agreement,
+                flags=flags,
+                generation=doc.stage1_generation,
+            )
         )
 
     return {**counts, "usage_totals": usage_totals, "rescreen": rescreen}
 
 
 def screen_sources(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -1386,8 +1491,14 @@ def screen_sources(
 ) -> dict[str, Any]:
     """Screen task sources against a scope.
 
+    Reads in a short transaction, makes the model calls holding no
+    connection, then saves each document's verdict with its event in a short
+    transaction of its own. A rerun after a stop screens only the documents
+    with no verdict yet; a re-screen keeps writing at the generation its slot
+    began (pinned in the intent record's context).
+
     Args:
-        conn: Open database connection; all writes occur in its transaction.
+        io: The step's database access.
         task_id: Owning task id.
         run_id: Run id responsible for rows/events.
         context: Scope-level screening context and optional stage directive.
@@ -1408,7 +1519,7 @@ def screen_sources(
     effective_intent = _compose_screen_intent(context.intent, criteria)
     if stage == 1:
         return _run_stage1(
-            conn,
+            io,
             task_id=task_id,
             run_id=run_id,
             context=context,
@@ -1417,7 +1528,7 @@ def screen_sources(
             rescreen=rescreen,
         )
     return _run_stage2(
-        conn,
+        io,
         task_id=task_id,
         run_id=run_id,
         context=context,

@@ -22,6 +22,7 @@ from policy_atlas.core.schema import (
     toc_pathway_link,
 )
 from policy_atlas.evidence_search.sourcing.search_live import crossref_abstracts
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.theory_of_change import store
 from policy_atlas.theory_of_change.backend import StubTocBackend, stub_draft
 from policy_atlas.theory_of_change.check import selecting
@@ -32,6 +33,7 @@ from policy_atlas.theory_of_change.check.selecting import LINK_LISTS, LinkCandid
 from policy_atlas.theory_of_change.cost import usd
 from policy_atlas.theory_of_change.draft_prompt import DraftLinkWire, DraftPathwayWire
 from tests.helpers import seed_source, seed_task_and_run
+from tests.theory_of_change.conftest import FinishedWalk
 from tests.theory_of_change.test_check_steps import _replies, _run, _summary
 from tests.theory_of_change.test_walks import seed_toc
 
@@ -64,10 +66,9 @@ def test_pick_ids_map_back_drop_unknown_and_top_up() -> None:
 
 
 def test_each_link_with_more_than_ten_documents_gets_one_pick_call(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, stub_walk_12: FinishedWalk
 ) -> None:
-    backend = StubTocBackend()
-    task_id = _run(engine, cleanup, backend, per_call=12)
+    task_id, backend = stub_walk_12
     summary = _summary(engine, task_id, "toc_select")
     assert summary["pick_calls"] == 5 and summary["failed_pick_calls"] == 0
     # Ten per link, and ten for the whole programme's search.
@@ -299,7 +300,8 @@ def test_found_abstracts_are_stored_on_the_snapshot(conn: Connection, monkeypatc
     cand = LinkCandidate(
         tss_id, LINK_LISTS[0], 1, title="A trial", doi="10.1/x", snapshot_id=snap_id
     )
-    filled = selecting._fill_abstracts(conn, {"l": [cand]})
+    io = StepIO.over_connection(conn, task_id=task_id, run_id=uuid.uuid4())
+    filled = selecting._fill_abstracts(io, {"l": [cand]})
     assert filled["l"][0].abstract == "An abstract."
     metadata = conn.execute(
         select(source_snapshot.c.metadata).where(source_snapshot.c.source_snapshot_id == snap_id)
@@ -318,9 +320,9 @@ def test_cost_prices_known_models_and_leaves_others_unpriced() -> None:
 
 
 def test_a_toc_walk_records_its_cost_on_its_finish_event(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, stub_walk: FinishedWalk
 ) -> None:
-    task_id = _run(engine, cleanup, StubTocBackend())
+    task_id = stub_walk.task_id
     with engine.connect() as conn:
         finished = (
             conn.execute(
@@ -525,13 +527,12 @@ def test_crossref_retries_once_after_a_429() -> None:
 
 
 def test_a_discovered_link_gets_its_own_search_pick_and_judgement(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, discovered_walk: FinishedWalk
 ) -> None:
     from policy_atlas.core.schema import capability_run, evidence_scope, toc_item_evidence, toc_link
     from policy_atlas.runtime.option_search import TOC_NEW_LINK_SEARCHES_STAGE
-    from tests.theory_of_change.test_check_steps import _Discovers
 
-    task_id = _run(engine, cleanup, _Discovers())
+    task_id = discovered_walk.task_id
     assert _summary(engine, task_id, TOC_NEW_LINK_SEARCHES_STAGE)["total"] == 2
     new = _summary(engine, task_id, "toc_search_new")
     assert new["links"] == 2

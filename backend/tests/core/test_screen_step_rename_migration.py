@@ -18,6 +18,7 @@ the next DDL step.
 import uuid
 from typing import Any, cast
 
+import pytest
 from alembic import command
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
@@ -117,6 +118,8 @@ def _read_event_components(
     return [(row.event_type, row.payload["component"]) for row in rows]
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_screen_step_rename_migration_rewrites_existing_data(engine: Engine) -> None:
     """Pre-rename rows are rewritten on upgrade and rewritten back on downgrade."""
     cfg = _alembic_cfg()

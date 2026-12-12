@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, cast
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 ANALYST_PROMPT_VERSION = "analyst_v3"
@@ -136,7 +136,7 @@ class AnalystBrief:
 _BREAKPOINT = {"mode": "explicit"}
 
 
-def build_analyst_messages(*, brief: AnalystBrief) -> list[ChatCompletionMessageParam]:
+def build_analyst_messages(*, brief: AnalystBrief) -> list[EasyInputMessageParam]:
     """Assemble an analyst's opening messages.
 
     The user message is one message of text parts: the shared part with a
@@ -151,13 +151,13 @@ def build_analyst_messages(*, brief: AnalystBrief) -> list[ChatCompletionMessage
         The system and user messages that open the tool loop.
     """
     parts: list[dict[str, Any]] = [
-        {"type": "text", "text": brief.shared, "prompt_cache_breakpoint": _BREAKPOINT}
+        {"type": "input_text", "text": brief.shared, "prompt_cache_breakpoint": _BREAKPOINT}
     ]
     if brief.colleagues is not None:
         parts.append(
-            {"type": "text", "text": brief.colleagues, "prompt_cache_breakpoint": _BREAKPOINT}
+            {"type": "input_text", "text": brief.colleagues, "prompt_cache_breakpoint": _BREAKPOINT}
         )
-    parts.append({"type": "text", "text": brief.own})
+    parts.append({"type": "input_text", "text": brief.own})
     return [
         {"role": "system", "content": ANALYST_SYSTEM_PROMPT},
         {"role": "user", "content": cast(Any, parts)},

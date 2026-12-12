@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Protocol, cast
 
 from langfuse import Langfuse
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 
 from policy_atlas.core import tracing
 from policy_atlas.core.model_routes import route
@@ -87,17 +87,17 @@ class OpenAIClassificationBackend:
 
     def _classify_once(
         self,
-        messages: list[ChatCompletionMessageParam],
+        messages: list[EasyInputMessageParam],
     ) -> UsageResult[ClassifyWire]:
         parsed, usage = parse_structured(
             self._client,
-            messages=messages,
-            response_format=ClassifyWire,
+            input=messages,
+            text_format=ClassifyWire,
             usage_event="classification.classify.usage",
             label="classification",
-            max_completion_tokens=CLASSIFY_MAX_OUTPUT_TOKENS,
+            max_output_tokens=CLASSIFY_MAX_OUTPUT_TOKENS,
             model=CLASSIFY_MODEL,
-            reasoning_effort=CLASSIFY_EFFORT,
+            effort=CLASSIFY_EFFORT,
             prompt_cache=cache_mode_for("classify_document"),
             timeout_s=route().timeout_for("classify_document"),
         )

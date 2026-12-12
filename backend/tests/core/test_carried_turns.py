@@ -13,7 +13,9 @@ from tests.helpers import FakeResponsesClient, text_stream_events, tool_call_res
 _TOOLS = [
     {
         "type": "function",
-        "function": {"name": "lookup", "parameters": {"type": "object", "properties": {}}},
+        "name": "lookup",
+        "parameters": {"type": "object", "properties": {}},
+        "strict": False,
     }
 ]
 
@@ -26,7 +28,7 @@ def _carried_turn() -> Any:
     client = FakeResponsesClient(
         tool_call_response(("lookup", {"q": "a"}), ("lookup", {"q": "b"}), text="let me look")
     )
-    turn = _tool_turn(client, messages=[{"role": "user", "content": "hi"}])
+    turn = _tool_turn(client, input=[{"role": "user", "content": "hi"}])
     assert turn.carried is not None
     return turn.carried
 
@@ -58,7 +60,7 @@ def test_an_entry_expands_to_the_carried_items_then_one_result_per_call_in_place
 
     _tool_turn(
         client,
-        messages=[
+        input=[
             {"role": "system", "content": "be brief"},
             entry,
             {"role": "user", "content": "now write"},
@@ -89,9 +91,9 @@ def test_reasoning_is_asked_back_exactly_when_effort_is_above_none_and_tools_are
     effort: str | None, tools: list[dict[str, Any]] | None, include_sent: bool
 ) -> None:
     client = FakeResponsesClient(tool_call_response(("lookup", {})))
-    request: dict[str, Any] = {"messages": [{"role": "user", "content": "hi"}]}
+    request: dict[str, Any] = {"input": [{"role": "user", "content": "hi"}]}
     if effort is not None:
-        request["reasoning_effort"] = effort
+        request["reasoning"] = {"effort": effort}
     if tools is not None:
         request["tools"] = tools
 
@@ -104,7 +106,7 @@ def test_reasoning_is_asked_back_exactly_when_effort_is_above_none_and_tools_are
 
 def test_a_stream_carries_the_items_of_its_completed_event() -> None:
     client = FakeResponsesClient(text_stream_events(["Hel", "lo"]))
-    stream = stream_turn(client, label="test stream", model="gpt-test", messages=[])
+    stream = stream_turn(client, label="test stream", model="gpt-test", input=[])
 
     assert stream.carried is None
     assert list(stream) == ["Hel", "lo"]
@@ -116,7 +118,7 @@ def test_a_carried_turn_with_unanswered_calls_cannot_be_sent() -> None:
     client = FakeResponsesClient(tool_call_response(("lookup", {})))
 
     with pytest.raises(ValueError, match="unanswered"):
-        _tool_turn(client, messages=[_carried_turn()])
+        _tool_turn(client, input=[_carried_turn()])
     assert client.calls == []
 
 
@@ -139,7 +141,7 @@ def test_a_reasoning_item_without_encrypted_content_is_not_carried() -> None:
         Response.construct(**{**dict(answer), "output": [*reasoning, *answer.output]})
     )
 
-    turn = _tool_turn(client, messages=[{"role": "user", "content": "hi"}])
+    turn = _tool_turn(client, input=[{"role": "user", "content": "hi"}])
 
     assert turn.carried is not None
     assert [item.get("id") for item in turn.carried.items] == ["rs_sealed", "fc_0"]

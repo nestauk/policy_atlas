@@ -87,6 +87,7 @@ from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT, FIRST
 from policy_atlas.options_scoping.reads.lines import document_metadata
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -264,7 +265,7 @@ def _confidence(decision: Mapping[str, Any]) -> float:
 
 
 def option_screen_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -275,7 +276,9 @@ def option_screen_scope(
     """Screen every document the option's searches found, and the baseline's held in full.
 
     Args:
-        conn: The step's connection; its writes commit with the step.
+        io: The step's database access. The
+            batches run holding no connection; the decisions commit with the
+            step's end.
         task_id: The task.
         run_id: This component run.
         context: The option walk's intent record; it names the assessment row.
@@ -291,30 +294,33 @@ def option_screen_scope(
         documents kept now) and ``usage_totals``.
     """
     del connect
-    row = assessment_for_step(conn, task_id=task_id, context=context)
-    stored = stored_for_option(
-        conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
-    )
-    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    option_words = option_text(option_row(conn, task_id=task_id, option_id=row.option_id))
+    with io.read() as conn:
+        row = assessment_for_step(conn, task_id=task_id, context=context)
+        stored = stored_for_option(
+            conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
+        )
+        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        option_words = option_text(option_row(conn, task_id=task_id, option_id=row.option_id))
+        own = scope_documents(conn, task_id=task_id, scope_id=context.scope_id)
+        own_set = set(own)
+        from_baseline = [
+            tss_id
+            for tss_id in baseline_documents(conn, task_id=task_id)
+            if tss_id not in own_set
+        ]
+        found = [*own, *from_baseline]
+        done = _screened_here(conn, scope_id=context.scope_id, ids=found)
+        todo = [tss_id for tss_id in found if tss_id not in done]
+        metadata = document_metadata(conn, task_id=task_id, ids=todo)
+        lanes = document_lanes(
+            conn,
+            task_id=task_id,
+            scope_id=context.scope_id,
+            search_plan=row.search_plan,
+            metadata=metadata,
+        )
     mechanism, relatives_json = search_plan_parts(row.search_plan)
-    own = scope_documents(conn, task_id=task_id, scope_id=context.scope_id)
-    own_set = set(own)
-    from_baseline = [
-        tss_id for tss_id in baseline_documents(conn, task_id=task_id) if tss_id not in own_set
-    ]
     carried = set(from_baseline)
-    found = [*own, *from_baseline]
-    done = _screened_here(conn, scope_id=context.scope_id, ids=found)
-    todo = [tss_id for tss_id in found if tss_id not in done]
-    metadata = document_metadata(conn, task_id=task_id, ids=todo)
-    lanes = document_lanes(
-        conn,
-        task_id=task_id,
-        scope_id=context.scope_id,
-        search_plan=row.search_plan,
-        metadata=metadata,
-    )
 
     decisions: dict[uuid.UUID, dict[str, Any]] = {}
     # A retracted document is excluded as the built screen excludes it: no call.
@@ -433,19 +439,26 @@ def option_screen_scope(
         for tss_id in todo
         for decision in (decisions[tss_id],)
     ]
-    if rows:
-        conn.execute(source_screening_result.insert(), rows)
     documents = dict((row.basis or {}).get("documents", {}))
     documents.update({str(tss_id): decisions[tss_id] for tss_id in todo})
-    merge_basis(
-        conn, task_id=task_id, option_assessment_id=row.option_assessment_id, documents=documents
-    )
-    refresh_basis_counts(
-        conn,
-        task_id=task_id,
-        option_assessment_id=row.option_assessment_id,
-        scope_id=context.scope_id,
-    )
+
+    def save(conn: Connection) -> None:
+        if rows:
+            conn.execute(source_screening_result.insert(), rows)
+        merge_basis(
+            conn,
+            task_id=task_id,
+            option_assessment_id=row.option_assessment_id,
+            documents=documents,
+        )
+        refresh_basis_counts(
+            conn,
+            task_id=task_id,
+            option_assessment_id=row.option_assessment_id,
+            scope_id=context.scope_id,
+        )
+
+    io.at_end(save)
     kept = sum(1 for tss_id in todo if decisions[tss_id]["keep"])
     summary = {
         "screened": len(to_call),

@@ -9,7 +9,7 @@ helpers in ``access`` (task 033). What is left is projection and display.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal, cast
@@ -19,11 +19,14 @@ from sqlalchemy import cast as cast_sql
 from sqlalchemy.engine import Connection, RowMapping
 
 from policy_atlas.api.contract import LatestRun, RunOut, StageKey, TaskLinkOut, TaskOut
-from policy_atlas.api.contract.runs import TocWalkKind
+from policy_atlas.api.contract.runs import TocWalkKind, WaitingReason
 from policy_atlas.api.identity import owner_display_for
 from policy_atlas.api.routers.access import readable_task_leg
+from policy_atlas.api.run_queue import run_end_facts, token_guard_holds, waiting_reason
 from policy_atlas.api.settings import Settings
 from policy_atlas.api.stage_vocabulary import presentation, stage_for_payload
+from policy_atlas.core import run_status
+from policy_atlas.core.run_status import parentless_walk
 from policy_atlas.core.schema import (
     FEATURE_KEYS,
     app_user,
@@ -35,15 +38,18 @@ from policy_atlas.core.schema import (
     evidence_scope,
     feature_default,
     longlist_result,
+    option,
+    option_assessment,
     organisation,
     project_membership,
     runs,
     task,
     task_link,
+    task_plan,
 )
 from policy_atlas.core.schema import feature_access as feature_setting
 from policy_atlas.evidence_search.assess.screen import effective_screen_rows
-from policy_atlas.options_scoping.assess.store import shortlist_awaits_review
+from policy_atlas.options_scoping.shortlist.shortlist_note import PLACE_STATES
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, THEORY_OF_CHANGE
 from policy_atlas.runtime.toc_plan import (
     TOC_CHECK_MODE_KEY,
@@ -60,8 +66,6 @@ from policy_atlas.runtime.toc_plan import (
 _RESOLVE = object()
 
 
-#: A walk that is still going: the admission fences and ``active_run`` read these.
-ACTIVE_WALK_STATUSES: tuple[str, ...] = ("running", "paused")
 
 
 LimitKind = Literal["person", "cohort", "organisation", "default", "administrator"]
@@ -89,23 +93,8 @@ class Limits:
     runs_from: LimitSource = field(default_factory=lambda: LimitSource("default"), compare=False)
 
 
-def parentless_walk() -> ColumnElement[bool]:
-    """Return the predicate "this walk has no parent walk" (task 045, S15).
-
-    The admission fences — ``POST /runs``, ``confirm-baseline`` and the Task
-    Agent turn route — consider parentless walks only, so a longlist walk's
-    option searches (its children) never block a user action; the parent
-    itself is parentless and still does. An option search the chat verb
-    *add* starts has no parent by design, so it blocks like any walk.
-
-    Returns:
-        A clause over ``capability_run`` for a ``.where()``.
-    """
-    return capability_run.c.parent_capability_run_id.is_(None)
-
-
 def active_parentless_walk(conn: Connection, task_id: uuid.UUID) -> RowMapping | None:
-    """Return the task's running or paused parentless walk, or ``None`` (task 045, S15).
+    """Return the task's running or paused parentless walk, or ``None``.
 
     The admission fences' one question: any such walk refuses a new walk,
     a plan edit and a longlist action.
@@ -124,7 +113,7 @@ def active_parentless_walk(conn: Connection, task_id: uuid.UUID) -> RowMapping |
             capability_run.c.plan_version,
         )
         .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.status.in_(ACTIVE_WALK_STATUSES))
+        .where(capability_run.c.status.in_(run_status.ACTIVE))
         .where(parentless_walk())
         .limit(1)
     ).mappings().one_or_none()
@@ -399,7 +388,7 @@ def feature_order(conn: Connection) -> list[str]:
 
 
 def executor_walk() -> ColumnElement[bool]:
-    """Return the predicate "this walk runs on the walk executor" (task 045, A12).
+    """Return the predicate "this walk runs on the walk executor".
 
     An option search (a walk under a ``targeted`` intent record) runs on the
     option-search pool, never on an executor worker — including the one the
@@ -416,8 +405,14 @@ def executor_walk() -> ColumnElement[bool]:
     )
 
 
-def _latest_run_row(conn: Connection, row: RowMapping | dict[str, Any]) -> RowMapping | None:
-    """Return the walk ``TaskOut.latest_run`` reports.
+#: The kinds whose latest walk leaves out child walks and option searches.
+_SCOPED_LATEST = (OPTIONS_SCOPING, THEORY_OF_CHANGE)
+
+
+def _latest_runs(
+    conn: Connection, rows: Sequence[RowMapping | dict[str, Any]]
+) -> dict[uuid.UUID, RowMapping]:
+    """Return the walk ``TaskOut.latest_run`` reports, for each task of a page, in one statement.
 
     Unchanged for an Evidence search: the most recent walk. For an
     options-scoping task, the most recent walk that is neither a child walk
@@ -425,29 +420,62 @@ def _latest_run_row(conn: Connection, row: RowMapping | dict[str, Any]) -> RowMa
     5 — so an option search never becomes "the task's run" to a reader that
     has not yet moved to ``active_run`` and the existence flags. A theory of
     change filters the same way: its item searches are child walks (task 054).
+
+    Args:
+        conn: Open database connection.
+        rows: The task rows (``task_id`` and ``capability``).
+
+    Returns:
+        Task id → its latest walk; a task with none is left out.
     """
-    query = select(capability_run).where(capability_run.c.task_id == row["task_id"])
-    if row["capability"] in (OPTIONS_SCOPING, THEORY_OF_CHANGE):
-        query = (
-            query.select_from(
-                capability_run.join(
-                    evidence_scope,
-                    (evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id)
-                    & (evidence_scope.c.task_id == capability_run.c.task_id),
-                )
+    scoped = [row["task_id"] for row in rows if row["capability"] in _SCOPED_LATEST]
+    plain = [row["task_id"] for row in rows if row["capability"] not in _SCOPED_LATEST]
+    if not rows:
+        return {}
+    found = conn.execute(
+        select(capability_run)
+        .select_from(
+            capability_run.outerjoin(
+                evidence_scope,
+                (evidence_scope.c.evidence_scope_id == capability_run.c.evidence_scope_id)
+                & (evidence_scope.c.task_id == capability_run.c.task_id),
             )
-            .where(parentless_walk())
-            .where(evidence_scope.c.purpose.is_distinct_from("targeted"))
         )
-    return (
-        conn.execute(
-            query.order_by(
-                capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc()
-            ).limit(1)
+        .where(
+            capability_run.c.task_id.in_(plain)
+            | (
+                capability_run.c.task_id.in_(scoped)
+                & evidence_scope.c.evidence_scope_id.is_not(None)
+                & parentless_walk()
+                & evidence_scope.c.purpose.is_distinct_from("targeted")
+            )
         )
-        .mappings()
-        .one_or_none()
-    )
+        .distinct(capability_run.c.task_id)
+        .order_by(
+            capability_run.c.task_id,
+            capability_run.c.started_at.desc(),
+            capability_run.c.capability_run_id.desc(),
+        )
+    ).mappings()
+    return {walk["task_id"]: walk for walk in found}
+
+
+def _active_walks(conn: Connection, task_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, RowMapping]:
+    """Each task's latest queued, running or paused walk, children included, in one statement."""
+    if not task_ids:
+        return {}
+    found = conn.execute(
+        select(capability_run)
+        .where(capability_run.c.task_id.in_(task_ids))
+        .where(capability_run.c.status.in_(run_status.ACTIVE))
+        .distinct(capability_run.c.task_id)
+        .order_by(
+            capability_run.c.task_id,
+            capability_run.c.started_at.desc(),
+            capability_run.c.capability_run_id.desc(),
+        )
+    ).mappings()
+    return {walk["task_id"]: walk for walk in found}
 
 
 #: The events that start or end a pause. They are the ones the live stream
@@ -473,20 +501,37 @@ def walk_pauses(
     Returns:
         Walk id → the total seconds of its finished pauses (absent when none).
     """
-    wanted = {str(walk_id) for walk_id in walk_ids}
+    return _pauses_of_walks(conn, {walk_id: task_id for walk_id in walk_ids})
+
+
+def _pauses_of_walks(
+    conn: Connection, walks: Mapping[uuid.UUID, uuid.UUID]
+) -> dict[uuid.UUID, float]:
+    """:func:`walk_pauses` for walks of several tasks at once, in one statement.
+
+    Args:
+        conn: Open database connection.
+        walks: Walk id → the task it belongs to; only that task's events count.
+
+    Returns:
+        Walk id → the total seconds of its finished pauses (absent when none).
+    """
+    wanted = {str(walk_id): task_id for walk_id, task_id in walks.items()}
     if not wanted:
         return {}
     walk = event_log.c.payload["capability_run_id"].astext
     rows = conn.execute(
-        select(event_log.c.event_type, event_log.c.occurred_at, walk)
-        .where(event_log.c.task_id == task_id)
+        select(event_log.c.task_id, event_log.c.event_type, event_log.c.occurred_at, walk)
+        .where(event_log.c.task_id.in_(set(wanted.values())))
         .where(event_log.c.event_type.in_(_PAUSE_EVENT_TYPES))
         .where(walk.in_(wanted))
         .order_by(event_log.c.sequence)
     )
     paused_at: dict[str, datetime] = {}
     seconds: dict[uuid.UUID, float] = {}
-    for event_type, occurred_at, walk_id in rows:
+    for task_id, event_type, occurred_at, walk_id in rows:
+        if wanted[walk_id] != task_id:
+            continue
         if event_type == "run.parked":
             paused_at.setdefault(walk_id, occurred_at)
         elif walk_id in paused_at:
@@ -499,20 +544,26 @@ def _latest_run_out(
     walk: RowMapping,
     stage: StageKey | None = None,
     paused_seconds: float = 0,
+    waiting: WaitingReason | None = None,
 ) -> LatestRun:
     return LatestRun(
         capability_run_id=walk["capability_run_id"],
         status=walk["status"],
         started_at=walk["started_at"],
+        first_claimed_at=walk.get("first_claimed_at"),
         ended_at=walk["ended_at"],
         paused_seconds=paused_seconds,
+        waiting_reason=waiting,
+        **run_end_facts(walk),
         stage=stage,
         stage_label=presentation(stage)[0] if stage is not None else None,
     )
 
 
-def _active_stage(conn: Connection, task_id: uuid.UUID, active: RowMapping) -> StageKey | None:
-    """Return the public stage the task's active walk last started (task 058, N15).
+def _active_stages(
+    conn: Connection, actives: Mapping[uuid.UUID, RowMapping]
+) -> dict[uuid.UUID, StageKey | None]:
+    """Return the public stage each task's active walk last started.
 
     The walk read is the parentless active walk when there is one, else the
     active row itself: a scoping task whose option searches are running shows
@@ -521,50 +572,67 @@ def _active_stage(conn: Connection, task_id: uuid.UUID, active: RowMapping) -> S
     stream turns into ``stage.started``: either a component run of the walk,
     or, for the option-search fan-out, a row with no component run that
     names the walk in its payload. The full-text screen starts no stage of
-    its own, so its rows are skipped. One statement.
+    its own, so its rows are skipped. Two statements for any number of tasks.
 
     Args:
         conn: Open database connection.
-        task_id: The task.
-        active: The task's latest running or paused walk, children included.
+        actives: Task id → its latest running or paused walk, children included.
 
     Returns:
-        The stage key, or ``None`` when the walk has not started a stage.
+        Task id → the stage key, or ``None`` when the walk has not started a stage.
     """
-    parentless = (
-        select(capability_run.c.capability_run_id)
-        .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.status.in_(ACTIVE_WALK_STATUSES))
-        .where(parentless_walk())
-        .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())
-        .limit(1)
-        .scalar_subquery()
+    if not actives:
+        return {}
+    parentless: dict[uuid.UUID, uuid.UUID] = dict(
+        conn.execute(  # type: ignore[arg-type]
+            select(capability_run.c.task_id, capability_run.c.capability_run_id)
+            .where(capability_run.c.task_id.in_(list(actives)))
+            .where(capability_run.c.status.in_(run_status.ACTIVE))
+            .where(parentless_walk())
+            .distinct(capability_run.c.task_id)
+            .order_by(
+                capability_run.c.task_id,
+                capability_run.c.started_at.desc(),
+                capability_run.c.capability_run_id.desc(),
+            )
+        ).all()
     )
-    walk_id = func.coalesce(parentless, active["capability_run_id"])
+    walk_of = {
+        task_id: str(parentless.get(task_id, active["capability_run_id"]))
+        for task_id, active in actives.items()
+    }
     payload = event_log.c.payload
-    row = conn.execute(
-        select(payload)
-        .select_from(
-            event_log.outerjoin(
-                runs,
-                (runs.c.run_id == event_log.c.run_id) & (runs.c.task_id == event_log.c.task_id),
+    # A row of a component run names its walk through the run; a row with no
+    # run names it in its payload.
+    walk = case(
+        (event_log.c.run_id.is_(None), payload["capability_run_id"].astext),
+        else_=cast_sql(runs.c.capability_run_id, Text),
+    )
+    found = {
+        (task_id, walk_id): row_payload
+        for task_id, walk_id, row_payload in conn.execute(
+            select(event_log.c.task_id, walk, payload)
+            .select_from(
+                event_log.outerjoin(
+                    runs,
+                    (runs.c.run_id == event_log.c.run_id)
+                    & (runs.c.task_id == event_log.c.task_id),
+                )
             )
-        )
-        .where(event_log.c.task_id == task_id)
-        .where(event_log.c.event_type == "run.started")
-        .where(
-            (runs.c.capability_run_id == walk_id)
-            | (
-                event_log.c.run_id.is_(None)
-                & (payload["capability_run_id"].astext == cast_sql(walk_id, Text))
-            )
-        )
-        .where(func.coalesce(payload["component"].astext, "") != "screen_full")
-        .where(func.coalesce(payload["registry_component"].astext, "") != "screen_full")
-        .order_by(event_log.c.sequence.desc())
-        .limit(1)
-    ).scalar_one_or_none()
-    return stage_for_payload(row) if isinstance(row, dict) else None
+            .where(event_log.c.task_id.in_(list(actives)))
+            .where(event_log.c.event_type == "run.started")
+            .where(walk.in_(set(walk_of.values())))
+            .where(func.coalesce(payload["component"].astext, "") != "screen_full")
+            .where(func.coalesce(payload["registry_component"].astext, "") != "screen_full")
+            .distinct(event_log.c.task_id, walk)
+            .order_by(event_log.c.task_id, walk, event_log.c.sequence.desc())
+        ).tuples()
+    }
+    stages: dict[uuid.UUID, StageKey | None] = {}
+    for task_id, walk_id in walk_of.items():
+        row_payload = found.get((task_id, walk_id))
+        stages[task_id] = stage_for_payload(row_payload) if isinstance(row_payload, dict) else None
+    return stages
 
 
 def resolve_owner_display(conn: Connection, owner_user_id: str | None) -> str | None:
@@ -631,7 +699,7 @@ def run_scope_context_column() -> Any:
     """The walk's intent-record context, as a labelled scalar subquery.
 
     Selected beside ``capability_run`` so :func:`run_out` can name a theory of
-    change walk's kind and the draft a check follows (task 054, S3).
+    change walk's kind and the draft a check follows.
     """
     return (
         select(evidence_scope.c.context)
@@ -644,7 +712,7 @@ def run_scope_context_column() -> Any:
 
 
 def _toc_walk(row: RowMapping | dict[str, Any]) -> tuple[TocWalkKind | None, uuid.UUID | None]:
-    """A theory-of-change walk's kind and the draft walk a check follows (task 054, S3).
+    """A theory-of-change walk's kind and the draft walk a check follows.
 
     Args:
         row: A capability-run row selected with :func:`run_purpose_column` and
@@ -684,12 +752,14 @@ def run_out(row: RowMapping | dict[str, Any]) -> RunOut:
         plan_version=row["plan_version"],
         status=row["status"],
         started_at=row["started_at"],
+        first_claimed_at=row.get("first_claimed_at"),
         ended_at=row["ended_at"],
         artefact_id=row.get("artefact_id"),
         parent_capability_run_id=row.get("parent_capability_run_id"),
         purpose=row.get("purpose"),
         toc_walk=toc_walk,
         follows_capability_run_id=follows,
+        **run_end_facts(row),
     )
 
 
@@ -727,7 +797,7 @@ def links_for_tasks(
     The grade is decided inside the join that already fetches the source
     (:func:`access.readable_task_leg`), so this costs no extra query.
 
-    ``flagged`` is derived here rather than stored (C12): a Link whose two
+    ``flagged`` is derived here rather than stored: a Link whose two
     tasks stop sharing a project is **marked, not broken**. The inheritance
     already happened — the target's plan and its Task Agent context were built
     from that source — so deleting the row would rewrite the target's
@@ -790,19 +860,74 @@ def links_for_tasks(
     return grouped
 
 
-def included_source_count(conn: Connection, task_id: uuid.UUID) -> int:
-    """Count effective screens with status ``relevant`` for one task.
+def included_source_counts(
+    conn: Connection, task_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, int]:
+    """Count each task's effective screens with status ``relevant``, in one statement.
 
     Same population the funnel's Included / ``relevant`` count uses.
+
+    Args:
+        conn: Open database connection.
+        task_ids: The tasks to count.
+
+    Returns:
+        Task id → its count; every asked task is present, at zero when it has none.
     """
+    counts = dict.fromkeys(task_ids, 0)
+    if not task_ids:
+        return counts
     effective = effective_screen_rows()
-    return int(
+    for task_id, count in conn.execute(
+        select(effective.c.task_id, func.count())
+        .where(effective.c.task_id.in_(task_ids))
+        .where(effective.c.status == "relevant")
+        .group_by(effective.c.task_id)
+    ).tuples():
+        counts[task_id] = int(count)
+    return counts
+
+
+def _shortlists_awaiting_review(
+    conn: Connection, task_ids: Sequence[uuid.UUID]
+) -> set[uuid.UUID]:
+    """The tasks whose shortlist waits for its owner, in one statement.
+
+    True for a task when an option holds a place on the shortlist, no
+    assessment row exists, and the current plan is not unattended (an
+    unattended plan moves on to its assessment by itself). The caller has
+    already checked the task's kind, its longlist, its active walk and how
+    its latest walk ended.
+
+    Args:
+        conn: Open database connection.
+        task_ids: The tasks to ask about.
+
+    Returns:
+        The ids of the tasks whose shortlist waits.
+    """
+    if not task_ids:
+        return set()
+    holds_place = exists().where(
+        option.c.task_id == task.c.task_id,
+        option.c.merged_into_option_id.is_(None),
+        option.c.shortlist_state.in_(PLACE_STATES),
+    )
+    assessed = exists().where(option_assessment.c.task_id == task.c.task_id)
+    steering_mode = (
+        select(task_plan.c.payload["steering_mode"].astext)
+        .where(task_plan.c.task_id == task.c.task_id)
+        .where(task_plan.c.status == "approved")
+        .order_by(task_plan.c.version.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    return set(
         conn.execute(
-            select(func.count())
-            .select_from(effective)
-            .where(effective.c.task_id == task_id)
-            .where(effective.c.status == "relevant")
-        ).scalar_one()
+            select(task.c.task_id)
+            .where(task.c.task_id.in_(task_ids))
+            .where(holds_place & ~assessed & steering_mode.is_distinct_from("unattended"))
+        ).scalars()
     )
 
 
@@ -849,96 +974,160 @@ def task_out(
     Returns:
         The public task shape.
     """
-    latest = _latest_run_row(conn, row)
-    latest_out = None
-    source_count = None
-    # What exists and what is active (scoping readers see what exists and
-    # what is active): one ``SELECT … LIMIT 1`` for any
-    # running or paused walk, children included, and one ``EXISTS`` for the
-    # longlist — a fixed two statements per task, whatever it has run. An
-    # active walk adds one more for its stage and one for the
-    # time it has paused, which its timer leaves out.
-    active = conn.execute(
-        select(capability_run)
-        .where(capability_run.c.task_id == row["task_id"])
-        .where(capability_run.c.status.in_(ACTIVE_WALK_STATUSES))
-        .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())
-        .limit(1)
-    ).mappings().one_or_none()
-    has_longlist = row["capability"] == OPTIONS_SCOPING and bool(
-        conn.execute(
-            select(exists().where(longlist_result.c.task_id == row["task_id"]))
-        ).scalar()
-    )
-    if latest is not None:
-        latest_out = _latest_run_out(latest)
-        # Same population the funnel's ``relevant`` (Included) counts. Derived
-        # per read and only once a run exists: before that, ``None`` says the
-        # question has not been asked, which is not the same as a run that
-        # found nothing Included.
-        source_count = included_source_count(conn, row["task_id"])
-    # One more statement, only for a scoping task whose longlist walk has
-    # ended, so a listing stays bounded.
-    awaiting_shortlist_review = (
-        has_longlist
-        and active is None
-        and latest is not None
-        and latest["status"] in ("succeeded", "degraded")
-        and shortlist_awaits_review(conn, row["task_id"])
-    )
-    # The Links are a property of the row, but each source's *name* is graded
-    # against this caller (a link grants no read — ADR 0037 decision 2), which
-    # is why ``links_for_tasks`` takes the subject. The public leg still omits
-    # them entirely: the redacted shape carries nothing relational.
+    task_id = row["task_id"]
     if access == "public":
-        # Redacted shape: no owner display, no project membership —
-        # skip the membership lookup entirely rather than compute and discard.
-        project_ids = []
-        display = None
-        is_owner = False
-        links = []
-    else:
-        if links is None:
-            links = links_for_tasks(conn, [row["task_id"]], user_id=user_id)[row["task_id"]]
-        if project_ids is None:
-            project_ids = memberships_for_tasks(conn, [row["task_id"]])[row["task_id"]]
-        display = (
-            resolve_owner_display(conn, row["owner_user_id"])
-            if owner_display is _RESOLVE
-            else cast(str | None, owner_display)
-        )
-        # Safe in Python: SQL has already decided visibility, and a NULL
-        # ``owner_user_id`` never equals a subject string.
-        is_owner = row["owner_user_id"] == user_id
-    return TaskOut(
-        task_id=row["task_id"],
-        name=row["name"],
-        question=row["question"],
-        status=row["status"],
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
-        archived_at=row["archived_at"],
-        latest_run=latest_out,
-        active_run=(
-            _latest_run_out(
-                active,
-                _active_stage(conn, row["task_id"], active),
-                walk_pauses(
-                    conn, task_id=row["task_id"], walk_ids=[active["capability_run_id"]]
-                ).get(active["capability_run_id"], 0),
-            )
-            if active is not None
-            else None
-        ),
-        has_longlist=has_longlist,
-        awaiting_shortlist_review=awaiting_shortlist_review,
-        project_ids=project_ids,
-        source_count=source_count,
-        visibility=row["visibility"],
-        is_owner=is_owner,
-        owner_display=display,
-        is_public=row["is_public"],
-        access=access,
-        capability=row["capability"],
-        links=links,
+        # Redacted shape: no owner display, no project membership, no Links —
+        # skip the lookups entirely rather than compute and discard.
+        return task_outs(
+            conn,
+            [row],
+            user_id=user_id,
+            owner_displays={task_id: None},
+            project_ids={task_id: []},
+            links={task_id: []},
+            access="public",
+        )[0]
+    if links is None:
+        links = links_for_tasks(conn, [task_id], user_id=user_id)[task_id]
+    if project_ids is None:
+        project_ids = memberships_for_tasks(conn, [task_id])[task_id]
+    display = (
+        resolve_owner_display(conn, row["owner_user_id"])
+        if owner_display is _RESOLVE
+        else cast(str | None, owner_display)
     )
+    return task_outs(
+        conn,
+        [row],
+        user_id=user_id,
+        owner_displays={task_id: display},
+        project_ids={task_id: project_ids},
+        links={task_id: links},
+    )[0]
+
+
+def task_outs(
+    conn: Connection,
+    rows: Sequence[RowMapping | dict[str, Any]],
+    *,
+    user_id: str,
+    owner_displays: Mapping[uuid.UUID, str | None],
+    project_ids: Mapping[uuid.UUID, list[uuid.UUID]],
+    links: Mapping[uuid.UUID, list[TaskLinkOut]],
+    access: Literal["full", "public"] = "full",
+) -> list[TaskOut]:
+    """Project several task rows with their derived read models, in a fixed number of statements.
+
+    The task list calls this once for its page: each derived field is read
+    for every task of the page in one statement, so a page of 200 tasks costs
+    the database as many statements as a page of 5. :func:`task_out` is the
+    same projection for one row.
+
+    Args:
+        conn: Open database connection.
+        rows: The task rows, in the order the result keeps.
+        user_id: The calling subject, for ``is_owner``.
+        owner_displays: Task id → the owner's display name shown to this caller.
+        project_ids: Task id → its project memberships.
+        links: Task id → its "Starts from" Links, graded for this caller.
+        access: ``"public"`` for the redacted public shape (``is_owner=False``).
+
+    Returns:
+        One public task shape for each row, in order.
+    """
+    task_ids = [row["task_id"] for row in rows]
+    latest_runs = _latest_runs(conn, rows)
+    # What is active: the latest queued, running or paused walk, children
+    # included. An active walk's stage and the time it has paused (which its
+    # timer leaves out) are read for the whole page at once.
+    actives = _active_walks(conn, task_ids)
+    stages = _active_stages(conn, actives)
+    pauses = _pauses_of_walks(
+        conn, {active["capability_run_id"]: task_id for task_id, active in actives.items()}
+    )
+    scoping_ids = [row["task_id"] for row in rows if row["capability"] == OPTIONS_SCOPING]
+    with_longlist = (
+        set(
+            conn.execute(
+                select(longlist_result.c.task_id)
+                .where(longlist_result.c.task_id.in_(scoping_ids))
+                .distinct()
+            ).scalars()
+        )
+        if scoping_ids
+        else set()
+    )
+    # Same population the funnel's ``relevant`` (Included) counts. Derived
+    # per read and only once a run exists: before that, ``None`` says the
+    # question has not been asked, which is not the same as a run that
+    # found nothing Included.
+    source_counts = included_source_counts(conn, list(latest_runs))
+    # Asked only for a scoping task whose longlist walk has ended.
+    awaiting = _shortlists_awaiting_review(
+        conn,
+        [
+            task_id
+            for task_id in task_ids
+            if task_id in with_longlist
+            and task_id not in actives
+            and task_id in latest_runs
+            and latest_runs[task_id]["status"] in run_status.WITH_RESULT
+        ],
+    )
+    # Why a queued run waits depends on the task only through whether the token
+    # guard holds it back: read it at most once a page for each answer.
+    queue_reasons: dict[bool, WaitingReason | None] = {}
+
+    def waiting(walk: RowMapping) -> WaitingReason | None:
+        if walk["status"] != "queued" or walk.get("stop_reason") == "deploy":
+            return waiting_reason(conn, status=walk["status"], stop_reason=walk.get("stop_reason"))
+        held = token_guard_holds(walk)
+        if held not in queue_reasons:
+            queue_reasons[held] = waiting_reason(
+                conn, status="queued", stop_reason=None, token_held=held
+            )
+        return queue_reasons[held]
+
+    projected: list[TaskOut] = []
+    for row in rows:
+        task_id = row["task_id"]
+        latest = latest_runs.get(task_id)
+        active = actives.get(task_id)
+        projected.append(
+            TaskOut(
+                task_id=task_id,
+                name=row["name"],
+                question=row["question"],
+                status=row["status"],
+                created_at=row["created_at"],
+                updated_at=row["updated_at"],
+                archived_at=row["archived_at"],
+                latest_run=_latest_run_out(latest, waiting=waiting(latest))
+                if latest is not None
+                else None,
+                active_run=(
+                    _latest_run_out(
+                        active,
+                        stages[task_id],
+                        pauses.get(active["capability_run_id"], 0),
+                        waiting(active),
+                    )
+                    if active is not None
+                    else None
+                ),
+                has_longlist=task_id in with_longlist,
+                awaiting_shortlist_review=task_id in awaiting,
+                project_ids=project_ids[task_id],
+                source_count=source_counts[task_id] if latest is not None else None,
+                visibility=row["visibility"],
+                # Safe in Python: SQL has already decided visibility, and a NULL
+                # ``owner_user_id`` never equals a subject string.
+                is_owner=access == "full" and row["owner_user_id"] == user_id,
+                owner_display=owner_displays[task_id],
+                is_public=row["is_public"],
+                access=access,
+                capability=row["capability"],
+                links=links[task_id],
+            )
+        )
+    return projected

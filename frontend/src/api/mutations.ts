@@ -2,11 +2,10 @@ import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-q
 import { askForFinishAlerts } from "../lib/askForAlerts";
 import { base64Of } from "../lib/base64";
 
-import { useAuth } from "../auth";
-import { buildAuthHeaders } from "./authMiddleware";
-import { apiBaseUrl } from "./client";
+import { awaitJob, useTaskFrames, watchFrames } from "./frameBus";
 import type { components } from "./gen/types";
 import { queryKeys, useApiClient } from "./queries";
+import type { SseFrame } from "./sseFrame";
 
 type CheckInResponseBody =
   | components["schemas"]["OptionResponse"]
@@ -15,7 +14,7 @@ type CheckInResponseBody =
   | components["schemas"]["AbortResponse"];
 
 /** Throw the response's error envelope so callers can map `error.code`. */
-function raise(error: unknown, status?: number): never {
+export function raise(error: unknown, status?: number): never {
   const body = error as { error?: { code?: string; message?: string } } | undefined;
   const code = body?.error?.code ?? "internal";
   const message = body?.error?.message ?? "Something went wrong";
@@ -141,7 +140,7 @@ export function useUpdateTask(taskId: string) {
     },
     // The bare "tasks" root covers BOTH this task's detail key and the
     // tasks-list key (["tasks", "list", …]) — a rename must refresh the
-    // landing card, not just the workspace header (F.2 finding).
+    // landing card, not just the workspace header.
     // "projects" is invalidated too: `visibility` and
     // `project_ids` are both patchable here, and either can change a
     // project's derived `task_count` or member visibility — a cross-family
@@ -230,152 +229,84 @@ export function useUpdateProject(projectId: string) {
   });
 }
 
-/** One event of the planner's turn stream. */
-export type TaskAgentStreamEvent =
-  | components["schemas"]["TaskAgentProgressEvent"]
-  | components["schemas"]["TaskAgentDeltaEvent"]
-  | components["schemas"]["TaskAgentCompletedEvent"]
-  | components["schemas"]["TaskAgentFailedEvent"];
+type Frame<T extends SseFrame["type"]> = Extract<SseFrame, { type: T }>;
+type AgentTurnFrame = Frame<"agent_turn.delta" | "agent_turn.completed" | "agent_turn.failed">;
 
-/** The stream ended before its one terminal event: the connection dropped.
- *  The turn is durable and finishes on the server, so the caller re-reads the
- *  transcript rather than retrying. */
-export class TaskAgentStreamInterruptedError extends Error {
-  constructor() {
-    super("The connection dropped before the reply finished.");
-    this.name = "TaskAgentStreamInterruptedError";
-  }
+/** Throw a failure frame's code, with the server's message when it sent one. */
+function raiseFailed(frame: { code: string; message: string | null }): never {
+  raise({ error: { code: frame.code, message: frame.message ?? undefined } });
 }
 
-function narrowTaskAgentEvent(value: unknown): TaskAgentStreamEvent {
-  const event = value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-  if (event.type === "progress" && typeof event.label === "string") return event as TaskAgentStreamEvent;
-  if (event.type === "delta" && typeof event.text === "string") return event as TaskAgentStreamEvent;
-  if (event.type === "completed" && event.turn !== null && typeof event.turn === "object") {
-    return event as TaskAgentStreamEvent;
-  }
-  if (event.type === "failed" && event.error !== null && typeof event.error === "object") {
-    return event as TaskAgentStreamEvent;
-  }
-  throw Object.assign(new Error("The reply stream contained an invalid event."), { code: "internal" });
-}
-
-/**
- * Read a planner turn's NDJSON body, handing each event over in wire order,
- * up to and including its one terminal event (`completed` or `failed`).
- *
- * Args:
- *   body: The streamed response body.
- *   onEvent: Receives each event.
- *
- * Returns:
- *   The terminal event.
- *
- * Raises:
- *   TaskAgentStreamInterruptedError: The body ended before a terminal event.
- */
-export async function consumeTaskAgentStream(
-  body: ReadableStream<Uint8Array>,
-  onEvent: (event: TaskAgentStreamEvent) => void,
-): Promise<TaskAgentStreamEvent> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let terminal: TaskAgentStreamEvent | null = null;
-  const consumeLine = (raw: string) => {
-    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-    if (line.trim() === "" || terminal !== null) return;
-    let value: unknown;
-    try {
-      value = JSON.parse(line);
-    } catch {
-      throw Object.assign(new Error("The reply stream contained malformed JSON."), { code: "internal" });
-    }
-    const event = narrowTaskAgentEvent(value);
-    onEvent(event);
-    if (event.type === "completed" || event.type === "failed") terminal = event;
-  };
-  try {
-    while (terminal === null) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) consumeLine(line);
-    }
-    if (terminal === null) consumeLine(buffer + decoder.decode());
-  } finally {
-    reader.releaseLock();
-  }
-  if (terminal === null) throw new TaskAgentStreamInterruptedError();
-  return terminal;
-}
-
-/** `POST .../task-agent-turns` — one real task_agent turn, streamed:
- *  a `progress` line, the reply in `delta` pieces, then exactly one
- *  `completed` (the stored turn) or `failed`. `clientTurnId` is minted by the
- *  caller per logical turn (one per submitted message, not per send attempt)
- *  so that retrying the same submission reuses the id rather than minting a
- *  fresh one the server would treat as a new turn. A refusal before the
- *  stream opens (a fence, capacity) throws the server's envelope; a `failed`
- *  event throws its code; a dropped connection throws
- *  `TaskAgentStreamInterruptedError`. */
+/** `POST .../task-agent-turns` — one real task_agent turn. The route answers
+ *  202 at once; the reply arrives on the task's stream as `agent_turn.delta`
+ *  (the step's label first, with no text; then the whole text so far), then
+ *  one `agent_turn.completed` (the stored turn) or `agent_turn.failed`.
+ *  `clientTurnId` is minted by the caller per logical turn (one per
+ *  submitted message, not per send attempt) so that retrying the same
+ *  submission reuses the id rather than minting a fresh one the server
+ *  would treat as a new turn. A refusal before admission (a fence, a
+ *  turn already running) throws the server's envelope; a failed turn throws
+ *  its code; no word of the turn for `STREAM_RESULT_GIVE_UP_MS` throws `lost`. */
 export function useTaskAgentTurn(taskId: string) {
-  const auth = useAuth();
+  const client = useApiClient();
+  const frames = useTaskFrames();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (input: {
       message: string;
       clientTurnId: string;
-      onEvent?: (event: TaskAgentStreamEvent) => void;
+      onText?: (text: string) => void;
+      onLabel?: (label: string) => void;
     }): Promise<components["schemas"]["TaskAgentTurnOut"]> => {
-      const post = async (forceRefresh = false) => {
-        const headers = await buildAuthHeaders(auth, forceRefresh);
-        headers.set("Content-Type", "application/json");
-        headers.set("Accept", "application/x-ndjson");
-        return fetch(`${apiBaseUrl()}/api/v1/tasks/${taskId}/task-agent-turns`, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ message: input.message, client_turn_id: input.clientTurnId }),
+      const watch = watchFrames(frames);
+      try {
+        const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/task-agent-turns", {
+          params: { path: { task_id: taskId } },
+          body: { message: input.message, client_turn_id: input.clientTurnId },
         });
-      };
-      let response = await post();
-      if (response.status === 401) response = await post(true);
-      if (!response.ok) {
-        let envelope: unknown = undefined;
-        try {
-          envelope = await response.json();
-        } catch {
-          // Not a JSON body: `raise` falls back to a generic message.
+        if (data === undefined) raise(error, response.status);
+        const ours = (frame: SseFrame): frame is AgentTurnFrame =>
+          (frame.type === "agent_turn.delta" || frame.type === "agent_turn.completed" || frame.type === "agent_turn.failed") &&
+          frame.client_turn_id === input.clientTurnId;
+        for (;;) {
+          const frame = await watch.next(ours);
+          if (frame === null) raise({ error: { code: "lost" } });
+          if (frame.type === "agent_turn.completed") return frame.turn;
+          if (frame.type === "agent_turn.failed") raiseFailed(frame);
+          if (frame.label !== null) input.onLabel?.(frame.label);
+          input.onText?.(frame.text);
         }
-        raise(envelope, response.status);
+      } finally {
+        watch.stop();
       }
-      if (response.body === null) throw new TaskAgentStreamInterruptedError();
-      const terminal = await consumeTaskAgentStream(response.body, (event) => input.onEvent?.(event));
-      if (terminal.type === "failed") raise({ error: terminal.error }, response.status);
-      if (terminal.type !== "completed") throw new TaskAgentStreamInterruptedError();
-      return terminal.turn;
     },
-    // A dropped stream still lands a durable turn: re-read either way.
+    // The stored turn replaces the streamed one: re-read before resolving.
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.taskRoot(taskId) }),
   });
 }
 
-/** `PATCH .../plan` — persist typed document edits onto the approved plan. */
+/** `PATCH .../plan` — persist typed document edits onto the approved plan.
+ *  A patch that adds or rewords options answers 202: the options' designs
+ *  are written after the answer, and the edit is done when the new plan
+ *  arrives on the stream (`plan.updated`) or fails (`plan.patch_failed`). */
 export function usePatchPlan(taskId: string) {
   const client = useApiClient();
+  const frames = useTaskFrames();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body: components["schemas"]["PlanPatchIn"]) => {
-      const { data, error, response } = await client.PATCH("/api/v1/tasks/{task_id}/plan", {
-        params: { path: { task_id: taskId } },
-        body,
-      });
-      if (data === undefined) raise(error, response.status);
-      return data;
+    mutationFn: async (body: components["schemas"]["PlanPatchIn"]): Promise<void> => {
+      const watch = watchFrames(frames);
+      try {
+        const { data, error, response } = await client.PATCH("/api/v1/tasks/{task_id}/plan", {
+          params: { path: { task_id: taskId } },
+          body,
+        });
+        if (data === undefined) raise(error, response.status);
+        if (!("job_id" in data)) return;
+        await awaitJob(watch, data.job_id, "plan.updated", "plan.patch_failed");
+      } finally {
+        watch.stop();
+      }
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.taskRoot(taskId) }),
   });
@@ -397,6 +328,33 @@ export function useStartRun(taskId: string) {
     // Every start is a click: the moment the browser lets the page ask to alert when it finishes.
     onMutate: askForFinishAlerts,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.taskRoot(taskId) }),
+  });
+}
+
+/** `POST .../runs/{run_id}/cancel` — stop a run. A waiting or paused run
+ *  ends at once; a running run answers still `running`, with `stop_requested`,
+ *  and ends as `aborted` at its step end. The answer's stop flag goes into the
+ *  task's read at once, until the read fetched again confirms it. */
+export function useCancelRun(taskId: string) {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (runId: string) => {
+      const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/runs/{run_id}/cancel", {
+        params: { path: { task_id: taskId, run_id: runId } },
+      });
+      if (data === undefined) raise(error, response.status);
+      return data;
+    },
+    onSuccess: (run) => {
+      queryClient.setQueryData<components["schemas"]["TaskOut"]>(queryKeys.task(taskId), (task) => {
+        if (task === undefined || run.stop_requested !== true) return task;
+        const flagged = (read: components["schemas"]["LatestRun"] | null | undefined) =>
+          read?.capability_run_id === run.capability_run_id ? { ...read, stop_requested: true } : read;
+        return { ...task, active_run: flagged(task.active_run), latest_run: flagged(task.latest_run) };
+      });
+      return queryClient.invalidateQueries({ queryKey: queryKeys.taskRoot(taskId) });
+    },
   });
 }
 
@@ -512,18 +470,34 @@ export function useStartAssessments(taskId: string) {
 
 /** `POST .../options` — add an option by hand (the button's path, same
  *  handler as the chat verb *add*): mints it *added by you* and opens its
- *  option search. */
+ *  option search. The route answers 202 with the job; the option is designed
+ *  after it, and the add is done when `option.designed` arrives on the
+ *  stream (then the card is read) or fails (`option.design_failed`). The
+ *  search it opens arrives as the usual run frames. No word of the job for
+ *  `STREAM_RESULT_GIVE_UP_MS` throws `lost`. */
 export function useAddOption(taskId: string) {
   const client = useApiClient();
+  const frames = useTaskFrames();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body: components["schemas"]["OptionAddIn"]) => {
-      const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/options", {
-        params: { path: { task_id: taskId } },
-        body,
-      });
-      if (data === undefined) raise(error, response.status);
-      return data;
+      const watch = watchFrames(frames);
+      try {
+        const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/options", {
+          params: { path: { task_id: taskId } },
+          body,
+        });
+        if (data === undefined) raise(error, response.status);
+        const outcome = await awaitJob(watch, data.job_id, "option.designed", "option.design_failed");
+        const card = await client.GET("/api/v1/tasks/{task_id}/options/{option_id}", {
+          params: { path: { task_id: taskId, option_id: outcome.option_id } },
+        });
+        if (card.data === undefined) raise(card.error, card.response.status);
+        queryClient.setQueryData([...queryKeys.taskRoot(taskId), "options", outcome.option_id], card.data);
+        return card.data;
+      } finally {
+        watch.stop();
+      }
     },
     onSuccess: () => invalidateLonglist(queryClient, taskId),
   });
@@ -600,24 +574,47 @@ export function useSuggestMore(taskId: string) {
 }
 
 /** `POST .../check-ins/{id}/response` — option/abort answers and the free-text
- *  compile→confirm ladder (202 carries the compiled render + confirm token). */
+ *  compile→confirm ladder. A free-text answer is compiled after the route
+ *  answers 202 with the job: the request waits for `checkin.compiled` (or
+ *  `checkin.compile_failed`) on the stream, then reads the render and its
+ *  confirm token from `GET .../compile/{job_id}`. With no frame in
+ *  `STREAM_RESULT_GIVE_UP_MS` it reads the result anyway, and waits again
+ *  while the server says the compile still runs (`compile_pending`). */
 export function useAnswerCheckIn(taskId: string) {
   const client = useApiClient();
+  const frames = useTaskFrames();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (input: { checkInId: string; body: CheckInResponseBody }) => {
-      const { data, error, response } = await client.POST(
-        "/api/v1/tasks/{task_id}/check-ins/{check_in_id}/response",
-        {
-          params: { path: { task_id: taskId, check_in_id: input.checkInId } },
-          body: input.body,
-        },
-      );
-      if (response.status === 202 && data !== undefined) {
-        return { kind: "compiled" as const, compiled: data };
+      const watch = watchFrames(frames);
+      try {
+        const path = { task_id: taskId, check_in_id: input.checkInId };
+        const { data, error, response } = await client.POST(
+          "/api/v1/tasks/{task_id}/check-ins/{check_in_id}/response",
+          { params: { path }, body: input.body },
+        );
+        if (!response.ok) raise(error, response.status);
+        if (response.status !== 202 || data === undefined) return { kind: "answered" as const };
+        const { job_id } = data;
+        for (;;) {
+          // No word of the compile is no answer yet: read the result anyway.
+          const heard = await awaitJob(watch, job_id, "checkin.compiled", "checkin.compile_failed").then(
+            () => true,
+            (error: { code?: string }) => {
+              if (error.code === "lost") return false;
+              throw error;
+            },
+          );
+          const read = await client.GET("/api/v1/tasks/{task_id}/check-ins/{check_in_id}/compile/{job_id}", {
+            params: { path: { ...path, job_id } },
+          });
+          if (read.data !== undefined) return { kind: "compiled" as const, compiled: read.data };
+          const pending = (read.error as { error?: { code?: string } } | undefined)?.error?.code === "compile_pending";
+          if (heard || !pending) raise(read.error, read.response.status);
+        }
+      } finally {
+        watch.stop();
       }
-      if (!response.ok) raise(error, response.status);
-      return { kind: "answered" as const };
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.taskRoot(taskId) }),
   });
@@ -664,10 +661,14 @@ export const tocUploadKey = (taskId: string) => ["toc-upload", taskId] as const;
  * stored, then read by the model (about half a minute).
  * Upload the user's diagram, then send the message that starts the planner.
  * Both happen in one job, so they finish even if the chat closes meanwhile
- * (the user switches tab while the diagram is read).
+ * (the user switches tab while the diagram is read). The route answers 202;
+ * the read arrives on the stream as `toc.upload_read` (or
+ * `toc.upload_failed`), and no word of it for `STREAM_RESULT_GIVE_UP_MS`
+ * throws `lost`.
  */
 export function useTocUpload(taskId: string) {
   const client = useApiClient();
+  const frames = useTaskFrames();
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: tocUploadKey(taskId),
@@ -677,19 +678,27 @@ export function useTocUpload(taskId: string) {
         throw new Error("Upload a PNG, JPEG or PDF file.");
       }
       if (file.size > 10 * 1024 * 1024) throw new Error("The file must be under 10 MB.");
-      const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/toc/uploads", {
-        params: { path: { task_id: taskId } },
-        body: { file_name: file.name, content_type: type, data_base64: await base64Of(file), message: uploadMessage(file.name, note) },
-      });
-      if (data === undefined) raise(error, response.status);
+      const data_base64 = await base64Of(file);
+      const watch = watchFrames(frames);
+      let read: Frame<"toc.upload_read">;
+      try {
+        const { data, error, response } = await client.POST("/api/v1/tasks/{task_id}/toc/uploads", {
+          params: { path: { task_id: taskId } },
+          body: { file_name: file.name, content_type: type, data_base64, message: uploadMessage(file.name, note) },
+        });
+        if (data === undefined) raise(error, response.status);
+        read = await awaitJob(watch, data.job_id, "toc.upload_read", "toc.upload_failed");
+      } finally {
+        watch.stop();
+      }
       // After the draft, the upload itself answers in the chat (its suggestions); before, the planner reads it.
-      if (data.answered === true) return data;
+      if (read.answered) return read;
       const turn = await client.POST("/api/v1/tasks/{task_id}/task-agent-turns", {
         params: { path: { task_id: taskId } },
-        body: { message: uploadMessage(data.file_name, note), client_turn_id: crypto.randomUUID() },
+        body: { message: uploadMessage(file.name, note), client_turn_id: crypto.randomUUID() },
       });
       if (turn.data === undefined) raise(turn.error, turn.response.status);
-      return data;
+      return read;
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.taskRoot(taskId) }),
   });

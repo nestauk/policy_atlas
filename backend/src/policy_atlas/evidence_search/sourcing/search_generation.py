@@ -14,7 +14,7 @@ from typing import Any, Protocol, TypeVar
 import boto3
 import structlog
 from langfuse import Langfuse
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ValidationError
 
 from policy_atlas.core import tracing
@@ -163,37 +163,37 @@ class OpenAISearchGenerationBackend:
     def _parse_once(
         self,
         *,
-        messages: list[ChatCompletionMessageParam],
+        messages: list[EasyInputMessageParam],
         model: str,
-        reasoning_effort: str,
+        effort: str,
         prompt_cache: PromptCache,
         step: str,
-        response_format: type[WireT],
+        text_format: type[WireT],
         usage_event: str,
         label: str,
     ) -> UsageResult[WireT]:
         return parse_structured(
             self._client,
-            messages=messages,
-            response_format=response_format,
+            input=messages,
+            text_format=text_format,
             usage_event=usage_event,
             label=label,
             model=model,
-            reasoning_effort=reasoning_effort,
+            effort=effort,
             prompt_cache=prompt_cache,
             timeout_s=route().timeout_for(step),
-            max_completion_tokens=SEARCH_GEN_MAX_OUTPUT_TOKENS,
+            max_output_tokens=SEARCH_GEN_MAX_OUTPUT_TOKENS,
         )
 
     def _call_wire(
         self,
         *,
-        messages: list[ChatCompletionMessageParam],
+        messages: list[EasyInputMessageParam],
         model: str,
-        reasoning_effort: str,
+        effort: str,
         prompt_cache: PromptCache,
         step: str,
-        response_format: type[WireT],
+        text_format: type[WireT],
         prompt_version: str,
         usage_event: str,
         trace_name: str,
@@ -223,10 +223,10 @@ class OpenAISearchGenerationBackend:
             call=lambda: self._parse_once(
                 messages=messages,
                 model=model,
-                reasoning_effort=reasoning_effort,
+                effort=effort,
                 prompt_cache=prompt_cache,
                 step=step,
-                response_format=response_format,
+                text_format=text_format,
                 usage_event=usage_event,
                 label=label,
             ),
@@ -249,10 +249,10 @@ class OpenAISearchGenerationBackend:
         return self._call_wire(
             messages=build_queries_messages(payload),
             model=SEARCH_QUERIES_MODEL,
-            reasoning_effort=SEARCH_QUERIES_EFFORT,
+            effort=SEARCH_QUERIES_EFFORT,
             prompt_cache=cache_mode_for("search_generate_queries"),
             step="search_generate_queries",
-            response_format=SearchQueriesWire,
+            text_format=SearchQueriesWire,
             prompt_version=SEARCH_QUERIES_PROMPT_VERSION,
             usage_event="search_generation.queries.usage",
             trace_name="search:generate_queries",
@@ -275,10 +275,10 @@ class OpenAISearchGenerationBackend:
         return self._call_wire(
             messages=build_reformulate_messages(payload),
             model=SEARCH_REFORMULATE_MODEL,
-            reasoning_effort=SEARCH_REFORMULATE_EFFORT,
+            effort=SEARCH_REFORMULATE_EFFORT,
             prompt_cache=cache_mode_for("search_reformulate"),
             step="search_reformulate",
-            response_format=SearchQueriesWire,
+            text_format=SearchQueriesWire,
             prompt_version=SEARCH_REFORMULATE_PROMPT_VERSION,
             usage_event="search_generation.reformulate.usage",
             trace_name="search:reformulate",
@@ -301,10 +301,10 @@ class OpenAISearchGenerationBackend:
         return self._call_wire(
             messages=build_suggest_messages(payload),
             model=SEARCH_SUGGEST_MODEL,
-            reasoning_effort=SEARCH_SUGGEST_EFFORT,
+            effort=SEARCH_SUGGEST_EFFORT,
             prompt_cache=cache_mode_for("search_suggest"),
             step="search_suggest",
-            response_format=SearchSuggestWire,
+            text_format=SearchSuggestWire,
             prompt_version=SEARCH_SUGGEST_PROMPT_VERSION,
             usage_event="search_generation.suggest.usage",
             trace_name="search:suggest",
@@ -407,8 +407,8 @@ class ClaudeSearchGenerationBackend:
             if not isinstance(usage_data, dict):
                 raise RuntimeError("usage fields must be integers")
             values = {
-                "prompt": usage_data.get("inputTokens"),
-                "completion": usage_data.get("outputTokens"),
+                "input": usage_data.get("inputTokens"),
+                "output": usage_data.get("outputTokens"),
                 "total": usage_data.get("totalTokens"),
             }
             if any(
@@ -481,8 +481,8 @@ class V2SearchGenerationBackend(OpenAISearchGenerationBackend):
             return None
         totals = accumulator.payload()
         return TokenUsage(
-            prompt=totals["prompt"],
-            completion=totals["completion"],
+            input=totals["prompt"],
+            output=totals["completion"],
             total=totals["total"],
             cached=totals["cached"],
             cache_write=totals["cache_write"],
@@ -510,10 +510,10 @@ class V2SearchGenerationBackend(OpenAISearchGenerationBackend):
     def _generate_many(
         self,
         *,
-        messages: list[ChatCompletionMessageParam],
+        messages: list[EasyInputMessageParam],
         count: int,
         model: str,
-        reasoning_effort: str,
+        effort: str,
         prompt_cache: PromptCache,
         step: str,
         prompt_version: str,
@@ -528,10 +528,10 @@ class V2SearchGenerationBackend(OpenAISearchGenerationBackend):
             wire, usage = self._call_wire(
                 messages=messages,
                 model=model,
-                reasoning_effort=reasoning_effort,
+                effort=effort,
                 prompt_cache=prompt_cache,
                 step=step,
-                response_format=V2SingleQueryWire,
+                text_format=V2SingleQueryWire,
                 prompt_version=prompt_version,
                 usage_event=usage_event,
                 trace_name=f"{trace_prefix}:{index + 1}",
@@ -554,7 +554,7 @@ class V2SearchGenerationBackend(OpenAISearchGenerationBackend):
             messages=build_v2_openalex_queries_messages(payload),
             count=N_QUERIES,
             model=SEARCH_QUERIES_V2_OPENALEX_MODEL,
-            reasoning_effort=SEARCH_QUERIES_V2_OPENALEX_EFFORT,
+            effort=SEARCH_QUERIES_V2_OPENALEX_EFFORT,
             prompt_cache=cache_mode_for("search_queries_v2_openalex"),
             step="search_queries_v2_openalex",
             prompt_version=SEARCH_QUERIES_V2_OPENALEX_PROMPT_VERSION,
@@ -566,7 +566,7 @@ class V2SearchGenerationBackend(OpenAISearchGenerationBackend):
             messages=build_v2_overton_queries_messages(payload),
             count=MAX_PARAPHRASES,
             model=SEARCH_QUERIES_V2_OVERTON_MODEL,
-            reasoning_effort=SEARCH_QUERIES_V2_OVERTON_EFFORT,
+            effort=SEARCH_QUERIES_V2_OVERTON_EFFORT,
             prompt_cache=cache_mode_for("search_queries_v2_overton"),
             step="search_queries_v2_overton",
             prompt_version=SEARCH_QUERIES_V2_OVERTON_PROMPT_VERSION,
@@ -595,7 +595,7 @@ class V2SearchGenerationBackend(OpenAISearchGenerationBackend):
             messages=build_v2_openalex_reformulate_messages(payload),
             count=N_QUERIES,
             model=SEARCH_REFORMULATE_V2_OPENALEX_MODEL,
-            reasoning_effort=SEARCH_REFORMULATE_V2_OPENALEX_EFFORT,
+            effort=SEARCH_REFORMULATE_V2_OPENALEX_EFFORT,
             prompt_cache=cache_mode_for("search_reformulate_v2_openalex"),
             step="search_reformulate_v2_openalex",
             prompt_version=SEARCH_QUERIES_V2_OPENALEX_PROMPT_VERSION,
@@ -607,7 +607,7 @@ class V2SearchGenerationBackend(OpenAISearchGenerationBackend):
             messages=build_v2_overton_reformulate_messages(payload),
             count=MAX_PARAPHRASES,
             model=SEARCH_REFORMULATE_V2_OVERTON_MODEL,
-            reasoning_effort=SEARCH_REFORMULATE_V2_OVERTON_EFFORT,
+            effort=SEARCH_REFORMULATE_V2_OVERTON_EFFORT,
             prompt_cache=cache_mode_for("search_reformulate_v2_overton"),
             step="search_reformulate_v2_overton",
             prompt_version=SEARCH_QUERIES_V2_OVERTON_PROMPT_VERSION,

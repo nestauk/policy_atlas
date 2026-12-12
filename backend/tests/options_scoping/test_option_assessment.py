@@ -2,17 +2,19 @@
 
 Each test starts an assessment through the route on a built longlist task,
 with an OpenAlex-shaped search backend that answers each planned query with
-its own records and the stub reads backend, then reads the stored rows.
+its own records and the stub reads backend, then reads the stored rows. The
+tests that only read share one assessment (``walked``); a test with its own
+input runs its own.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -20,14 +22,14 @@ from typing import Any
 import httpx
 import openai
 import pytest
-from openai.lib._parsing._completions import type_to_response_format_param
-from openai.types.chat import ChatCompletionMessageParam
+from openai.lib._parsing._responses import type_to_text_format_param
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.deps import get_executor, get_runner_backends
-from policy_atlas.core import events
+from policy_atlas.api.deps import get_runner_backends
+from policy_atlas.core import events, limits
 from policy_atlas.core.schema import (
     capability_run,
     chunk,
@@ -62,7 +64,7 @@ from policy_atlas.options_scoping.assess.screen_prompt import OptionScreenWire
 from policy_atlas.options_scoping.assess.search_plan import planned_groups
 from policy_atlas.options_scoping.assess.search_plan_prompt import LANES
 from policy_atlas.options_scoping.reads.analyst_prompt import build_analyst_messages
-from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH, READ_SLOTS
+from policy_atlas.options_scoping.reads.limits import FIRST_READ_WIDTH
 from policy_atlas.options_scoping.reads.reads_backend import (
     OpenAIReadsBackend,
     StubReadsBackend,
@@ -72,6 +74,8 @@ from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.runtime.runner import RunnerBackends
 from tests.api.org_support import tenancy_client
 from tests.api.resource_support import (  # noqa: F401 — autouse teardown
+    await_walks_ended,
+    delete_committed_tasks,
     end_walks,
     remove_committed_tasks_after_walks,
 )
@@ -130,7 +134,7 @@ class _PerQuery:
         raise NotImplementedError
 
 
-def _screen(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+def _screen(messages: list[EasyInputMessageParam]) -> BaseModel:
     """Keep every document but the one titled "Dropped paper"."""
     documents = _data_after(messages, "the lane\nthat found it):")
     return OptionScreenWire.model_validate(
@@ -149,7 +153,7 @@ def _screen(messages: list[ChatCompletionMessageParam]) -> BaseModel:
     )
 
 
-def _ledger(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+def _ledger(messages: list[EasyInputMessageParam]) -> BaseModel:
     """One scheme named by every record, and one handle no document has."""
     records = _data_after(messages, "start and state):")
     return SchemeLedgerWire.model_validate(
@@ -174,7 +178,7 @@ def _ledger(messages: list[ChatCompletionMessageParam]) -> BaseModel:
     )
 
 
-def _map(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+def _map(messages: list[EasyInputMessageParam]) -> BaseModel:
     """One theme over every document, and a core document no document has."""
     catalogue = _data_after(messages, "notes cover):")
     return OptionMapWire.model_validate(
@@ -264,22 +268,13 @@ class _Analysts(StubReadsBackend):
         }, None
 
 
-@pytest.fixture
-def walk_executor() -> Iterator[ThreadPoolExecutor]:
-    """A real walk executor: the parent walk runs on it, as in the product."""
-    executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="test-walks")
-    yield executor
-    executor.shutdown(wait=True)
-
-
 def _client(
-    tmp_path: Path, executor: Any, backend: StubReadsBackend, search: Any = None, **kwargs: Any
+    tmp_path: Path, backend: StubReadsBackend, search: Any = None, **kwargs: Any
 ) -> Any:
     def backends() -> RunnerBackends:
         return RunnerBackends(search_backends=[search or _PerQuery()], reads=backend, **kwargs)
 
     overrides: dict[Callable[..., object], Callable[..., object]] = {
-        get_executor: lambda: executor,
         get_runner_backends: backends,
     }
     return tenancy_client(tmp_path, overrides=overrides)
@@ -288,7 +283,6 @@ def _client(
 def _run(
     engine: Engine,
     tmp_path: Path,
-    executor: ThreadPoolExecutor,
     backend: StubReadsBackend,
     before: Callable[[_Built, uuid.UUID], None] | None = None,
     runs: int = 1,
@@ -302,7 +296,7 @@ def _run(
     ``after`` is called with the client, the owner, the build and the option
     while the client is open.
     """
-    with _client(tmp_path, executor, backend, search, **backends) as (
+    with _client(tmp_path, backend, search, **backends) as (
         client,
         (owner, colleague, _),
     ):
@@ -366,13 +360,29 @@ def _user_message(messages: list[Any]) -> str:
     return str(messages[-1]["content"])
 
 
+@pytest.fixture(scope="module")
+def walked(
+    engine: Engine, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[tuple[_Built, uuid.UUID, _Analysts]]:
+    """One assessment on the plain stub analysts, for the tests that only read it.
+
+    No test that uses it writes: a test that needs another input or changes a
+    row runs its own assessment.
+    """
+    backend = _Analysts()
+    built, option_id = _run(engine, tmp_path_factory.mktemp("walked"), backend)
+    yield built, option_id, backend
+    await_walks_ended(engine, [built.task_id])
+    delete_committed_tasks(engine, [built.task_id])
+
+
 # --- the search plan ---------------------------------------------------------------
 
 
 def test_the_stored_search_plan_has_six_lanes_and_a_mechanism_and_acquire_runs_its_queries(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
 ) -> None:
-    built, option_id = _run(engine, tmp_path, walk_executor, _Analysts())
+    built, option_id, _ = walked
 
     (row,) = _assessments(engine, option_id)
     assert [lane["lane"] for lane in row.search_plan["lanes"]] == list(LANES)
@@ -410,9 +420,9 @@ def test_each_lane_runs_at_most_its_limit_of_searches_and_the_rest_are_counted()
 
 
 def test_each_kept_document_keeps_the_lane_that_found_it(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
 ) -> None:
-    built, option_id = _run(engine, tmp_path, walk_executor, _Analysts())
+    built, option_id, _ = walked
 
     (row,) = _assessments(engine, option_id)
     documents = _documents(engine, built.task_id)
@@ -424,7 +434,7 @@ def test_each_kept_document_keeps_the_lane_that_found_it(
 
 
 def test_an_option_in_place_in_part_sends_what_exists_and_what_would_be_new(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     def in_part(built: _Built, option_id: uuid.UUID) -> None:
         with engine.begin() as conn:
@@ -446,7 +456,7 @@ def test_an_option_in_place_in_part_sends_what_exists_and_what_would_be_new(
             )
 
     backend = _Analysts()
-    _run(engine, tmp_path, walk_executor, backend, before=in_part)
+    _run(engine, tmp_path, backend, before=in_part)
 
     plan_input = next(
         _user_message(messages)
@@ -461,7 +471,7 @@ def test_an_option_in_place_in_part_sends_what_exists_and_what_would_be_new(
 
 
 def test_a_users_correction_of_a_baseline_measure_reaches_the_analysts(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     def baseline(built: _Built, option_id: uuid.UUID) -> None:
         with engine.begin() as conn:
@@ -479,7 +489,7 @@ def test_a_users_correction_of_a_baseline_measure_reaches_the_analysts(
             )
 
     backend = _Analysts()
-    _run(engine, tmp_path, walk_executor, backend, before=baseline)
+    _run(engine, tmp_path, backend, before=baseline)
 
     for kind in OPTION_FIRST_PAPERS:
         (brief,) = backend.briefs[kind]
@@ -491,9 +501,9 @@ def test_a_users_correction_of_a_baseline_measure_reaches_the_analysts(
 
 
 def test_a_document_with_no_full_text_is_held_and_marked_abstract_only(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
 ) -> None:
-    built, option_id = _run(engine, tmp_path, walk_executor, _Analysts())
+    built, option_id, _ = walked
 
     (row,) = _assessments(engine, option_id)
     held = _documents(engine, built.task_id)["A scheme with no abstract"]
@@ -504,9 +514,9 @@ def test_a_document_with_no_full_text_is_held_and_marked_abstract_only(
 
 
 def test_a_screened_out_document_gets_no_first_read(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
 ) -> None:
-    built, option_id = _run(engine, tmp_path, walk_executor, _Analysts())
+    built, option_id, _ = walked
 
     (row,) = _assessments(engine, option_id)
     documents = _documents(engine, built.task_id)
@@ -524,13 +534,13 @@ def test_a_screened_out_document_gets_no_first_read(
 
 
 def test_a_failed_screen_batch_keeps_its_documents(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    def broken(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def broken(messages: list[EasyInputMessageParam]) -> BaseModel:
         raise RuntimeError("the screen call failed")
 
     built, option_id = _run(
-        engine, tmp_path, walk_executor, _Analysts(answers={"option_screen": broken})
+        engine, tmp_path, _Analysts(answers={"option_screen": broken})
     )
 
     (row,) = _assessments(engine, option_id)
@@ -591,7 +601,7 @@ def _baseline_documents(
     return before
 
 
-def _screen_drops_dropped(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+def _screen_drops_dropped(messages: list[EasyInputMessageParam]) -> BaseModel:
     """Keep every document whose title does not start with "Dropped"."""
     documents = _data_after(messages, "the lane\nthat found it):")
     return OptionScreenWire.model_validate(
@@ -626,12 +636,11 @@ def _option_screen_rows(engine: Engine, scope_id: uuid.UUID) -> dict[uuid.UUID, 
 
 
 def test_a_baseline_document_held_in_full_that_the_screen_keeps_is_held_by_the_option(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     built, option_id = _run(
         engine,
         tmp_path,
-        walk_executor,
         _Analysts(answers={"option_screen": _screen_drops_dropped}),
         before=_baseline_documents(engine),
     )
@@ -664,15 +673,14 @@ def test_a_baseline_document_held_in_full_that_the_screen_keeps_is_held_by_the_o
 
 
 def test_a_failed_carried_batch_is_dropped_while_a_failed_own_batch_is_kept(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
-    def broken(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def broken(messages: list[EasyInputMessageParam]) -> BaseModel:
         raise RuntimeError("the screen call failed")
 
     built, option_id = _run(
         engine,
         tmp_path,
-        walk_executor,
         _Analysts(answers={"option_screen": broken}),
         before=_baseline_documents(engine),
     )
@@ -690,27 +698,25 @@ def test_a_failed_carried_batch_is_dropped_while_a_failed_own_batch_is_kept(
 
 
 def test_an_option_screen_call_runs_while_every_first_read_slot_is_taken(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     screened = threading.Event()
 
-    def screen(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+    def screen(messages: list[EasyInputMessageParam]) -> BaseModel:
         screened.set()
         return _screen(messages)
 
     walk = threading.Thread(
         target=_run,
-        args=(engine, tmp_path, walk_executor, _Analysts(answers={"option_screen": screen})),
+        args=(engine, tmp_path, _Analysts(answers={"option_screen": screen})),
     )
-    for _ in range(FIRST_READ_WIDTH):
-        READ_SLOTS.acquire()
-    try:
+    read_slots = limits.slots("read")
+    with contextlib.ExitStack() as every_slot:
+        for _ in range(FIRST_READ_WIDTH):
+            every_slot.enter_context(read_slots.slot(None))
         walk.start()
         assert screened.wait(timeout=120)
-    finally:
-        for _ in range(FIRST_READ_WIDTH):
-            READ_SLOTS.release()
-        walk.join(timeout=300)
+    walk.join(timeout=300)
     assert not walk.is_alive()
 
 
@@ -718,9 +724,9 @@ def test_an_option_screen_call_runs_while_every_first_read_slot_is_taken(
 
 
 def test_the_scheme_ledger_is_stored_without_handles_no_document_has(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
 ) -> None:
-    _built, option_id = _run(engine, tmp_path, walk_executor, _Analysts())
+    _built, option_id, _ = walked
 
     (row,) = _assessments(engine, option_id)
     (scheme,) = row.scheme_ledger["schemes"]
@@ -730,9 +736,9 @@ def test_the_scheme_ledger_is_stored_without_handles_no_document_has(
 
 
 def test_the_map_is_stored_without_handles_no_document_has(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
 ) -> None:
-    _built, option_id = _run(engine, tmp_path, walk_executor, _Analysts())
+    _built, option_id, _ = walked
 
     (row,) = _assessments(engine, option_id)
     (question,) = row.map["questions"]
@@ -744,11 +750,11 @@ def test_the_map_is_stored_without_handles_no_document_has(
 # --- the papers ---------------------------------------------------------------------
 
 
-def test_the_here_and_impact_papers_share_the_status_papers_response_format() -> None:
-    status = type_to_response_format_param(option_paper_wire("status"))
+def test_the_here_and_impact_papers_share_the_status_papers_answer_format() -> None:
+    status = type_to_text_format_param(option_paper_wire("status"))
 
     for kind in ("here", "impact"):
-        assert type_to_response_format_param(option_paper_wire(kind)) == status
+        assert type_to_text_format_param(option_paper_wire(kind)) == status
     assert "rows" not in OPTION_PAPER_QUESTIONS["here"]
 
 
@@ -863,10 +869,10 @@ class _Staggered(_Analysts):
 
 
 def test_followers_start_after_the_leaders_first_turn_and_happened_starts_at_once(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     backend = _Staggered()
-    _run(engine, tmp_path, walk_executor, backend)
+    _run(engine, tmp_path, backend)
 
     order = [event for event, _ in backend.log]
     returned = order.index("status returns")
@@ -876,12 +882,12 @@ def test_followers_start_after_the_leaders_first_turn_and_happened_starts_at_onc
 
 
 def test_a_leader_that_fails_still_frees_its_followers(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor,
+    engine: Engine, tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("policy_atlas.options_scoping.reads.analyst.FOLLOWER_WAIT_S", 300.0)
     backend = _Staggered(failing="status")
-    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+    _built, option_id = _run(engine, tmp_path, backend)
 
     at: dict[str, float] = {}
     for event, when in backend.log:
@@ -892,7 +898,7 @@ def test_a_leader_that_fails_still_frees_its_followers(
     assert {"views", "takes"} <= set(_papers(engine, row.option_assessment_id))
 
 
-def _map_with_every_document_core(messages: list[ChatCompletionMessageParam]) -> BaseModel:
+def _map_with_every_document_core(messages: list[EasyInputMessageParam]) -> BaseModel:
     mapped = _map(messages).model_dump()
     catalogue = _data_after(messages, "notes cover):")
     mapped["core"] = [{"id": entry["id"], "why": "Stub."} for entry in catalogue]
@@ -900,10 +906,10 @@ def _map_with_every_document_core(messages: list[ChatCompletionMessageParam]) ->
 
 
 def test_the_shared_part_holds_the_notes_of_each_core_document_as_the_tool_returns_them(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, tmp_path: Path
 ) -> None:
     backend = _Analysts(answers={"option_map": _map_with_every_document_core})
-    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+    _built, option_id = _run(engine, tmp_path, backend)
 
     (row,) = _assessments(engine, option_id)
     core = [entry["id"] for entry in row.map["core"]]
@@ -929,10 +935,9 @@ def test_the_shared_part_holds_the_notes_of_each_core_document_as_the_tool_retur
 
 
 def test_six_papers_are_stored_and_the_last_two_read_the_first_four(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
 ) -> None:
-    backend = _Analysts()
-    _built, option_id = _run(engine, tmp_path, walk_executor, backend)
+    _built, option_id, backend = walked
 
     (row,) = _assessments(engine, option_id)
     papers = _papers(engine, row.option_assessment_id)
@@ -945,9 +950,9 @@ def test_six_papers_are_stored_and_the_last_two_read_the_first_four(
 
 
 def test_the_happened_papers_chain_is_in_its_meta(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
 ) -> None:
-    _built, option_id = _run(engine, tmp_path, walk_executor, _Analysts())
+    _built, option_id, _ = walked
 
     (row,) = _assessments(engine, option_id)
     meta = _papers(engine, row.option_assessment_id)["happened"].meta
@@ -957,10 +962,28 @@ def test_the_happened_papers_chain_is_in_its_meta(
     assert meta["tool_calls"] == 0
 
 
-def test_a_failed_analyst_keeps_the_others_papers_and_a_rerun_makes_only_its_paper(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
-) -> None:
+class _CountingSearch(_PerQuery):
+    """The per-query search backend, counting its searches."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def search(self, query: str, **kwargs: Any) -> list[dict[str, Any]]:
+        self.calls += 1
+        return super().search(query, **kwargs)
+
+
+@pytest.fixture(scope="module")
+def rerun_after_a_failed_analyst(
+    engine: Engine, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[tuple[uuid.UUID, _Analysts, _CountingSearch, dict[str, int]]]:
+    """An assessment whose ``views`` analyst fails, then its rerun with every analyst well.
+
+    Yields the option, the stub, the search backend and the counts taken
+    between the two runs.
+    """
     backend = _Analysts(failing="views")
+    search = _CountingSearch()
     counted: dict[str, int] = {}
 
     def heal() -> None:
@@ -968,10 +991,23 @@ def test_a_failed_analyst_keeps_the_others_papers_and_a_rerun_makes_only_its_pap
         backend.briefs.clear()
         counted["structured"] = len(backend.structured_calls)
         counted["first_reads"] = len(backend.calls)
+        counted["searches"] = search.calls
 
-    _built, option_id = _run(
-        engine, tmp_path, walk_executor, backend, runs=2, between=heal
+    built, option_id = _run(
+        engine, tmp_path_factory.mktemp("rerun"), backend, runs=2, between=heal, search=search
     )
+    yield option_id, backend, search, counted
+    await_walks_ended(engine, [built.task_id])
+    delete_committed_tasks(engine, [built.task_id])
+
+
+_Rerun = tuple[uuid.UUID, _Analysts, _CountingSearch, dict[str, int]]
+
+
+def test_a_failed_analyst_keeps_the_others_papers_and_a_rerun_makes_only_its_paper(
+    engine: Engine, rerun_after_a_failed_analyst: _Rerun
+) -> None:
+    option_id, backend, _search, counted = rerun_after_a_failed_analyst
 
     first, second = _assessments(engine, option_id)
     assert first.state == "failed"
@@ -988,10 +1024,25 @@ def test_a_failed_analyst_keeps_the_others_papers_and_a_rerun_makes_only_its_pap
     assert len(backend.calls) == counted["first_reads"]
 
 
-def test_an_option_assessment_writes_no_embedding(
-    engine: Engine, tmp_path: Path, walk_executor: ThreadPoolExecutor
+def test_a_rerun_of_a_failed_option_makes_no_search_and_keeps_its_documents(
+    engine: Engine, rerun_after_a_failed_analyst: _Rerun
 ) -> None:
-    built, _option_id = _run(engine, tmp_path, walk_executor, _Analysts())
+    option_id, _backend, search, counted = rerun_after_a_failed_analyst
+
+    first, second = _assessments(engine, option_id)
+    assert counted["searches"] > 0
+    assert search.calls == counted["searches"]
+    assert second.state == "assessed"
+    assert (second.basis["documents_found"], second.basis["held"]) == (
+        first.basis["documents_found"], first.basis["held"]
+    )
+    assert second.basis["searches_run"] == first.basis["searches_run"]
+
+
+def test_an_option_assessment_writes_no_embedding(
+    engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
+) -> None:
+    built, _option_id, _ = walked
 
     with engine.connect() as conn:
         vectors = conn.execute(

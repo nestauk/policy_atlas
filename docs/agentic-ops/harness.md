@@ -229,8 +229,8 @@ or model providers. Agent and developer network use is not gated.
   - `make -C infra test`;
   - `audit-paths`, `prompt-guard`, `font-guard`, `drift-check`;
   - `frontend-verify` (type check, lint, unit tests, build).
-- **`make verify-fast`** covers the backend only: `test-fast` (the backend tests without the
-  full-text ingest suite), `typecheck`, `lint`, then `eval-check`.
+- **`make verify-fast`** covers the backend only: `test-fast` (the backend tests not marked
+  `slow`), `typecheck`, `lint`, then `eval-check`.
 - **`make frontend-verify-fast`**: frontend type check, lint and unit tests, without the
   production build.
 - **Which check gates which commit** (rule in `task-cycle-build` § Step 5):
@@ -265,7 +265,11 @@ or model providers. Agent and developer network use is not gated.
 - **Langfuse** (self-hosted) traces model calls, with user and session ids
   ([ADR 0038](../adr/0038-langfuse-observability-boundaries.md)). The `langfuse` plugin skill
   queries it. The code, not Langfuse, holds the prompts.
-- **CloudWatch** holds the cloud logs (configured in `infra/`).
+- **OpenTelemetry** traces runs, steps, model calls and API requests in the cloud, beside
+  Langfuse, and sends them to CloudWatch
+  ([ADR 0058](../adr/0058-alarms-metrics-tracing-and-environments.md)).
+- **CloudWatch** holds the cloud logs and those traces, and runs the alarms (configured in
+  `infra/`).
 
 ## Known harness gaps
 

@@ -14,7 +14,7 @@ from policy_atlas.core.openai_client import AnswerCutOff, ModelRefusal
 from policy_atlas.core.usage import TokenUsage
 from policy_atlas.runtime import chat_backend_openai
 from policy_atlas.runtime.chat_backend import traceable_turn
-from policy_atlas.runtime.chat_backend_openai import OpenAIChatBackend, _chat_messages
+from policy_atlas.runtime.chat_backend_openai import OpenAIChatBackend, _chat_input
 from policy_atlas.runtime.chat_prompt import ChatAnswerWire
 from tests.helpers import (
     FakeResponsesClient,
@@ -63,11 +63,11 @@ def test_live_adapter_uses_only_read_tools_for_non_terminal_turn(
         "tool_calls": [{"tool": "search_chunks", "arguments": {"query": "q"}}],
     }
     call = calls["send_turn"][0]
-    assert {tool["function"]["name"] for tool in call["tools"]} == {
+    assert {tool["name"] for tool in call["tools"]} == {
         "search_chunks", "query_findings", "lookup"
     }
-    assert call["max_completion_tokens"] == 123
-    assert call["reasoning_effort"] == "none"
+    assert call["max_output_tokens"] == 123
+    assert call["reasoning"] == {"effort": "none"}
 
 
 def test_live_adapter_streams_text_then_parses_atomic_answer(
@@ -90,14 +90,14 @@ def test_live_adapter_streams_text_then_parses_atomic_answer(
     # The streamed call goes through stream_turn, and the client is asked to stream.
     assert len(calls["stream_turn"]) == 1
     assert cast("Any", backend._client).calls[0]["stream"] is True
-    assert calls["parse_structured"][0]["response_format"] is ChatAnswerWire
-    assert calls["stream_turn"][0]["reasoning_effort"] == "none"
-    assert calls["parse_structured"][0]["reasoning_effort"] == "none"
+    assert calls["parse_structured"][0]["text_format"] is ChatAnswerWire
+    assert calls["stream_turn"][0]["reasoning"] == {"effort": "none"}
+    assert calls["parse_structured"][0]["effort"] == "none"
 
 
 def test_tool_transcript_is_json_data_not_message_instructions() -> None:
     """Control characters remain JSON-encoded in the synthesis-precedent tool transcript."""
-    messages = _chat_messages(
+    items = _chat_input(
         [{"role": "system", "content": "rules"}],
         [
             {
@@ -109,8 +109,8 @@ def test_tool_transcript_is_json_data_not_message_instructions() -> None:
         force_emit=False,
     )
 
-    assert messages[-1]["role"] == "tool"
-    assert "\\u0007" in messages[-1]["content"]
+    assert items[-1]["type"] == "function_call_output"
+    assert "\\u0007" in items[-1]["output"]
 
 
 _QUESTION = [{"role": "user", "content": "Question"}]
@@ -179,7 +179,8 @@ def test_a_reply_that_fails_before_its_first_piece_is_tried_again(
     assert deltas == ["Hello ", "world."]
     assert result["answer"] is not None
     assert result["answer"].prose == "Hello world."
-    assert waits == [1.0]
+    [wait] = waits
+    assert 0 <= wait <= 1.0
 
 
 def test_a_reply_that_fails_after_its_first_piece_is_not_tried_again(
@@ -211,7 +212,7 @@ def test_the_answer_counts_the_reply_tokens_beside_the_parse_tokens(
     )
 
     # The parse answer's usage is the builder's default: 10 in, 5 out.
-    assert usage == TokenUsage(prompt=110, completion=45, total=155, cached=60, reasoning=0)
+    assert usage == TokenUsage(input=110, output=45, total=155, cached=60, reasoning=0)
 
 
 def _stopped_tool_turn(
@@ -241,7 +242,7 @@ def test_a_tool_turn_cut_off_at_the_token_limit_returns_its_call_with_empty_argu
     # The turn does not raise: the cut call comes back with empty arguments, and
     # with no ``carried`` entry.
     assert result == {"answer": None, "tool_calls": [{"tool": "search_chunks", "arguments": {}}]}
-    assert usage == TokenUsage(prompt=10, completion=5, total=15, cached=0, reasoning=0)
+    assert usage == TokenUsage(input=10, output=5, total=15, cached=0, reasoning=0)
 
 
 def test_a_tool_turn_cut_off_before_any_tool_call_raises(
