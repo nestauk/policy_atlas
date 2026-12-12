@@ -206,3 +206,7 @@ Round 4 (frontend-designer, the full set of states again; mock mode, 1280 and 40
 
 - A waiting run's reason also shows on the Agent tab: in the run trace, in the slot and style of "Stopping after this step.", with the run status bar's own sentence, after the same 5 s. A stop line wins over a wait reason. A screen reader hears "Waiting to start." and then the reason.
 - A task whose read answers that it is gone shows the existing "This task is unavailable" view with no task name and no task tabs, on every tab, whether access ended while the tab was open or the page was loaded fresh. (Before, a fresh load showed the tabs and an empty body.)
+
+### Owner's polish pass and sign-off, 12 December
+
+The owner reviewed the screenshots of every state (mock mode, light theme, 1280 and 400 wide; the agent's four rounds and the three later changes included) and signed off: "I've taken a look at the screenshots and it looks fine". No notes. The pass was on screenshots, not on the live app; both polish passes run again at the end of the review.

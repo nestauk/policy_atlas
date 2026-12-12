@@ -599,7 +599,7 @@ A read-only `deep-reasoner` checked all 121 rubric boxes against the code at feb
 - *Needs staging or the load test:* 39 boxes (the table says what will show each).
 - *Later phase by design:* the review stack (Core 8); the V2 removal steps a person runs (I1 to I6); the targets after the load test (G9); AWS's answers on the token cap and the function-copy limit (E8, the owner asks).
 - *Records for the close-out (step 8 writes them against the final code):* `docs/deferred.md` entries for the deferred candidates in the review handoff (Core 7); the keep-alive and forwarded-headers values with `backend/Dockerfile:76` (J2); query plans before and after for the indexes of revision `216c9b734c10` and `ix_task_owner` (D9: plans are recorded for three indexes only); a per-feature parity answer for the planned replacement of Langfuse tracing (G7; the record so far is the gitignored `research/G7-parity.md`).
-- *Waiting for the owner:* the items under "Open rulings at the end of the build phase" below.
+- *Waiting for the owner:* nothing from the build phase; the rulings below are made.
 - *Known and untested:* a process that makes a model call before its first recount of live workers would size itself as if alone.
 
 ### The server's connection settings (rubric J2)
@@ -653,7 +653,10 @@ Measured by a `builder` on a scratch local database (dropped afterwards), 11 Dec
 
 Not measured: what each index costs on writes; production sizes (none is recorded, so the seed is an assumption).
 
-### Open rulings at the end of the build phase
+### The rulings at the end of the build phase
+
+**All ruled by the owner on 12 December.** R1 to R5: "Accept all five", each as the lead recommended; for R5 the rule is written in `infra/DEPLOYMENT.md` § "The limits on model calls" (a tier's limit is at least its floor times the largest number of processes; no start check is built). R6, the owner's polish pass: the owner reviewed the screenshots of the states (`research/shots-states/`, mock mode, 1280 and 400 wide) and signed off: "I've taken a look at the screenshots and it looks fine". The owner did not look at the live app in this pass; the skill runs both polish passes again at the end of the review.
+
 
 | # | Item | The lead's recommendation |
 |---|---|---|

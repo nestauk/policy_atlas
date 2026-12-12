@@ -1087,6 +1087,32 @@ calls it with one of two jobs, and never retries a failed call:
 Its logs are in `/policy_atlas_v3/scheduled`. To run a job by hand:
 `aws lambda invoke --function-name policy-atlas-v3-scheduled --payload '{"job": "token_day"}' --cli-binary-format raw-in-base64-out out.json`.
 
+### The limits on model calls
+
+`backend.limits` in `pa_config.json` may set, for each environment, how many model calls
+of each tier may run at the same moment across the whole deployment: `model_calls_fast`,
+`model_calls_standard`, `model_calls_frontier` and `model_calls_embed`. A tier with no
+value has no limit (today's behaviour in both environments).
+
+Each process (the API and every worker) takes a share: the tier's limit divided by the
+number of processes that are alive, and never less than the tier's **floor**. The floor
+is the widest single step of that tier, so that one step can never wait on itself:
+`fast` 48, `standard` 16, `frontier` 1, and for `embed` the embedding pool's width (12
+on Bedrock). A value below the floor stops the process at start, with a message that
+names the setting.
+
+**The rule when you set a limit: make it at least the tier's floor times the largest
+number of processes the environment can run** (the API's `max_count` plus the worker's
+`max_count`). Below that, every process still takes the floor, and together they pass
+the limit. Example: `model_calls_fast` 96 with 4 processes lets 4 × 48 = 192 calls run.
+The app does not check this at start. The provider's own throttle and the app's waits
+on a throttle bound the rest.
+
+Two more things follow from the shares. When a process joins, the others shrink their
+share at their next recount (every 10 s), so for that moment the total can be over the
+limit by one share. When a process dies, the others keep counting it for the 60 s lease,
+so for about 70 s the total stays under the limit.
+
 ### Tracing
 
 `tracing.enabled` in `pa_config.json` (true in both environments) adds the CloudWatch agent beside the API and worker
