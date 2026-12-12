@@ -292,7 +292,8 @@ readonly SSM_OPS_TARGET_GROUP_ARN="/policy_atlas_v3/deploy/ops_target_group_arn"
 readonly SSM_OPS_DB_SECRET_ARN="/policy_atlas_v3/deploy/ops_db_secret_arn"
 
 usage() {
-    echo "Usage: $0 {bootstrap|update|check}" >&2
+    echo "Usage: $0 {bootstrap|update|check|resume}" >&2
+    echo "  resume: only let workers take runs again (the full stop's last step), as a one-off task" >&2
 }
 
 fail() {
@@ -818,9 +819,9 @@ check_migration_task() {
 # when every migration the database has not run says
 # compatible_with_previous = True, "full-stop" otherwise or while "no
 # claims" is still set (an earlier full stop failed; re-running the full stop
-# finishes it and clears the flag), and "first" when
-# the database has no deploy_state table yet (the running release predates
-# the run queue).
+# finishes it and clears the flag), and "first" when the database has no
+# deploy_state table yet (the running release predates the run queue) or no
+# row in it (the first deploy's take-over has not finished).
 choose_deploy_path() {
     ONE_OFF_LABEL="deploy path check"
     start_one_off_task --overrides \
@@ -1186,8 +1187,16 @@ prepare_ops_deploy() {
     gate_check "ops pages bundle exists" check_ops_pages_bundle
 }
 
-# Read the exports every path needs, and the frontend's publish settings.
+# Read the exports a one-off task needs, and the frontend's publish settings.
 read_deploy_exports() {
+    read_one_off_exports
+    # Re-resolved here so a bootstrap (which skipped the ops build) still has
+    # the publish settings; on an update this repeats the earlier reads.
+    resolve_frontend_publish_config
+}
+
+# The exports a one-off task from the migration task definition needs.
+read_one_off_exports() {
     CLUSTER_ARN="$(ssm_value "$SSM_CLUSTER_ARN")"
     PRIVATE_SUBNET_IDS="$(ssm_value "$SSM_PRIVATE_SUBNET_IDS")"
     MIGRATION_SG_ID="$(ssm_value "$SSM_MIGRATION_SG_ID")"
@@ -1197,10 +1206,6 @@ read_deploy_exports() {
     require_value "private subnet IDs SSM export" "$PRIVATE_SUBNET_IDS"
     require_value "migration security-group ID SSM export" "$MIGRATION_SG_ID"
     require_value "migration task-definition ARN SSM export" "$MIGRATION_TASK_DEF_ARN"
-
-    # Re-resolved here so a bootstrap (which skipped the ops build) still has
-    # the publish settings; on an update this repeats the earlier reads.
-    resolve_frontend_publish_config
 }
 
 check_ops_gates() {
@@ -1283,7 +1288,9 @@ deploy_full_stop() {
 # table and cannot be asked to stop its runs, and it has no autoscaling
 # range, so the API and ops are stopped by count, as before. The new frontend
 # goes out first; after the migration a one-off take-over moves the old
-# release's runs into the queue. Config must hold the safe settings: worker
+# release's runs into the queue; its last write is the deploy_state row, so
+# a first deploy that failed before that runs this path again from the start.
+# Config must hold the safe settings: worker
 # mode in_process, resume off, automatic rollback off (no older image can
 # run on the new schema).
 deploy_first() {
@@ -1311,7 +1318,7 @@ if (( $# != 1 )); then
 fi
 
 case "$1" in
-    bootstrap|update|check)
+    bootstrap|update|check|resume)
         mode="$1"
         ;;
     *)
@@ -1385,6 +1392,16 @@ if [[ "${PA_DEPLOY_OPS_LOGIN_CHECK_ONLY:-}" == "1" ]]; then
     MIGRATION_SG_ID="${MIGRATION_SG_ID:?set MIGRATION_SG_ID}"
     MIGRATION_TASK_DEF_ARN="${MIGRATION_TASK_DEF_ARN:?set MIGRATION_TASK_DEF_ARN}"
     check_ops_db_login
+    exit 0
+fi
+
+# Only the full stop's last step, "clear no claims", for when that step alone
+# failed: a whole deploy again would stop the site a second time.
+if [[ "$mode" == "resume" ]]; then
+    read_one_off_exports
+    deploy_step "clear no claims"
+    run_one_off "deploy resume" python -m policy_atlas.ops.deploy_resume
+    echo "PASS: workers take runs again"
     exit 0
 fi
 

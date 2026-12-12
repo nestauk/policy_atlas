@@ -238,6 +238,18 @@ def test_one_dashboard_shows_the_aws_and_app_metrics_with_both_percentiles():
         for widget in json.loads(body)["widgets"]
         for line in widget["properties"].get("metrics", [])
     ]
+    # A search names the app's namespace and this environment exactly, or its
+    # graph would draw nothing.
+    expressions = {
+        item.get("expression")
+        for widget in json.loads(body)["widgets"]
+        for line in widget["properties"].get("metrics", [])
+        for item in line if isinstance(item, dict)
+    }
+    assert (
+        "SEARCH('Namespace=\"PolicyAtlas\" MetricName=\"provider.calls\" "
+        "Environment=\"staging\"', 'Sum', 300)"
+    ) in expressions
     names = _app_metric_names()
     assert "provider.call_seconds" in names
     for name in names:

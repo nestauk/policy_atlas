@@ -634,6 +634,42 @@ def test_an_unknown_limit_setting_is_rejected_at_synth():
             )
 
 
+def test_the_migration_task_gets_the_lease_setting_only_when_config_sets_it():
+    def environment(template: dict) -> dict:
+        task = _task_definition_by_family(template, "policy-atlas-v3-migrate")["Properties"]
+        (container,) = task["ContainerDefinitions"]
+        return {item["Name"]: item["Value"] for item in container["Environment"]}
+
+    assert "LEASE_SECONDS" not in environment(TEMPLATES["migrate"])
+    with patch("aws_cdk.aws_ecr_assets.DockerImageAsset", side_effect=_stub_backend_image_asset):
+        stack = PaV3MigrateStack(
+            cdk.App(context=CDK_CONTEXT), "PaV3MigrateStackLease", lease_seconds=61, env=ENV,
+        )
+    assert environment(Template.from_stack(stack).to_json())["LEASE_SECONDS"] == "61"
+
+
+def test_more_than_one_worker_without_a_run_ceiling_is_rejected_at_synth():
+    config = json.loads(json.dumps(PA_CONFIG))
+    config["policy_atlas_config"]["worker_mode"] = "service"
+    assert config["policy_atlas_config"]["worker"]["max_count"] > 1
+    assert "run_ceiling" not in config["policy_atlas_config"]["backend"]["limits"]
+    with pytest.raises(ValueError, match="backend.limits.run_ceiling"):
+        with patch("aws_cdk.aws_ecr_assets.DockerImageAsset", side_effect=_stub_backend_image_asset):
+            PolicyAtlasStack(
+                cdk.App(context=CDK_CONTEXT), "PaV3AppStackNoCeiling", pa_config=config,
+                certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME,
+                ops_allowlist_size=OPS_ALLOWLIST_SIZE,
+            )
+
+
+def test_more_than_one_worker_with_a_run_ceiling_synthesises():
+    # The worker-service test stack sets run_ceiling with worker.max_count above 1.
+    worker = _service(SERVICE_MODE_APP_TEMPLATE, "policy-atlas-v3-worker-service")
+    assert worker["Properties"]["ServiceName"] == "policy-atlas-v3-worker-service"
+    assert PA_CONFIG["policy_atlas_config"]["worker"]["max_count"] > 1
+    assert "run_ceiling" in RUN_QUEUE_SETTINGS
+
+
 def test_an_unknown_worker_mode_is_rejected_at_synth():
     config = json.loads(json.dumps(PA_CONFIG))
     config["policy_atlas_config"]["worker_mode"] = "threads"

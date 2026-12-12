@@ -116,8 +116,6 @@ def test_the_round_trip_drops_everything_and_ends_queued_walks(engine: Engine) -
             queued = seed_walk(conn, task_id, status="queued").walk_id
             before = _catalogue(conn)
             assert _triggers(conn) == {"trg_task_access_notify", "trg_app_user_access_notify"}
-            rows = conn.execute(text("SELECT id, no_claims FROM deploy_state")).tuples().all()
-            assert rows == [(1, False)]
 
         command.downgrade(cfg, _PARENT)
         with engine.connect() as conn:
@@ -136,6 +134,8 @@ def test_the_round_trip_drops_everything_and_ends_queued_walks(engine: Engine) -
         with engine.connect() as conn:
             assert _catalogue(conn) == before
             assert _triggers(conn) == {"trg_task_access_notify", "trg_app_user_access_notify"}
+            # The take-over writes the row, not the migration.
+            assert conn.execute(text("SELECT count(*) FROM deploy_state")).scalar_one() == 0
     finally:
         command.upgrade(cfg, "head")
         with engine.begin() as conn:

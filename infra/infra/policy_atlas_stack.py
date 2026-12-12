@@ -306,6 +306,13 @@ class PolicyAtlasStack(Stack):
         unknown_limits = set(limits) - LIMIT_SETTINGS
         if unknown_limits:
             raise ValueError(f"backend.limits has unknown settings: {sorted(unknown_limits)}")
+        # Unset, the run ceiling is one worker's cap: a second worker would add
+        # no room, and the scaling rule would add it just when none may claim.
+        if workers_separate and worker_config["max_count"] > 1 and "run_ceiling" not in limits:
+            raise ValueError(
+                "worker_mode service with worker.max_count above 1 needs backend.limits.run_ceiling "
+                "(infra/DEPLOYMENT.md, 'The run ceiling and more than one worker')."
+            )
         # The value of the scaling metric's one dimension: a load-test copy in
         # the same account keeps its own.
         metrics_environment = prefixed(name_prefix, env_name)

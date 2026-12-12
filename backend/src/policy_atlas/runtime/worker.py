@@ -19,7 +19,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import Future, wait
 from dataclasses import dataclass
 from typing import Any
 
@@ -284,9 +284,6 @@ class Worker:
         self._lock = threading.Lock()
         self._held = 0
         self._futures: set[Future[None]] = set()
-        self._executor = ThreadPoolExecutor(
-            max_workers=config.cap, thread_name_prefix="policy-atlas-walk"
-        )
         self._wake = threading.Event()
         # Claims end for good at the stop signal; a drain closes them until
         # a rollback leaves no newer release.
@@ -530,7 +527,7 @@ class Worker:
             claimed.append(claim)
             with self._lock:
                 self._held += 1
-                future = self._executor.submit(self._run, claim)
+                future = self._start(claim)
                 self._futures.add(future)
             future.add_done_callback(self._forget)
         return claimed
@@ -687,6 +684,27 @@ class Worker:
         self.stop(remove=True, wait_for_runs=False)
         return left
 
+    def _start(self, claim: Claim) -> Future[None]:
+        """Run a claimed run on a thread of its own; the future ends when it returns.
+
+        A thread for each run, not a thread pool: a ``ThreadPoolExecutor`` can
+        count an idle thread twice and leave a submitted run with no thread
+        until another run ends. The cap is kept by :meth:`claim`, not here.
+        """
+        future: Future[None] = Future()
+        future.set_running_or_notify_cancel()
+
+        def body() -> None:
+            try:
+                self._run(claim)
+            except BaseException as exc:  # the future carries it, as a thread pool does
+                future.set_exception(exc)
+            else:
+                future.set_result(None)
+
+        threading.Thread(target=body, name="policy-atlas-walk").start()
+        return future
+
     def _forget(self, future: Future[None]) -> None:
         with self._lock:
             self._futures.discard(future)
@@ -785,7 +803,10 @@ class Worker:
         for thread in (self._thread, self._heartbeat_thread):
             if thread is not None:
                 thread.join()
-        self._executor.shutdown(wait=wait_for_runs)
+        if wait_for_runs:
+            with self._lock:
+                pending = set(self._futures)
+            wait(pending)
         with _local_lock:
             _local_workers.discard(self)
         # A run given up here may be another worker's now: a walk of this

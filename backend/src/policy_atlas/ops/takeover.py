@@ -5,11 +5,13 @@ Run as ``python -m policy_atlas.ops.takeover``.
 What it does, in plain words. The release before this one kept some work in
 memory or as events; this release keeps it as rows that workers take. Run it
 once, after the migration and before the new release starts: ``deploy.sh``
-runs it in the first deploy's path only. A second run changes nothing only
-while no new process has started. Once workers are live, a run would end every
-running run as ``interrupted``, so never run it by hand then. It needs only
-``DATABASE_URL``, and
-prints the count of each step as one JSON line (``takeover.done``).
+runs it in the first deploy's path only. Its last write is the one row of
+``deploy_state``: the record that it ran. Until that row exists, every deploy
+takes the first-deploy path again, so a take-over cut off part-way is run
+again from the start; that is safe while no new process has started. Once
+workers are live, a run would end every running run as ``interrupted``, so
+never run it by hand then. It needs only ``DATABASE_URL``, and prints the
+count of each step as one JSON line (``takeover.done``).
 
 The steps, in order:
 
@@ -23,7 +25,8 @@ The steps, in order:
    become one ``queued`` check (merged by the usual rule), or wait in the
    active run's payload if the task has one.
 5. A walk the migration ended ``interrupted`` (a task had two active walks)
-   gets the ``run.interrupted`` event it lacks.
+   gets the ``run.interrupted`` event it lacks; in the same transaction, the
+   ``deploy_state`` row is written (if it is not there yet).
 
 Paused walks stay paused; assessment intents not yet opened, and chat and
 Task Agent turns still pending, are left as they are. A row this command
@@ -264,6 +267,8 @@ def take_over(engine: Engine) -> dict[str, int]:
                 payload={"capability_run_id": str(row.capability_run_id)},
             )
             counts["interrupt_events"] += 1
+        # Last, with the last step's writes: the record that the take-over ran.
+        conn.execute(text("INSERT INTO deploy_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING"))
     return counts
 
 

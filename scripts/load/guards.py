@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from urllib.parse import urlsplit
@@ -61,26 +62,71 @@ def check_prefix(prefix: str | None) -> str:
     return prefix
 
 
-def check_database(url: str, prefix: str) -> None:
-    """Refuse a database whose name, or server name, does not carry the prefix.
+#: Hosts that are this machine: a tunnel to the database ends here.
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
-    The database name must start with ``<prefix>_``, or the server's name with
-    the copy's cluster name, ``<prefix>-policy-atlas-v3-db-cluster``.
+
+def server_instance(url: str) -> str:
+    """Ask the database server which Aurora instance it is.
+
+    Args:
+        url: The database URL.
+
+    Returns:
+        The instance's name, for example ``load-policy-atlas-v3-db-writer``.
+
+    Raises:
+        Exception: The server cannot be reached, or is not Aurora (the
+            function does not exist there).
+    """
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(url)
+    try:
+        with engine.connect() as connection:
+            return str(
+                connection.execute(text("SELECT aurora_db_instance_identifier()")).scalar_one()
+            )
+    finally:
+        engine.dispose()
+
+
+def check_database(
+    url: str, prefix: str, *, instance_of: Callable[[str], str] = server_instance
+) -> None:
+    """Refuse a database whose name, or server, does not carry the prefix.
+
+    It passes when the database name starts with ``<prefix>_``, or the server's
+    name with the copy's cluster name, ``<prefix>-policy-atlas-v3-db-cluster``.
+    Through a tunnel the server is ``localhost`` and the name is not prefixed,
+    so the guard then asks the server which Aurora instance it is: the answer
+    must start with ``<prefix>-``. A server that cannot answer is refused.
 
     Args:
         url: The database URL.
         prefix: The checked prefix.
+        instance_of: Asks the server its instance name (tests pass their own).
 
     Raises:
-        Refused: The prefix is not a copy's, or neither name carries it.
+        Refused: The prefix is not a copy's, or nothing shows the database is the copy's.
     """
     check_prefix(prefix)
     parts = urlsplit(url)
     database = parts.path.lstrip("/")
     host = parts.hostname or ""
     cluster = f"{prefix}-{CLUSTER_IDENTIFIER}"
-    if not (database.startswith(f"{prefix}_") or host.startswith(cluster)):
-        raise Refused(
-            f"database {database!r} on {host!r} does not carry the prefix {prefix!r} "
-            f"(name {prefix}_... or server {cluster}...)"
-        )
+    if database.startswith(f"{prefix}_") or host.startswith(cluster):
+        return
+    instance = ""
+    if host in LOCAL_HOSTS:
+        try:
+            instance = instance_of(url)
+        except Exception as error:  # noqa: BLE001 - any failure refuses
+            instance = f"unknown ({type(error).__name__})"
+        if instance.startswith(f"{prefix}-"):
+            return
+    raise Refused(
+        f"database {database!r} on {host!r} does not carry the prefix {prefix!r} "
+        f"(name {prefix}_..., server {cluster}..., or through a tunnel an Aurora instance "
+        f"{prefix}-...{'; the server says ' + instance if instance else ''})"
+    )

@@ -20,7 +20,7 @@ from tests.helpers import delete_task_data, now, seed_walk
 
 @pytest.fixture(autouse=True)
 def _quiet(engine: Engine) -> Iterator[None]:
-    """Other tests' active runs set aside before and after; claims open again after."""
+    """Other tests' active runs set aside before and after; the take-over's row, claims open."""
 
     def set_aside() -> None:
         with engine.begin() as conn:
@@ -31,6 +31,7 @@ def _quiet(engine: Engine) -> Iterator[None]:
             )
             conn.execute(worker.delete())
             conn.execute(deploy_state.delete())
+            conn.execute(deploy_state.insert().values(id=1, no_claims=False))
 
     set_aside()
     yield
@@ -175,6 +176,29 @@ def test_the_commands_read_only_the_database_url_and_exit_by_outcome(
     assert _no_claims(engine)
     assert deploy_resume.main([]) == 0
     assert not _no_claims(engine)
+
+
+def test_the_commands_never_write_the_row_that_records_the_take_over(engine: Engine) -> None:
+    with engine.begin() as conn:
+        conn.execute(deploy_state.delete())
+    with pytest.raises(RuntimeError, match="take-over has not run"):
+        deploy_stop.stop_runs(engine)
+    with pytest.raises(RuntimeError, match="take-over has not run"):
+        deploy_resume.resume_claims(engine)
+    with engine.connect() as conn:
+        assert conn.execute(select(func.count()).select_from(deploy_state)).scalar_one() == 0
+
+
+def test_the_take_over_writes_its_row_once_and_a_second_run_changes_nothing(engine: Engine) -> None:
+    with engine.begin() as conn:
+        conn.execute(deploy_state.delete())
+    takeover.take_over(engine)
+    second = takeover.take_over(engine)
+    assert set(second.values()) == {0}
+    with engine.connect() as conn:
+        assert conn.execute(select(deploy_state.c.id, deploy_state.c.no_claims)).tuples().all() == [
+            (1, False)
+        ]
 
 
 # --- takeover ----------------------------------------------------------------------

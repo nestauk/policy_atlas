@@ -390,6 +390,17 @@ if ! grep -q 'policy_atlas.ops.takeover' "$work_dir/first.calls"; then
   exit 1
 fi
 
+# "resume" runs only the full stop's last step: one deploy_resume task, nothing else.
+PATH="$stub_dir:$PATH" PA_DEPLOY_ORDER_ONLY=1 PA_STUB_CALLS="$work_dir/resume.calls" \
+  bash "$deploy_script" resume >"$work_dir/resume.out"
+if [[ "$(steps "$work_dir/resume.out")" != "clear no claims" ]] || \
+   [[ "$(wc -l <"$work_dir/resume.calls" | tr -d ' ')" != "1" ]] || \
+   ! grep -q 'policy_atlas.ops.deploy_resume"' "$work_dir/resume.calls"; then
+  echo "ERROR: deploy.sh resume did more or less than the resume task" >&2
+  cat "$work_dir/resume.calls" >&2
+  exit 1
+fi
+
 # A path check that fails stops the deploy before anything changes.
 set +e
 run_order broken 1 2>"$work_dir/broken.err"
@@ -466,5 +477,10 @@ run_check "CREATE TABLE alembic_version (version_num TEXT)" "INSERT INTO alembic
 
 run_check "${at_aaa[@]}"
 [[ $check_status -eq 20 ]] || { echo "ERROR: path check: no deploy_state table did not give the first deploy" >&2; exit 1; }
+
+# The table without its row: the take-over has not finished, so the first deploy runs again.
+run_check "CREATE TABLE alembic_version (version_num TEXT)" "INSERT INTO alembic_version VALUES ('ccc')" \
+  "CREATE TABLE deploy_state (id INTEGER, no_claims BOOLEAN)"
+[[ $check_status -eq 20 ]] || { echo "ERROR: path check: a deploy_state table with no row did not give the first deploy" >&2; exit 1; }
 
 echo "deploy-path-check-test: PASS"

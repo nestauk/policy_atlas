@@ -3,7 +3,8 @@
 Run as ``python -m policy_atlas.ops.deploy_resume``.
 
 What it does, in plain words: it sets ``no_claims = false`` on the one row of
-``deploy_state``, so workers take waiting runs again. A run that a deploy
+``deploy_state``, so workers take waiting runs again (it fails if the row is
+missing: the first deploy's take-over has not run). A run that a deploy
 stopped loses its ``deploy`` flag when a worker takes it. It needs only
 ``DATABASE_URL``.
 """

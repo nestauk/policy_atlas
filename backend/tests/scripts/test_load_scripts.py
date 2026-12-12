@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
 
@@ -310,6 +310,29 @@ def test_the_database_guard_takes_only_the_copy_s_cluster() -> None:
     # The first word of the real names is never a copy's prefix.
     with pytest.raises(guards.Refused, match="begin with"):
         guards.check_database(real, "policy")
+
+
+def test_through_a_tunnel_the_guard_asks_the_server_which_instance_it_is() -> None:
+    tunnel = "postgresql+psycopg://u:p@localhost:15432/policy_atlas_db"
+    asked: list[str] = []
+
+    def instance(name: str) -> Callable[[str], str]:
+        def ask(url: str) -> str:
+            asked.append(url)
+            return name
+
+        return ask
+
+    guards.check_database(tunnel, "load", instance_of=instance("load-policy-atlas-v3-db-writer"))
+    assert asked == [tunnel]
+    with pytest.raises(guards.Refused, match="does not carry the prefix"):
+        guards.check_database(tunnel, "load", instance_of=instance("policy-atlas-v3-db-writer"))
+
+    def not_aurora(url: str) -> str:
+        raise RuntimeError("function aurora_db_instance_identifier() does not exist")
+
+    with pytest.raises(guards.Refused, match="does not carry the prefix"):
+        guards.check_database(tunnel, "load", instance_of=not_aurora)
 
 
 def test_the_user_script_refuses_without_the_prefix_and_never_writes_tokens_in_the_repo(

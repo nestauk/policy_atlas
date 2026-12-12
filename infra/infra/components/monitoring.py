@@ -455,7 +455,8 @@ class Monitoring(Construct):
         dashboard.add_widgets(
             graph("Wait for a model tier's shared limit (seconds, p95 and p99)",
                   search_percentiles("model_limit.wait_seconds")),
-            graph("Places of each tier's shared limit held", [search("model_limit.held", "Maximum")]),
+            graph("Places of a tier's shared limit held in one process (largest)",
+                  [search("model_limit.held", "Maximum")]),
             graph("Answers stopped at the output cap, by step and tier", [search("model.calls_at_cap", "Sum")]),
         )
         dashboard.add_widgets(

@@ -34,11 +34,14 @@ class PaV3MigrateStack(Stack):
         construct_id: The stack id.
         release: The release number the image carries (``RELEASE``).
         name_prefix: The environment's name prefix ("" for staging and production).
+        lease_seconds: ``backend.limits.lease_seconds`` when config sets it; the
+            deploy stop reads it (``LEASE_SECONDS``) to tell a live worker's run.
         **kwargs: Passed to ``Stack``.
     """
 
     def __init__(self, scope: Construct, construct_id: str, release: str = "0",
-                 name_prefix: str = "", **kwargs) -> None:
+                 name_prefix: str = "", lease_seconds: float | None = None,
+                 **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
         db_secret = secretsmanager.Secret.from_secret_name_v2(self, "DBSecret",
@@ -73,7 +76,10 @@ class PaV3MigrateStack(Stack):
             # deploy.sh checks the secret before starting ops.
             command=["sh", "-c", "alembic upgrade head && (python -m policy_atlas.ops.db_role sync || echo 'WARN: ops login sync failed; the ops service keeps its previous login')"],
             logging=ecs.LogDrivers.aws_logs(stream_prefix="Migrate", log_group=log_group),
-            environment={"OPS_DB_SECRET_ARN": ops_db_secret_arn},
+            environment={
+                "OPS_DB_SECRET_ARN": ops_db_secret_arn,
+                **({"LEASE_SECONDS": str(lease_seconds)} if lease_seconds is not None else {}),
+            },
             secrets={
                 "DATABASE_URL": ecs.Secret.from_secrets_manager(
                     db_secret, field="db_connection_string"

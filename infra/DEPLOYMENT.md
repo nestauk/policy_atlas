@@ -675,8 +675,8 @@ new migrations and answers with its exit code:
 | Answer | When | Path |
 |---|---|---|
 | 0 | every migration the database has not run says `True` (or there is none) | rolling |
-| 10 | at least one says `False` or says nothing | full stop |
-| 20 | the database has no `deploy_state` table (the running release predates the run queue) | first deploy |
+| 10 | at least one says `False` or says nothing, or "no claims" is still set (an earlier full stop did not finish) | full stop |
+| 20 | the database has no `deploy_state` table (the running release predates the run queue), or the table has no row (the first deploy's take-over has not finished) | first deploy |
 
 Every path starts the same way: the CAPTCHA and PostHog values are looked up,
 the ops allowlist is checked and the ops pages are built, all before AWS
@@ -732,9 +732,10 @@ reload open tabs afterwards. Then:
 1. Stop the API and ops by count (they have no autoscaling range yet).
 2. Publish the new frontend (the old one cannot show a queued run).
 3. Run the migration, then `python -m policy_atlas.ops.takeover` in a one-off
-   task (it moves the old release's waiting work into the queue). The
-   take-over runs once, in this path only. Never run it by hand after the new
-   workers are live: it would end every running run as `interrupted`.
+   task (it moves the old release's waiting work into the queue, then writes
+   the one row of `deploy_state`, the record that it ran). The take-over runs
+   in this path only. Never run it by hand after the new workers are live: it
+   would end every running run as `interrupted`.
 4. `cdk deploy --all`: creates the worker service (at 0) and the autoscaling
    ranges; the API starts at 1.
 5. Put both ranges back to config, wait, `/readyz`, then ops.
@@ -771,16 +772,22 @@ fails and prints that step's name. Fix the cause, then:
   the runs (nothing left to stop), sets both ranges to 0 (already 0), skips
   the migrations already run, starts the services, and its step 7
   (`deploy_resume`) clears "no claims". Every step is safe to repeat.
-- *First deploy:* "no claims" is never set on this path. If the deploy failed
-  before its migration step, run it again: it takes the first-deploy path
-  again. If it failed after the migration finished, the next run takes the
-  rolling path, which has no take-over step. So, if the "take over" step had
-  not finished, run `python -m policy_atlas.ops.takeover` once as a one-off
-  task first (safe now, because no new process has started yet), then run the
-  deploy again.
+- *Full stop, and only "clear no claims" failed:* the new services are already
+  running. Do not run the whole deploy again (it would stop the site a second
+  time). Run only that step:
+  `PA_DEPLOY_ENV_NAME=<environment> bash scripts/deploy.sh resume`.
+- *First deploy:* run the deploy again. The take-over writes the one row of
+  `deploy_state` as its very last step. Until that row exists, the path check
+  chooses the first-deploy path again, whatever failed before: a step before
+  the migration, one of the migrations, the take-over itself. The take-over
+  then runs again from the start, which is safe because no new process has
+  started. If the deploy failed after the take-over (for example in
+  `cdk deploy`), the row is there and the next run takes the rolling path,
+  which finishes the stacks and starts the services.
 
-To bring the running release back by hand without a new deploy (only if the
-migration step had not started), put the ranges back and clear "no claims":
+To bring the running release back by hand without a new deploy (full stop
+only, and only if the migration step had not started), put the ranges back,
+then clear "no claims" with `PA_DEPLOY_ENV_NAME=<environment> bash scripts/deploy.sh resume`:
 
 ```bash
 aws application-autoscaling register-scalable-target --service-namespace ecs \
@@ -790,9 +797,10 @@ aws application-autoscaling register-scalable-target --service-namespace ecs \
 # the same for policy-atlas-v3-worker-service with the workers' range
 ```
 
-then run `python -m policy_atlas.ops.deploy_resume` as a one-off task (the
-command override is in `deploy.sh`, `run_one_off`). On the first deploy the
-API has no range yet: `aws ecs update-service --cluster policy-atlas-v3-cluster --service policy-atlas-v3-api-service --desired-count 1`.
+On the first deploy the old release has no range and "no claims" was never
+set: start its API with
+`aws ecs update-service --cluster policy-atlas-v3-cluster --service policy-atlas-v3-api-service --desired-count 1`,
+and only if the migration step had not started.
 
 **The migration runs one at a time.** The migration command takes a Postgres
 advisory lock (a named lock held for the length of the migration), so a second
@@ -1118,7 +1126,11 @@ With no value, the ceiling equals one worker's cap. Then a second worker adds
 no room: the two workers share the same number of runs.
 
 **Set the ceiling before an environment's worker service runs more than one
-worker** (a `worker.max_count` above 1). Make it the worker cap times the
+worker** (a `worker.max_count` above 1). The committed config has no
+`run_ceiling` in either environment, and both have `worker.max_count` 2, so
+`run_ceiling` must be added before `worker_mode` goes to `service`: the stack
+refuses to build (synthesise) with `worker_mode: service`, a `max_count`
+above 1 and no `run_ceiling`. Make it the worker cap times the
 largest worker count, and check that the database connections and the model
 provider's limits can carry that many runs at once. The workers' autoscaling
 rule assumes this: it adds a worker when the workers average more than 80% of

@@ -2033,6 +2033,7 @@ token_day = Table(
 )
 
 #: One row: whether workers may take runs (cleared after a full-stop deploy).
+#: The first deploy's take-over writes the row; no row means it has not run.
 deploy_state = Table(
     "deploy_state",
     metadata,

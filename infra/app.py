@@ -182,6 +182,7 @@ if stage == "all":
         prefixed(name_prefix, "PaV3MigrateStack"),
         release=release,
         name_prefix=name_prefix,
+        lease_seconds=pa_config["policy_atlas_config"]["backend"].get("limits", {}).get("lease_seconds"),
         env=pa_env,
     )
     migrate_stack.add_dependency(app_stack)

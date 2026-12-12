@@ -10,8 +10,10 @@ deploy.sh runs this file inside the new image's migration task (as
   when ``deploy_state.no_claims`` is still set: an earlier full stop failed
   part-way, and running the full stop again finishes it (its last steps let
   workers take runs again), whatever the migrations say.
-* 20: the database has no ``deploy_state`` table, so the running release
-  predates the run queue: the first deploy (infra/DEPLOYMENT.md).
+* 20: the database has no ``deploy_state`` table (the running release
+  predates the run queue), or the table has no row (the first deploy's
+  take-over has not finished; it writes the row last): the first deploy
+  (infra/DEPLOYMENT.md), run again from the start.
 
 Needs DATABASE_URL, and ALEMBIC_CONFIG where the Alembic settings file is
 not the image's /app/alembic.ini.
@@ -28,7 +30,11 @@ with create_engine(os.environ["DATABASE_URL"]).connect() as connection:
     if not inspect(connection).has_table("deploy_state"):
         print("deploy path: first (no deploy_state table)")
         sys.exit(20)
-    no_claims = bool(connection.execute(text("SELECT no_claims FROM deploy_state")).scalar())
+    state = connection.execute(text("SELECT no_claims FROM deploy_state")).first()
+    if state is None:
+        print("deploy path: first (deploy_state has no row: the take-over has not run)")
+        sys.exit(20)
+    no_claims = bool(state.no_claims)
     current = tuple(connection.execute(text("SELECT version_num FROM alembic_version")).scalars())
 new = [
     revision

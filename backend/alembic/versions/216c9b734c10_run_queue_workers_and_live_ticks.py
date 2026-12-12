@@ -13,7 +13,8 @@ index serves the claim scan.
 ``worker`` (one row for each live process, with its heartbeat), ``live_tick``
 (a walk's latest live progress), ``model_job`` (model calls a route answered with
 202), ``token_day`` (the account's tokens for a day) and ``deploy_state`` (one
-row: may workers take runs). ``task_agent_transcript`` gains the caller and the
+row: may workers take runs; the first deploy's take-over writes it, so a table
+with no row says the take-over has not run). ``task_agent_transcript`` gains the caller and the
 owning process. Two triggers send a notice on channel ``policy_atlas_access``
 when a column that decides who may read a task changes. Eleven more indexes
 serve reads filtered by task, as measured query plans justified.
@@ -254,7 +255,6 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint("id = 1", name="ck_deploy_state_one_row"),
     )
-    op.execute("INSERT INTO deploy_state (id) VALUES (1)")
 
     op.execute(_ACCESS_FUNCTIONS)
     op.execute(_TASK_TRIGGER)

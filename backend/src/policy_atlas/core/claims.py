@@ -3,7 +3,8 @@
 A worker "holds" a run while the run is ``running`` with its id in
 ``claimed_by`` and the worker's heartbeat is younger than the lease (the
 ``LEASE_SECONDS`` setting). A deploy stops new claims by setting
-``no_claims`` on the one row of ``deploy_state``.
+``no_claims`` on the one row of ``deploy_state``. The first deploy's take-over
+(``ops/takeover.py``) writes that row; until then nothing holds claims.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ def live_runs(conn: Connection, *, lease_s: float) -> int:
 
 
 def claims_held(conn: Connection) -> bool:
-    """Whether a deploy holds all claims (``deploy_state.no_claims``)."""
+    """Whether a deploy holds all claims (``deploy_state.no_claims``; no row: no)."""
     return bool(
         conn.execute(text("SELECT no_claims FROM deploy_state WHERE id = 1")).scalar_one_or_none()
     )
@@ -46,14 +47,19 @@ def claims_held(conn: Connection) -> bool:
 def hold_claims(conn: Connection, *, held: bool) -> None:
     """Set whether workers may take runs (``deploy_state.no_claims``), in the caller's transaction.
 
+    It never writes the row itself: the row is the record that the first
+    deploy's take-over ran, which the deploy's path check reads.
+
     Args:
         conn: A connection inside a transaction.
         held: ``True`` stops new claims; ``False`` lets workers claim again.
+
+    Raises:
+        RuntimeError: ``deploy_state`` has no row: the take-over has not run.
     """
-    conn.execute(
-        text(
-            "INSERT INTO deploy_state (id, no_claims) VALUES (1, :held) "
-            "ON CONFLICT (id) DO UPDATE SET no_claims = :held, updated_at = now()"
-        ),
+    changed = conn.execute(
+        text("UPDATE deploy_state SET no_claims = :held, updated_at = now() WHERE id = 1"),
         {"held": held},
-    )
+    ).rowcount
+    if not changed:
+        raise RuntimeError("deploy_state has no row: the first deploy's take-over has not run")

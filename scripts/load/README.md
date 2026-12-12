@@ -62,8 +62,8 @@ The steps are those of the plan's live check runbook (§ 8). `$P` is the copy's
 prefix, `$ENV` its environment name in the infra config, and `$API` its API address.
 
 1. **Build the copy** with the deploy script (outside these tools).
-2. **Seed the database** (through the database tunnel, `DATABASE_URL` pointing at the
-   copy's database):
+2. **Seed the database** (through the database tunnel to the copy's cluster,
+   `DATABASE_URL` pointing at `localhost`; the scripts check the server is the copy's):
    `uv run python ../scripts/load/seed_copy.py --prefix $P --counts counts.json`
 3. **Real runs** (backend in live mode): two or three Evidence searches, one Options
    scoping task, one Theory of change check, by hand. Then rebuild the profile from
@@ -127,9 +127,12 @@ whether a failure was caused by load.
   `off`, and its app client must allow `ALLOW_ADMIN_USER_PASSWORD_AUTH`, or a script
   cannot sign in.
 - **Database name**: the seed and user scripts accept a database only if its name
-  starts with `<prefix>_` or its server's name with the copy's cluster name,
-  `<prefix>-policy-atlas-v3-db-cluster`. The prefix may not be `policy` or `pa`, the
-  first words of the real names.
+  starts with `<prefix>_`, or its server's name with the copy's cluster name,
+  `<prefix>-policy-atlas-v3-db-cluster`. Through the database tunnel the server is
+  `localhost`, so the scripts ask the server which Aurora instance it is
+  (`SELECT aurora_db_instance_identifier()`); the answer must start with
+  `<prefix>-`. A server that cannot answer is refused. The prefix may not be
+  `policy` or `pa`, the first words of the real names.
 - **Documents bucket**: a bucket whose name carries the prefix, readable by the
   copy's ingest function over HTTPS (through the network's S3 endpoint).
 - **The profile**: most numbers in `stub_profile.json` are placeholders (its
