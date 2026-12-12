@@ -122,6 +122,28 @@ Not changed, against the contract's wording: 17 sites with 30 to 199 calls whose
 twice their largest output (among them the five Theory of change sites), and group clustering,
 which keeps no cap (111 calls). The full list the rule gives is `research/e5/proposed_caps_all30.json`.
 
+### The owner's final ruling on output caps, 12 December (replaces the table above as what is built)
+
+The owner asked why caps exist at all and ruled: **caps are loose safety limits**, not tuned limits ("Yeah caps as loose safety limits"; then "Yes go for it" to the values below). Reasons recorded: the quota saving from tight caps was a design assumption that nothing has measured; hidden reasoning tokens count toward the cap, so a hard input can be cut though its visible answer is short; and the classify prompt file carries an earlier measurement with a largest output of 3,610 tokens, above the tuned cap of 3,500 that this task had set from a two-week window. Contract E5's rule (a cap at most twice the largest output seen) is therefore **not** what is built; the contract line is to be reworded at the review.
+
+| Site | Before this task | Tuned (10 December) | As built now |
+|---|---|---|---|
+| Classify a document | 8,192 | 3,500 | 8,192 |
+| Option placement | 8,000 | 1,400 | 8,000 |
+| Option screen | 6,000 | 3,400 | 6,000 |
+| Longlist assignment | 16,384 | 13,000 | 16,384 |
+| Task Agent planner | 16,384 | 4,100 | 16,384 |
+| Report writing (all its calls) | none | 4,800 | 16,384 |
+| Ranking | none | 6,100 | 16,384 |
+| Grounding judge | none | 5,800 | 16,384 |
+| Theme grouping | none | 6,700 | 16,384 |
+
+The two extract sites and search query generation keep their earlier caps (they were never lowered in the built code); group clustering keeps no cap. Net effect of contract E5 as built: four sites that had no cap have a loose one; a call that ends at its cap is logged and counted (`model.calls_at_cap`, with its alarm); one table lists every cap (`core/output_caps.py`), kept equal to the constants by a test. Changed: nine number lines, the table, the capture script and its fixture (cap numbers only), 8 of 77 prompt hashes re-pinned; no prompt text.
+
+**What a cut answer does** (read from the code, not run; the owner ruled "leave as is"): the client raises `AnswerCutOff`, does not send the request again, logs and counts it; the cut output is never used. Report writing leaves the part out or tries a simpler way; ranking tries the batch once more and falls back to a fixed order; the Task Agent and chat end the turn with a failure; a scoping read fails for that document; every other site treats it as a failed model call.
+
+**Gate on this change** (lead, one run, alone, before the commit; committed as 357d932d): `make verify` exit 0: backend 6,440 passed, 0 failed (14 min 12 s); mypy clean on 801 files; infra 238; prompt-guard 77 files unchanged after the re-pin; audit-paths, rules-check and drift-check clean; frontend 2,526 passed in 191 files. Log: `research/logs/exit-gate-4.log`.
+
 ## Items for the owner's ruling
 
 Found in the build. The lead recommends; the owner rules. Nothing here is built until ruled,
@@ -662,7 +684,7 @@ Not measured: what each index costs on writes; production sizes (none is recorde
 | # | Item | The lead's recommendation |
 |---|---|---|
 | R1 | Two interface additions from the gap work have no ruling: the frames `shortlist.note_written` / `shortlist.note_failed`, and `code` and `message` on `toc.review_changed` | Accept; they follow the other jobs' pattern (contract § S4) |
-| R2 | Output caps: the owner approved 12 sites; the lead put 3 back (the two extract sites, whose stored extraction key includes the cap, so a lower cap would extract every stored document again; and search query generation). Nine stand | Accept nine |
+| R2 (replaced on 12 December by the owner's final ruling on output caps, above: loose safety limits) | Output caps: the owner approved 12 sites; the lead put 3 back (the two extract sites, whose stored extraction key includes the cap, so a lower cap would extract every stored document again; and search query generation). Nine stand | Accept nine |
 | R3 | The missing-paper route answers 201 with a job id, not 202: one route serves every kind of feedback and the record is written at once | Accept as built |
 | R4 | Actions by hand outside the contract's list: one restart of staging's writer, the retention of three CDK helper log groups, Transaction Search and the spans log group in each account, the load-test copy's sign-in pool and bucket settings | Accept; each is in `infra/DEPLOYMENT.md` |
 | R5 | The limit can be passed by more than one share when a tier's limit divided by the number of processes is below the tier's floor (for example `fast`: limit 96, floor 48, 4 processes allow 192). Ruling A9 accepted the floor; this is its consequence. The plan's start check against the largest worker count is not built | Accept, with the rule in the deployment guide: a tier's limit is at least its floor times the largest number of processes; or have the start check built |
@@ -2052,6 +2074,8 @@ lists the modules that may hold an HTTP client; this task added one.
   - `token_day.weighted_tokens(prompt=, completion=)` keeps the older words; stored and public usage names keep them by design.
   - `SET lock_timeout` flipped on shared pool checkouts; the tick read margin of 5 s; about ten idle background queries for each process every 10 s; the turn lock's unpooled connection; the worker's test seams; `core/output_caps.py` read only by a test (all from the simplify step, see "Simplification").
   - From the index plans: the claim sorts every queued and running top-level run (its order starts with an expression no index holds); `ix_capr_claim_scan` and `uq_capr_one_active` overlap for reads; the stream's first tick read scans `capability_run` in its join. Decide after the load test.
+  - Whether the runner's second run of a failed step also applies after a cut answer (`AnswerCutOff`): it would very probably hit the same cap again. Not checked.
+  - If quota throttling shows in the load test, lower a cap with measured output as evidence (the full measured list is `research/e5/proposed_caps_all30.json`).
   - The link-label join's row estimate (fine at this size; watch the statement's time on staging).
   - The Codex second-family review is owed (Codex was at its spend cap during the build).
   - About 50 leftover worktrees `policy_atlas-074-*` and their `*_074_*_test` databases on the build machine.
