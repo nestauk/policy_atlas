@@ -224,9 +224,10 @@ export function useTasks(query?: TasksQuery, options?: { enabled?: boolean; back
       const hasActiveRun = activeQuery.state.data?.data.some(isRunActive);
       return hasActiveRun && pollMs !== false ? slowWhileFailing(pollMs, activeQuery) : false;
     },
-    // The finish alerts keep polling while the tab is in the background,
-    // when the user stream is not there to tell them.
-    refetchIntervalInBackground: options?.background === true,
+    // A hidden tab sends no timed request. While timers stand in for the
+    // user stream, the finish alerts' list is read once when the tab shows
+    // again, which brings back a finish missed while it was hidden.
+    refetchOnWindowFocus: options?.background === true && pollMs !== false,
   });
 }
 

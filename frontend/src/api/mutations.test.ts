@@ -513,7 +513,7 @@ describe("requests whose result arrives on the task stream", () => {
     await listening();
     await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2));
     act(() => send({ type: "plan.patch_failed", job_id: "j5", code: "lost", message: null, ...stored }));
-    await expect(lost).rejects.toMatchObject({ code: "lost", message: "Something went wrong" });
+    await expect(lost).rejects.toMatchObject({ code: "lost", message: "" });
   });
 
   it("an added option ends with its new card once its design arrives", async () => {
@@ -669,6 +669,12 @@ describe("requests whose result arrives on the task stream", () => {
       );
       await expect(done).rejects.toThrow("Not now.");
       expect(hook.result.current.stored).toMatchObject({ feedback_event_id: "e1" });
+    });
+
+    it("fails with the response's status and code when the server refuses it", async () => {
+      vi.stubGlobal("fetch", answers({ "/api/v1/feedback": { status: 503, body: { error: { code: "busy", message: "Busy." } } } }));
+      const hook = renderHook(() => useReportMissingPaper("t1"), { wrapper: streamWrapper(new QueryClient()) });
+      await expect(hook.result.current.mutateAsync(body)).rejects.toMatchObject({ status: 503, code: "busy" });
     });
 
     it("fails as lost, with the pending record kept, when no word of its lookup comes", async () => {

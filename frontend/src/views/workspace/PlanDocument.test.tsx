@@ -3,7 +3,9 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { awaitJob, watchFrames } from "../../api/frameBus";
 import type { components } from "../../api/gen/types";
+import type { SseFrame } from "../../api/sseFrame";
 import { COPY } from "../../lib/vocabulary";
 import { TooltipProvider } from "../../ui/radix/Tooltip";
 import { PlanDocument } from "./PlanDocument";
@@ -1137,6 +1139,19 @@ describe("PlanDocument — options scoping, task 045 slots", () => {
   });
 });
 
+/** What a 202 job throws when its failure frame carries no message: the error the action's caller gets. */
+async function failedJob(code: string): Promise<unknown> {
+  let deliver: (frame: SseFrame) => void = () => undefined;
+  const watch = watchFrames((listener) => {
+    deliver = listener;
+    return () => undefined;
+  });
+  const failed = awaitJob(watch, "j1", "plan.updated", "plan.patch_failed").catch((error: unknown) => error);
+  deliver({ type: "plan.patch_failed", job_id: "j1", code, message: null } as unknown as SseFrame);
+  watch.stop();
+  return failed;
+}
+
 describe("PlanDocument — theory of change (task 054)", () => {
   type TocPlanDraft = components["schemas"]["TocPlanDraft"];
 
@@ -1201,6 +1216,18 @@ describe("PlanDocument — theory of change (task 054)", () => {
       { toc: { published_after: "1995-01-01", published_before: "2010-12-31" } },
       expect.anything(),
     );
+  });
+
+  it("says its own sentence when the edit's job failed with no message", async () => {
+    const error = await failedJob("model_failed");
+    patchMutate.mockImplementationOnce((_body, handlers: { onError: (error: unknown) => void }) => handlers.onError(error));
+    mockUsePlan({ data: tocPlanOut() });
+    renderPlan();
+    const section = screen.getByText("Publication years").closest("section") as HTMLElement;
+    fireEvent.click(within(section).getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Published from (year)"), { target: { value: "1995" } });
+    fireEvent.click(within(section).getByRole("button", { name: "Save" }));
+    expect(within(section).getByText("The edit couldn't be saved. Try again.")).toBeInTheDocument();
   });
 
   it("shows a pasted theory under the starting point", () => {

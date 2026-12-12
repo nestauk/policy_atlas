@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { useConfirmBaseline, usePatchPlan, useStartRun } from "../../api/mutations";
 import { useLonglist, usePlan, useRuns, useTask } from "../../api/queries";
-import { actionFailedNotice, PLAN_CHANGE_LOST } from "../../lib/errors";
+import { actionFailedNotice, PLAN_CHANGE_LOST, refusalMessage } from "../../lib/errors";
 import { countOf } from "../../lib/vocabulary";
 import { activeRun, hasLonglist } from "../scopingActivity";
 import { overlayIsDirty, overlayToPlanPatch, type PlanOverlay } from "./planOverlay";
@@ -77,11 +77,11 @@ export function usePlanStart({
         beginRun();
       },
       onError: (error) => {
-        const message = (error as Error | undefined)?.message;
+        const message = refusalMessage(error);
         setStartNotice(
           actionFailedNotice(
             error,
-            message != null && message !== "" ? `Those plan edits couldn't be saved: ${message}` : APPLY_FAILED_FALLBACK,
+            message !== null ? `Those plan edits couldn't be saved: ${message}` : APPLY_FAILED_FALLBACK,
             { lost: PLAN_CHANGE_LOST },
           ),
         );

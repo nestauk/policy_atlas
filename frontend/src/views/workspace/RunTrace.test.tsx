@@ -651,6 +651,48 @@ describe("RunTrace for a run that waits to start", () => {
     expect(liveMark()).toBeNull();
     expect(screen.queryByTestId("trace-time")).toBeNull();
   });
+
+  it("with steps already run, never reads as stalled while it waits", () => {
+    vi.useFakeTimers({ now: NOW });
+    render(trace({ status: "queued", liveness: classifyTick(ago(0)), waitingReason: "Other runs are in progress." }));
+    act(() => {
+      vi.advanceTimersByTime(180_000);
+    });
+    expect(flat(header().textContent)).toContain("Waiting to start");
+    expect(screen.getByRole("region", { name: "Analysis run" })).not.toHaveTextContent("Still working");
+  });
+
+  it("with steps already run, tells a screen reader it waits and why", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    render(trace({ status: "queued", waitingReason: "Other runs are in progress." }));
+    expect(within(screen.getByRole("region", { name: "Analysis run" })).getByRole("status")).toHaveTextContent(
+      /^Waiting to start\. Other runs are in progress\.$/,
+    );
+  });
+});
+
+describe("RunTrace for a status this build does not know", () => {
+  it("says In progress, as the task list does", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    render(trace({ status: "rebalancing" as never }));
+    expect(flat(header().textContent)).toMatch(/^In progress/);
+  });
+});
+
+describe("RunTrace — Stop", () => {
+  it("moves the focus to the stopping line once a confirmed stop takes the control away", async () => {
+    const onStop = vi.fn();
+    const user = userEvent.setup();
+    const { rerender } = render(trace({ stop: { onStop, busy: false, notice: null } }));
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(screen.getByRole("button", { name: "Keep running" })).toHaveFocus();
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(screen.getByRole("button", { name: "Stop run" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onStop).toHaveBeenCalledTimes(1);
+    rerender(trace({ stopping: true }));
+    expect(screen.getByText("Stopping after this step.")).toHaveFocus();
+  });
 });
 
 describe("RunTrace for a run that was cut and continued", () => {

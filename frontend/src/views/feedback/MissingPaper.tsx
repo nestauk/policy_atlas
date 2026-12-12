@@ -21,6 +21,7 @@ import {
 import { Button } from "../../ui/brand/Button";
 import { DocumentPlusIcon } from "../../ui/brand/icons";
 import { PROSE_LINK_CLASS, QUIET_CONTROL_CLASS } from "../../ui/brand/inlineActions";
+import { actionFailedNotice } from "../../lib/errors";
 import { feedbackEnabled } from "../../lib/feedback";
 import { usePublicView } from "../publicView";
 
@@ -217,7 +218,7 @@ export function MissingPaperPrompt({
         )}
         {submit.isError && (
           <p role="alert" className="text-meta text-red">
-            We could not send this. Try again.
+            {actionFailedNotice(submit.error, "We could not send this. Try again.")}
           </p>
         )}
       </div>

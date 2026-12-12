@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
 import { Link } from "react-router";
 
 import { Figures } from "../../lib/figures";
@@ -33,7 +33,7 @@ import {
   walkKind,
   type CardRow,
 } from "./runProgress";
-import { RUNNING_WORD, WAITING_WORD, type WalkKind } from "../../ui/brand/taskStatus";
+import { RUNNING_WORD, WAITING_WORD, taskStatusWord, type WalkKind } from "../../ui/brand/taskStatus";
 import { LINK_CLASS, QUIET_CONTROL_CLASS } from "../../ui/brand/inlineActions";
 import { DisclosureChevron } from "../../ui/brand/Disclosure";
 
@@ -174,6 +174,7 @@ function SpineRow({
   last,
   landed,
   paused,
+  waiting,
   liveness,
   stalled,
 }: {
@@ -187,6 +188,8 @@ function SpineRow({
    *  jump). */
   landed: boolean;
   paused: boolean;
+  /** The run waits to start: the step's square holds still. */
+  waiting: boolean;
   liveness?: Record<string, StageLiveness>;
   /** True when this is the current step and two quiet minutes have passed. */
   stalled: boolean;
@@ -199,7 +202,7 @@ function SpineRow({
   // square is orange.
   const tick = progress ? rowLiveness(row, liveness) : undefined;
   const fresh = useFreshness(tick?.occurredAt);
-  const breathing = progress && fresh && !paused;
+  const breathing = progress && fresh && !paused && !waiting;
   const mark = row.state === "progress" ? (
     <StatusMark tone={paused ? "paused" : "running"} breathing={breathing} />
   ) : (
@@ -385,6 +388,7 @@ function TopLine({
   link,
   labelKey,
   rise,
+  lineRef,
 }: {
   mark: ReactNode;
   /** The state word ("Running", "Paused", "Report ready"), or a sentence. */
@@ -396,13 +400,20 @@ function TopLine({
   /** Changing it re-mounts the words, so they rise in on a state change. */
   labelKey: string;
   rise: boolean;
+  /** Where the focus lands once a confirmed stop takes the Stop control away. */
+  lineRef?: Ref<HTMLParagraphElement>;
 }) {
   const stateWord = isStateWord(label);
   return (
     <div className={cn("flex gap-2 text-meta", LINE)}>
       <span className={FIRST_LINE_BOX}>{mark}</span>
       <div className={cn(TABLE_ROW, "justify-between")}>
-        <p key={labelKey} className={cn("min-w-0 flex-1", rise && "anim-rise")}>
+        <p
+          key={labelKey}
+          ref={lineRef}
+          tabIndex={lineRef === undefined ? undefined : -1}
+          className={cn("min-w-0 flex-1 focus-visible:outline-hidden", rise && "anim-rise")}
+        >
           <span className={stateWord ? TOP_LINE_LABEL : "text-navy"}>{scrub(label)}</span>
           {/* "waiting on you" never splits across lines (design lane review). */}
           {rest !== "" && (
@@ -547,16 +558,19 @@ function TraceCard({
   const ended = endedLine(status, kind, awaitingShortlistReview ? { isOwner, ownerName } : null);
   const ticking = ended === null && (status === "running" || status === "paused");
   const paused = ended === null && (status === "paused" || checkInWaiting);
+  // A run that waits to start says so, with no clock and a still square.
+  const waiting = ended === null && status === "queued";
   const nowMs = useNow(ticking);
   const rows = cardRows(stages, plan, status);
   const row = currentRow(rows);
   const progress = row !== null && row.state === "progress" ? row : null;
   const tick = progress === null ? undefined : rowLiveness(progress, liveness);
   // Silence is measured from the last tick, or from the step's start when
-  // none has come yet; a paused run is waiting on a person, not stalled.
+  // none has come yet; a paused run is waiting on a person and a run that
+  // waits to start is waiting for its turn: neither is stalled.
   const stamp = tick?.occurredAt ?? progress?.entries[0]?.startedAt;
   const quiet = !useFreshness(stamp, STALL_AFTER_MS);
-  const stalled = progress !== null && stamp !== undefined && quiet && !paused;
+  const stalled = progress !== null && stamp !== undefined && quiet && !paused && !waiting;
   const seconds = elapsedSeconds(startedAt, ticking ? pausedAt : endedAt, nowMs, pausedMs);
   const context: RowContext = { rows, taskId, kind, hasFindings, nowMs };
   const landed = useLandedRows(rows);
@@ -576,9 +590,15 @@ function TraceCard({
   const [head = "", ...restParts] = scrub(words).split(" · ");
   // Paused, or ended waiting on the owner: the state word, then who it waits on.
   const split = ended === null ? paused : ended.tone === "paused";
-  // A run that waits to start says so, with no clock and a still square.
-  const waiting = ended === null && status === "queued";
-  const label = split ? head : ended !== null ? scrub(ended.words) : waiting ? WAITING_WORD : RUNNING_WORD;
+  // Not ended and not paused: the status word from its one home ("Running",
+  // "Waiting to start", "In progress" for a status this build does not know).
+  const label = split
+    ? head
+    : ended !== null
+      ? scrub(ended.words)
+      : status === undefined
+        ? RUNNING_WORD
+        : taskStatusWord(status);
   const rest = split ? restParts.join(" · ") : "";
   // The line under the words while the run has not ended: a stop asked wins
   // over why the run waits.
@@ -599,6 +619,23 @@ function TraceCard({
       Read it →
     </Link>
   ) : null;
+
+  // A confirmed stop takes the control away; the focus it held moves to the
+  // line that replaces it (the stopping line, else the ended line), not to
+  // the page's body.
+  const stopPressed = useRef(false);
+  const handoff = useRef<HTMLParagraphElement>(null);
+  const stopShown = ended === null && !stopping && stop !== undefined;
+  const handoffTo: "slot" | "stopped" | "top" =
+    slotLine !== null ? "slot" : ended !== null && status === "aborted" && stoppedByYou ? "stopped" : "top";
+  useEffect(() => {
+    if (stop?.notice != null) stopPressed.current = false;
+    if (!stopPressed.current || stopShown || handoff.current === null) return;
+    if (handoffTo === "top" && ended === null) return;
+    stopPressed.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body) handoff.current.focus();
+  });
 
   // Live or paused the rows are the card's body and stay open; ended, they
   // fold behind "Show steps".
@@ -623,6 +660,7 @@ function TraceCard({
             last={index === rows.length - 1}
             landed={landed.has(step.key)}
             paused={paused}
+            waiting={waiting}
             liveness={liveness}
             stalled={stalled && step.key === progress?.key}
           />
@@ -649,7 +687,7 @@ function TraceCard({
           the ticking clock stays out of it. A past run says nothing new. */}
       {!past && (
         <p role="status" aria-live="polite" className="sr-only">
-          {scrub(words) || (waiting ? `${WAITING_WORD}.` : "")}
+          {waiting ? `${WAITING_WORD}.` : scrub(words)}
           {slotLine !== null && ` ${slotLine}`}
         </p>
       )}
@@ -665,18 +703,37 @@ function TraceCard({
           link={readIt}
           labelKey={ended !== null ? "ended" : paused ? "paused" : waiting ? "waiting" : "running"}
           rise={ended !== null || paused}
+          lineRef={handoffTo === "top" ? handoff : undefined}
         />
         {ended?.guidance !== undefined && (
           <p className={cn("mt-0.5 text-meta text-navy", WORDS_INDENT)}>{ended.guidance}</p>
         )}
         {ended !== null && status === "aborted" && stoppedByYou && (
-          <p className={cn("mt-0.5 text-meta text-navy", WORDS_INDENT)}>{STOPPED_BY_YOU_LINE}</p>
+          <p
+            ref={handoffTo === "stopped" ? handoff : undefined}
+            tabIndex={-1}
+            className={cn("mt-0.5 text-meta text-navy focus-visible:outline-hidden", WORDS_INDENT)}
+          >
+            {STOPPED_BY_YOU_LINE}
+          </p>
         )}
         {ended !== null && status === "interrupted" && resumesExhausted && (
           <p className={cn("mt-0.5 text-meta text-navy", WORDS_INDENT)}>{RESUMES_EXHAUSTED_LINE}</p>
         )}
-        {slotLine !== null && <p className={cn("mt-0.5 text-meta text-navy", WORDS_INDENT)}>{slotLine}</p>}
-        {ended === null && !stopping && stop !== undefined && <StopControl {...stop} />}
+        {slotLine !== null && (
+          <p ref={handoff} tabIndex={-1} className={cn("mt-0.5 text-meta text-navy focus-visible:outline-hidden", WORDS_INDENT)}>
+            {slotLine}
+          </p>
+        )}
+        {stopShown && (
+          <StopControl
+            {...stop}
+            onStop={() => {
+              stopPressed.current = true;
+              stop.onStop();
+            }}
+          />
+        )}
         {/* Ended, the steps fold behind one quiet control under the words.
             It stays where it is when the rows open below
             it, so the pointer that opened them can close them. */}

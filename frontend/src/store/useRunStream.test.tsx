@@ -146,6 +146,48 @@ describe("RunStreamProvider / useRunStream", () => {
     expect(seen).toEqual(["agent_turn.delta", "agent_turn.completed"]);
   });
 
+  it("hands no frame of the first connection's backlog to the waiting requests, but a reconnect's backlog it does", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useTaskFrames(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>
+          <RunStreamProvider taskId={TASK_ID}>{children}</RunStreamProvider>
+        </QueryClientProvider>
+      ),
+    });
+    const seen: number[] = [];
+    result.current((frame) => {
+      if ("sequence" in frame) seen.push(frame.sequence);
+    });
+    const failed = (sequence: number) =>
+      ({
+        type: "agent_turn.failed",
+        client_turn_id: "c1",
+        turn_index: 2,
+        code: "model_failed",
+        message: null,
+        occurred_at: "2026-07-21T10:00:00Z",
+        sequence,
+      }) as unknown as SseFrame;
+    act(() => {
+      sseState.options?.onConnected?.();
+      // An earlier attempt's failure, stored before this page opened: a
+      // Retry pressed now reuses the turn's id and must not end with it.
+      sseState.onFrame?.(failed(3));
+      sseState.options?.onReplayDone?.();
+      sseState.onFrame?.(failed(4));
+    });
+    expect(seen).toEqual([4]);
+    act(() => {
+      sseState.options?.onError?.(new Error("dropped"));
+      sseState.options?.onConnected?.();
+      // What landed while the connection was down: a result a request waits on.
+      sseState.onFrame?.(failed(5));
+      sseState.options?.onReplayDone?.();
+    });
+    expect(seen).toEqual([4, 5]);
+  });
+
   it("a Theory of change review's frames refresh the graph, and its end the suggestions too", async () => {
     const { invalidatedKeys } = mountWithSpy();
     const review = (reviewing: boolean, sequence: number): SseFrame => ({

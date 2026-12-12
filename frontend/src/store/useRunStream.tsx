@@ -15,7 +15,7 @@ import { runInProgress } from "../ui/brand/taskStatus";
 import { createInitialRunStreamState } from "./types";
 import { isOtherRunsStage, reduceRunStreamFrame } from "./reducer";
 import { keyId, staleKeysOf, TOC_GRAPH, type TaskKey } from "./staleKeys";
-import { setTaskStreamConnected } from "./streamPresence";
+import { keepStreamWhileNeeded, setTaskStreamConnected } from "./streamPresence";
 import type { RunStreamState } from "./types";
 
 /**
@@ -52,8 +52,7 @@ const TICK_REFRESH: Record<string, TaskKey[]> = {
  */
 export const BACKLOG_WAIT_MS = 2_000;
 
-/** A stream closes after its tab was hidden this long with no run in progress. */
-export const HIDDEN_STREAM_CLOSE_MS = 5 * 60_000;
+export { HIDDEN_STREAM_CLOSE_MS } from "./streamPresence";
 
 interface RunStreamContextValue {
   taskId: string;
@@ -197,6 +196,10 @@ function useRunStreamConnection(
     // backlog read, within one round trip, waits for the next frame of its stage.
     let connectionStart = Date.now();
     let firstConnection = true;
+    // The first connection's backlog is the task's past: no request of this
+    // mount waits on it (a Retry's old failure frame must not end the retry).
+    // A reconnect's backlog is what was missed, and goes to the listeners.
+    let firstBacklog = false;
 
     const invalidate = (keys: Iterable<TaskKey>, lists: boolean, olderThan?: number) => {
       const predicate =
@@ -224,6 +227,7 @@ function useRunStreamConnection(
     const endBacklog = () => {
       if (backlogTimer !== null) clearTimeout(backlogTimer);
       backlogTimer = null;
+      firstBacklog = false;
       if (!inBacklog) return;
       inBacklog = false;
       invalidate([...backlog.values()], backlogListsStale, connectionStart);
@@ -290,6 +294,7 @@ function useRunStreamConnection(
         if (closed) return;
         limited = false;
         if (!firstConnection) connectionStart = Date.now();
+        firstBacklog = firstConnection;
         firstConnection = false;
         inBacklog = true;
         // A server that sends no end-of-backlog comment sends its backlog at once.
@@ -312,17 +317,18 @@ function useRunStreamConnection(
       onFrame: (frame) => {
         if (closed) return;
         // A stored frame this connection already folded is a replay: the
-        // requests waiting on the stream have had it.
+        // requests waiting on the stream have had it. The first connection's
+        // backlog is the task's past, which no request waits on.
         const replayed =
           "sequence" in frame &&
           (frame.sequence < folded.lastSequence ||
             (frame.sequence === folded.lastSequence && folded.appliedTypesAtLastSequence.includes(frame.type)));
         folded = reduceRunStreamFrame(folded, frame);
         setState((previous) => reduceRunStreamFrame(previous, frame));
-        if (!replayed) for (const listener of listeners) listener(frame);
+        if (!replayed && !firstBacklog) for (const listener of listeners) listener(frame);
         if (frame.type === "stage.completed" || frame.type === "run.status") {
           note(staleKeysOf(frame, isOtherRunsStage(folded, frame.capability_run_id)));
-          if (frame.type === "run.status") closeIfIdle();
+          if (frame.type === "run.status") stream.closeIfIdle();
         } else if (frame.type === "task.updated") {
           note([["detail"]], true);
         } else if (frame.type === "tick") {
@@ -334,44 +340,25 @@ function useRunStreamConnection(
       },
     });
 
-    let connection: { close: () => void } | null = open();
-
     // A tab hidden for a while with no run in progress needs no stream: it
     // closes, and reopens at its place when the tab shows again.
-    let hiddenSince: number | null = document.visibilityState === "hidden" ? Date.now() : null;
-    let idleTimer: ReturnType<typeof setTimeout> | null = null;
-    const closeIfIdle = () => {
-      if (connection === null || hiddenSince === null) return;
-      if (Date.now() - hiddenSince < HIDDEN_STREAM_CLOSE_MS || runInProgress(folded.run?.status)) return;
-      connection.close();
-      connection = null;
-      endBacklog();
-      setTaskStreamConnected(taskId, false);
-      setState((previous) => ({ ...previous, connectionStatus: "connecting" }));
-    };
-    const onVisibility = () => {
-      if (idleTimer !== null) clearTimeout(idleTimer);
-      idleTimer = null;
-      if (document.visibilityState === "hidden") {
-        hiddenSince = Date.now();
-        idleTimer = setTimeout(closeIfIdle, HIDDEN_STREAM_CLOSE_MS);
-        return;
-      }
-      hiddenSince = null;
-      connection ??= open();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    if (hiddenSince !== null) idleTimer = setTimeout(closeIfIdle, HIDDEN_STREAM_CLOSE_MS);
+    const stream = keepStreamWhileNeeded(
+      open,
+      () => runInProgress(folded.run?.status),
+      () => {
+        endBacklog();
+        setTaskStreamConnected(taskId, false);
+        setState((previous) => ({ ...previous, connectionStatus: "connecting" }));
+      },
+    );
 
     return () => {
       closed = true;
-      document.removeEventListener("visibilitychange", onVisibility);
-      if (idleTimer !== null) clearTimeout(idleTimer);
+      stream.close();
       if (invalidateTimer !== null) clearTimeout(invalidateTimer);
       if (ingestTimer !== null) clearTimeout(ingestTimer);
       if (backlogTimer !== null) clearTimeout(backlogTimer);
       setTaskStreamConnected(taskId, false);
-      connection?.close();
     };
   }, [taskId, auth, queryClient, connect, listeners]);
 

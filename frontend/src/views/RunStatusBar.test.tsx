@@ -479,6 +479,33 @@ describe("RunStatusBar while a run waits to start", () => {
     renderStrip();
     expect(statusBar()).toHaveAttribute("data-open", "false");
   });
+
+  it("stays open when a paused run it showed goes back to waiting and then runs", () => {
+    taskRead.latestRun = { capability_run_id: "r1", status: "paused", waiting_reason: null };
+    live("sources", stream("paused"));
+    const view = renderStrip();
+    expect(statusBar()).toHaveAttribute("data-open", "true");
+    taskRead.latestRun = { capability_run_id: "r1", status: "queued", waiting_reason: null };
+    live("sources", stream("queued", { run: { id: "r1", status: "queued", startedAt: ago(600), queuedAt: ago(0) } }));
+    view.rerender(
+      <MemoryRouter initialEntries={["/tasks/t1/sources"]}>
+        <Routes>
+          <Route path="*" element={<><RunStatusBar /><Where /></>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(statusBar()).toHaveAttribute("data-open", "true");
+    taskRead.latestRun = { capability_run_id: "r1", status: "running", waiting_reason: null };
+    live("sources", stream("running"));
+    view.rerender(
+      <MemoryRouter initialEntries={["/tasks/t1/sources"]}>
+        <Routes>
+          <Route path="*" element={<><RunStatusBar /><Where /></>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(statusBar()).toHaveAttribute("data-open", "true");
+  });
 });
 
 describe("RunStatusBar after a stop was asked", () => {

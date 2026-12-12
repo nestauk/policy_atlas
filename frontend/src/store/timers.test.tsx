@@ -8,7 +8,7 @@ import { createQueryClient } from "../api/readPolicy";
 import type { components } from "../api/gen/types";
 import { AuthContext } from "../auth/AuthContext";
 import type { AuthApi } from "../auth/types";
-import { setTaskStreamConnected, setUserStreamStatus } from "./streamPresence";
+import { HIDDEN_STREAM_CLOSE_MS, setTaskStreamConnected, setUserStreamStatus } from "./streamPresence";
 import { useUserStream } from "./userStream";
 
 type UserRunStatusFrame = components["schemas"]["UserRunStatusFrame"];
@@ -16,15 +16,27 @@ type UserRunStatusFrame = components["schemas"]["UserRunStatusFrame"];
 const sseState = vi.hoisted(() => ({
   onFrame: null as null | ((frame: unknown) => void),
   onConnected: null as null | (() => void),
+  opened: 0,
+  closed: 0,
 }));
 
 vi.mock("../api/sse", () => ({
   connectEventStream: (options: { onFrame: (frame: unknown) => void; onConnected?: () => void }) => {
     sseState.onFrame = options.onFrame;
     sseState.onConnected = options.onConnected ?? null;
-    return { close: () => undefined };
+    sseState.opened += 1;
+    return {
+      close: () => {
+        sseState.closed += 1;
+      },
+    };
   },
 }));
+
+function setVisibility(value: "hidden" | "visible") {
+  Object.defineProperty(document, "visibilityState", { value, configurable: true });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
 
 const TASK_ID = "22222222-2222-2222-2222-222222222222";
 const RUN_ID = "33333333-3333-3333-3333-333333333333";
@@ -86,11 +98,14 @@ function mountTaskTimers() {
 }
 
 beforeEach(() => {
+  sseState.opened = 0;
+  sseState.closed = 0;
   vi.useFakeTimers();
   vi.stubEnv("VITE_API_BASE_URL", "http://localhost:3000");
 });
 
 afterEach(() => {
+  setVisibility("visible");
   setTaskStreamConnected(TASK_ID, false);
   setUserStreamStatus("off");
   focusManager.setFocused(undefined);
@@ -193,6 +208,59 @@ describe("the user stream", () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
     expect(fetchMock.mock.calls.length).toBe(firstReads + 1);
+  });
+
+  it("sends no timed request from a hidden tab while refused, and reads the list once when the tab shows", async () => {
+    const { fetchMock } = mountList();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    act(() => setUserStreamStatus("blocked"));
+    act(() => focusManager.setFocused(false));
+    const firstReads = fetchMock.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+    });
+    expect(fetchMock.mock.calls.length).toBe(firstReads);
+    await act(async () => {
+      focusManager.setFocused(true);
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(fetchMock.mock.calls.length).toBe(firstReads + 1);
+  });
+
+  it("closes on a tab hidden for 5 minutes with no run in progress, and reopens when it shows", async () => {
+    mountList();
+    await act(async () => {
+      sseState.onConnected?.();
+      sseState.onFrame?.(frame("running"));
+      sseState.onFrame?.(frame("succeeded"));
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    act(() => setVisibility("hidden"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HIDDEN_STREAM_CLOSE_MS - 1);
+    });
+    expect(sseState.closed).toBe(0);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(sseState.closed).toBe(1);
+    act(() => setVisibility("visible"));
+    expect(sseState.opened).toBe(2);
+  });
+
+  it("stays open on a hidden tab while a run is in progress", async () => {
+    mountList();
+    await act(async () => {
+      sseState.onConnected?.();
+      sseState.onFrame?.(frame("running"));
+    });
+    act(() => setVisibility("hidden"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HIDDEN_STREAM_CLOSE_MS * 2);
+    });
+    expect(sseState.closed).toBe(0);
   });
 
   it("falls back to a 60 s timer when the server refuses the stream", async () => {

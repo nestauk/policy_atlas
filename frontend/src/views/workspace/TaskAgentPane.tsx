@@ -29,7 +29,7 @@ import type {
 } from "../../store";
 import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
-import { actionFailedNotice, errorCode } from "../../lib/errors";
+import { actionFailedNotice, errorCode, refusalMessage } from "../../lib/errors";
 import { ReauthRedirect, ReconnectingBanner } from "../../ui/feedback";
 import { Arrival, ArrivalProvider, useFirstPaintDone } from "../../ui/motion/arrivals";
 import { prefersReducedMotion } from "../../ui/motion/motion";
@@ -1326,7 +1326,7 @@ export function TaskAgentPane({
         )}
         {upload.isError && (
           <p role="alert" className="mr-8 text-lead text-red">
-            {actionFailedNotice(upload.error, (upload.error as Error | null)?.message ?? "The file couldn't be read. Try again.", {
+            {actionFailedNotice(upload.error, refusalMessage(upload.error) ?? "The file couldn't be read. Try again.", {
               lost: "The diagram could not be read. Upload it again.",
             })}
           </p>

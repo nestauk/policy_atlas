@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { watchFrames } from "../api/frameBus";
+import { setPlanEdits } from "../store/planEdits";
 import { noteServerRelease, reloadIfNewerRelease, resetSeenRelease } from "./release";
 
 afterEach(() => {
@@ -26,6 +28,26 @@ describe("a newer release", () => {
     const reload = vi.fn();
     expect(reloadIfNewerRelease(reload)).toBe(false);
     document.querySelector("textarea")!.value = "";
+    expect(reloadIfNewerRelease(reload)).toBe(true);
+  });
+
+  it("does not reload while a task holds unsaved plan edits", () => {
+    vi.stubEnv("VITE_RELEASE", "41");
+    noteServerRelease("42");
+    setPlanEdits("task-1", { question: "A sharper question" });
+    const reload = vi.fn();
+    expect(reloadIfNewerRelease(reload)).toBe(false);
+    setPlanEdits("task-1", {});
+    expect(reloadIfNewerRelease(reload)).toBe(true);
+  });
+
+  it("does not reload while a request waits for its result on the stream", () => {
+    vi.stubEnv("VITE_RELEASE", "41");
+    noteServerRelease("42");
+    const watch = watchFrames(() => () => {});
+    const reload = vi.fn();
+    expect(reloadIfNewerRelease(reload)).toBe(false);
+    watch.stop();
     expect(reloadIfNewerRelease(reload)).toBe(true);
   });
 

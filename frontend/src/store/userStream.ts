@@ -6,7 +6,7 @@ import { queryKeys } from "../api/queries";
 import { connectEventStream } from "../api/sse";
 import { useAuth } from "../auth";
 import { isActiveStatus } from "../ui/brand/taskStatus";
-import { setUserStreamStatus } from "./streamPresence";
+import { keepStreamWhileNeeded, setUserStreamStatus } from "./streamPresence";
 
 type TaskOut = components["schemas"]["TaskOut"];
 type UserRunStatusFrame = components["schemas"]["UserRunStatusFrame"];
@@ -71,6 +71,9 @@ export function patchRunStatus(queryClient: QueryClient, frame: UserRunStatusFra
  * frame), and once for a task no cached list holds. When the server refuses
  * the stream (too many open), the lists fall back to a slow timer
  * (`streamPresence`), and the stream tries again after the server's wait.
+ * A tab hidden for a while with none of the user's runs in progress closes
+ * it, as a task's stream does, and reopens it when it shows again (the
+ * finish alerts' list is read once then: `useTasks`).
  *
  * Args:
  *   enabled: Whether to open it (a signed-in person).
@@ -99,7 +102,7 @@ export function useUserStream(enabled: boolean): void {
       if (!closed) setUserStreamStatus(blocked ? "blocked" : "off");
     };
 
-    const connection = connectEventStream({
+    const open = () => connectEventStream({
       path: "/api/v1/me/events",
       getAccessToken: (forceRefresh) => auth.getAccessToken(forceRefresh),
       onUnauthenticated: () => setUserStreamStatus("off"),
@@ -128,13 +131,20 @@ export function useUserStream(enabled: boolean): void {
         const unknown = !listed && !listedOnce.has(frame.task_id);
         if (unknown) listedOnce.add(frame.task_id);
         if (started || ended || unknown) refreshLists();
+        if (ended) stream.closeIfIdle();
       },
     });
+
+    const stream = keepStreamWhileNeeded(
+      open,
+      () => [...statusOf.values()].some(isActiveStatus),
+      () => setUserStreamStatus("off"),
+    );
 
     return () => {
       closed = true;
       if (listTimer !== null) clearTimeout(listTimer);
-      connection.close();
+      stream.close();
       setUserStreamStatus("off");
     };
   }, [enabled, auth, queryClient]);

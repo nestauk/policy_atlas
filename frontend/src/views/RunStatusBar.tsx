@@ -142,15 +142,19 @@ export function RunStatusBar() {
   const holding = tocTask && waitsForCheck(run, stream.stages, null, false, clock);
   const chainStart = useChainStart(tocTask ? run : null, stream.stages);
   // A run that waits to start shows once it has waited a moment, with no
-  // clock: nothing runs yet.
+  // clock: nothing runs yet. The moment applies only to a run the bar has
+  // not shown yet: a bar already open stays open when a paused run goes
+  // back to waiting.
   const waiting = run?.status === "queued";
   const waitedMs = useNow(waiting) - Date.parse(run?.queuedAt ?? run?.startedAt ?? "");
+  const [shownRunId, setShownRunId] = useState<string | null>(null);
   const ticking =
     (runInProgress(run?.status) &&
       task.data !== undefined &&
       !readSaysEnded &&
-      (!waiting || waitedMs >= WAITING_LINE_AFTER_MS)) ||
+      (!waiting || waitedMs >= WAITING_LINE_AFTER_MS || shownRunId === run?.id)) ||
     holding;
+  if (ticking && run !== null && shownRunId !== run.id) setShownRunId(run.id);
   const conversations = useConversations(taskId, { status: "active" });
   const { activeConversationId, setActiveConversation } = useActiveConversation();
   const wide = useSidebarAvailable();

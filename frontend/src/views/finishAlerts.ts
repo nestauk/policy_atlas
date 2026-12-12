@@ -41,6 +41,10 @@ export function useFinishAlerts(): void {
     for (const task of list) {
       const now = activeRun(task)?.status ?? null;
       const before = seen.current.get(task.task_id);
+      // The user stream marks a run ended before the list is read again (it
+      // asks for that read at once): wait for the read, which says why the
+      // run ended.
+      if (now === null && before != null && task.latest_run?.ended_at === null) continue;
       seen.current.set(task.task_id, now);
       // The first sighting only records; an alert needs a change seen in this session.
       if (before === undefined || before === now || before === null) continue;
@@ -60,6 +64,8 @@ export function useFinishAlerts(): void {
         continue;
       }
       if (now !== null) continue;
+      // The person stopped it: they know, so no alert.
+      if (task.latest_run?.end_reason === "cancelled") continue;
       if (task.capability === "theory_of_change") {
         void client
           .GET("/api/v1/tasks/{task_id}/toc", { params: { path: { task_id: task.task_id } } })

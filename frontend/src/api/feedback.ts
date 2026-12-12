@@ -23,14 +23,17 @@ export type UserProfileAnswers = components["schemas"]["UserProfileIn"];
 const PROFILE_KEY = ["me", "profile"] as const;
 
 /**
- * Throw an API error body as an `Error`, so a caller can show one message.
+ * Throw an API error body as an `Error`, so a caller can show one message,
+ * with the envelope's code and the response's status, so a caller can tell
+ * busy or blocked (`actionFailedNotice`).
  *
  * Args:
  *   error: The error envelope from the API client.
+ *   status: The response's HTTP status, when the caller has it.
  */
-function raise(error: unknown): never {
-  const body = error as { error?: { message?: string } } | undefined;
-  throw new Error(body?.error?.message ?? "Something went wrong");
+function raise(error: unknown, status?: number): never {
+  const body = error as { error?: { code?: string; message?: string } } | undefined;
+  throw Object.assign(new Error(body?.error?.message ?? "Something went wrong"), { code: body?.error?.code, status });
 }
 
 /**
@@ -142,8 +145,8 @@ export function useReportMissingPaper(taskId: string) {
     mutationFn: async (body: MissingPaperBody): Promise<FeedbackRecord> => {
       const watch = watchFrames(frames);
       try {
-        const { data, error } = await client.POST("/api/v1/feedback", { body });
-        if (error) raise(error);
+        const { data, error, response } = await client.POST("/api/v1/feedback", { body });
+        if (error) raise(error, response.status);
         setStored(data);
         const jobId = data.job_id;
         // A repeat of a report that already has its answer starts no lookup.
@@ -152,7 +155,7 @@ export function useReportMissingPaper(taskId: string) {
         const read = await client.GET("/api/v1/feedback/{feedback_event_id}", {
           params: { path: { feedback_event_id: data.feedback_event_id } },
         });
-        if (read.error) raise(read.error);
+        if (read.error) raise(read.error, read.response.status);
         return read.data;
       } finally {
         watch.stop();

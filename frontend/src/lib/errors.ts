@@ -132,6 +132,25 @@ export function actionFailedNotice(
   return isConflictCode(code) ? conflictSentences[code] : fallback;
 }
 
+/**
+ * The server's own words on a failed request, when they are fit to show: a
+ * refusal of the API's own (a conflict or a limit sentence). A job that
+ * failed inside (`model_failed`) or sent no word (`lost`), or a failure with
+ * no message, has none: the surface says its own sentence instead.
+ *
+ * Args:
+ *   error: The `error` thrown by a mutation function.
+ *
+ * Returns:
+ *   The message, or null.
+ */
+export function refusalMessage(error: unknown): string | null {
+  const { code } = apiErrorInfo(error);
+  if (code === "model_failed" || code === "lost") return null;
+  const message = error instanceof Error ? error.message : "";
+  return message !== "" ? message : null;
+}
+
 /** What a failed API call says, whichever shape it was thrown in. */
 export interface ApiErrorInfo {
   /** The HTTP status; absent for a network failure. */

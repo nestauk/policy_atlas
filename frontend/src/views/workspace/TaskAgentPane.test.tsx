@@ -6,7 +6,9 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { awaitJob, watchFrames } from "../../api/frameBus";
 import type { components } from "../../api/gen/types";
+import type { SseFrame } from "../../api/sseFrame";
 import * as mutations from "../../api/mutations";
 import * as queries from "../../api/queries";
 import { createInitialRunStreamState } from "../../store";
@@ -422,6 +424,36 @@ describe("TaskAgentPane — non-owner read-only (task 033 phase 10c, contract §
     expect(screen.getByRole("img", { name: "Your theory of change, as uploaded" })).toHaveAttribute("src", "blob:theory");
     expect(mutate).toHaveBeenCalledTimes(1);
     expect(mutate.mock.calls[0]?.[0]).toEqual({ file, note: "For councils" });
+  });
+
+  it("says its own sentence when a diagram's read failed with no message", async () => {
+    let deliver: (frame: SseFrame) => void = () => undefined;
+    const watch = watchFrames((listener) => {
+      deliver = listener;
+      return () => undefined;
+    });
+    const failed = awaitJob(watch, "j1", "toc.upload_read", "toc.upload_failed").catch((error: unknown) => error);
+    deliver({ type: "toc.upload_failed", job_id: "j1", upload_id: "u1", code: "model_failed", message: null } as unknown as SseFrame);
+    watch.stop();
+    const error = await failed;
+    vi.mocked(queries.usePlan).mockReturnValue({ data: null } as unknown as ReturnType<typeof queries.usePlan>);
+    vi.mocked(queries.useTask).mockReturnValue({ data: { capability: "theory_of_change" } } as unknown as ReturnType<typeof queries.useTask>);
+    vi.mocked(queries.useTaskAgentTurns).mockReturnValue({
+      data: { data: [] },
+      isPending: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof queries.useTaskAgentTurns>);
+    vi.mocked(mutations.useTocUpload).mockReturnValue({ mutate: vi.fn(), isPending: false, isError: true, error } as unknown as ReturnType<typeof mutations.useTocUpload>);
+    render(
+      <MemoryRouter initialEntries={[`/tasks/${TASK_ID}`]}>
+        <ToastProvider>
+          <TaskAgentPane taskId={TASK_ID} runStatus={undefined} stream={createInitialRunStreamState()} isOwner />
+        </ToastProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("The file couldn't be read. Try again.");
   });
 
   it("uploads a handed-over file on a brand-new task, before it has a plan", () => {

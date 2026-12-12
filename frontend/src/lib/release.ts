@@ -1,11 +1,15 @@
 import { useEffect } from "react";
 
+import { awaitingStreamResult } from "../api/frameBus";
+import { hasPlanEdits } from "../store/planEdits";
+
 /**
  * A tab that stays open keeps the code it loaded. The API names its release
  * in an `X-Release` header on every answer; when it is newer than the
  * release this bundle was built as (`VITE_RELEASE`), the tab reloads at the
  * next moment that loses nothing: a route change, or the tab showing again,
- * and never while a field holds text not yet sent. With either number
+ * and never while a field holds text not yet sent, a task holds plan edits
+ * not yet applied, or a request still waits for its result on the stream. With either number
  * missing or 0, nothing happens.
  */
 
@@ -40,7 +44,7 @@ function holdsUnsentText(): boolean {
  */
 export function reloadIfNewerRelease(reload: () => void = () => window.location.reload()): boolean {
   const built = builtRelease();
-  if (built === 0 || newestSeen <= built || holdsUnsentText()) return false;
+  if (built === 0 || newestSeen <= built || holdsUnsentText() || hasPlanEdits() || awaitingStreamResult()) return false;
   reload();
   return true;
 }

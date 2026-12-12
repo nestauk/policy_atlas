@@ -19,6 +19,13 @@ export function useTaskFrames(): SubscribeFrames {
  *  the frames cannot reach the tab. */
 export const STREAM_RESULT_GIVE_UP_MS = 3 * 60_000;
 
+let openWatches = 0;
+
+/** Whether a request of this tab still waits for its result on the stream: a reload would lose it. */
+export function awaitingStreamResult(): boolean {
+  return openWatches > 0;
+}
+
 /**
  * Hold the stream's frames from now on, so a frame that lands before the
  * request's answer is read is not missed.
@@ -34,10 +41,18 @@ export const STREAM_RESULT_GIVE_UP_MS = 3 * 60_000;
 export function watchFrames(subscribe: SubscribeFrames) {
   const held: SseFrame[] = [];
   let wake: (() => void) | null = null;
-  const stop = subscribe((frame) => {
+  const unsubscribe = subscribe((frame) => {
     held.push(frame);
     wake?.();
   });
+  openWatches += 1;
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    openWatches -= 1;
+    unsubscribe();
+  };
   const next = <T extends SseFrame>(
     match: (frame: SseFrame) => frame is T,
     giveUpMs = STREAM_RESULT_GIVE_UP_MS,
@@ -63,9 +78,11 @@ export function watchFrames(subscribe: SubscribeFrames) {
 type JobFrame = Extract<SseFrame, { job_id: string | null }>;
 type FrameOf<T extends SseFrame["type"]> = Extract<SseFrame, { type: T }>;
 
-/** A request's error, the shape `error.code` callers map: the code, and the server's message when it sent one. */
+/** A request's error, the shape `error.code` callers map: the code, and the
+ *  server's message when it sent one (else an empty message, so the surface
+ *  says its own sentence: `refusalMessage`). */
 function jobError(code: string, message?: string | null): Error {
-  return Object.assign(new Error(message ?? "Something went wrong"), { code, status: undefined });
+  return Object.assign(new Error(message ?? ""), { code, status: undefined });
 }
 
 /**
