@@ -19,6 +19,8 @@ request that changes the code, and run `make okf-validate`.
 * [A request size limit in an ASGI middleware: order, disconnect, what tests prove](asgi-body-limit-middleware.md) - when you change the body limit or add a middleware that writes its own reply.
 * [An attacker-chosen cache key cannot bound outbound fetches](bound-the-fetch-not-the-key.md) - when you cache lookups keyed on token content (JWKS).
 * [Cross-process turn correctness lives in the database row](db-row-is-the-single-flight-authority.md) - when you add a guard against two concurrent turns or walks.
+* [Show error text to a person only from the API's own error classes](user-facing-error-text-from-own-error-classes-only.md) - when you turn an exception into a message someone sees.
+* [On SIGTERM uvicorn waits for open responses, then exits 143](uvicorn-stop-waits-for-open-responses.md) - when you add a long-lived response or read a stopped task's exit code.
 * [A mutation that commits and then waits returns what it made](mutation-never-fails-after-its-commit.md) - when a route commits and then waits for async work.
 * [A read model pins the referencing row's foreign key, never latest-by-date](read-model-refs-pin-by-fk.md) - when a read model resolves another table's payload.
 * [A displayed count comes from the producing component's summary](read-the-producing-components-summary.md) - when you show a count from a run.
@@ -48,7 +50,9 @@ request that changes the code, and run `make okf-validate`.
 * [Retiring a UI affordance does not retire its grammar channel](retiring-ui-affordance-keeps-grammar-channel.md) - when you remove a steering option.
 * [Harness scope lookups filter by owner as well as id](harness-scope-lookup-project-scoped.md) - when you add a harness lookup.
 * [A run id from a success-only map is stale on failure](success-map-is-stale-on-the-failure-path.md) - when you build a steer-point bundle.
-* [The executor's capacity counts running walks in the database](run-executor-capacity-counts-database-rows.md) - when you change walk capacity.
+* [Runs wait in the database queue; the run ceiling is counted from rows](run-executor-capacity-counts-database-rows.md) - when you change run limits or run two servers on one database.
+* [The run queue's claim statement and the worker's lease](run-queue-claims-and-leases.md) - when you change the claim, the heartbeat, the worker loop or who may take a run.
+* [A pool for blocking work gives each item its own thread; a no-candidate marker is not None](fair-walk-pools-own-threads-and-sentinel.md) - when you add a pool or a fair queue.
 * [A task link grants no read](task-link-grants-no-read.md) - when you copy or read across linked tasks.
 * [Live structured-output wire models: strict schemas and envelope variance](live-structured-output-wire-seam.md) - when you add a wire model.
 * [gpt-5.6-terra rejects function tools unless reasoning effort is none](gpt-56-terra-tool-calls-reasoning-effort.md) - when you route a tool-calling step.
@@ -57,7 +61,7 @@ request that changes the code, and run `make okf-validate`.
 
 ## Database, events and migrations (`backend/src/policy_atlas/core`, `backend/alembic`)
 
-* [Event-log sequence is assigned in app code under a retry](event-log-sequence.md) - when you append events from a new concurrent writer.
+* [An event's number is taken at commit, under the task's advisory lock](event-log-sequence.md) - when you append or read events, or add a lock taken at commit.
 * [Run-less audit events carry no run id](run-id-fk-shapes-audit-carriers.md) - when you record audit state outside a run.
 * [SQLAlchemy execution options belong on the statement](execution-options-statement-not-connection.md) - when you set execution options.
 * [A Core INSERT's rowcount is not a did-it-insert signal](sqlalchemy-core-insert-rowcount-is-not-a-signal.md) - when you branch on an insert result.
@@ -98,7 +102,8 @@ request that changes the code, and run `make okf-validate`.
 * [Langfuse usage buckets are exclusive](langfuse-usage-buckets-are-exclusive.md) - when you report usage to Langfuse.
 * [structlog is the only logger](logging-structlog.md) - when you add logging.
 * [A new route step is registered in several places](new-route-step-registration-places.md) - when you add a step to `model_routes.toml`.
-* [A stream that goes silent part-way fails as a raw httpx error](stream-silence-is-a-raw-transport-error.md) - when you retry a streamed call.
+* [A stream that fails part-way raises a raw httpx error or a plain `openai.APIError`](stream-silence-is-a-raw-transport-error.md) - when you retry or classify a streamed call's failure.
+* [Langfuse owns OpenTelemetry's global tracer provider](otel-global-tracer-provider-belongs-to-langfuse.md) - when you add tracing or an instrumentation library.
 
 ## Evidence search: search and ingest (`evidence_search/sourcing`)
 

@@ -79,10 +79,14 @@ A setting turns notices off; streams then read the table on a short timer, as be
 Recorded at the end of the build, from [the build record](../tasks/074-scaling-robustness/verification.md) (flagged deviations and the
 owner's rulings). The decisions above stand except where a point below says otherwise.
 
-- **Notices (decision 1)** are sent inside the event insert statement, not as a statement of
-  their own: alone, a notice added about 40% to a small transaction; inside the insert about
-  5% for one writer and 14% for eight, because Postgres takes one database-wide lock for
-  notices at commit (laptop figures; the owner decides on the load-test copy's numbers). The
+- **Notices (decision 1)** are sent as one statement for each commit, after the events of
+  that commit are inserted: an event's number is taken when its transaction commits, so the
+  notices of a transaction go out together there. Measured before that change (laptop
+  figures): a notice as its own statement for each event added about 40% to a small
+  transaction; inside the insert about 5% for one writer and 14% for eight, because Postgres
+  takes one database-wide lock for notices at commit. The shape as built (one statement for
+  each commit) has no figure yet; the load test measures it, and the owner decides on those
+  numbers. The
   listener's ping has its own time limit and drops the connection when it passes; after every
   reconnect each stream reads the table once, because notices sent in the gap are lost.
   Notices are a setting that is off in both environments until turned on; streams then read

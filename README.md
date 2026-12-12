@@ -64,7 +64,7 @@ how to run in a git worktree).
 | Command | What it runs | When to use it |
 | --- | --- | --- |
 | `make verify` | The full check: the knowledge-bundle format check, the backend tests, type check, lint and build, the evaluation-script checks, the infrastructure tests, the path audit, the prompt-hash guard, the font guard, the generated-API drift check, and the frontend type check, lint, unit tests and build | Before you open a pull request. Continuous integration (CI) runs it on every pull request |
-| `make verify-fast` | The backend tests without the slow full-text ingest tests, the backend type check and lint, and the evaluation-script checks | For a commit between steps of backend work |
+| `make verify-fast` | The backend tests not marked `slow`, the backend type check and lint, and the evaluation-script checks | For a commit between steps of backend work |
 | `make frontend-verify-fast` | The frontend type check, lint and unit tests, without the production build | For a commit of frontend-only work |
 
 `make verify` and `make verify-fast` need the Postgres database from `make setup`. The browser

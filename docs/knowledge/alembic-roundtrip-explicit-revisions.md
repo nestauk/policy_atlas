@@ -4,8 +4,8 @@ title: Migration-roundtrip tests pin explicit revision targets and never hold se
 description: A relative "-1" downgrade target means "one below head" only while your migration is head; and seed rows left in an open transaction on a second connection deadlock any later migration whose DDL touches the seeded tables — observed as a 14-minute silent hang.
 tags: [alembic, migrations, testing, deadlock, postgres]
 generated:
-  by: process:okf-migrate
-  at: 2026-07-10
+  by: claude-opus/5.5
+  at: 2026-12-12
 ---
 
 # Rule
@@ -27,6 +27,11 @@ side was a lock wait, not a cycle), so nothing errored: the suite hung
 silently for 14 minutes.
 
 # Watch out
+
+A relative step down also fails outright when the head is a **merge revision** (one with two
+parent revisions, as the head is whenever two branches' migrations were merged): Alembic
+raises `RevisionError: Ambiguous walk` for `downgrade -1`, because "one below" names two
+revisions. Step down to a named parent revision instead.
 
 The hang only appears once a *later* migration's DDL touches the seeded
 tables — the test passes for every slice until it doesn't, and the failure
