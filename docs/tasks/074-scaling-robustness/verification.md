@@ -2225,3 +2225,377 @@ lists the modules that may hold an HTTP client; this task added one.
   - About 50 leftover worktrees `policy_atlas-074-*` and their `*_074_*_test` databases on the build machine.
   - `tests/ops/test_pa_ops_login.py` and `tests/ops/test_db_role.py` both switch the login right of the one `pa_ops` role of the database server; in different test workers they can collide (seen once in a full gate). Not from this task.
   - Two timing tests fail under machine load and pass alone (`test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time`, `test_option_searches_run_at_the_configured_width`). They fail the same way on the commit before this task. They make a full `make verify` stop early on a loaded laptop.
+
+## Review findings (step 7)
+
+The review ran on 12 December 2026 in a fresh conversation. The lead of the review did not
+write the code; it adjudicated what the reviewers found. Words used: a **lane** is one
+reviewer with one job. **Adopted** means fixed in this review. **For the owner** means the
+item is in the table "Items for the owner's ruling from the review" below.
+
+### Gates
+
+| When | Head | Result |
+|---|---|---|
+| Before any lane | e0eec49a | **Red**: backend 6,439 passed, 1 failed (`test_with_more_tasks_than_places_none_waits_behind_two_turns_of_another[option-search]`). It also failed alone, 3 runs of 25 |
+| After the walk pool fix | 8dfa0792 | Green, one run: backend 6,440 passed; mypy clean on 801 files; drift-check OK; frontend 2,526 tests in 191 files; exit 0. The fairness test file: 40 runs of 40 pass |
+| After the round 1 fixes | f9e64c57 | Green, one run: backend 6,471 passed (13 min 16 s); mypy clean on 806 files; infra tests; drift-check OK; frontend 2,546 tests in 191 files; exit 0 |
+| After the round 2 fixes and the durable records | 8fc8961c | Green, one run: `okf-validate` 222 concepts, 0 violations; backend 6,475 passed (15 min 2 s); mypy clean on 806 files; drift-check OK; frontend 2,547 tests in 191 files; exit 0 |
+| After the round 3 fixes, first run | (tree before the commit below) | **Red**: backend 6,474 passed, 1 failed: `test_a_cancel_of_a_run_given_back_ends_it_aborted`. A fault of the test: with a thread for each run, the run failed and was handed back so fast that the same scan claimed it twice, and the helper expected one claim. The helper now holds the run's thread until the scan returns (15 runs of 15 pass) |
+| After the round 3 fixes | the commit "Third round of review fixes" | Green, one run: `okf-validate` 222 concepts, 0 violations; backend 6,475 passed (13 min 8 s); mypy clean on 806 files; infra 245 passed; drift-check OK; frontend 2,549 tests in 192 files; exit 0 |
+
+Command, as in the build: `NODE_OPTIONS=--no-experimental-webstorage COMPOSE_PROJECT_NAME=policy_atlas make verify TEST_DATABASE_URL=…/policy_atlas_074_test`.
+
+**The red gate's cause** (a product fault, found by the lead): Python's `ThreadPoolExecutor`
+can count one idle thread twice, so a submitted child walk could be left with no thread,
+outside the fair queue, until another walk ended. No run was lost, but fairness between tasks
+(contract C5) was not kept for that walk. Fix (8dfa0792): each submitted walk has a thread of
+its own, which ends with the walk (`runtime/walk_pool.py`). Contract verifier 2 checked the
+change against its callers and found no regression.
+
+### Lanes that ran
+
+| Lane | Reviewer | Scope | Result |
+|---|---|---|---|
+| Contract verifier 1 | `contract-verifier` | Core 1 to 8, S1 to S8, hard gates, removed tests, rulings, specs and ADRs | No major finding; 9 minor or nit |
+| Contract verifier 2 | `contract-verifier` | Groups A to D, the cut-point table, the walk pool fix | No major finding; 10 minor or nit |
+| Contract verifier 3 | `contract-verifier` | Groups E to L, caps, fan-outs, alarms, tracing, config | 3 major, 6 minor or nit |
+| Security | `agent-skills:security-auditor` | Access, injection, secrets, tracing text, limits, deploy scripts | 1 major, 3 minor, 2 nit |
+| Adversarial | `deep-reasoner`, **standing in for Codex** | Claim, lease, fencing, resume, run end, events at commit, model jobs, deploy | 1 blocker, 5 major, 3 minor |
+| `/code-review medium` | its own finders, a scoped diff for each angle | Correctness | 5 findings |
+| Design | `frontend-designer`, read-only | Built states against the design annex | 4 major, 5 minor, 1 nit |
+| `ponytail-review` | Opus agent with the skill | Unneeded code, dead branches, load | 1 major, the rest clean-up |
+| Anomalies | `deep-reasoner` | Seven items the build or the gate left without a root cause | 3 real defects, 2 test faults, 2 not faults |
+
+Not run, with the reason (rubric Core 8):
+- **The Codex adversarial review.** Codex was probed at the start of the review and answered
+  "You hit your spend cap set by the owner of your workspace". The whole build was written by
+  Claude agents, so the second-family review of this slice is **still owed**. A Claude reader
+  in a fresh context stood in; it found the blocker and four majors that no other lane found.
+- **The live-trace content review.** The build made no real provider call after the Phase 0
+  proofs; every run was in stub mode. Real traces come with the staging runs of Phase 14.
+
+**Cost.** About 2.44 million subagent tokens for the nine review lanes and the Codex probe,
+and about 1.29 million for the six fix lanes: far above the usual budget for a slice review.
+The reason is the size of the diff (714 files, about 22,000 added lines in `backend/src`).
+The yield: 1 blocker, 13 majors and the 5 findings that `/code-review` rated important;
+the table below names the lane or lanes that found each.
+
+### Findings and what was decided
+
+Convergent findings (two lanes, so high confidence): the token guard (contract verifier 3 and
+adversarial); provider error text shown to people (security and design); the missing run
+ceiling setting (ponytail and contract verifier 3); the deployment guide's missing hand
+actions (contract verifiers 1 and 3).
+
+| Finding | Lane | Severity | Decision |
+|---|---|---|---|
+| A second deploy after a failed full stop took the rolling path and never cleared "no claims": every run stayed waiting | Adversarial | Blocker | Adopted: the path check answers full stop while "no claims" is set; a deploy test fails on the old code; the guide's recovery section is rewritten |
+| The day's token guard held back every claim (a run that continues after a check-in, a deploy hand-back, a crash resume), not only new starts | Contract 3, Adversarial | Major | Adopted: the rule is inside the claim statement; the waiting reason follows the same rule in every caller |
+| A run whose walk failed and whose end write also failed stayed `running` under a live worker for ever; a cancel could not end it | Adversarial | Major | Adopted: the worker gives the row back under its fence, so the next claim ends or resumes it |
+| The lost-job sweep could fail live jobs after a database outage longer than the lease; a late finish then contradicted the failure | Adversarial | Major | Adopted for turns and for the sweep's rule (it runs only on an unbroken heartbeat streak, never on its own jobs; a swept turn cannot be completed). The late **model job** case is for the owner |
+| A healthy worker could lose its lease when the pool was full: the heartbeat shared a thread with the claim and the drain check | Adversarial (plausible) | Major | Adopted: the heartbeat has its own thread |
+| A write whose connection breaks during COMMIT is run again though the commit may have landed | Adversarial (plausible) | Major | For the owner (recommended: defer) |
+| A failure frame could carry the model provider's raw error text (a role name, an account id) to every reader, and store it | Security, Design | Major | Adopted: a code and message only from the API's own errors written for a person; else `model_failed` and no message; the browser shows its own sentence |
+| The dashboard lacked most of the new metrics and showed no 95th or 99th percentile | Contract 3 | Major | Adopted: every metric the backend declares is on it; a test reads the backend's list |
+| The end-to-end trace of rubric G6 cannot exist: the fetch function writes no span and the start request's trace is not linked | Contract 3 | Major | For the owner |
+| Adding workers added no run capacity: the deployment's run ceiling had no config path and defaulted to one worker's cap | Ponytail, Contract 3 | Major | Adopted for the code path and the guide; the **value** is for the owner |
+| A reload for a newer release could lose unsaved plan edits | Design | Major | Adopted |
+| A stop asked in one tab did not reach other tabs until the step ended | Design | Major | Adopted: a new internal event, sent as the existing `task.updated` frame; not in History |
+| A waiting run with steps showed "Still working on this step" under "Waiting to start"; a screen reader did not hear that it waits | Design | Major (2) | Adopted |
+| The worker's timer thread spun without sleeping in a process that runs no walks | `/code-review` | Important | Adopted (the old code made about 385,000 loop passes in 0.3 s in the new test) |
+| A Theory of change check queued behind a walk was lost at a deploy hand-back | `/code-review` | Important | Adopted |
+| After a hand-back the task list kept saying "Waiting to start" while the run ran | `/code-review` | Important | Adopted, with the user-stream index's condition (see the owner table, item 2) |
+| Calls of no task could be starved by the fair limiter | `/code-review` | Important | Adopted |
+| On the stop signal, held runs were flagged only after the model jobs ended | `/code-review` | Important | Adopted |
+| No limit on stored model jobs for one person or task | Security | Minor | For the owner |
+| An unfinished Task Agent reply showed in the conversation list preview | Security | Minor | Adopted |
+| The load-test guard accepted the real database for the prefix `policy` | Security | Minor | Adopted |
+| A deactivated person's open stream is not ended | Security | Nit | For the owner (an access-rule change) |
+| The tracing sidecar image is pinned by tag, not digest | Security | Nit | For the owner |
+| The write that fails assessment rows had no fence; a failed drain flag was never tried again; a run given up at the stop signal kept calling models | Adversarial, Contract 2 | Minor (3) | Adopted |
+| The run ceiling is overshot while heartbeats stall | Adversarial | Minor | Declined: the owner's ruling A6 accepts it |
+| The "change the plan" answer ended its run outside the one run-end function | Contract 2 | Minor | Adopted |
+| The chat grounding judge could run twice at once | Contract 3 | Minor | Adopted (confirmed real: request timeout 80 to 120 s against a 45 s wait) |
+| A hidden tab still polled, and the user stream never closed on a hidden tab | Contract 3 | Minor | Adopted |
+| Six lease and ceiling settings had no config path (contract P1) | Contract 3 | Minor | Adopted |
+| The record says `model.calls_at_cap` has an alarm; none exists | Contract 3 | Minor | The record is corrected below; the alarm is a deferred entry |
+| The guide lacked the font step, the helper log groups and a rollback entry; it named the removed boot sweep | Contract 1 and 3 | Minor | Adopted |
+| The run strip, focus after a stop, the unknown status word, the missing-paper notices, the finish alert for a stopped run | Design | Minor (5), nit | Adopted |
+| A retry pressed during the first replay was ended by the old failure frame | Anomalies | Minor | Adopted |
+| A cut answer is sent again 2 to 4 times | Anomalies | Minor | For the owner (not new in this task) |
+| Background threads can write to standard output at exit | Anomalies (plausible) | Nit | For the owner |
+| Two tests could not fail (A3 "only on a fence"; B6 shares) | Contract 2 | Minor | Adopted: both rewritten on the real path |
+| A weakened test: held text before the next card (`tests/core/test_liveness.py`) | Contract 1 | Minor | For the owner. The anomaly lane traced it: a gap in the live display only; the finished section arrives through its own event and a reconnect rebuilds from stored events |
+| About 230 lines of product code that only tests called; orphaned comments; small leftovers | Ponytail | Minor | Adopted, except one unused parameter (two test files assert on its value) and the worker's `wait_idle` test seam (about 15 helpers use it) |
+| No guard that the per-step test lists name every step | Contract 2 | Nit | Adopted. The new guard found a real gap: the intervention-profile step had no "holds no connection during its calls" test; added, passes |
+| A deadlock is tried 3 times in all; the contract reads as 3 retries | Contract 2 | Minor | For the owner (wording or one number) |
+| Stale text in this record and in ADRs 0054, 0057, 0058 | Contract 1 and 2 | Minor | ADRs corrected (92c210b0); this record: see "Corrections" below |
+
+### The anomalies the build flagged for the review
+
+| Anomaly | Root cause | Kind |
+|---|---|---|
+| A stream read between notices (`test_streams.py`) | The old test waited a fixed 0.2 s for the listener; a late listener rang every stream. Fixed in the build (b93b924d); 30 runs of 30 pass. At head a stream reads the reply text only on its own reply notice, on the listener's reconnect and on the slow timer | Test fault, closed |
+| Raw `event_log` reads that could miss their own event | Audit of 63 functions: no production site reads raw after an append in one transaction. The two named sites can only do so in the one-connection mode of tests | Not a fault |
+| Does the runner run a step again after a cut answer? | Yes: 2 calls for most steps, 4 for the options-scoping steps that use `call_with_retry`. The same on `dev` | Real, for the owner |
+| `test_ops_environment.py` failing beside `tests/api` | Its helper did not clear `follow_up_shown`, which has a foreign key to `app_user` with no cascade. Reproduced and fixed. Not the `pa_ops` role: that lock covers the whole server | Test fault, fixed |
+| The last streamed section text not shown live | One stored draft for each task; a gap in the live display that heals with the section's own event | Not a data fault; for the owner as a weakened test |
+| A retry ended by an old failure frame | Real: the first connection's replay handed stored frames to waiting requests. Fixed | Real, fixed |
+| `Fatal Python error: _enter_buffered_busy` at the end of one test worker | Background threads that write to standard output while the interpreter exits. Low chance in production | Plausible, for the owner |
+
+### Flagged deviations of the build: confirmed or contested
+
+The contract verifiers checked the "Flagged deviations" of the Review handoff against the code.
+Confirmed as written: Decisions 2, 4, 6 (limiter order), 7, 9, 10, 13; Phases 3, 4, 6; D7; the
+one retry loop's classing; the event number at commit; the lock orders. **Contested as
+worded** (the code is right; the sentence was not):
+- "The notice is sent inside the event insert statement" (Decision 8): as built it is one
+  separate `pg_notify` statement for each commit, after the insert. The load test should
+  measure this shape.
+- "The walk's own step ends write `run_state`; nothing else writes the row": joins, boundaries
+  and pauses also store it (`store_walk_state`), and `stop_reason` is written by a cancel, by
+  the worker's own drain and by `ops/deploy_stop.py`. The contract's S6 is reworded to match.
+- "A waiting child holds an idle thread, and idle threads stay after a burst": replaced by the
+  walk pool fix above.
+- D5 "the contract's number": 3 tries in all, which is 2 retries (owner table, item 9).
+
+### Tests removed, weakened or changed (rubric Core 5): confirmed by the review
+
+Contract verifier 1 derived the removed test names again from the diff: 73 backend and infra
+names, the same as the record, and opened the covers. No `skip`, `xfail`, `.only` or `.todo`
+was added. The one deleted test the record called "not covered" (child walks never count
+against the run limit) **has covers now**: `tests/api/test_run_queue.py`
+`test_a_persons_child_walks_do_not_count_toward_their_run_limit` and
+`tests/runtime/test_worker.py` `test_child_walks_do_not_count_toward_the_ceiling`.
+
+Tests whose meaning changed **in this review**, each on purpose:
+- `test_a_compile_whose_model_call_fails_sends_the_failure_frame` and
+  `test_a_theory_review_that_fails_ends_with_its_code`: the message is now null, not
+  "internal server error".
+- `test_judge_timeout_is_terminal_unchecked_after_one_retry_with_no_second_call`: one judge
+  call, where it asserted two.
+- `frontend/src/api/mutations.test.ts`, the lost plan-patch case: an empty message, not
+  "Something went wrong".
+- `test_a_search_reads_through_the_connection_it_is_lent_and_keeps_it_open` (renamed; it no
+  longer claims that synthesis lends its connection).
+- `test_a_worker_stops_a_run_only_when_a_fence_check_fails` and two tests in
+  `tests/runtime/test_shares.py`: rewritten so that each can fail.
+- The tests of the removed wrappers now call what production runs
+  (`queue_follow_on_assessment`, `follow_draft`, `dispatch_option_searches`, `add_option`).
+
+One weakened test stays open for the owner: the held text before the next section's card.
+
+### Measured changes (rubric box "Measured changes")
+
+Every figure is a **laptop figure** and says nothing about staging or production.
+
+| Change | Before | After | Kept |
+|---|---|---|---|
+| Findings page order indexes (`ix_iof_task_created`, `ix_icf_task_created`) | page 1 read 1,425 buffers | 326 buffers, index-only scans | Yes |
+| User-stream indexes (`ix_event_log_run_status`, `ix_task_owner`), 350,000 seeded events | parallel scan, 8,171 buffers, 34.6 ms | index scans, 62 buffers, 1.0 ms | Yes |
+| Task list statements | 23 for 5 tasks, 75 for 20 | a fixed number for a page | Yes |
+| The model-call limiter, one stub run alone | 1.65 s with it off | 1.69 s with it on | Yes |
+| One stub run alone, start to end | 10.8 s (Phase 0 baseline) | 1.65 s | Yes |
+| The event number taken at commit, stress run | 9 of 12 writers died after 32 tries | 932 events, no gap, no skip | Yes |
+| The link-label join | 8,275 buffers (a plan the planner no longer picks) | about 700 buffers for 50 documents, 2,800 for 400, 0.5 to 2 ms | No change made |
+| Test lanes | full suite 35 min 16 s (under load), 25 min 40 s (quiet); fast suite 889 s | full suite 13 to 15 min; fast suite 518 s | Yes |
+| Candidate index on `capability_run` | — | never used by the plan | Dropped |
+
+No figure exists for: the task filter of `child_acquired_total` (not measured again); fair
+turns on the walk pools and the walk pool's thread for each walk; conflict tries 5 to 3; the
+slow timer 15 s to 60 s; the output caps (loose limits by ruling, not a speed change).
+
+### Corrections to this record
+
+These lines above are out of date; this section stands in their place.
+- Progress log, row "13 join, simplify, exit": done. The exit gate of the build was green on
+  357d932d, and the gates of the review are in the table at the top of this section.
+- "Diff summary" item 16 and "Known unverified items" ("nine sites got lower measured caps"):
+  replaced by the owner's final ruling of 12 December (caps are loose safety limits).
+- "Tests removed or changed", § 2.1 and the Core 5 row ("deleted, not covered"): covered now.
+- The J1 route table's gap list (no held review test, no plan-patch sweep test, no compile
+  model-failure test): all three exist (`tests/api/test_model_jobs.py`).
+- "Hard-gate changes", "NOT COVERED" (the shortlist note frames; `code` and `message` on
+  `toc.review_changed`): covered by the owner's ruling R1 of 12 December. The same tables list
+  config keys only; these gated infra changes sit in the same gate rows and are added here:
+  the engine pin 17.7 to 17.9 (K3), the writer's parameter group with the Postgres log
+  export, the firewall's 429 answer, and the cross-origin cache time of 7,200 s with exposed
+  headers.
+- The floor table and its summary ("frontier 16"): `frontier` is 1 and the test checks
+  equality.
+- The walk pool text (a `ThreadPoolExecutor` with no bound; idle threads stay) and the
+  deferred candidates that repeat it: see the walk pool fix.
+- "A call that ends at its cap is logged and counted (`model.calls_at_cap`, with its alarm)":
+  it is logged and counted; it has no alarm.
+- Deferred candidates that call R2 and R5 "open": both were ruled on 12 December.
+- The A9 table says three cuts are untested (`toc_select` after the Crossref abstracts,
+  `toc_search_new` during its pick, `measures_ledger` between its last part and the merge):
+  all three are tested. Still true: the Theory of change item-search fan-outs have no cut
+  test of their own; the option-assessment fan-out cut runs in the slow lane only.
+- The "Actions by hand" list: the font files and the helper log groups are now steps in
+  `infra/DEPLOYMENT.md`.
+
+### Round 2: a second read of the fixes
+
+Two reviewers who did not write the fixes read only the fix diff (`92c210b0..f9e64c57`): one
+the backend, one the frontend, the deploy script and the infra. Most fixes were confirmed
+sound, among them every re-run path of the full-stop deploy. What they found:
+
+| Finding | Severity | Decision |
+|---|---|---|
+| The new hand-back had no limit: an end write that fails every time was tried again in a loop with no pause | Major | Adopted (44c72985): a run past the crash-resume limit is not given back again; a test fails without the bound |
+| If the first deploy failed between two of its migrations, the next run took the rolling path and skipped the take-over | Major | Adopted (8fc8961c): the take-over writes the one `deploy_state` row as its last step; the path check takes the first-deploy path while the row is missing; the stop and resume commands never create the row. This changes this task's own migration `216c9b734c10`, which has never been deployed |
+| The fix for the retry of a Task Agent turn held back every frame of the first replay, so a job's result stored while the stream could not connect was dropped | Major | Adopted (bd790a93): only an old `agent_turn.failed` is held back |
+| Two recovery steps of the guide had no runnable command | Minor | Adopted: `deploy.sh resume`; the by-hand take-over is no longer needed |
+| The run ceiling rule was written but not enforced | Minor | Adopted: the stack refuses worker mode `service` with more than one worker and no `run_ceiling`. No config value changed |
+| The load-test seed step could not pass its guard through a tunnel | Minor | Adopted: on a local host the guard asks the server which instance it is |
+| The refuse-own-walks gate is never removed; a wake could be lost in a narrow window; the lease setting did not reach the migration task; the dashboard test checked names only | Minor and nits | Adopted (the gate keeps a `shortcut:` comment: the process is about to exit) |
+| Focus moved to a line that is also in the live region may be read twice | Nit (plausible) | Declined: not shown with a screen reader; the owner's polish pass can judge it |
+| A run started on another device and finished while a hidden tab's stream was closed raises no alert in that tab | Nit | Accepted as the cost of closing idle streams |
+
+Found while the records were written, and adopted (8fc8961c): the worker's own thread pool
+had the fault the walk pools had, so a claimed run could wait with no thread until another
+run ended. Each claimed run now has a thread of its own; the cap is kept by the claim.
+
+Tests whose meaning changed in round 2, on purpose: the set-up of
+`tests/ops/test_deploy_commands.py` writes the `deploy_state` row (it stands for "after the
+take-over"); the round trip in `tests/core/test_migration_run_queue.py` asserts that the
+migration leaves no row.
+
+Not tested, only read: a rolling re-run of the deploy before the worker service exists.
+
+### Round 3: the last read (of the round 2 changes only)
+
+One reviewer who did not write them read `f9e64c57..8fc8961c`. Confirmed sound: the
+`deploy_state` row as the record of the take-over (every reader and writer with no row; the
+take-over run twice; the migration's round trip), `deploy.sh resume`, the lease setting in
+the migration task, a thread for each claimed run, the bounded hand-back, the load-test
+guard. What it found:
+
+| Finding | Severity | Decision |
+|---|---|---|
+| With the narrower replay rule of round 2, an old failed Theory of change review in a task's history showed "The review did not finish. Run it again." on every load: the page's own listener reacted to replayed frames. The build behaved this way too; round 1 had hidden it by accident | Major | Adopted: a frame of the first replay reaches listeners marked as history; requests that wait for their own result take it, and the one passive listener (the Theory of change editor) ignores it. Every listener of the stream was listed: seven request waiters, one passive listener |
+| A run past the hand-back limit rests as `running` under a live worker and keeps one place of the run ceiling, with no alarm | Minor | Accepted as the quiet state; deferred entry written (a metric and an alarm) |
+| A first deploy that failed after its take-over, followed by a newer release whose migration needs a full stop, fails at the worker service's range on every run | Minor | Adopted in the guide: deploy the same release again |
+| The log said "handed back" when no row was given back | Nit | Adopted |
+| The run ceiling guard accepted 0 or a negative number | Nit | Adopted: a whole number above 0 |
+
+**These round 3 fixes have had no independent second read.** The review rules allow three
+rounds of fix and re-review, and this was the third. The fixes passed their own tests (each
+new test seen failing first) and the full gate. Whether one more read is wanted is the
+owner's call (owner table, item 20).
+
+Not settled by the review, outside the diff it read: what Application Auto Scaling does when
+a first deploy on an empty database stops the API by count while its range has a smallest
+count of 1; CloudFormation's own rollback after a failed `cdk deploy` on the first deploy.
+Both belong to the first staging deploy.
+
+### Public safety of the review's changes
+
+Every line the review added (`git diff e0eec49a..HEAD`) was scanned for email addresses, AWS
+keys, tokens, account ids, ARNs, IP addresses and the owner's name. Hits: test values only
+(a made-up role `arn:aws:iam::123456789012:role/policy-atlas-task` in the test that proves
+provider text is not sent; made-up database hosts in the load-guard tests; `127.0.0.1`).
+
+### Rubric boxes whose status changed in the review
+
+Against "Rubric status (second evidence pass)". This is not a new count of all 121 boxes; the
+three contract verifiers' tables are the basis.
+
+- **Now met:** Core 5 (confirmed by the review; one weakened test is in the owner table),
+  Core 6, Core 7 (`docs/deferred.md` written), A3 and B6 (their tests can now fail; the share
+  refresh loop is driven), A9 and D3 (a guard test holds the step lists to the registry; the
+  one step it found without a held-connection test has one), D9, E10 (the guard holds back
+  only new starts), S4, J1, J2, "Measured changes" (the table above), Specs and ADR (the
+  ADR amendments match the code).
+- **Met as ruled, with new rows for the owner:** Core 3 (owner table, items 1 to 4).
+- **Core 8:** the Tier 4 review stack ran, with two justified skips; the second-family
+  review is still owed (owner table, item 19).
+- **Now "needs staging" only:** G3 (the dashboard shows every declared metric; what is left
+  is to see it during the load test), P1 (every setting has a config path;
+  `STEP_END_WRITE_WAIT_SECONDS` has no test with a valid value).
+- **Still partly:** G6 (owner table, item 10), G7 (no answer from Omni for each feature; the
+  monthly cost needs staging traces), Core 1 (it follows the boxes above).
+- **Unchanged:** every box that waits for staging, the load test, a person's action or the
+  owner (E8, G9, I1 to I6, the soak).
+
+### Durable records (step 8)
+
+Written against the final code, in this pull request (3003fb03):
+- `docs/deferred.md`: 9 entries removed because this task built them, 9 corrected, and the
+  seams this task leaves open added under the part of the system each concerns.
+- `docs/knowledge/`: every knowledge candidate of the Review handoff (25) and 8 from the
+  review was adjudicated: 5 new concepts, 12 corrected or extended, the rest declined with a
+  reason (a laptop figure, a process lesson, already recorded, or enforced by a test).
+  `make okf-validate`: 222 concepts, 0 violations.
+- `docs/agentic-ops/environment.md` and `readiness.md`: the worker, the queue and stream
+  settings, the test lanes, the load scripts; `DESIGN.md`, `README.md`, `backend/README.md`
+  and `harness.md` where this task made a sentence false. ADR 0056 says how notices are sent
+  as built.
+- No file under `docs/specs/` was edited in the review. Eleven spec sentences that the fixes
+  made incomplete are proposals in the owner table.
+
+### Items for the owner's ruling from the review
+
+The lead recommends; the owner rules. Nothing in this table is built unless the row says so.
+
+| # | Item | Recommendation |
+|---|---|---|
+| 1 | **Built in the review, touches a gated surface:** the condition of the user-stream index `ix_event_log_run_status` gains `run.resumed` (migration `ad1f84ef6d8b`, approved as item 31, never deployed), so the fixed read still uses the index | Accept |
+| 2 | **Built in the review:** a new internal event type, `run.stop_requested`, written when a person stops a running run; the stream sends it as the existing `task.updated` frame. No new frame or field; not shown in History | Accept |
+| 3 | **Built in the review, changes this task's own migration:** `216c9b734c10` no longer inserts the `deploy_state` row; the take-over writes it | Accept |
+| 4 | **Built in the review, production config code (no value):** six settings (`run_ceiling`, the lease, heartbeat, claim scan and claim streak times, the step-end write wait) can be set in `infra/pa_config.json`; the stack refuses more than one worker in `service` mode without `run_ceiling` | Accept. The **value** of `run_ceiling` is yours, from the load test, before `worker_mode` goes to `service` |
+| 5 | A write whose connection breaks during COMMIT is run again, though the commit may have landed (a duplicate event, or a step opening recorded as failed). Plausible, not reproduced | Defer (entry in `docs/deferred.md`); watch for duplicates in the load test's writer restart |
+| 6 | No limit on stored model jobs for one person or one task (the job pool is 16 threads for each API process, with an unbounded queue) | Build a small cap in a later task; it adds a refusal, which is a public answer |
+| 7 | A model job that the sweep failed, whose work then finishes, keeps its failure while its writes land (a plan edit shows "failed", then the new plan) | Defer: it needs an outage longer than the lease; closing it touches every job body |
+| 8 | A deactivated person's open stream is not ended (the access check does not read `deactivated_at`) | Yours to rule: an access-rule change. Deactivation is rare and the token ends within the hour |
+| 9 | The tracing sidecar image is pinned by tag, not by digest | Pin the digest at the first staging deploy, when the digest in use is known |
+| 10 | Rubric G6 asks for one trace from the start request through a worker, a model call and a fetch. As built the fetch function writes no span and the start request's trace is not linked | Reword G6 to what exists (the run's trace covers worker, steps and model calls; the fetch function logs the run's trace id) and defer the fetch span |
+| 11 | A model answer cut at its output cap is sent again: twice for most steps, four times for the options-scoping steps (the same on `dev`) | Defer; rare while caps are loose. It fits the task that raises the two cut caps |
+| 12 | The image does not set `PYTHONUNBUFFERED`; background threads can write to standard output while the process exits (exit code 134, the last buffered lines lost). Plausible | Set it in `backend/Dockerfile` (one line) with the first staging deploy |
+| 13 | One weakened test: the last streamed text of a report section is not shown live when the next section's card arrives in the same write. It heals with the section's own event | Accept; deferred entry written |
+| 14 | A lost deadlock is tried 3 times in all; contract D5 reads "retried up to 3 times" | Accept 3 tries and reword D5 |
+| 15 | `docs/specs/log.md` attributes the shortlist-note frames and the `code` and `message` of `toc.review_changed` to "(owner, 11 December)"; you accepted them as R1 on 12 December | Correct the date |
+| 16 | Eleven spec proposals from the review's fixes (`web-api.md`: `confirm_expired`, the stored compile, `run.resumed`, `stop_requested`, the cancel and `task.updated`, the failure frames' code and message, the lost-job sweep, the preview snippet, the hidden tab; `data-flow-queued-ingest.md`: "the process that walks the run"; `execution-orchestration.md`: the token guard holds back only a new start). The full text of each is under "Spec proposals" below | Accept all eleven; each was checked against the code |
+| 17 | The feedback follow-ups request changed shape (`task_id` required; `FollowUpShownIn` takes `task_id`): the record cites "the owner's direction on feedback" of 10 December with no quoted ruling | Confirm, so the ruling is on record |
+| 18 | A second polish round (frontend-heavy slice): the review's frontend fixes changed behaviour only; no layout, colour, motion or copy changed, and no screenshot differs | Rule that no second pass is needed, or look at the live app once more |
+| 19 | The second-family (Codex) review of this slice is still owed; a Claude reader stood in | Run `/codex:adversarial-review` when the spend cap allows, before or after merge, as you prefer |
+| 20 | The round 3 fixes (the history mark on replayed frames, the hand-back log line, the run ceiling guard, one guide line) have had no independent second read: the rules stop at three rounds | Accept; they are small, each has a test seen failing first, and the full gate is green. Or ask for one more read |
+
+### Spec proposals from the review (not applied; owner table item 16)
+
+Each was checked against the code. File names are under `docs/specs/system/`.
+
+1. `web-api.md`, the `confirm_expired` code. Now: "a check-in confirmation arrived after its
+   window". Proposed: "`confirm_expired` (no stored compile of this check-in holds the
+   confirmation token: it was never compiled, or it was already used; compile again)".
+2. `web-api.md`, the confirm token. Now: "A confirm token lost to restart/eviction → 409
+   `confirm_expired` (recompile to proceed)." Proposed: "The compiled preview and its confirm
+   token are stored in the database with the compile's job, so a confirm works on any API
+   process and survives a restart. The token is used once. A token that no stored compile
+   holds → 409 `confirm_expired` (compile again)."
+3. `web-api.md`, the `run.resumed` row. Proposed: "a run goes on from its last finished step
+   on another worker, after its worker was lost or after a deploy handed it back; `stage`
+   names the step that runs again, null when the run goes on from a pause. On the user stream
+   it reads as `run.status` `running`."
+4. `web-api.md`, `stop_requested`. Proposed: "a running run carries `stop_requested` once a
+   person asks it to stop (a deploy's stop does not set it)".
+5. `web-api.md`, the cancel bullet and the `task.updated` row. Add to the cancel: "The cancel
+   of a running run writes a `run.stop_requested` event. The task stream sends it as
+   `task.updated`, so the task's other open views read the run again and show it stopping."
+   The `task.updated` source becomes: "lifecycle audit events; a stop asked for a running run".
+6. `data-flow-queued-ingest.md`: "the process that walks the run (a worker, or the API where
+   runs are walked inside it)" in place of "the web server" throughout.
+7. `execution-orchestration.md`, the token guard. Add: "Only a new start waits: a run that
+   goes on after a check-in answer, a deploy hand-back or a lost worker is still taken."
+8. `web-api.md`, the `*_failed` frame rows. Add: "`code` is one of the API's own error codes,
+   or `model_failed` with an empty message. A model provider's error text is never sent or
+   stored."
+9. `web-api.md`, the lost-job sweep. Add: "A process runs the sweep only while its own
+   heartbeat has run without a gap, and never on its own jobs. A turn the sweep failed is not
+   completed later."
+10. `web-api.md`, `latest_turn_preview`. Add: "the reply snippet shows only for a completed
+    turn."
+11. `web-api.md`, the user stream. Add: "A tab hidden for five minutes with no run in progress
+    closes its streams and opens them again when shown; a hidden tab sends no timed request."
