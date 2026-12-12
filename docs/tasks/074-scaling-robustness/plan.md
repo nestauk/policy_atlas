@@ -56,8 +56,8 @@ a message to the lead.
 release number, `heartbeat_at`, `draining`. A worker updates its own `heartbeat_at` with the
 database's `now()` every 10 s, on its own connection. A run's lease is live while the worker
 named in its `claimed_by` has a heartbeat younger than the lease length (60 s; a setting).
-Nothing updates a run's row between its claim and its end, so no writer ever waits behind a
-renewal.
+No worker updates a run's row between its claim and its end, except the walk's own
+`run_state` (owner ruling A4), so no writer ever waits behind a renewal.
 
 **The tree.** A run and all its child walks share the run's `claimed_by` and `fence`. A child
 row is written `queued`, with its parent's id, in the transaction that records the parent's
@@ -175,7 +175,8 @@ index) and the slot.
 - **`FairLimiter`** lives in `runtime/walk_pool.py`: `refresh(live_workers)`, `slot(task_id)`,
   one queue for each task served in turn. `fan_out(calls, limiter)` is the one helper; it
   starts from the existing `_map_traced` (`theory_of_change/check/shared.py:381`) and
-  `tracing.submit_with_context`. A fan-out holds threads only for calls that hold a slot.
+  `tracing.submit_with_context`. A fan-out holds threads only for calls that hold a slot
+  (as built, a waiting child walk holds a thread of its own, which ends with the walk).
 - A call keeps its slot while it waits out a throttle; that is the back-pressure.
 - **A walk never holds a model slot while it waits on child walks.** A test enforces it.
 - Pacers (E3): `_SharedPacer` (`search_live.py:336`) is extended to Overton and OpenAlex
@@ -205,7 +206,8 @@ parser stays (`fetch_live.py:754`).
   it ends. The table is unlogged if Aurora supports that (proof P4); if not, it is a normal
   table.
 - **Access.** A stream keeps the last access verdict in memory. It asks the database again
-  when an "access changed" notice names its task or user, and on the 15 s timer. Two triggers
+  when an "access changed" notice names its task or user, and on the slow timer (60 s as
+  ruled on 11 December). Two triggers
   (on `task` and `app_user`, each `WHEN` the access columns differ) send that notice.
 - The hub's timer thread for each flush becomes one scheduler.
 
@@ -224,6 +226,9 @@ All are owner-only today. Shapes are in § 2.
   reports the design or the read.
 - **The Theory of change review** leaves the walk executor and becomes a job; its two existing
   events map to one frame.
+- **The shortlist note refresh** and **the missing-paper lookup** (found in the build): each
+  is a job with its own frames; the note route answers 202, and the missing-paper route keeps
+  201 with the record and a job id (owner rulings R1 and R3).
 - **Jobs** run in the API process. A new small table, `model_job`, holds the kinds that have
   no row of their own (compile, plan patch, review): id, task, kind, status, caller, owning
   process, result, times. A process asked to stop finishes its jobs inside the stop time; a

@@ -97,7 +97,7 @@ owner's rulings). The decisions above stand except where a point below says othe
   counts, error messages.
 - **Hand actions (decision 7).** Transaction Search and the Omni space stay hand actions on
   staging: both already exist there, made by hand, and a template would collide with them.
-  The `Team` tag's value is a placeholder until it is named.
+  The `Team` tag's value is `methods-discovery` (owner, 11 December).
 - **Production traces too (decision 4; owner, 11 December).** Production traces as staging
   does, with prompt and answer text on model-call spans; the rule that production stays off
   no longer holds. With the text on, users' questions and document text are stored in

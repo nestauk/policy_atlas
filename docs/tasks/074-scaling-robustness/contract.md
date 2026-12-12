@@ -212,7 +212,7 @@ One numbering for the goal, the scope, the plan and the rubric. Each need has on
 | B3 | Live ticks are in the memory of the process that runs the walk. With walks in workers, their content has no path to the API. | A tick's content is written to a short-lived tick store and a notice carries its id (§ S7). A browser that connects late gets the latest tick of each kind. A browser sees the same progress whichever API process it reaches, also one that started after the run. |
 | B4 | A stream checks the user's access at every 0.4 s read. With notices, that check would become rare. | A stream checks access before every frame it sends, ticks included. A change of a user's access sends a notice, so open streams check again within 2 s; the slow timer is the net. |
 | B5 | Chat cancel and the plan-compile cache are in memory. | A cancel or a confirm that reaches another API process works. |
-| B6 | Every shared limit and pacer is for each process. | The limit for the whole deployment is one setting. Each live worker takes ⌊limit ÷ live workers⌋, and at least 1. Workers refresh their share on a set interval. Outside a change of the worker count, calls in flight never pass the limit, except where the minimum of 1 for each worker adds up to more. For one refresh interval after a change they may pass it by at most the share of one worker. |
+| B6 | Every shared limit and pacer is for each process. | The limit for the whole deployment is one setting. Each live process takes ⌊limit ÷ live processes⌋, and at least the widest call site of its tier, so that one step never waits on itself (owner rulings A9 and R5, 11 and 12 December). Processes refresh their share on a set interval. The limit holds when it is at least that floor times the number of processes; below that the shares add up to more, and `infra/DEPLOYMENT.md` states the rule for setting a limit. |
 | B7 | The number of processes is fixed at 1; no scaling rule exists (F24). | Autoscaling is on for the API and the workers. Each environment sets a smallest and a largest count for each. Workers are added when runs wait or workers are near the worker cap. API processes follow processor load (scaling on request count cannot be built against the load balancer as it is imported). The deploy script no longer sets counts by hand against the rules. |
 | B8 | Nothing makes it safe to remove a worker. | A worker that is asked to stop claims no new run. AWS does not stop a worker that holds runs inside its drain (task protection). If it is stopped anyway, A5 holds. |
 | B9 | The run cap is one number that does not grow with processes; reservations are in memory. | A worker claims runs up to its worker cap. The total never passes the deployment ceiling; the claim checks the ceiling under a lock, so two workers that claim at the same moment cannot pass it together. |
@@ -257,7 +257,7 @@ memory). Turn locks stay in memory (the cost is a wasted model call, not wrong d
 | E2 | Search retries have no jitter and skip connection errors (SR M-22). | Same rule as E1 for Overton and OpenAlex. |
 | E3 | Overton and OpenAlex pacers are for each request (F13). | One pacer for each provider for each worker, at the deployment rate ÷ live workers. |
 | E4 | Staging, laptops and evaluations spend the production quota (F14). | Staging and local development call Bedrock through the staging account. Before the switch: one test call for each model from that account, and the organisation's data retention setting is read. |
-| E5 | `max_tokens` holds quota that the call never uses (F15). | Each call site's `max_tokens` is at most 2× its largest output, reasoning tokens included, over at least 30 traced calls of that site; a site with fewer traced calls keeps its cap. The five sites with no cap today (synthesis, ranking, the grounding judge, two groupers) get one from measured output with room. A call that ends at its cap fails in the way a cut answer fails today, and is logged and counted. The real runs of H3 show no call that ended at its cap. |
+| E5 | `max_tokens` holds quota that the call never uses (F15). | Output caps are loose safety limits and are not tuned to observed output (owner's final ruling, 12 December, which replaces the 2× rule first written here): no call site's cap is below its earlier value, and the sites with no cap today (synthesis, ranking, the grounding judge, theme grouping) get 16,384. A call that ends at its cap fails in the way a cut answer fails today, and is logged and counted. The real runs of H3 show no call that ended at its cap. |
 | E6 | Some fan-outs have no shared limit (F11). | Every model fan-out draws from a shared limit for its model tier. Calls in flight for a tier stay within the deployment setting for any number of runs, under the rule of B6. C5 shares the limit between tasks. |
 | E7 | Development and evaluation calls cannot be told apart from the staging deployment's. | In the staging account: one Bedrock identity for the staging deployment (the route's models only; its own role with no stored key, if a test call shows that the path accepts it), one long-term key for each developer and one for evaluations (any Bedrock model, no other AWS right). Calls and spend can be read for each identity. No person's name is in the repository. Keys have an end date. |
 | E8 | Production's limits are lower than staging's (F16). | The owner, with the DevOps engineer, asks AWS to raise production's daily token cap and function-copy limit to at least staging's values. The answers are recorded. |
@@ -412,8 +412,9 @@ serves a cancel and a deploy.
   (a parentless walk's); a child walk's id answers 404.
 - A `queued` or `paused` run ends at once as `aborted`. A `running` run gets the flag and ends
   as `aborted` at its step end; a join ends at once. The cancel reaches the run's child walks.
-- A cancelled run starts no follow-on. Its plan goes to the state that a check-in abort gives
-  today.
+- A cancelled run starts no follow-on. For a walk that can pause, its plan goes to the state
+  that a check-in abort gives today; for a walk that never pauses the plan stays approved
+  and the person can start again (owner ruling A5, 11 December).
 - A repeated cancel, or a cancel of a run that has ended, answers 202 with the run as it is.
 - **The flag holds its reason, and cancel wins.** If a cancel and a deploy stop are both set,
   the run ends as `aborted`. A claim reads the flag first, so a cancelled run whose worker died
@@ -432,7 +433,10 @@ serves a cancel and a deploy.
 
 ### S4. Routes that waited on a model (public, J1)
 
-- Each route under J1 changes once, to 202, and always answers 202. The plan lists the routes.
+- Each route under J1 changes once, to 202, and answers 202 whenever the request needs a
+  model call. The plan patch answers 200 with the plan when the edit needs none (owner ruling
+  A7); the missing-paper route answers 201 with the record and a job id (owner ruling R3).
+  The plan lists the routes.
 - The job is stored before the 202 is sent. Its result arrives on the task's event stream as
   a frame; most are new frame types, listed with their fields in plan § 2. A failure arrives
   as a frame too. One result is for the caller alone (the free-text check-in compile): its
@@ -471,7 +475,9 @@ serves a cancel and a deploy.
 - **Fencing:** every write path of A3 carries the fencing number its worker claimed, and is
   refused when the run's number has moved on.
 - **The lease** is the worker's heartbeat, read on the database's clock (plan Decision 2).
-  Nothing updates a run's row between its claim and its end. The lease length and the
+  No worker updates a run's row between its claim and its end, except the walk's own
+  `run_state`; a waiting check may be added to its payload (owner ruling A4, 11 December).
+  The lease length and the
   heartbeat interval are settings. A lease cannot run out while the database could not be
   reached (A4).
 - **Workers have a heartbeat row of their own.** It defines a live worker (B6) and is the
@@ -491,7 +497,7 @@ serves a cancel and a deploy.
   a late browser gets today (search queries, citations, source notes); it removes them when
   the run ends. A stream reads a tick by its id, after the access check.
 - A lost notice loses nothing durable: each stream also reads the event table on a slow timer
-  (15 s to start). A lost tick is replaced by the next one.
+  (60 s, owner ruling of 11 December on item 31). A lost tick is replaced by the next one.
 - Each API process holds one connection that listens, apart from the pool.
 
 ### S8. Settings (internal)
@@ -605,7 +611,7 @@ for a test window.
 | Worker cap, pools, shared limits, fetch cap | From H4 | Lower values, chosen in the plan |
 | Alarms that notify | All of G2 | Failed deploy and dead-letter queue |
 | EMF metrics, dashboard, lock-wait log | Yes | Yes |
-| Tracing and CloudWatch Omni | Off until OD7 is ruled | On, with prompt text |
+| Tracing and CloudWatch Omni | On, with prompt text (OD7, ruled 11 December) | On, with prompt text |
 | Bedrock account | Its own | The staging account, with developer keys |
 | Load test | Never | Yes, with stubs |
 
@@ -633,7 +639,7 @@ The owner decided every row on 9 December. Where a row lists options, the first 
 | OD4 | Staging and local Bedrock calls move to the staging account (E4) | Decided 9 December: as recommended | **Yes.** A runtime egress change. Staging keeps default quotas. |
 | OD5 | Live progress across processes | Decided 9 December (N3 in) | The database's notify channel. |
 | OD6 | Process counts in production | Decided 9 December: as recommended | **Workers: smallest 1, largest from H3. API: smallest 1, largest 2.** · smallest 2 for either, so that one failed process does not stop that service. A worker of today's size costs about 98 USD a month for the hours it runs; the API process can be smaller once it runs no walks, and the plan sizes both. |
-| OD7 | Tracing and CloudWatch Omni | Decided 9 December: staging in this task, with prompt text. Production open | Before production with prompt text: users' questions and document text would be stored in CloudWatch, and Omni's AI features may process them in other EU regions. That needs a ruling on retention and on who can read it, and a check against the privacy notice and the data protection record. |
+| OD7 | Tracing and CloudWatch Omni | Decided 9 December: staging in this task, with prompt text. Production ruled 11 December: on, with prompt and answer text, after the hand actions in the production account listed in `verification.md` | Before production with prompt text: users' questions and document text would be stored in CloudWatch, and Omni's AI features may process them in other EU regions. That needs a ruling on retention and on who can read it, and a check against the privacy notice and the data protection record. |
 | OD8 | Short transactions for synthesise, extract and the ingest wait | Decided 9 December: as recommended | **In, built last in group D.** |
 | OD9 | Where alarms go | Decided 9 December | Email to the owner; no Slack channel for now. |
 | OD10 | Spend and window for the load test | Decided 9 December: as recommended | **Up to 100 USD of real model calls (two or three real runs of each capability); staging at production size for up to 2 days.** |
@@ -643,9 +649,9 @@ The owner decided every row on 9 December. Where a row lists options, the first 
 | OD14 | Firewall limit for each address (C7) | Decided 9 December: as recommended | **Measure in the browser session (L11); raise the limit only if group L does not bring use under 50%.** |
 | OD16 | A limit on the drain (A12). OD2 said workers finish their runs. A run can last 90 minutes, and an assessment waits on its children for up to 12 hours; with no limit, several releases run side by side after a few pushes. | Decided 9 December: as recommended | **A drain of 30 minutes in production and 5 on staging; a run still going then stops at its step end and resumes.** Staging then exercises resume on most deploys, which tests it every day. · no limit, and every migration must work with every release that still holds a run. |
 | OD17 | Where the load test runs (H3). Staging has 44 signed-up users and self sign-up is on. Stub mode is for a whole process, and stub runs must not write into stores that real tasks share. | Decided 9 December: as recommended | **A temporary copy of the stack in the staging account, built from the same CDK code, sized as production, removed after.** No staging user is touched. If the CDK code cannot make a second copy in one account without large changes, the plan says so and this reopens. · staging itself in stub mode for a set window, with its users told. |
-| OD18 | Prompt text in staging traces (G6). Staging is not test data only: 44 people have signed up. | Decided 9 December: prompt and answer text is traced for all staging runs, real users' included | The lead had recommended text for test users only. Staging users' questions and document text are then stored in CloudWatch in the staging account, and Omni's AI features may process them in other EU regions. Production stays off until OD7 is ruled. |
+| OD18 | Prompt text in staging traces (G6). Staging is not test data only: 44 people have signed up. | Decided 9 December: prompt and answer text is traced for all staging runs, real users' included | The lead had recommended text for test users only. Staging users' questions and document text are then stored in CloudWatch in the staging account, and Omni's AI features may process them in other EU regions. Production: see OD7 (ruled 11 December). |
 | OD19 | The tick store (B3) and the columns on the run's row (S1, S6): schema changes beyond OD13's list. | Decided 9 December: as recommended | **Approve in principle:** a tick store, a worker heartbeat, who started a run, its start surface, its trace id, its first claim time, the fencing number and the crash-resume count, a guard against a double acquire. |
-| OD20 | Access checks on streams (B4). Today a stream checks access every 0.4 s. | Decided 9 December: as recommended | **Check before every frame, and at once when access changes (a notice); the slow timer is the net.** The worst case for a removed user is the slow timer (15 s) if a notice is lost. |
+| OD20 | Access checks on streams (B4). Today a stream checks access every 0.4 s. | Decided 9 December: as recommended | **Check before every frame, and at once when access changes (a notice); the slow timer is the net.** The worst case for a removed user is the slow timer (60 s since the owner's ruling of 11 December on item 31) if a notice is lost. |
 | OD21 | Theory of change is a colleague's capability. L1 replaces its 3 to 5 s polls with stream frames, and S1 moves its own queue of checks into the one queue. | Decided 9 December: the owner discussed it with the colleague; go ahead | Theory of change progress moves to stream frames and its checks move into the one queue. |
 | OD15 | Developer keys | Decided 9 December: a long-term key for each developer, with an end date of 90 days | — |
 
@@ -732,9 +738,9 @@ plan names the exact change, and the owner confirms it at the plan gate.
 | Public interface | § Interfaces S1 to S5 and plan § 2 (the new frames with their fields): the `queued` status and the claim time; no 409 `capacity` on start; `user_capacity` counts queued runs; a cancel route; 503 `busy`; 429 on a firewall block; `run.queued`, `run.resumed` and Theory of change progress frames; the user stream; the J1 routes answer 202. `make openapi-sync` regenerates the client types. |
 | Production config | A worker service beside the API and ops services; a small stack for the migration task; autoscaling for API and workers; writer class and parameter group; pools; stop, drain and lease times; deploy configuration; every P1 setting; alarms, budgets, an S3 endpoint, a scheduled function; the firewall's block answer; the NAT instance size with the fetch cap; cross-origin cache time. |
 | CI | `scripts/deploy.sh` and the deploy workflows: three services, the rolling deploy, the full-stop deploy (which writes the stop flag to the database), the migration lease. |
-| Runtime egress | Staging's Bedrock calls move to the staging account (OD4). On staging, prompt and answer text of all runs go to CloudWatch in the staging account (G6, OD18). No new provider. |
+| Runtime egress | Staging's Bedrock calls move to the staging account (OD4). On staging, prompt and answer text of all runs go to CloudWatch in the staging account (G6, OD18); on production, to CloudWatch in the production account (OD7, ruled 11 December). No new provider. |
 | Dependencies | OpenTelemetry packages and the CloudWatch agent as a sidecar container (G6). A newer `aws-cdk-lib`, if the plan picks the upgrade for H0. `recharts` is removed and font files change format (L10). Nothing else: the queue is rows in our database, and the load script uses what is installed. |
-| Auth and secrets | The user stream and its access rule (S5). Stream access checks change (B4, OD20). Test users for the load test, with a lifted limit (H2). IAM identities with long-term Bedrock keys in the staging account (E7, OD15), and the staging Bedrock key in the app secret. IAM permissions for task protection and the scheduled function. |
+| Auth and secrets | The user stream and its access rule (S5). Stream access checks change (B4, OD20). Test users for the load test, with a lifted limit (H2). IAM identities with long-term Bedrock keys in the staging account (E7, OD15), and the staging Bedrock key in the app secret (replaced on 11 December by the owner's rulings: in both environments the app makes a short-term key from its task role, and no key is stored). IAM permissions for task protection and the scheduled function. |
 
 Nesta AWS rules that bind this task (skill `nesta-aws-infrastructure`):
 
@@ -775,9 +781,11 @@ an account, a key, a person or an email address.
 
 ## Model route
 
-No route or prompt change. Staging's Bedrock identity changes account (OD4). Stubs stand in
-for models in the load test. E5 lowers `max_tokens` at some call sites; that is a call
-parameter, not prompt text, and the prompt hashes do not move.
+No route change and no change to the text a model sees. Staging's Bedrock identity changes
+account (OD4). Stubs stand in for models in the load test. 60 prompt files were re-pinned:
+the owner added the rename of the model call sites to the Responses vocabulary (9 December),
+and the E5 caps are constants in hash-pinned files. `verification.md` (Review handoff) holds
+the proof that no provider request changed.
 
 ## Disciplines binding this slice
 

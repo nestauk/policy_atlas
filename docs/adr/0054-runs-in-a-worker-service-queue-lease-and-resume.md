@@ -131,14 +131,13 @@ owner's rulings). The decisions above stand except where a point below says othe
   whose worker has a live heartbeat, not the walks that are in fact running: while a
   worker's heartbeat has lapsed but its walks still work, others can start runs above the
   ceiling until that worker is judged lost (owner ruling; fencing still stops two writers).
-- **Retries after a lost deadlock (decision 5).** A step's end write is tried again on a
-  deadlock or a serialisation conflict (3 tries). Of the item-by-item writes, one (the Theory
-  of change figures save) is tried again (3 tries); the other 21 are not, because their form
-  cannot repeat its body, and the step-opening write has no retry. A lost deadlock there
-  fails the step, and the step's own rerun repeats it (owner ruling; the rest is deferred).
-  A parent that ends its tree and a child that ends a step at the same moment can deadlock
-  for about a second; Postgres breaks it, the child's write loses and is tried again, and no
-  run fails (owner ruling; a weaker lock mode on the task lock is deferred).
+- **Retries after a lost deadlock (decision 5).** Every write of a walk goes through one
+  retry loop: a step's opening write, each item write and the step's end write are tried
+  again on a deadlock or a serialisation conflict (3 tries in all), and a lock time-out is
+  tried again in the same way; a database that cannot be reached is waited out. The task
+  lock is `FOR NO KEY UPDATE`, so a walk's foreign-key checks do not wait on it, and an
+  event's number is taken when its transaction commits, which removed the deadlock between
+  a parent that ends its tree and a child that ends a step.
 - **The stored state (decision 6).** Version 1 holds `slots`, `retries`, `outcomes`,
   `flags`, `completed`, `follow_on`, `agent`, `unattended`, `plan`, `joins`, `boundary` and
   `parked`. `boundary` is the after-step boundary still to run: a run taken over with one

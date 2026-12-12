@@ -97,15 +97,15 @@ owner's rulings). The decisions above stand except where a point below says othe
   by a step's request time limit. A call a person is waiting on inside a request gets 20 s.
   A throttle that arrives in the middle of a streamed answer is classed as a throttle and
   retried when no text has reached a person.
-- **Output caps (decision 6)** changed for 12 call sites only: the owner narrowed the rule to
-  sites with at least 200 measured calls, none in Theory of change. The 17 sites with 30 to
-  199 calls and group clustering keep their caps. A call that ends at its cap is logged and
-  counted. Two sites already had answers cut at their cap; the rule only lowers caps, so they
-  are left for a later prompt task.
+- **Output caps (decision 6)** are loose safety limits, not tuned to observed output (owner's
+  final ruling, 12 December, which replaces the rule of "at most twice the largest output"):
+  no call site's cap is below its earlier value, and the four sites that had no cap
+  (synthesis, ranking, the grounding judge, theme grouping) have 16,384. A call that ends at
+  its cap is logged and counted. A cap is lowered only with measured quota evidence.
 - **The token guard (decision 7)** opens when there is no cap, no row for today, or a figure
   more than 20 minutes old; otherwise new runs wait while the day's weighted tokens are above
   the set share of the cap. The cap is set in both environments' config from the first deploy
-  (staging's figure is larger than production's and awaits the owner's confirmation). The
+  (staging's figure is larger than production's; the owner confirmed both on 11 December). The
   stale-figure alarm also fires when no figure arrives at all.
 - **Added at the build's end.**
   - **The floor table (decision 2).** Each tier's figure equals its widest single fan-out
@@ -113,9 +113,10 @@ owner's rulings). The decisions above stand except where a point below says othe
     width, and `frontier` 1, because every frontier step sends one call at a time.
   - **Fair turns on the three walk pools (decision 2).** The option-search, Theory of change
     item-search and assessment pools admit child walks through the same fair limiter, keyed
-    by task (owner ruling). A child waiting for a place holds an idle thread (no place, no
-    database connection, no model call), and idle threads stay after a burst: a known
-    deviation from the plan's "a fan-out holds threads only for calls that hold a slot".
+    by task (owner ruling). Each submitted child walk has a thread of its own, which waits for
+    its place (it holds no place, no database connection and no model call) and ends with
+    the walk: a known deviation from the plan's "a fan-out holds threads only for calls that
+    hold a slot".
     Fairness is within one process.
   - **The Bedrock key comes from the task role in both environments (decision 5; owner, 11
     December).** The app makes its own short-term Bedrock key from the service's task role
