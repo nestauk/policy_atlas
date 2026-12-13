@@ -351,6 +351,7 @@ def test_hook_after_poisoned_deliberation_hands_back_a_delta_that_fails_grammar(
     ],
     ids=["unknown-key", "relevance-emphasis-wrong-shape", "weight-emphasis-non-numeric"],
 )
+@pytest.mark.slow
 def test_runner_rejects_out_of_grammar_delta_after_poisoned_deliberation(
     engine: Engine, poisoned_delta: dict[str, Any]
 ) -> None:

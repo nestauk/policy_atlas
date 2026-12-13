@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.engine import Engine
@@ -1010,6 +1011,7 @@ def _walk_step(
         assert response.json()["error"]["code"] == "visibility_conflict"
 
 
+@pytest.mark.slow
 def test_the_invariant_holds_after_every_operation_in_a_deterministic_walk(
     engine: Engine, tmp_path: Path
 ) -> None:

@@ -3,13 +3,13 @@
 Each step runs in a baseline walk as the runner runs it, on the stub backends,
 after the steps before it. A cut (a killed worker) stops it at a named point;
 the step's slot then runs again, and the task's rows and the stub's calls are
-compared with a run that was never cut.
+compared with a run that was never cut. That run never cut also checks that no
+call holds a connection and, for two steps, that a stop asked during a call is
+not held up by the step.
 """
 
 from __future__ import annotations
 
-import threading
-import time
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -19,8 +19,6 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.run_queue import cancel_run
-from policy_atlas.core import events
 from policy_atlas.core.embeddings import NO_EMBEDDING_KEY
 from policy_atlas.core.schema import evidence_scope, runs, task_source_snapshot
 from policy_atlas.options_scoping.assess.first_read import landed_reader
@@ -41,12 +39,12 @@ from tests.options_scoping.test_baseline import _row
 from tests.options_scoping.test_longlist_steps_rerun import Watched
 from tests.runtime.step_checks import (
     Cut,
-    HeldConnections,
+    StopCheck,
     cut_at,
-    held_connections,
     run_slot,
     slow_but,
     task_rows,
+    watched_engine,
 )
 from tests.runtime.test_baseline_gate import (
     insert_scoping_plan_row,
@@ -54,8 +52,6 @@ from tests.runtime.test_baseline_gate import (
     seed_scoping_task,
 )
 from tests.runtime.test_runner import _cleanup
-
-__all__ = ["held_connections"]
 
 #: The baseline's own steps (the shared Evidence search steps are tested beside them).
 _STEPS = [
@@ -139,12 +135,38 @@ def walks(engine: Engine) -> Iterator[Callable[[str], Walk]]:
 
 _never_cut: dict[str, tuple[dict[str, int], int]] = {}
 
+#: The steps whose run never cut is also stopped during a call.
+_STOPPED_IN = ("measures_ledger", "baseline_write")
+
 
 def _clean(walks: Callable[[str], Walk], component: str) -> tuple[dict[str, int], int]:
+    """The step's run never cut: its rows and its calls, made once per process.
+
+    On the way it checks that no call holds a connection (the calls run one at a
+    time) and, for the steps in ``_STOPPED_IN``, that a stop asked during a call
+    is not held up by the step (the stop is rolled back).
+    """
     if component not in _never_cut:
         walk = walks(component)
-        backend, backends = _backends()
-        assert walk.slot(component, backends).status == "succeeded"
+        stop = (
+            StopCheck(walk.engine, task_id=walk.task_id, run_id=walk.walk_id)
+            if component in _STOPPED_IN
+            else None
+        )
+        with pytest.MonkeyPatch.context() as patch, watched_engine(walk.engine) as watch:
+            _one_at_a_time(patch, component)
+
+            def hook() -> None:
+                watch.sample()
+                if stop is not None:
+                    stop.hold()
+
+            backend, backends = _backends(hook)
+
+            def slot() -> Any:
+                return walk.slot(component, backends, engine=watch.engine)
+
+            assert (slot() if stop is None else stop.run(slot)).status == "succeeded"
         _never_cut[component] = (walk.rows(), sum(backend.calls.values()))
     return _never_cut[component]
 
@@ -164,47 +186,6 @@ def _one_at_a_time(monkeypatch: pytest.MonkeyPatch, component: str) -> None:
             "ThreadPoolExecutor",
             lambda max_workers, **kwargs: ThreadPoolExecutor(max_workers=1, **kwargs),
         )
-
-
-@pytest.mark.parametrize("component", _STEPS)
-def test_a_baseline_step_holds_no_connection_during_its_calls(
-    held_connections: HeldConnections,
-    walks: Callable[[str], Walk],
-    monkeypatch: pytest.MonkeyPatch,
-    component: str,
-) -> None:
-    walk = walks(component)
-    _one_at_a_time(monkeypatch, component)
-    _, backends = _backends(held_connections.sample)
-    assert walk.slot(component, backends, engine=held_connections.engine).status == "succeeded"
-
-
-@pytest.mark.parametrize("component", ["measures_ledger", "baseline_write"])
-def test_a_stop_during_a_baseline_step_s_call_is_not_held_up_by_it(
-    walks: Callable[[str], Walk], component: str
-) -> None:
-    walk = walks(component)
-    started, release = threading.Event(), threading.Event()
-
-    def hook() -> None:
-        started.set()
-        assert release.wait(timeout=60)
-
-    _, backends = _backends(hook)
-    worker = threading.Thread(target=lambda: walk.slot(component, backends))
-    worker.start()
-    try:
-        assert started.wait(timeout=120)
-        began = time.monotonic()
-        with walk.engine.begin() as conn:
-            cancel_run(walk.engine, conn, task_id=walk.task_id, run_id=walk.walk_id, actor="test")
-            events.append(
-                conn, task_id=walk.task_id, run_id=None, event_type="test.stop_asked", payload={}
-            )
-        assert time.monotonic() - began < 5
-    finally:
-        release.set()
-        worker.join(timeout=120)
 
 
 @pytest.mark.parametrize("component", slow_but(_STEPS, "baseline_search_plan"))

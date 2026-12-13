@@ -48,6 +48,8 @@ from tests.conftest import _alembic_cfg
 from tests.core.legacy_catalog import legacy_table
 from tests.helpers import now
 
+pytestmark = pytest.mark.slow
+
 REVISION = "c1a7f4e9b0d2"
 MIGRATION_038_REVISION = "c1a7f4e9b0d2"
 PRE_MIGRATION_REVISION = "b2f6a9d4c1e7"

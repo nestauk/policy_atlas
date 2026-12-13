@@ -151,6 +151,7 @@ def _worker(engine: Engine) -> Any:
     return made
 
 
+@pytest.mark.slow
 def test_steering_round_trip_through_real_continuation_seam(engine: Engine) -> None:
     """An answer queues the paused walk again; a worker's claim continues it to its end."""
     task_id: uuid.UUID | None = None
@@ -216,6 +217,7 @@ def test_double_answer_barrier_allows_exactly_one_decision(engine: Engine) -> No
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_an_answer_committed_before_a_crash_stays_queued_and_resumes(engine: Engine) -> None:
     """The queued row is the request: no process start is needed to find it."""
     task_id: uuid.UUID | None = None
@@ -263,6 +265,7 @@ def _claimed_then_lost(engine: Engine) -> tuple[uuid.UUID, uuid.UUID]:
     return task_id, capability_run_id
 
 
+@pytest.mark.slow
 def test_with_resume_on_a_claimed_continuation_whose_worker_died_walks_on(
     engine: Engine,
 ) -> None:
@@ -683,6 +686,7 @@ def test_event_sequence_allocation_survives_concurrent_writers(engine: Engine) -
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_a_run_and_its_check_in_answer_touch_the_task(engine: Engine) -> None:
     """Task 058, round 10: run start, a check-in answer and run end each move
     the task's modified time, so the Tasks list's newest-first is real; the

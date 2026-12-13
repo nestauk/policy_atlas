@@ -260,6 +260,7 @@ def one_of_three_failed(
 # --- what the report covers and stores ---------------------------------------------
 
 
+@pytest.mark.slow
 def test_the_report_covers_the_assessed_options_with_current_policy_first_then_shortlist_order(
     engine: Engine, three_assessed: _Shared
 ) -> None:
@@ -331,6 +332,7 @@ def test_the_scope_line_states_the_options_compared_and_those_that_could_not_be_
         pytest.param(" \x00 ", True, id="blank-falls-back-to-question"),
     ],
 )
+@pytest.mark.slow
 def test_the_report_title_is_the_writers_title_or_else_the_plan_question(
     engine: Engine,
     tmp_path: Path,
@@ -362,6 +364,7 @@ def test_the_report_title_is_the_writers_title_or_else_the_plan_question(
         pytest.param(lambda ids: [CURRENT_POLICY_ROW, *ids[:-1]], id="an-option-missing"),
     ],
 )
+@pytest.mark.slow
 def test_an_answer_whose_comparison_rows_are_wrong_is_refused(
     engine: Engine,
     tmp_path: Path,
@@ -387,6 +390,7 @@ def test_an_answer_whose_comparison_rows_are_wrong_is_refused(
     assert (body["report"], body["reason"]) == (None, "not_written")
 
 
+@pytest.mark.slow
 def test_with_one_assessed_option_there_is_no_report_and_the_read_names_that_option(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -407,6 +411,7 @@ def test_with_one_assessed_option_there_is_no_report_and_the_read_names_that_opt
     }
 
 
+@pytest.mark.slow
 def test_a_stored_report_is_not_shown_once_fewer_than_two_shortlisted_options_are_assessed(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -427,6 +432,7 @@ def test_a_stored_report_is_not_shown_once_fewer_than_two_shortlisted_options_ar
     }
 
 
+@pytest.mark.slow
 def test_a_failed_option_is_sent_as_not_assessed_and_has_no_comparison_row(
     engine: Engine, one_of_three_failed: _Shared
 ) -> None:
@@ -457,6 +463,7 @@ def test_a_failed_shortlisted_option_leaves_the_report_up_to_date_and_counts_as_
     assert body["to_assess"] == 1
 
 
+@pytest.mark.slow
 def test_the_report_is_out_of_date_once_an_option_is_assessed_after_it(
     engine: Engine,
     tmp_path: Path,
@@ -488,6 +495,7 @@ def test_the_report_is_out_of_date_once_an_option_is_assessed_after_it(
         pytest.param({"design_version": 2}, id="a-covered-option-design-changed"),
     ],
 )
+@pytest.mark.slow
 def test_the_report_is_out_of_date_when_a_covered_option_leaves_or_changes(
     engine: Engine, tmp_path: Path, change: dict[str, Any]
 ) -> None:
@@ -503,6 +511,7 @@ def test_the_report_is_out_of_date_when_a_covered_option_leaves_or_changes(
     assert body["report"]["out_of_date"] is True
 
 
+@pytest.mark.slow
 def test_a_rewrite_is_refused_while_a_shortlisted_option_is_not_assessed(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -534,6 +543,7 @@ def _stored_run(engine: Engine, walk_id: uuid.UUID) -> tuple[str, str]:
     return str(row.status), str(row.start_surface)
 
 
+@pytest.mark.slow
 def test_a_rewrite_stores_a_queued_run_started_from_the_report(rewritten: _Shared) -> None:
     assert rewritten.seen["stored"] == ("queued", "report")
 
@@ -571,6 +581,7 @@ def test_a_flagged_page_sentence_reaches_the_report_writer_as_one_not_to_restate
 # --- the baseline ---------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_the_report_writes_no_synthesis_result_and_the_artefact_read_stays_the_baseline(
     engine: Engine, on_a_baseline: _Shared
 ) -> None:
@@ -606,6 +617,7 @@ class _RecordingJudge(StubGroundingJudgeBackend):
         return super().judge_block(envelope)
 
 
+@pytest.mark.slow
 def test_an_own_sentence_that_states_a_fact_gets_no_flag(
     engine: Engine, tmp_path: Path
 ) -> None:

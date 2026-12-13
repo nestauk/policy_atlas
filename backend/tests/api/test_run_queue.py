@@ -484,6 +484,7 @@ def test_with_resume_on_a_run_with_a_pause_snapshot_carries_on(
             delete_task_data(conn, task_id)
 
 
+@pytest.mark.slow
 def test_nothing_updates_a_run_row_between_its_claim_and_its_end(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

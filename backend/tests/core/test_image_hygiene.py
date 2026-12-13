@@ -24,6 +24,8 @@ import ast
 from pathlib import Path
 from types import ModuleType
 
+import pytest
+
 import policy_atlas
 import policy_atlas.ops
 
@@ -54,6 +56,7 @@ def _imported_modules(package: ModuleType) -> dict[str, set[str]]:
     return imported
 
 
+@pytest.mark.slow
 def test_no_module_outside_ops_imports_the_aws_sdk_stubs() -> None:
     """Every package but `ops/` must import nothing the deployed image does not ship."""
     offenders = {

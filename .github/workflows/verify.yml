@@ -1,7 +1,8 @@
-# CI runs the identical local gate: make setup + make verify (compose Postgres).
-# Local and CI stay in step by construction — both go through the Makefile
-# (environment.md § CI parity). Job name "verify" is the required status check
-# on dev (ruleset "Minimal Ruleset").
+# CI runs the same checks as the local gate (`make verify`), through the same
+# Makefile targets, but as jobs side by side so a pull request waits for the
+# slowest one, not for their sum. Job name "verify" is the required status check
+# on dev (ruleset "Minimal Ruleset"): it passes when every job below it passed
+# or was skipped on purpose.
 name: verify
 
 on:
@@ -9,20 +10,95 @@ on:
   push:
     branches: [dev]
 
+# A newer push to a pull request stops the run of the push it replaces. A push
+# to dev is keyed by its commit, so it is never stopped: the staging deploy
+# waits for it.
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
-  verify:
+  # Which suites this change can affect. scripts/test_areas.tsv lists what each
+  # suite reads; a path it does not list runs every suite, and so does a push
+  # to dev and any failure of this step.
+  changes:
     runs-on: ubuntu-latest
-    # Raised from 15 (task 025 F.1) for the frontend install and drift-check,
-    # then from 25 (2026-10-20): the backend suite reached 82% and was still
-    # running when the job was cancelled. The cap is the whole job, setup included.
-    timeout-minutes: 40
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.suites.outputs.backend }}
+      frontend: ${{ steps.suites.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: suites
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] \
+            && python3 scripts/test_changed.py --suites --base "origin/$BASE_REF" > suites.txt; then
+            cat suites.txt
+          else
+            printf 'backend=true\nfrontend=true\n' > suites.txt
+            echo "Running every suite."
+          fi
+          cat suites.txt >> "$GITHUB_OUTPUT"
+
+  # The backend suite, split over four machines (each test runs on exactly one:
+  # TEST_PART in backend/tests/conftest.py), with the type check, lint and
+  # package build on the first.
+  backend:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    # The cap is the whole job, setup included.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    env:
+      TEST_PART: ${{ matrix.part }}/4
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+      - run: cp backend/.env.example backend/.env
+      - run: make setup
+      - run: make -C backend test
+      - if: matrix.part == 1
+        run: make -C backend typecheck lint build
+
+  # Type check, lint, unit tests and production build of the frontend.
+  frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
       # pnpm before setup-node: setup-node's built-in `cache: pnpm` needs the
       # pnpm binary on PATH first. Version comes from frontend/package.json's
-      # `packageManager` field (corepack-pinned, task 025 owner decision) so
-      # there is exactly one place pnpm's version is declared.
+      # `packageManager` field (corepack-pinned) so there is exactly one place
+      # pnpm's version is declared.
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: make frontend-install
+      - run: make frontend-verify
+
+  # The small checks and the infrastructure tests. They always run: they read
+  # the documents, the scripts and the infrastructure code, and they are quick.
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: frontend/package.json
@@ -32,9 +108,31 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: cp backend/.env.example backend/.env
-      - run: make setup
       - run: make frontend-install
-      - run: make verify
+      - run: make okf-validate
+      - run: make eval-check
+      - run: make -C infra test
+      - run: make audit-paths
+      - run: make rules-check
+      - run: make prompt-guard
+      - run: make font-guard
+      - run: make drift-check
+
+  verify:
+    needs: [changes, backend, frontend, checks]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed or was skipped on purpose
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          CHANGES: ${{ needs.changes.result }}
+          CHECKS: ${{ needs.checks.result }}
+        run: |
+          echo "changes backend frontend checks: $RESULTS"
+          [ "$CHANGES" = "success" ] && [ "$CHECKS" = "success" ] || exit 1
+          case " $RESULTS " in *" failure "*|*" cancelled "*) exit 1 ;; esac
 
   # Thin integration boundary: built SPA → real HTTP API with a fresh local
   # dev issuer, real compose Postgres, and the authenticated SSE tail. This

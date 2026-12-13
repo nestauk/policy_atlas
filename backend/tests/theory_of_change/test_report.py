@@ -6,6 +6,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.routers.toc import toc_graph_out
@@ -211,6 +212,7 @@ def test_the_step_stores_the_report_and_the_read_serves_it(
     assert all(len(row.sources) <= 3 for row in report.assumptions)
 
 
+@pytest.mark.slow
 def test_the_step_counts_what_its_checks_removed(engine: Engine, cleanup: list[uuid.UUID]) -> None:
     bad = ReportResponse(
         title="A title",

@@ -1,8 +1,15 @@
-"""Two checks every step's tests reuse: no connection held while slow, and safe to run again.
+"""Checks every step's tests reuse: no connection held while slow, a stop not held up,
+and safe to run again.
 
-``held_connections`` (a fixture): hands the step its own engine and records how many
-of that engine's pooled connections are checked out each time a stub's slow call calls
-``held_connections.sample()``. The test fails unless every sample is 0.
+``watched_engine`` (a context manager) and ``held_connections`` (the same as a fixture):
+hand the step its own engine and record how many of that engine's pooled connections
+are checked out each time a stub's slow call calls ``sample()``. They fail unless every
+sample is 0.
+
+``StopCheck``: while the step waits in a slow call, asks for the run to stop and fails
+unless the stop's writes are not held up by the step. The writes are rolled back, so
+the same run can serve as a run never cut. A step's tests do both checks inside the
+run never cut that their cut-and-run-again test makes anyway, so the step runs once.
 
 ``cut_at`` and ``run_slot``: ``cut_at(owner, "name")`` makes a function raise ``Cut`` (a
 ``BaseException``, so no ``except Exception`` catches it, as with a killed worker) from
@@ -13,16 +20,20 @@ Compare ``task_rows`` and the stubs' call counts with a run that was never cut.
 from __future__ import annotations
 
 import contextlib
+import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 import pytest
 from sqlalchemy import Table, create_engine, func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.pool import QueuePool
 
+from policy_atlas.api.run_queue import cancel_run
+from policy_atlas.core import events
 from policy_atlas.core.schema import (
     capability_run,
     chunk,
@@ -57,9 +68,17 @@ class HeldConnections:
         self.samples.append(cast(QueuePool, self.engine.pool).checkedout())
 
 
-@pytest.fixture
-def held_connections(engine: Engine) -> Iterator[HeldConnections]:
-    """A fresh engine for the step under test; fails the test if a slow call held a connection."""
+@contextlib.contextmanager
+def watched_engine(engine: Engine) -> Iterator[HeldConnections]:
+    """A fresh engine for one run of a step; on leaving, fails if a slow call held a connection.
+
+    Args:
+        engine: The test database's engine (its address is reused).
+
+    Yields:
+        The watch: give its ``engine`` to the step and call its ``sample()`` from
+        inside each stubbed slow call.
+    """
     own = create_engine(engine.url.render_as_string(hide_password=False))
     watch = HeldConnections(own)
     try:
@@ -68,6 +87,77 @@ def held_connections(engine: Engine) -> Iterator[HeldConnections]:
         own.dispose()
     assert watch.samples, "the stubbed slow call never ran"
     assert set(watch.samples) == {0}, f"connections held during slow calls: {watch.samples}"
+
+
+@pytest.fixture
+def held_connections(engine: Engine) -> Iterator[HeldConnections]:
+    """A fresh engine for the step under test; fails the test if a slow call held a connection."""
+    with watched_engine(engine) as watch:
+        yield watch
+
+
+_T = TypeVar("_T")
+
+
+class StopCheck:
+    """A stop asked while the step waits in a slow call, which must not wait for the step.
+
+    Call ``hold()`` from inside the stub's slow calls and run the step's slot with
+    ``run(slot)``. The slot runs in a thread; once a call waits in ``hold()``, the
+    stop's writes are made (the run's cancel and an event, flushed as a commit would
+    write it) and timed: they must take under 5 s, so the step holds nothing they wait
+    for. They are then rolled back, so the run goes on as a run never stopped.
+
+    Attributes:
+        started: Set when the first slow call waits.
+        release: Set when the stop was asked; every slow call waits for it.
+    """
+
+    def __init__(self, engine: Engine, *, task_id: uuid.UUID, run_id: uuid.UUID) -> None:
+        self.engine, self.task_id, self.run_id = engine, task_id, run_id
+        self.started, self.release = threading.Event(), threading.Event()
+
+    def hold(self) -> None:
+        """Wait in the slow call until the stop was asked."""
+        self.started.set()
+        assert self.release.wait(timeout=60)
+
+    def run(self, slot: Callable[[], _T]) -> _T:
+        """Run ``slot`` in a thread, ask the stop while it waits, and return its result."""
+        result: list[_T] = []
+        error: list[BaseException] = []
+
+        def target() -> None:
+            try:
+                result.append(slot())
+            except BaseException as exc:  # noqa: BLE001 - raised again below
+                error.append(exc)
+
+        worker = threading.Thread(target=target)
+        worker.start()
+        try:
+            assert self.started.wait(timeout=120), "the step made no slow call"
+            began = time.monotonic()
+            with self.engine.connect() as conn:
+                stop = conn.begin()
+                cancel_run(
+                    self.engine, conn, task_id=self.task_id, run_id=self.run_id, actor="test"
+                )
+                events.append(
+                    conn, task_id=self.task_id, run_id=None, event_type="test.stop_asked",
+                    payload={},
+                )
+                events.flush(conn)
+                waited = time.monotonic() - began
+                stop.rollback()
+            assert waited < 5, f"the stop waited {waited:.1f} s for the step"
+        finally:
+            self.release.set()
+            worker.join(timeout=120)
+        assert not worker.is_alive()
+        if error:
+            raise error[0]
+        return result[0]
 
 
 @contextlib.contextmanager

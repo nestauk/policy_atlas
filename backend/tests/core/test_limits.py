@@ -372,6 +372,7 @@ print(json.dumps({
 
 
 @pytest.mark.parametrize("route_name", sorted(tomllib.loads(ROUTE_FILE.read_text())["routes"]))
+@pytest.mark.slow
 def test_each_tiers_widest_figure_equals_the_widest_pool_or_fan_out_it_runs(
     route_name: str,
 ) -> None:

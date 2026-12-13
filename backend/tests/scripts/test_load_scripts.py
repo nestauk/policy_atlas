@@ -379,6 +379,7 @@ def test_a_ramp_goes_from_a_to_b_and_the_mix_keeps_its_shares() -> None:
     assert sorted(first_ten) == ["evidence_search"] * 8 + ["options_scoping", "theory_of_change"]
 
 
+@pytest.mark.slow
 def test_a_dropped_stream_is_reopened_from_the_last_frame_it_read() -> None:
     import httpx
 

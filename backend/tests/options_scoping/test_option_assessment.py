@@ -379,6 +379,7 @@ def walked(
 # --- the search plan ---------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_the_stored_search_plan_has_six_lanes_and_a_mechanism_and_acquire_runs_its_queries(
     engine: Engine, walked: tuple[_Built, uuid.UUID, _Analysts]
 ) -> None:
@@ -433,6 +434,7 @@ def test_each_kept_document_keeps_the_lane_that_found_it(
     assert stored[str(documents["A review of effects"])]["worth"] == 3
 
 
+@pytest.mark.slow
 def test_an_option_in_place_in_part_sends_what_exists_and_what_would_be_new(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -470,6 +472,7 @@ def test_an_option_in_place_in_part_sends_what_exists_and_what_would_be_new(
         assert "What would be new: It would cover everyone under 25." in sent
 
 
+@pytest.mark.slow
 def test_a_users_correction_of_a_baseline_measure_reaches_the_analysts(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -533,6 +536,7 @@ def test_a_screened_out_document_gets_no_first_read(
     assert {documents["A review of effects"], documents["A scheme with no abstract"]} <= read
 
 
+@pytest.mark.slow
 def test_a_failed_screen_batch_keeps_its_documents(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -635,6 +639,7 @@ def _option_screen_rows(engine: Engine, scope_id: uuid.UUID) -> dict[uuid.UUID, 
         }
 
 
+@pytest.mark.slow
 def test_a_baseline_document_held_in_full_that_the_screen_keeps_is_held_by_the_option(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -672,6 +677,7 @@ def test_a_baseline_document_held_in_full_that_the_screen_keeps_is_held_by_the_o
     assert row.basis["held_from_baseline"] == 1
 
 
+@pytest.mark.slow
 def test_a_failed_carried_batch_is_dropped_while_a_failed_own_batch_is_kept(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -697,6 +703,7 @@ def test_a_failed_carried_batch_is_dropped_while_a_failed_own_batch_is_kept(
     assert row.basis["held_from_baseline"] == 0
 
 
+@pytest.mark.slow
 def test_an_option_screen_call_runs_while_every_first_read_slot_is_taken(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -868,6 +875,7 @@ class _Staggered(_Analysts):
         return super().analyst_turn(**kwargs)
 
 
+@pytest.mark.slow
 def test_followers_start_after_the_leaders_first_turn_and_happened_starts_at_once(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -881,6 +889,7 @@ def test_followers_start_after_the_leaders_first_turn_and_happened_starts_at_onc
     assert order.index("takes starts") > returned
 
 
+@pytest.mark.slow
 def test_a_leader_that_fails_still_frees_its_followers(
     engine: Engine, tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -905,6 +914,7 @@ def _map_with_every_document_core(messages: list[EasyInputMessageParam]) -> Base
     return OptionMapWire.model_validate(mapped)
 
 
+@pytest.mark.slow
 def test_the_shared_part_holds_the_notes_of_each_core_document_as_the_tool_returns_them(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -1004,6 +1014,7 @@ def rerun_after_a_failed_analyst(
 _Rerun = tuple[uuid.UUID, _Analysts, _CountingSearch, dict[str, int]]
 
 
+@pytest.mark.slow
 def test_a_failed_analyst_keeps_the_others_papers_and_a_rerun_makes_only_its_paper(
     engine: Engine, rerun_after_a_failed_analyst: _Rerun
 ) -> None:

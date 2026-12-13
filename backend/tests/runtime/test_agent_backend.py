@@ -469,6 +469,7 @@ def _authored_reselect() -> WatchDecisionWire:
     )
 
 
+@pytest.mark.slow
 def test_clean_boundary_emits_event_and_makes_no_backend_call(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -513,6 +514,7 @@ def test_clean_boundary_emits_event_and_makes_no_backend_call(
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_trigger_fired_boundary_triages_not_notable(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -554,6 +556,7 @@ def test_trigger_fired_boundary_triages_not_notable(
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_anomalous_check_in_triages(engine: Engine) -> None:
     """A failed/degraded step is anomalous → the watch triages that boundary, and
     (FIX 2) a notable verdict now PAUSES rather than being inert. The failed extract
@@ -597,6 +600,7 @@ def test_anomalous_check_in_triages(engine: Engine) -> None:
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_attended_pause_carries_authored_options(engine: Engine) -> None:
     """In an attended mode the watch AUTHORS options that ride the canonical floor."""
     task_id: uuid.UUID | None = None
@@ -654,6 +658,7 @@ def test_attended_pause_carries_authored_options(engine: Engine) -> None:
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_invalid_authored_option_is_dropped_before_the_pause(engine: Engine) -> None:
     """A non-compiling watch suggestion logs and events, but never persists."""
     task_id: uuid.UUID | None = None
@@ -710,6 +715,7 @@ def test_invalid_authored_option_is_dropped_before_the_pause(engine: Engine) -> 
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_authored_option_cap_and_endorsement_keep_the_canonical_floor(engine: Engine) -> None:
     """Only two suggestions persist; an endorsement annotates rather than duplicates."""
     task_id: uuid.UUID | None = None
@@ -810,6 +816,7 @@ def test_authored_option_cap_and_endorsement_keep_the_canonical_floor(engine: En
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_authoring_failure_leaves_canonical_menu_unchanged(engine: Engine) -> None:
     """Authoring failure (no options) degrades to the canonical menu, never blocks."""
     task_id: uuid.UUID | None = None
@@ -840,6 +847,7 @@ def test_authoring_failure_leaves_canonical_menu_unchanged(engine: Engine) -> No
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_watch_authored_replacement_applies_only_after_user_pick_and_confirm(
     engine: Engine,
 ) -> None:
@@ -891,6 +899,7 @@ def test_watch_authored_replacement_applies_only_after_user_pick_and_confirm(
     [(True, False), (False, True)],
     ids=["declined", "non_confirm_capable_io"],
 )
+@pytest.mark.slow
 def test_watch_authored_replacement_fails_closed_without_confirm(
     engine: Engine, confirmable: bool, confirm_result: bool
 ) -> None:
@@ -936,6 +945,7 @@ def test_watch_authored_replacement_fails_closed_without_confirm(
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_attended_floor_pause_not_suppressible_by_not_notable_watch(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -975,6 +985,7 @@ def test_attended_floor_pause_not_suppressible_by_not_notable_watch(
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_backend_error_degrades_to_deterministic_floor(engine: Engine) -> None:
     """A backend raising at every moment degrades to the floor — run completes as with None."""
 
@@ -1042,6 +1053,7 @@ def test_backend_error_degrades_to_deterministic_floor(engine: Engine) -> None:
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_unattended_decide_applies_via_hook(engine: Engine) -> None:
     """Unattended, no pinned rule: the watch decides via the hook and its delta applies,
     attributed to the agent (reasoning + execution profile carried)."""
@@ -1094,6 +1106,7 @@ def test_unattended_decide_applies_via_hook(engine: Engine) -> None:
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_unattended_hook_not_consulted_when_pinned_rule(engine: Engine) -> None:
     """Authority order (declared rules > agent): a pinned rule wins; the watch
     is never consulted at that point."""
@@ -1132,6 +1145,7 @@ def test_unattended_hook_not_consulted_when_pinned_rule(engine: Engine) -> None:
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_author_blind_out_of_grammar_delta_rejected_and_floor(engine: Engine) -> None:
     """A watch-authored delta outside the grammar is rejected (steering.rejected) and the
     run degrades to the floor — the watch's text takes the SAME fail-closed path as a user's."""
@@ -1289,6 +1303,7 @@ def test_fix1_after_extract_floor_pauses_moderate(
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_fix1_failed_component_fires_class9_at_boundary(engine: Engine) -> None:
     """(c) A failed discretionary component (extract) fires class 9
     (downstream_capability_reduced) at its boundary — proving the failed attempt's
@@ -1326,6 +1341,7 @@ def test_fix1_failed_component_fires_class9_at_boundary(engine: Engine) -> None:
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_fix1_unattended_fired_floor_triages_and_collates_without_pause(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -99,6 +99,7 @@ def _short(entry: dict[str, Any]) -> dict[str, Any]:
     return {**entry, "body": body}
 
 
+@pytest.mark.slow
 def test_every_request_matches_the_committed_capture(captured: list[dict[str, Any]]) -> None:
     committed = _load(RESPONSES)
     assert [_key(entry) for entry in captured] == [_key(entry) for entry in committed]

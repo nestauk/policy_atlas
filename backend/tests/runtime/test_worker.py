@@ -336,6 +336,7 @@ def test_child_walks_do_not_count_toward_the_ceiling(
         made.stop()
 
 
+@pytest.mark.slow
 def test_workers_claiming_at_once_never_pass_the_ceiling_or_share_a_run(
     engine: Engine, quiet_queue: list[uuid.UUID]
 ) -> None:

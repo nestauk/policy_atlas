@@ -83,6 +83,7 @@ def two_walks(engine: Engine) -> Iterator[tuple[uuid.UUID, uuid.UUID, uuid.UUID]
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_two_walk_rebuild_from_fresh_connection(
     engine: Engine, two_walks: tuple[uuid.UUID, uuid.UUID, uuid.UUID]
 ) -> None:

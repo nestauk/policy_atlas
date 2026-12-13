@@ -131,6 +131,7 @@ def _cleanup(engine: Engine, task_id: uuid.UUID) -> None:
         delete_task_data(conn, task_id)
 
 
+@pytest.mark.slow
 def test_a_new_event_reaches_a_stream_on_each_of_two_api_processes(
     engine: Engine, apis: tuple[list[int], Path]
 ) -> None:

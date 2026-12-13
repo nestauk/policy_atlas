@@ -288,6 +288,7 @@ def _walks(engine: Engine, task_id: uuid.UUID) -> list[Any]:
         )
 
 
+@pytest.mark.slow
 def test_start_drafts_a_task_without_a_graph_and_checks_one_with_a_graph(
     engine: Engine, cleanup: list[uuid.UUID], stub_walk: Any
 ) -> None:
@@ -438,6 +439,7 @@ def test_a_failed_draft_says_why_and_how_to_try_again(
     assert reply.endswith("Press “Draft the theory” to try again.")
 
 
+@pytest.mark.slow
 def test_a_failure_reason_is_plain_words() -> None:
     from policy_atlas.api.toc_start import failure_reason
 

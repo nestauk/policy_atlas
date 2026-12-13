@@ -139,6 +139,7 @@ async def _caught_up(stream: _SseStream) -> list[Any]:
     return await stream.collect_until(lambda item: item.comment == "replay.done")
 
 
+@pytest.mark.slow
 def test_a_new_event_reaches_a_stream_after_its_notice_and_nothing_is_read_between(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -467,6 +468,7 @@ def test_a_worker_whose_lease_was_taken_over_is_refused_a_tick_write(engine: Eng
             delete_task_data(conn, task_id)
 
 
+@pytest.mark.slow
 def test_no_notice_carries_content(engine: Engine) -> None:
     """Event and tick notices name ids only: no event payload, no tick text."""
     task_id, _ = _owned_seed(engine, f"owner-{uuid.uuid4()}")

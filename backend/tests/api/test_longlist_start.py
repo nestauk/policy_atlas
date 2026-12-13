@@ -638,6 +638,7 @@ def test_the_confirm_branch_ends_the_walk_and_closes_the_conversation(engine: En
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_the_card_opens_the_walk_without_waiting_and_stays_204(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -682,6 +683,7 @@ def test_the_card_opens_the_walk_without_waiting_and_stays_204(
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_the_card_opens_on_the_version_the_gate_confirmed(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -776,6 +778,7 @@ def test_the_gate_the_route_and_post_runs_racing_yield_one_walk(
 # --- unattended -------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_unattended_records_the_standing_default_and_opens_the_second_walk(
     engine: Engine,
 ) -> None:
@@ -903,6 +906,7 @@ def test_a_task_row_is_required(engine: Engine) -> None:
 # --- the longlist walk does not pause (D1) ------------------------------------
 
 
+@pytest.mark.slow
 def test_a_longlist_walk_never_parks_even_under_frequent(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -95,10 +95,11 @@ testpaths = ["tests"]
 # tasks 008/009/010. The test DB is postgres on localhost TCP; allow-hosts
 # covers loopback in both address families plus the unix-socket path.
 addopts = "-v --disable-socket --allow-hosts=127.0.0.1,::1,localhost --allow-unix-socket"
-# "slow": a test that is slow by nature and guards one mechanism (a whole chain
-# run again, two real server processes, a corpus parse). The fast gate leaves
-# these out; the full gate runs them.
-markers = ["slow: slow by nature; run by the full gate only"]
+# "slow": a test that takes 1 second or more on CI, or a round trip of an old
+# migration; scripts/mark_slow_tests.py picks them from measured CI times. The fast
+# gates (make test-fast, verify-fast, test-changed) leave these out; the full gate
+# (make test, make verify) runs them.
+markers = ["slow: 1 s or more on CI, or an old migration's round trip; full gate only"]
 
 [tool.mypy]
 python_version = "3.12"

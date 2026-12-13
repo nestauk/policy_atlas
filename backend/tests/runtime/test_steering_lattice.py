@@ -496,6 +496,7 @@ def test_p1_bundle_without_an_acquire_run_reports_absence_not_zeros(
     assert bundle["sample_titles"], "titles come from TSS and do not need the run id"
 
 
+@pytest.mark.slow
 def test_p1_bundle_is_empty_when_the_boundary_run_is_not_the_successful_acquire(
     engine: Engine,
 ) -> None:
@@ -763,6 +764,7 @@ def _pause_events(engine: Engine, task_id: uuid.UUID) -> list[dict[str, Any]]:
         ]
 
 
+@pytest.mark.slow
 def test_lattice_pause_events_carry_steer_point_options_triggers_and_bundle(
     engine: Engine,
 ) -> None:
@@ -817,6 +819,7 @@ def _minimal_run_steer_points(
     ]
 
 
+@pytest.mark.slow
 def test_minimal_deepening_selection_is_fired_only(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -854,6 +857,7 @@ def test_minimal_deepening_selection_pauses_when_fired(
 # --- Authority order: user answer beats a standing declared rule (review m1) -
 
 
+@pytest.mark.slow
 def test_user_answer_beats_standing_declared_rule(engine: Engine) -> None:
     """At an attended pause a live user answer applies; the standing
     steer_point_defaults rule for that point does not decide (Task 12 pins

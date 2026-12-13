@@ -142,6 +142,7 @@ def _children_of(first: Worker, monkeypatch: pytest.MonkeyPatch) -> dict[str, in
 
 @pytest.mark.usefixtures("quiet_queue")
 @pytest.mark.parametrize(("chain", "in_child"), [("evidence_search", False), ("longlist", True)])
+@pytest.mark.slow
 def test_a_run_whose_worker_is_told_to_stop_goes_back_whole_and_ends_as_one_never_stopped(
     engine: Engine,
     monkeypatch: pytest.MonkeyPatch,
@@ -209,6 +210,7 @@ def test_a_run_whose_worker_is_told_to_stop_goes_back_whole_and_ends_as_one_neve
 
 @pytest.mark.usefixtures("quiet_queue")
 @pytest.mark.parametrize("stops_in_step", [1, 4])
+@pytest.mark.slow
 def test_a_run_given_up_in_its_step_at_a_stop_is_taken_over_from_that_step_and_no_crash_counts(
     engine: Engine, monkeypatch: pytest.MonkeyPatch, cleanup: list[uuid.UUID], stops_in_step: int
 ) -> None:
@@ -341,6 +343,7 @@ def _until(holds: Any, deadline: float, why: str) -> None:
 
 
 @pytest.mark.usefixtures("quiet_queue")
+@pytest.mark.slow
 def test_a_stop_while_a_walk_waits_in_its_join_hands_the_run_back_before_the_children_end(
     engine: Engine, monkeypatch: pytest.MonkeyPatch, cleanup: list[uuid.UUID]
 ) -> None:

@@ -19,6 +19,8 @@ from policy_atlas.core.schema import app_user, feature_access, feature_default
 from tests.api.org_support import make_user
 from tests.conftest import _alembic_cfg
 
+pytestmark = pytest.mark.slow
+
 PRE_REVISION = "d4e7a2c9f1b6"
 REVISION = "4a1927bf42cf"
 _TABLES = {"feature_access", "feature_default"}

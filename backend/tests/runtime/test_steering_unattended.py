@@ -127,6 +127,7 @@ def test_option_binding_on_stop_rule_fails_closed() -> None:
 # --- Discretion path at the lattice boundaries ------------------------------
 
 
+@pytest.mark.slow
 def test_pinned_rule_applies_reselect_without_pause(engine: Engine) -> None:
     """A P3 standing rule (strongest_evidence + its delta) re-runs select in
     Unattended: both selection rows persist, the reference moves to the re-run,
@@ -259,6 +260,7 @@ def test_hard_stop_rule_aborts_and_cannot_be_overridden(engine: Engine) -> None:
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_unconfigured_default_proceeds_flags_loudest_and_evented(engine: Engine) -> None:
     """With no pinned rules the discretion floor proceeds at every always-on
     lattice boundary (P2/P3/P4): each emits unconfigured_default flags + a
@@ -314,6 +316,7 @@ def test_unconfigured_default_proceeds_flags_loudest_and_evented(engine: Engine)
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_fired_triggers_ride_the_standing_decision_payload(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -352,6 +355,7 @@ def test_fired_triggers_ride_the_standing_decision_payload(
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_discretion_hook_only_consulted_when_no_pinned_rule(engine: Engine) -> None:
     """Authority order (declared rules > agent): the injected hook is
     consulted at a boundary only when no pinned rule exists. With rules for every
@@ -398,6 +402,7 @@ def test_discretion_hook_only_consulted_when_no_pinned_rule(engine: Engine) -> N
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_discretion_hook_consulted_without_rules(engine: Engine) -> None:
     """The control for the authority test: with no rules the hook IS consulted at
     the always-on lattice boundaries."""

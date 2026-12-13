@@ -160,10 +160,10 @@ and adversarial review see both.
 
 Routing is not re-decided mid-build.
 
-**Gate consolidation is a plan-time decision.** The plan marks which boundaries run full
-`make verify` and which `make verify-fast`. Adjacent low-risk phases (new files, no schema
-or reader contact) may share one full-verify gate, argued in the plan. The mandatory
-classes (build-open baseline · schema/ingest-adjacent phases · step-6 exit) are never skipped.
+**The gate map is a plan-time decision**, under the tiered commit gate (task-cycle-build
+§ Step 5). The plan marks the boundaries that run full `make verify`: each join of
+parallel lanes and the step-6 exit, never a lane. Every other boundary, and every lane,
+gates with `make test-changed`, plus the frontend or infra check when it changes those.
 
 **Plan-stage adversarial review** (Tier 3+; Tier 2 on demand: a loose contract, a
 surprising plan, a 🟡/❓ spec area), before the 🛑: a **read-only** `codex-rescue` brief on

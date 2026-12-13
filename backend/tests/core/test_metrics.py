@@ -136,6 +136,7 @@ def _one_stub_run(
 
 
 @pytest.mark.usefixtures("emf_on")
+@pytest.mark.slow
 def test_a_queued_stub_run_publishes_every_run_metric(
     engine: Engine, capsys: pytest.CaptureFixture[str]
 ) -> None:

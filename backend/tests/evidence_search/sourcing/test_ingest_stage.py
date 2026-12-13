@@ -331,6 +331,7 @@ def _run_together(calls: Sequence[Any]) -> list[Any]:
     return results
 
 
+@pytest.mark.slow
 def test_two_connections_race_on_the_same_store_key(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -370,6 +371,7 @@ def test_two_connections_race_on_the_same_store_key(
         _cleanup(engine, [task_a, task_b], [body])
 
 
+@pytest.mark.slow
 def test_two_connections_race_on_the_same_link_row(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -477,6 +479,7 @@ def test_a_dead_runs_delivery_cannot_write_into_the_run_that_queued_the_row_agai
         _cleanup(engine, [task_id], [body])
 
 
+@pytest.mark.slow
 def test_a_store_hit_pruned_under_the_link_write_is_parsed_afresh(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -632,6 +635,7 @@ def _plain_parse_slowly(body: bytes, content_type: str, thin_min: int) -> dict[s
     return _plain_parse(body, content_type, thin_min)
 
 
+@pytest.mark.slow
 def test_connection_count_stays_within_the_pool_during_a_4_worker_run(engine: Engine) -> None:
     """Each worker thread holds at most one connection at a time: a 4-worker run
     on its own engine (pool 5, no overflow: the component connection plus one per
@@ -798,6 +802,7 @@ def test_deadline_marks_the_rest_not_ready_and_a_refused_send_send_failed(
     ]
 
 
+@pytest.mark.slow
 def test_all_done_early_stops_without_waiting(conn: Connection) -> None:
     task_id, run_id, scope_id, fetcher = _seed_docs(conn, 3)
     queue = _FakeQueue(conn, fetcher, ingest_first=3)
@@ -1116,6 +1121,7 @@ def _embedded_chunk_count(engine: Engine, task_id: uuid.UUID) -> tuple[int, int]
     return int(chunks), int(with_vector)
 
 
+@pytest.mark.slow
 def test_queued_all_done_early_stops_at_once_and_embeds_on_its_own_thread(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1158,6 +1164,7 @@ def test_queued_all_done_early_stops_at_once_and_embeds_on_its_own_thread(
         _cleanup(engine, [task_id, other_task], bodies)
 
 
+@pytest.mark.slow
 def test_queued_some_late_the_deadline_closes_them_and_the_late_write_changes_nothing(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

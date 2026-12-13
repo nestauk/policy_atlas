@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pymupdf
+import pytest
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.routers.toc import check_status, toc_graph_out
@@ -306,6 +307,7 @@ def test_a_route_brings_a_shared_box_along_and_rejecting_leaves_it_for_the_other
     assert _route_edits(ops, "r1", accept=False) == [1, 2]
 
 
+@pytest.mark.slow
 def test_a_theory_drawn_on_the_canvas_is_kept_and_the_draft_suggests_the_rest(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:

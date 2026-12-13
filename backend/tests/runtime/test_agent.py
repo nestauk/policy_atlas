@@ -102,6 +102,7 @@ def _printed(console: ScriptedConsole, needle: str) -> bool:
     return any(needle in line for line in console.output)
 
 
+@pytest.mark.slow
 def test_full_stub_end_to_end_mints_artefact(engine: Engine) -> None:
     """Intent -> pick suggestion 1 -> approve -> a full stub run mints an artefact."""
     result = None
@@ -339,6 +340,7 @@ class _UnattendedTaskAgent:
         )
 
 
+@pytest.mark.slow
 def test_unattended_run_never_pauses(engine: Engine) -> None:
     """An unattended plan runs end-to-end with UnattendedIO and never pauses."""
     result = None
@@ -685,6 +687,7 @@ def test_authored_options_rendered_and_pickable() -> None:
     assert _printed(console, "population splits the corpus more usefully here")
 
 
+@pytest.mark.slow
 def test_mode_labels_appear_in_the_plan_render(engine: Engine) -> None:
     """All four delegation-posture labels are shown at the plan-approval surface."""
     result = None
@@ -749,6 +752,7 @@ _GROUP_FACET_FRAGMENT = _frag(
 )
 
 
+@pytest.mark.slow
 def test_free_text_refusal_re_presents_the_menu(engine: Engine) -> None:
     """Free text the (default refuse-all) router cannot compile prints an honest
     re-presentation note; the user then continues from the canonical menu."""
@@ -782,6 +786,7 @@ def test_free_text_refusal_re_presents_the_menu(engine: Engine) -> None:
         _cleanup(engine, result.task_id if result else None)
 
 
+@pytest.mark.slow
 def test_confirmed_free_text_steer_applies_in_a_full_run(engine: Engine) -> None:
     """Extend the full-stub e2e: a free-text steer at the first pause compiles to a
     pending group adjustment, is confirmed (y), applies, and the run still mints an
@@ -898,6 +903,7 @@ class _StandingInstructionsTaskAgent:
         )
 
 
+@pytest.mark.slow
 def test_standing_instructions_authoring_flow_two_points(engine: Engine) -> None:
     """A multi-turn unattended plan authors standing defaults for two steer points
     (one bare proceed_flag, one option_id+delta) that round-trip into the plan."""

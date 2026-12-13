@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from tests.conftest import _alembic_cfg
 
 
+@pytest.mark.slow
 def test_065_round_trip_restores_the_fresh_upgrade_schema(engine: Engine) -> None:
     """Upgrade, step down to before 065 (both its revisions), and upgrade to the same catalog."""
     cfg = _alembic_cfg()

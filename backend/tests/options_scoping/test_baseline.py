@@ -1732,6 +1732,7 @@ def test_an_analyst_that_reaches_the_tool_call_limit_still_returns_a_paper_marke
     assert finals == [None, None, None, ANALYST_LAST_TURN]
 
 
+@pytest.mark.slow
 def test_a_stored_paper_whose_tool_calls_ran_out_ends_with_the_line_that_says_so(
     conn: Connection,
 ) -> None:

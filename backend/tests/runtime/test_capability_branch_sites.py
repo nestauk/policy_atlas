@@ -14,6 +14,8 @@ import ast
 from collections import Counter
 from pathlib import Path
 
+import pytest
+
 _SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "policy_atlas"
 
 #: Names and literals whose comparison is a branch on the kind of task or walk.
@@ -140,6 +142,7 @@ def _sites(source: str) -> Counter[str]:
     return found
 
 
+@pytest.mark.slow
 def test_every_capability_branch_has_a_reviewed_theory_of_change_decision() -> None:
     found: dict[tuple[str, str], int] = {}
     for path in sorted(_SRC_ROOT.rglob("*.py")):

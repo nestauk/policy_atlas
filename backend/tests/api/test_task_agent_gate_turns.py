@@ -487,6 +487,7 @@ def test_a_decision_in_words_lands_in_the_check_in_transaction(
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_a_confirm_whose_longlist_did_not_open_says_so(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -586,6 +587,7 @@ def test_one_decision_survives_a_race_between_the_chat_and_the_card(
 # --- change the plan: one turn, two commits (X6) -----------------------------
 
 
+@pytest.mark.slow
 def test_change_the_plan_with_an_instruction_ends_the_walk_and_replans(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -724,6 +726,7 @@ def test_a_replayed_gate_turn_returns_its_stored_projection(
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_a_failure_after_the_decision_leaves_it_durable_and_the_retry_replans(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -782,6 +785,7 @@ def test_a_failure_after_the_decision_leaves_it_durable_and_the_retry_replans(
 # --- the two actions the plan document then offers (C1, C3) ------------------
 
 
+@pytest.mark.slow
 def test_rebuilding_after_a_change_runs_the_new_version(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -826,6 +830,7 @@ def test_rebuilding_after_a_change_runs_the_new_version(
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_confirming_without_rebuilding_records_both_versions(
     engine: Engine, tmp_path: Path
 ) -> None:

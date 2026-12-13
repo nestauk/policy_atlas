@@ -360,6 +360,7 @@ def _slow_parse(body: bytes, content_type: str, thin_min: int) -> dict[str, Any]
     return {"status": "ok", "chunks": [], "parse_profile": "x", "segmentation_policy": "y"}
 
 
+@pytest.mark.slow
 def test_parse_timeout_terminates_worker_and_run_completes(conn: Connection) -> None:
     """A hung parse is genuinely terminated (finding 6): the run finishes with
     parse_failed/timeout well inside the double's sleep, leaving no live worker.
@@ -463,6 +464,7 @@ def _in_process_and_in_workers(
     return in_process, in_workers
 
 
+@pytest.mark.slow
 def test_parse_worker_output_is_identical_to_the_in_process_parse() -> None:
     """A parse in its own worker process gives exactly the in-process result, on
     the light corpus's two-page cuts of the pinned documents."""
@@ -484,6 +486,7 @@ def test_parse_worker_output_on_the_whole_pinned_documents_matches_the_digest() 
     assert _results_digest(in_process) == _BYTE_IDENTITY_DIGEST
 
 
+@pytest.mark.slow
 def test_hung_parse_does_not_hold_back_a_concurrent_one(tmp_path: Path) -> None:
     """Each parse is its own process: a parse started beside one that is stuck
     returns its result while the stuck one is still running, and no process is
@@ -556,6 +559,7 @@ def test_local_queue_raises_a_handler_error_after_the_rest_finish() -> None:
     assert sorted(handled) == ["a", "b", "c"]
 
 
+@pytest.mark.slow
 def test_document_log_carries_fetch_and_parse_timings(conn: Connection) -> None:
     """Task 057 (replaces the per-round ``ingest.batch_handover`` line, whose rounds
     are gone): each document's outcome line carries its fetch and parse seconds."""
@@ -727,6 +731,7 @@ def _deny_network_socket(family: int = -1, *args: Any, **kwargs: Any) -> Any:
     raise AssertionError("network socket creation attempted in the ingest parent")
 
 
+@pytest.mark.slow
 def test_zero_egress_socket_deny(conn: Connection, monkeypatch: pytest.MonkeyPatch) -> None:
     """A fixture ingest with socket creation blocked completes green
     (adversarial finding 5) — the zero-egress claim proven at runtime, in the
@@ -884,6 +889,7 @@ def test_escaped_fetcher_raise_is_reason_coded_per_link(conn: Connection) -> Non
     assert "SECRET" not in repr(logs)
 
 
+@pytest.mark.slow
 def test_discovery_extends_cascade_to_discovered_pdf(conn: Connection) -> None:
     task_id, run_id = seed_task_and_run(conn)
     scope_id = seed_scope(conn, task_id)
@@ -951,6 +957,7 @@ def test_discovery_extends_cascade_to_discovered_pdf(conn: Connection) -> None:
     assert "https://cdn.example.org/report.pdf" in rendered
 
 
+@pytest.mark.slow
 def test_release_body_called_for_parse_and_preparse_reject(
     conn: Connection,
     monkeypatch: pytest.MonkeyPatch,
@@ -1641,6 +1648,7 @@ def test_a_rerun_queues_a_document_whose_europe_pmc_fetch_gave_nothing(
     ).scalar_one() == run_id_2
 
 
+@pytest.mark.slow
 def test_harness_roundtrip_and_events(conn: Connection) -> None:
     task_id, run_id, scope_id = seed_small_corpus(conn)
     ingest_run_id = seed_run(conn, task_id)

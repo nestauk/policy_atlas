@@ -416,6 +416,7 @@ def test_skip_emits_component_skipped_with_reason_and_resolved_run(
 # --- Reselect (replacement re-run) ---------------------------------------
 
 
+@pytest.mark.slow
 def test_reselect_decision_stamps_replacement_and_pairs_with_plan_version(
     engine: Engine,
 ) -> None:

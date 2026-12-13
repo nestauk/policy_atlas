@@ -288,6 +288,7 @@ def test_a_resumed_run_on_a_second_worker_continues_the_same_trace(both: _Both) 
     assert {s.context.trace_id for s in both.langfuse_spans()} == {run_id.int}
 
 
+@pytest.mark.slow
 def test_a_queued_run_is_one_trace_whose_root_is_the_run_and_whose_children_are_its_steps(
     engine: Engine, spans: InMemorySpanExporter
 ) -> None:
@@ -561,6 +562,7 @@ class _Hanging(SpanExporter):
         pass
 
 
+@pytest.mark.slow
 def test_a_cloudwatch_agent_that_hangs_at_the_stop_costs_langfuse_no_span_and_no_score(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

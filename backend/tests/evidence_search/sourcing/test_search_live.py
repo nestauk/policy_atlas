@@ -304,6 +304,7 @@ def _real_shaped_page(page_id: int) -> dict[str, Any]:
     return {"meta": {"count": 50}, "results": results}
 
 
+@pytest.mark.slow
 def test_search_cache_stays_within_its_byte_bound(monkeypatch: pytest.MonkeyPatch) -> None:
     bound = 4 * 1024 * 1024
     monkeypatch.setattr(search_live, "_SEARCH_CACHE_MAX_BYTES", bound)

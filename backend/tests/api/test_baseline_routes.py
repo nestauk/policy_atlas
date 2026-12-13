@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
 from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
@@ -286,6 +287,7 @@ def test_the_basis_counts_first_reads_stored_under_an_earlier_walk(
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_the_read_returns_the_stored_search_plan_and_null_without_one(
     engine: Engine, tmp_path: Path
 ) -> None:

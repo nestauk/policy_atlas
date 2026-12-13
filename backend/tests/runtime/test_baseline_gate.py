@@ -365,6 +365,7 @@ def test_the_gate_does_not_pause_over_a_failed_baseline_writer(
 # --- the Evidence search walk is untouched ----------------------------------
 
 
+@pytest.mark.slow
 def test_an_evidence_search_walk_pauses_generically_after_synthesise(engine: Engine) -> None:
     """A2: frequent still pauses after synthesise, and never names the gate."""
     task_id: uuid.UUID | None = None

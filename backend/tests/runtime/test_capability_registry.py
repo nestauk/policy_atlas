@@ -217,6 +217,7 @@ def _direct_calls(tree: ast.AST) -> set[str]:
     return found
 
 
+@pytest.mark.slow
 def test_no_module_validates_or_composes_a_plan_outside_the_registry() -> None:
     offenders: dict[str, set[str]] = {}
     for path in sorted(_SRC_ROOT.rglob("*.py")):

@@ -14,6 +14,8 @@ from policy_atlas.core.schema import model_job
 from tests.conftest import _alembic_cfg
 from tests.helpers import delete_task_data, seed_task_and_run
 
+pytestmark = pytest.mark.slow
+
 _PARENT = "ad1f84ef6d8b"
 
 

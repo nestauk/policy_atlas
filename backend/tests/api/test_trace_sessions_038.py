@@ -173,6 +173,7 @@ def test_chat_component_span_session_is_task_id_and_metadata_carries_conversatio
     }
 
 
+@pytest.mark.slow
 def test_run_start_and_steering_continuation_session_is_task_id(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

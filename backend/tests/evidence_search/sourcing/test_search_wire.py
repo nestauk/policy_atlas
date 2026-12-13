@@ -134,6 +134,7 @@ def test_openalex_fetch_citing_wire_shape_and_bounds() -> None:
         backend.fetch_citing(["W1"], page=0)
 
 
+@pytest.mark.slow
 def test_overton_fetch_by_id_wire_shape_and_mismatch(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("POLICY_ATLAS_SEARCH_CACHE_TTL_S", "0")
     fetch = ScriptedFetch(
@@ -157,6 +158,7 @@ def test_overton_fetch_by_id_wire_shape_and_mismatch(monkeypatch: pytest.MonkeyP
         backend.fetch_by_id("not valid")
 
 
+@pytest.mark.slow
 def test_overton_relevance_sort_is_protected_and_counts_pages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -318,6 +320,7 @@ def test_rate_limit_pauses_coalesce(monkeypatch: pytest.MonkeyPatch) -> None:
     assert next_admission == pytest.approx(100.0 + search_live.RATE_LIMIT_PAUSE_S)
 
 
+@pytest.mark.slow
 def test_new_transport_calls_redact_keys_and_urls() -> None:
     def fail(_url: str, _params: dict[str, str]) -> dict[str, Any]:
         raise search_live.SearchTransportError(400, "secret.example")

@@ -343,6 +343,7 @@ def test_the_migration_round_trip(engine: Engine) -> None:
     assert "trace_id" in {col["name"] for col in inspector.get_columns("runs")}
 
 
+@pytest.mark.slow
 def test_the_follow_up_migration_keeps_the_earlier_rows(engine: Engine) -> None:
     """Down: a row with a new value goes and an earlier row stays. Up: new values are accepted."""
     theory_answer: dict[str, Any] = {
@@ -386,6 +387,7 @@ def test_the_follow_up_migration_keeps_the_earlier_rows(engine: Engine) -> None:
         )
 
 
+@pytest.mark.slow
 def test_the_output_ratings_migration_keeps_the_earlier_rows(engine: Engine) -> None:
     """Down: a row with a new value goes and an earlier row stays. Up: new values are accepted."""
     finding_rating: dict[str, Any] = {

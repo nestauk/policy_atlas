@@ -12,7 +12,7 @@
     "build": "tsc -b && vite build",
     "build:ops": "tsc -b && vite build --config vite.ops.config.ts",
     "typecheck": "tsc -b --noEmit",
-    "lint": "eslint .",
+    "lint": "eslint --cache --cache-location node_modules/.cache/eslint/ .",
     "test": "vitest run",
     "e2e": "playwright test",
     "gen": "openapi-typescript openapi.json -o src/api/gen/types.ts",

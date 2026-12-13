@@ -22,6 +22,7 @@ from tests.runtime.test_steering import _insert_plan_row
 _IDS = ("capability_run_id", "task_id", "walk_id", "step")
 
 
+@pytest.mark.slow
 def test_a_runs_step_lines_carry_its_ids_and_a_line_after_it_carries_none(
     engine: Engine,
 ) -> None:
@@ -111,6 +112,7 @@ def test_every_line_names_the_release_environment_and_service(
     assert f'"{field}": "x-7"' in capsys.readouterr().out
 
 
+@pytest.mark.slow
 def test_the_lines_that_start_and_end_a_run_name_the_run_task_user_capability_and_entry_point(
     engine: Engine,
 ) -> None:

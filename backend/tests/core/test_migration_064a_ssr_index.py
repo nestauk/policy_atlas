@@ -7,11 +7,14 @@ Both tests move the shared worker database, so they always leave it at head.
 
 from __future__ import annotations
 
+import pytest
 from alembic import command
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 
 from tests.conftest import _alembic_cfg
+
+pytestmark = pytest.mark.slow
 
 PRE_REVISION = "f5a1c8e93b27"
 REVISION = "b1e7c3a9d5f2"

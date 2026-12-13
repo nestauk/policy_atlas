@@ -392,6 +392,7 @@ def _assert_parity(
     assert expected_bytes == actual_bytes
 
 
+@pytest.mark.slow
 def test_parked_continue_rebuilds_the_runner_state_from_durable_rows(engine: Engine) -> None:
     """A parked walk resumes with the same component outcomes as an unbroken walk."""
     parked_task_id: uuid.UUID | None = None
@@ -483,6 +484,7 @@ def test_parked_continue_rebuilds_the_runner_state_from_durable_rows(engine: Eng
         _cleanup(engine, unbroken_task_id)
 
 
+@pytest.mark.slow
 def test_before_boundary_park_continue_runs_the_pending_component(engine: Engine) -> None:
     """A decided parked before-boundary is not presented again on continuation."""
     task_id: uuid.UUID | None = None
@@ -544,6 +546,7 @@ def test_before_boundary_park_continue_runs_the_pending_component(engine: Engine
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_after_boundary_park_continue_evaluates_the_next_before_boundary(
     engine: Engine,
 ) -> None:
@@ -600,6 +603,7 @@ def test_after_boundary_park_continue_evaluates_the_next_before_boundary(
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_class9_sees_failed_replacement_rerun_from_runner_attempted_map(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -673,6 +677,7 @@ def test_class9_sees_failed_replacement_rerun_from_runner_attempted_map(
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_class9_sees_failed_segment_rewalk_from_runner_attempted_map(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -729,6 +734,7 @@ def test_class9_sees_failed_segment_rewalk_from_runner_attempted_map(
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_segment_reentry_parity_reparks_at_the_represented_boundary(engine: Engine) -> None:
     """G3 parity: additive resume re-walks and parks at its one re-presentation."""
     parked_task_id: uuid.UUID | None = None
@@ -814,6 +820,7 @@ def test_segment_reentry_parity_reparks_at_the_represented_boundary(engine: Engi
         _cleanup(engine, unbroken_task_id)
 
 
+@pytest.mark.slow
 def test_adjust_answer_parity_reads_the_amended_plan(engine: Engine) -> None:
     """An adjust persisted at the parked answer is read as the next plan version."""
     parked_task_id: uuid.UUID | None = None
@@ -986,6 +993,7 @@ def test_freetext_multifragment_overlay_parity_replays_compiled_deltas(engine: E
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_failed_then_successful_rerun_parity_clears_stale_discretion_block(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

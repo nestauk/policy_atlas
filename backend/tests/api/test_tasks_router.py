@@ -521,6 +521,7 @@ def test_a_task_list_page_reads_in_the_same_number_of_statements_whatever_its_si
         assert page_cost(5) == page_cost(20)
 
 
+@pytest.mark.slow
 def test_archive_waits_for_a_start_holding_the_task_then_refuses_its_run(
     engine: Engine, tmp_path: Path
 ) -> None:

@@ -47,6 +47,7 @@ def test_a_second_active_parentless_walk_is_refused_but_a_child_and_an_ended_wal
             seed_walk(conn, task_id, status=status)
 
 
+@pytest.mark.slow
 def test_the_upgrade_ends_all_but_the_newest_active_walk_of_a_task(engine: Engine) -> None:
     cfg = _alembic_cfg()
     command.downgrade(cfg, _PARENT)
@@ -106,6 +107,7 @@ def _triggers(conn: Connection) -> set[str]:
     )
 
 
+@pytest.mark.slow
 def test_the_round_trip_drops_everything_and_ends_queued_walks(engine: Engine) -> None:
     cfg = _alembic_cfg()
     task_ids: list[uuid.UUID] = []
@@ -159,6 +161,7 @@ def _notices(listener: psycopg.Connection) -> list[dict[str, object]]:
     ]
 
 
+@pytest.mark.slow
 def test_a_task_access_change_sends_a_notice_and_a_rename_does_not(
     engine: Engine, listener: psycopg.Connection
 ) -> None:
@@ -177,6 +180,7 @@ def test_a_task_access_change_sends_a_notice_and_a_rename_does_not(
             delete_task_data(conn, task_id)
 
 
+@pytest.mark.slow
 def test_a_person_access_change_sends_a_notice_and_a_name_change_does_not(
     engine: Engine, listener: psycopg.Connection
 ) -> None:

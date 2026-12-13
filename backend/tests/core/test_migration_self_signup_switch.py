@@ -19,6 +19,8 @@ from policy_atlas.core.schema import organisation_domain
 from tests.api.org_support import make_org
 from tests.conftest import _alembic_cfg
 
+pytestmark = pytest.mark.slow
+
 PRE_REVISION = "e7b3a9c5d1f2"
 REVISION = "a9d2c4e6f8b1"
 
