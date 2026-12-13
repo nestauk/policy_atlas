@@ -282,8 +282,10 @@ font-guard:
 
 # The frontend gate lane: typecheck · lint · vitest · build.
 # Requires frontend/node_modules (make frontend-install).
+# The build step calls the bundler directly: `pnpm build` would type-check a
+# second time, and the first step already did. Deploys still run `pnpm build`.
 frontend-verify:
-	cd frontend && pnpm typecheck && pnpm lint && pnpm test && pnpm build
+	cd frontend && pnpm typecheck && pnpm lint && pnpm test && pnpm exec vite build
 
 # The quick frontend check for a commit between polish rounds: type check, lint and
 # unit tests, without the production build. `make verify-fast` covers the backend
