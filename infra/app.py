@@ -147,6 +147,11 @@ if stage == "all":
         name_prefix=name_prefix,
     )
 
+    # The network stack makes the alarm topic and stores its address in Parameter
+    # Store; the database and app stacks read that value when they deploy. Nothing
+    # in the templates links them (no cross-stack reference), so say the order.
+    database_stack.add_dependency(network_stack)
+
     pa_env = Environment(
         account=account,
         region=pa_config['aws_region']
@@ -186,6 +191,7 @@ if stage == "all":
         lease_seconds=pa_config["policy_atlas_config"]["backend"].get("limits", {}).get("lease_seconds"),
         env=pa_env,
     )
+    app_stack.add_dependency(network_stack)
     migrate_stack.add_dependency(app_stack)
 
     # Only where the config names the callers (staging): see the stack's docstring.

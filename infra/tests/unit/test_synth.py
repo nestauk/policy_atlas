@@ -1979,3 +1979,22 @@ def test_firewall_covers_the_api_and_ops_hosts_and_metabase_where_it_is_deployed
     assert _firewall_hosts(ENFORCE_APP_TEMPLATE) == [
         "api.v3.policyatlas.uk", "ops.v3.policyatlas.uk",
     ]
+
+
+def test_the_stacks_that_read_the_alarm_topic_deploy_after_the_network_stack(tmp_path):
+    # The real app (infra/app.py) for production: the database and app stacks
+    # read the alarm topic's Parameter Store value, which the network stack writes.
+    import os
+    import subprocess
+    import sys
+
+    out = tmp_path / "cdk.out"
+    env = {**os.environ, "CDK_DEFAULT_ACCOUNT": "111111111111", "CDK_OUTDIR": str(out),
+           "JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION": "1"}
+    context = {"env_name": "prod", "stage": "all", "ops_allowlist_size": "1", "metabase_allowlist_size": "1"}
+    env["CDK_CONTEXT_JSON"] = json.dumps(context)
+    subprocess.run([sys.executable, "app.py"], cwd=Path(__file__).resolve().parents[2], env=env, check=True,
+                   capture_output=True)
+    artifacts = json.loads((out / "manifest.json").read_text())["artifacts"]
+    for stack in ("PaV3DatabaseStack", "PaV3AppStack"):
+        assert "PaV3NetworkStack" in artifacts[stack].get("dependencies", []), stack
