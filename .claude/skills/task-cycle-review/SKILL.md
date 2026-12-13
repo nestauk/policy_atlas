@@ -47,7 +47,9 @@ adjudicated, findings recorded, rubric item 8 holds".
 
 Read `rubric.md`, `verification.md` **including § Review handoff, the flagged deviations and
 Known unverified items** (step-7 work items, not background), and `git diff dev...HEAD`.
-Confirm `make verify` is green before any lane runs.
+Confirm `make verify` is green before any lane runs: the step-6 exit gate counts when
+nothing a suite reads changed since (task-cycle-build § Step 5, "a tree is gated once").
+Reviewers and fix agents never run a full suite.
 
 ## Step 7 — Review stack
 
@@ -116,7 +118,8 @@ as fixes · stub returns where logic was required · comment deletion as a fix. 
 no fix made in this phase introduced one.
 
 **Adjudication.** For each finding: adopt, decline with a recorded reason, or defer to
-`docs/deferred.md` with a note. Apply fixes, re-run `make verify`, record what each lane
+`docs/deferred.md` with a note. Apply fixes, gate each fix round with the changed-area checks and run full `make verify`
+once after the last round, record what each lane
 caught in § Review findings. Note convergent findings across families (high confidence)
 and findings unique to one lane (they justify the lane). The review, not the agent that
 changed it, confirms that a removed or replaced test left its behaviour covered.

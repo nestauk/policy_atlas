@@ -131,9 +131,8 @@ verify:
 	$(MAKE) lint
 	$(MAKE) build
 
-# Intermediate phase-commit gate (011 retro): test-fast + typecheck + lint.
-# Full `make verify` remains mandatory at the build-open baseline, any phase
-# touching schema or ingest-adjacent code, and the step-6 exit.
+# The whole fast backend gate: test-fast + typecheck + lint. `make test-changed` is
+# the quicker gate for a commit; `make verify` is the full one.
 verify-fast:
 	@if ! docker compose exec db pg_isready -U policy_atlas -q 2>/dev/null; then \
 		if ! docker compose -f ../docker-compose.yml exec db pg_isready -U policy_atlas -q 2>/dev/null; then \

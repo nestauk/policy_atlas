@@ -195,8 +195,9 @@ Enforced by a tool:
 
 - A **protected `dev` branch** on GitHub: a merge needs a PR, force-push is blocked, deletion is
   restricted.
-- **CI** ([.github/workflows/verify.yml](../../.github/workflows/verify.yml)) runs `make verify`
-  on every PR. The `verify` job is a required check in the `dev` ruleset.
+- **CI** ([.github/workflows/verify.yml](../../.github/workflows/verify.yml)) runs the checks
+  of `make verify` on every PR, as jobs side by side. The `verify` job is a required check in
+  the `dev` ruleset.
 - Checks inside `make verify`:
   - `drift-check`: generated API files match the backend contract;
   - `prompt-guard`: prompt text matches its pinned hash;
@@ -230,17 +231,23 @@ or model providers. Agent and developer network use is not gated.
   - `audit-paths`, `prompt-guard`, `font-guard`, `drift-check`;
   - `frontend-verify` (type check, lint, unit tests, build).
 - **`make verify-fast`** covers the backend only: `test-fast` (the backend tests not marked
-  `slow`), `typecheck`, `lint`, then `eval-check`.
+  `slow`: a test of 1 second or more on CI, or an old-migration round trip), `typecheck`,
+  `lint`, then `eval-check`.
+- **`make test-changed`** (`BASE=<git ref>`, default `origin/dev`): the fast backend tests of
+  the areas the branch changed, then `typecheck` and `lint`. It prints its choice. Shared
+  code, and any path that `scripts/test_areas.tsv` does not list, runs the whole fast suite.
+  That table records what each suite reads outside its own folder; `scripts/test_reads.py`
+  makes it.
 - **`make frontend-verify-fast`**: frontend type check, lint and unit tests, without the
   production build.
 - **Which check gates which commit** (rule in `task-cycle-build` § Step 5):
-  - full `make verify` at the build-open baseline, at any phase that touches schema or ingest
-    code, and at the step-6 exit;
-  - `make verify-fast` for other intermediate commits;
-  - `make frontend-verify-fast` (with `make verify-fast`) for frontend polish commits.
+  - an intermediate commit gates what it changed: `make test-changed` for backend files,
+    `make frontend-verify-fast` for frontend files, `make -C infra test` for `infra/`;
+  - full `make verify` at each join of parallel lanes and at the step-6 exit, one full suite
+    at a time on a machine;
+  - a tree already gated green is not gated again.
 
-  Never commit on a red check. The plan's gate map may merge adjacent low-risk phases into one
-  full-verify checkpoint. The contract sets the scope of the live check (default: the changed
+  Never commit on a red check. The contract sets the scope of the live check (default: the changed
   surfaces and one cheap full-chain run).
 - **`/goal`**: a goal-conditioned run, only when the stop condition is objective (`make verify`
   green, a named test passing). A separate checker model grades completion, so the maker does not
