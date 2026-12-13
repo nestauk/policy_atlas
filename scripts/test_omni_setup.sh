@@ -15,6 +15,8 @@ aws() {
     echo "$1 $2" >>"$STUB_LOG"
     case "$1 $2" in
         "sts get-caller-identity") echo "123456789012" ;;
+        "iam list-account-aliases") echo "None" ;;
+        "ecs describe-task-definition") echo "${STUB_DEPLOYED_FOR:-staging}" ;;
         "xray get-trace-segment-destination") echo "XRay" ;;
         "xray get-indexing-rules") echo "None" ;;
         "logs describe-resource-policies") echo "" ;;
@@ -45,7 +47,15 @@ fi
 ! grep -Eq "$writes" "$STUB_LOG" || fail "a refused --apply changed something"
 
 : >"$STUB_LOG"
+if STUB_DEPLOYED_FOR=prod bash "$setup_script" --apply staging <<<"staging" >/dev/null 2>&1; then
+    fail "--apply went on in an account deployed for another environment"
+fi
+! grep -Eq "$writes" "$STUB_LOG" || fail "an account of another environment was changed"
+
+: >"$STUB_LOG"
 output="$(bash "$setup_script" --apply staging <<<"staging" 2>&1)"
+grep -q "account ending 9012, deployed for the environment 'staging'" <<<"$output" \
+    || fail "the account was not named before the question"
 expected="logs put-resource-policy
 xray update-trace-segment-destination
 xray update-indexing-rule

@@ -301,9 +301,15 @@ class PolicyAtlasStack(Stack):
             # START, not HEALTHY: the agent image has no health check.
             app_container.add_container_dependencies(ecs.ContainerDependency(
                 container=agent, condition=ecs.ContainerDependencyCondition.START))
-            # The agent's managed policy: traces (X-Ray) and metrics (CloudWatch).
+            # Least privilege for what the agent sends with the task role: traces
+            # (X-Ray's five write actions) and the span metrics, which AWS's
+            # OpenTelemetry metrics page names as cloudwatch:PutMetricData. Not
+            # CloudWatchAgentServerPolicy: it adds log, EC2 and Parameter Store
+            # rights the app does not need.
             task_def.task_role.add_managed_policy(
-                iam.ManagedPolicy.from_aws_managed_policy_name("CloudWatchAgentServerPolicy"))
+                iam.ManagedPolicy.from_aws_managed_policy_name("AWSXrayWriteOnlyAccess"))
+            task_def.task_role.add_to_principal_policy(iam.PolicyStatement(
+                actions=["cloudwatch:PutMetricData"], resources=["*"]))
 
         limits = be_config.get("limits", {})
         unknown_limits = set(limits) - LIMIT_SETTINGS

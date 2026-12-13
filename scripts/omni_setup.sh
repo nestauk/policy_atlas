@@ -15,7 +15,9 @@
 # the person to type the environment's name first, and refuses on any other answer.
 # Steps follow https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Enable-TransactionSearch.html
 # and https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/omni-send-telemetry.html
-# The account id is used, never printed: AWS error text is printed with it masked.
+# Before --apply asks, it names the account (its alias, or the last four digits of its id)
+# and the environment its API service was deployed for, and refuses when that is not the
+# environment given. The full account id is never printed: AWS error text is masked.
 
 set -euo pipefail
 
@@ -82,6 +84,12 @@ spans_retention() {
 dataset_count() {
     call observabilityadmin list-dataset-integrations \
         --query 'length(DatasetIntegrationSummaries)' --output text
+}
+# The environment the account's API service was deployed for (its task definition's
+# LANGFUSE_TRACING_ENVIRONMENT, the stack's environment name).
+account_environment() {
+    call ecs describe-task-definition --task-definition policy-atlas-v3-api --output text \
+        --query "taskDefinition.containerDefinitions[?name=='policy-atlas-backend-container'] | [0].environment[?name=='LANGFUSE_TRACING_ENVIRONMENT'].value | [0]"
 }
 same_percent() { awk -v a="$1" -v b="$INDEX_PERCENT" 'BEGIN { exit !(a + 0 == b + 0) }'; }
 
@@ -195,8 +203,22 @@ JSON
 
 print_state
 if (( apply )); then
+    # Which account this is, from the account itself: its alias (or the last
+    # four digits of its id) and the environment its API service was deployed
+    # for. A profile that points at the other account is refused here.
+    account_id="$(call sts get-caller-identity --query Account --output text)"
+    alias_name="$(call iam list-account-aliases --query 'AccountAliases[0]' --output text 2>/dev/null || true)"
+    if [[ -z "$alias_name" || "$alias_name" == "None" ]]; then
+        alias_name="account ending ${account_id: -4}"
+    fi
+    deployed_for="$(account_environment 2>/dev/null || true)"
     echo
-    echo "This changes the account of profile '$AWS_PROFILE' for the environment '$env_name'."
+    echo "Profile '$AWS_PROFILE' is $alias_name, deployed for the environment '${deployed_for:-unknown}'."
+    if [[ "$deployed_for" != "$env_name" ]]; then
+        echo "FAIL: that is not '$env_name'; nothing changed." >&2
+        exit 1
+    fi
+    echo "This changes that account for the environment '$env_name'."
     read -r -p "Type the environment's name to go on: " typed
     if [[ "$typed" != "$env_name" ]]; then
         echo "Not confirmed; nothing changed." >&2

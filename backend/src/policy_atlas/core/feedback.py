@@ -53,7 +53,11 @@ class RecordedFeedback(NamedTuple):
 
 
 def trace_for(
-    conn: Connection, *, capability_run_id: uuid.UUID, component: str | None = None
+    conn: Connection,
+    *,
+    capability_run_id: uuid.UUID,
+    component: str | None = None,
+    before: datetime | None = None,
 ) -> tuple[str | None, str | None]:
     """Find the Langfuse trace that a feedback event on a run joins to.
 
@@ -68,6 +72,7 @@ def trace_for(
         capability_run_id: The user-facing run.
         component: The pipeline step that the feedback is about (for example
             ``synthesise``), or ``None`` for the newest component run.
+        before: Only runs started at or before this time (a record read later).
 
     Returns:
         The trace id of the newest matching component run and its step's
@@ -80,6 +85,8 @@ def trace_for(
         .order_by(runs.c.started_at.desc())
         .limit(1)
     )
+    if before is not None:
+        query = query.where(runs.c.started_at <= before)
     if component is not None:
         query = query.where(
             exists().where(

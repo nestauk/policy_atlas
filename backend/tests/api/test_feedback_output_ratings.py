@@ -83,6 +83,8 @@ def _seed_chat_answer(engine: Engine, client: Any, owner: Any) -> dict[str, Any]
                     answer="Tutoring works.",
                     answer_payload={
                         "trace_id": "trace-chat",
+                        # The answer's span: inside a Task Agent turn it is not the root.
+                        "trace_observation_id": "00000000000000aa",
                         "model_id": "model-1",
                         "prompt_version": "chat_v1",
                     },
@@ -95,6 +97,7 @@ def _seed_chat_answer(engine: Engine, client: Any, owner: Any) -> dict[str, Any]
         "target_id": str(ids["answer"]),
         "not_rateable": str(ids["pending"]),
         "trace_id": "trace-chat",
+        "observation_id": "00000000000000aa",
         "run_id": None,
         "pin": {
             "task_id": task_id,

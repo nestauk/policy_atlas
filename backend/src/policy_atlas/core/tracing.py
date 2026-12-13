@@ -921,18 +921,15 @@ def trace_scope(session_id: uuid.UUID | None = None, user_id: str | None = None)
         attributes["session_id"] = str(session_id)
     if user_id is not None:
         attributes["user_id"] = user_id
-    user_token = otel.set_user(user_id) if user_id is not None else None
-    otel.note_scope(session_id, user_id)
-    try:
-        with posthog_ai_context(session_id=session_id, user_id=user_id):
-            if not attributes:
-                yield
-                return
-            with propagate_attributes(**attributes):
-                yield
-    finally:
-        if user_token is not None:
-            otel.reset_user(user_token)
+    with (
+        otel.scope(session_id, user_id),
+        posthog_ai_context(session_id=session_id, user_id=user_id),
+    ):
+        if not attributes:
+            yield
+            return
+        with propagate_attributes(**attributes):
+            yield
 
 
 def _session_scope(session_id: uuid.UUID | None) -> AbstractContextManager[None]:
@@ -1171,6 +1168,19 @@ class SpanHandle:
                 )
         except Exception:  # noqa: BLE001 - a span field never fails the work
             log.warning("tracing.span_update_failed")
+        if self._span is otel.root():
+            self.set_trace_io(input=input, output=output)
+
+    def set_trace_io(self, *, input: Any = None, output: Any = None) -> None:
+        """Write the trace's input and output on the trace's root (a v3 Langfuse server reads them).
+
+        For a step, the root is its run's (or child walk's) ``run:`` span, so
+        the run's trace shows the input and output of the step that wrote last.
+        """
+        otel.set_trace_io(
+            None if input is None else json.dumps(hide_files(data=input), default=str),
+            None if output is None else json.dumps(hide_files(data=output), default=str),
+        )
 
 
 @contextmanager
@@ -1335,7 +1345,7 @@ def extraction_score_summary(
     total = findings.get("total", 0)
     if total > 0:
         score_trace(
-        client,
+            client,
             name="quote_verified_share",
             value=1.0 - findings.get("quote_unverified", 0) / total,
             data_type="NUMERIC",
@@ -1343,7 +1353,7 @@ def extraction_score_summary(
     selected = counts.get("selected", 0)
     if selected > 0 and iof_counts:
         score_trace(
-        client,
+            client,
             name="no_findings_share",
             value=iof_counts.get("no_findings", 0) / selected,
             data_type="NUMERIC",
@@ -1368,7 +1378,7 @@ def extraction_score_summary(
     icf_findings = icf_counts.get("findings")
     if isinstance(icf_findings, dict):
         score_trace(
-        client,
+            client,
             name="icf_findings_total",
             value=float(icf_findings.get("total", 0)),
             data_type="NUMERIC",
@@ -1424,26 +1434,26 @@ def grouping_score_summary(
         group_count = 0
     if findings_total > 0:
         score_trace(
-        client,
+            client,
             name="ungrouped_share",
             value=ungrouped / findings_total,
             data_type="NUMERIC",
         )
         score_trace(
-        client,
+            client,
             name="no_value_share",
             value=no_value / findings_total,
             data_type="NUMERIC",
         )
     else:
         score_trace(
-        client,
+            client,
             name="ungrouped_share",
             value=0.0,
             data_type="NUMERIC",
         )
         score_trace(
-        client,
+            client,
             name="no_value_share",
             value=0.0,
             data_type="NUMERIC",
@@ -1484,26 +1494,26 @@ def synthesis_score_summary(
     unsupported = counts["claims_by_verdict_lane"].get("unsupported_mis_cited", 0)
     if claims_total > 0:
         score_trace(
-        client,
+            client,
             name="claims_valid_share",
             value=(claims_total - unsupported) / claims_total,
             data_type="NUMERIC",
         )
         score_trace(
-        client,
+            client,
             name="unsupported_share",
             value=unsupported / claims_total,
             data_type="NUMERIC",
         )
     else:
         score_trace(
-        client,
+            client,
             name="claims_valid_share",
             value=0.0,
             data_type="NUMERIC",
         )
         score_trace(
-        client,
+            client,
             name="unsupported_share",
             value=0.0,
             data_type="NUMERIC",
@@ -1516,14 +1526,14 @@ def synthesis_score_summary(
     anchors_seen = anchors_verified + anchors_unverified
     if anchors_seen > 0:
         score_trace(
-        client,
+            client,
             name="citation_verified_share",
             value=anchors_verified / anchors_seen,
             data_type="NUMERIC",
         )
     else:
         score_trace(
-        client,
+            client,
             name="citation_verified_share",
             value=0.0,
             data_type="NUMERIC",
@@ -1533,14 +1543,14 @@ def synthesis_score_summary(
     chunk_denominator = chunk_claims_total + chunk_claims_rejected
     if chunk_denominator > 0:
         score_trace(
-        client,
+            client,
             name="chunk_rejection_share",
             value=chunk_claims_rejected / chunk_denominator,
             data_type="NUMERIC",
         )
     else:
         score_trace(
-        client,
+            client,
             name="chunk_rejection_share",
             value=0.0,
             data_type="NUMERIC",
@@ -1579,7 +1589,7 @@ def screening_score_summary(
         decided = summary["relevant"] + summary["not_relevant"]
         if decided > 0:
             score_trace(
-        client,
+                client,
                 name="second_call_kept_count",
                 value=float(summary.get("second_call_kept", 0)),
                 data_type="NUMERIC",
@@ -1588,13 +1598,13 @@ def screening_score_summary(
         stage2_screened = summary["stage2_screened"]
         demoted_share = summary.get("demoted", 0) / stage2_screened if stage2_screened > 0 else 0.0
         score_trace(
-        client,
+            client,
             name="stage2_demoted_share",
             value=demoted_share,
             data_type="NUMERIC",
         )
         score_trace(
-        client,
+            client,
             name="stage2_failure_count",
             value=float(summary.get("failed", 0)),
             data_type="NUMERIC",

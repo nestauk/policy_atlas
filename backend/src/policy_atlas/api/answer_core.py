@@ -134,6 +134,8 @@ class AnswerPayload:
         stopped_before_evidence_check: Always false here — a stop never
             reaches this payload, it is written by the caller's cancel path.
         enrichment: Downstream enrichment status for the citations.
+        trace_observation_id: The ``run:chat`` span's id in ``trace_id``, so a
+            rating lands on the answer when it ran inside a Task Agent turn.
     """
 
     claims: list[dict[str, Any]]
@@ -148,6 +150,7 @@ class AnswerPayload:
     trace_id: str | None
     stopped_before_evidence_check: bool = False
     enrichment: dict[str, Any] = field(default_factory=dict)
+    trace_observation_id: str | None = None
 
     def as_payload(self) -> dict[str, Any]:
         """Return the durable JSON payload shape, key order included."""
@@ -657,6 +660,7 @@ def answer_over_scope(
                 metadata={"prompt_version": CHAT_PROMPT_VERSION, "model": CHAT_MODEL},
             )
         trace_id = _trace_id(root_span)
+        observation_id = getattr(root_span, "id", None) if trace_id is not None else None
     payload = AnswerPayload(
         claims=floored.claims,
         citations=_resolve_citation_sources(engine, floored.citations, task_id=task_id),
@@ -674,6 +678,7 @@ def answer_over_scope(
         trace_id=trace_id,
         stopped_before_evidence_check=False,
         enrichment={"status": "pending" if floored.citations else "not_applicable"},
+        trace_observation_id=observation_id,
     )
     if not emitted:
         _emit_delta(floored.prose)

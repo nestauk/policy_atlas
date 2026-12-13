@@ -1211,7 +1211,12 @@ HTTP <method> <route>       one web request (CloudWatch only); linked to a run i
 ```
 
 Sessions group a task's runs and Task Agent turns (the task id) and a chat's
-turns (the conversation id). Every span carries `policy_atlas.top_run_id`.
+turns (the conversation id). Every span carries `policy_atlas.top_run_id`; every
+span's resource carries the environment and the release (`service.version`,
+the image's `RELEASE`). When another worker takes over a run (after a deploy or
+a lost worker), its root opens again in the same trace, marked
+`policy_atlas.resumed`; the stopped process's root and unfinished step were
+never sent, so their finished children show without a parent.
 
 **What is sent, and where it is kept**
 
@@ -1267,8 +1272,10 @@ staging's were made in the console in November).
    what is missing and skips the rest: the logs policy that lets X-Ray write
    `aws/spans`, Transaction Search on (destination CloudWatch Logs), 1% of
    spans indexed for the trace list (free), `aws/spans` kept 30 days, and the
-   Dataset integration if step 1 did not make one. It asks you to type the
-   environment's name and never prints the account id:
+   Dataset integration if step 1 did not make one. Before it changes anything
+   it names the account (its alias, or the last four digits of its id) and the
+   environment that account's API service was deployed for, refuses when that
+   is not the environment you gave, and asks you to type the name:
 
    ```bash
    AWS_PROFILE=<profile> scripts/omni_setup.sh                # look only
@@ -1290,6 +1297,9 @@ service runs on; only the traces are lost).
   `CloudWatchLogs` and `ACTIVE`.
 - Spans arrive: `aws logs tail aws/spans --since 15m | grep -m1 policy-atlas-api`
   prints a line.
+- The task roles hold only `AWSXrayWriteOnlyAccess` and `cloudwatch:PutMetricData` for
+  the agent (not the agent's wider managed policy); an `AccessDenied` in the agent's log
+  means one more action is needed.
 - The agent sends without errors: `aws logs tail /policy_atlas_v3/application --since 15m --log-stream-name-prefix CloudWatchAgent | grep -i -m5 error`
   prints nothing.
 - Log lines carry the span ids: `aws logs tail /policy_atlas_v3/application --since 15m --log-stream-name-prefix PolicyAtlasBackend --filter-pattern '{ $.span_id = * }' | head -1`

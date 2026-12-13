@@ -99,7 +99,13 @@ def _seed_run(engine: Engine, task_id: str) -> dict[str, str]:
             conn, task_uuid, walk.walk_id, "screen_abstract", trace_id="trace-screen", age_minutes=9
         )
         synthesise_run = seed_component_run(
-            conn, task_uuid, walk.walk_id, "synthesise", trace_id=otel.run_trace_id(walk.walk_id)
+            conn, task_uuid, walk.walk_id, "synthesise", trace_id=otel.run_trace_id(walk.walk_id),
+            age_minutes=3,
+        )
+        # A later step of another component in the same trace: the score stays on synthesise.
+        seed_component_run(
+            conn, task_uuid, walk.walk_id, "appraise", trace_id=otel.run_trace_id(walk.walk_id),
+            age_minutes=1,
         )
         _, source_id = seed_source(
             conn, task_uuid, {"title": "A screened-out paper", **SCREENED_OUT_DOCUMENT}

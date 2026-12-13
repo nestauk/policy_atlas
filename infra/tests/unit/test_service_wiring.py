@@ -699,8 +699,17 @@ def test_each_environment_traces_through_a_cloudwatch_agent_beside_the_api_and_t
         assert environment["TRACE_MODEL_IO"] == "1"
         role = task["TaskRoleArn"]["Fn::GetAtt"][0]
         managed = json.dumps(template["Resources"][role]["Properties"].get("ManagedPolicyArns", []))
-        assert "CloudWatchAgentServerPolicy" in managed
-        assert "AWSXrayWriteOnlyAccess" not in managed
+        assert "AWSXrayWriteOnlyAccess" in managed
+        assert "CloudWatchAgentServerPolicy" not in managed
+        policy_statements = [
+            statement
+            for _, policy in _resources(template, "AWS::IAM::Policy")
+            if {"Ref": role} in policy["Properties"]["Roles"]
+            for statement in policy["Properties"]["PolicyDocument"]["Statement"]
+        ]
+        assert {"Action": "cloudwatch:PutMetricData", "Effect": "Allow", "Resource": "*"} in (
+            policy_statements
+        )
     function = next(
         resource["Properties"] for _, resource in _resources(template, "AWS::Lambda::Function")
         if resource["Properties"].get("FunctionName") == "policy-atlas-v3-ingest"

@@ -1989,10 +1989,11 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - `scripts/test_omni_setup.sh` (the set-up script's check against a stubbed AWS CLI) is not run
   by any `make` target or CI job. Condition: the next change to `scripts/omni_setup.sh`; then
   chain it beside `waf-report-test`.
-- `infra/infra/policy_atlas_stack.py`: The API and worker task roles hold
-  `CloudWatchAgentServerPolicy` (the agent's managed policy, as Omni's ECS page gives it), which
-  also allows log and metric writes the app does not need. Condition: a least-privilege pass on
-  the task roles; then an inline policy with the X-Ray and metric actions only.
+- `infra/infra/policy_atlas_stack.py`: The API and worker task roles hold `AWSXrayWriteOnlyAccess`
+  and `cloudwatch:PutMetricData` for the agent beside them, not the agent's managed policy that
+  Omni's ECS page gives (`CloudWatchAgentServerPolicy`, which adds log, EC2 and Parameter Store
+  rights). That the agent sends traces and metrics with these alone is not yet seen. Condition:
+  the first deploy; the agent's log (stream prefix `CloudWatchAgent`) shows no `AccessDenied`.
 - `core/otel.py`: One run is one trace in both Langfuse and CloudWatch, and a deep Evidence
   search run makes about 1,600 to 1,750 model calls. Neither tool documents how it shows a trace
   that size; X-Ray's own trace document limit is 100 to 500 KB. Child walks are their own traces,
@@ -2011,8 +2012,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   goes on that (per-step) trace, with no observation; one on a newer trace names the step
   (`step_observation`). Scores written after a trace ends reach Langfuse only, never CloudWatch.
   Condition: none recorded.
-- `core/otel.py`: Spans carry no release (`service.version`), so Omni cannot split figures by
-  deploy; log lines carry `release`. Condition: deploy comparisons are wanted in Omni.
+- `core/otel.py`: A run another worker takes over shows the stopped process's finished spans
+  without a parent (its root and unfinished step were never sent); the new root is marked
+  `policy_atlas.resumed`. Condition: none recorded.
 - `model.calls_at_cap` (answers stopped at their output cap) is counted, logged and drawn on the
   dashboard, but has no alarm. Condition: cut answers are seen to cause failures; then an alarm
   on it.

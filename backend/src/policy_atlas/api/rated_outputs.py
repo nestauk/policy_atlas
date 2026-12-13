@@ -127,6 +127,7 @@ def rated_chat_answer(conn: Connection, body: RatingIn, user_id: str) -> Rated:
         },
         capability_run_id=turn.capability_run_id,
         trace_id=written.get("trace_id"),
+        observation_id=written.get("trace_observation_id"),
     )
 
 

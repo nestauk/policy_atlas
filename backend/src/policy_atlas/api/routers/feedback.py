@@ -86,7 +86,7 @@ from policy_atlas.api.follow_up import (
     toc_report_walk,
 )
 from policy_atlas.api.identity import provision_user
-from policy_atlas.api.missing_paper import PaperLookup, resolve_and_store
+from policy_atlas.api.missing_paper import RECORD_COMPONENT, PaperLookup, resolve_and_store
 from policy_atlas.api.rated_outputs import (
     Rated,
     rated_assessment,
@@ -668,7 +668,7 @@ def _missing_paper(conn: Connection, body: MissingPaperIn, user_id: str) -> _Pre
         target_id=str(run_id),
         payload=payload,
         capability_run_id=run_id,
-        component="synthesise",
+        component=RECORD_COMPONENT,
         score_value=None,
         score_comment=None,
         score_metadata={},

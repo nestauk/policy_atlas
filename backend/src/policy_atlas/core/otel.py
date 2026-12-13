@@ -47,10 +47,12 @@ import contextvars
 import json
 import os
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from opentelemetry import context as otel_context
@@ -98,10 +100,13 @@ class _Tracing:
     meters: MeterProvider | None
     tracer: trace.Tracer
     request_tracer: trace.Tracer
-    cloudwatch: bool
+    cloudwatch: SpanProcessor | None
 
 
 _tracing: _Tracing | None = None
+#: Set by :func:`shutdown`: a later :func:`configure` from the environment (a
+#: thread asking for Langfuse after the stop) makes no new provider.
+_stopped = False
 #: The trace id the next root span takes (a run's or a child walk's id).
 _next_trace_id: contextvars.ContextVar[int | None] = contextvars.ContextVar(
     "policy_atlas_otel_trace_id", default=None
@@ -118,9 +123,18 @@ _top_run: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 _step: contextvars.ContextVar[trace.Span | None] = contextvars.ContextVar(
     "policy_atlas_otel_step", default=None
 )
-#: The opaque id of the person the work is for, put on model-call spans.
+#: The opaque id of the person the work is for (``user.id`` on every new span).
 _user_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "policy_atlas_otel_user_id", default=None
+)
+#: The session the work is in (``session.id`` on every new span), as Langfuse's.
+_session_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "policy_atlas_otel_session_id", default=None
+)
+#: The root span of the trace the code is in (a run, a child walk, a turn), for
+#: the trace's input and output.
+_root: contextvars.ContextVar[trace.Span | None] = contextvars.ContextVar(
+    "policy_atlas_otel_root", default=None
 )
 
 _SPAN_ID_MASK = (1 << 64) - 1
@@ -136,16 +150,40 @@ class _ChosenIds(RandomIdGenerator):
         return _next_span_id.get() or super().generate_span_id()
 
 
-class _TopRun(SpanProcessor):
-    """Put ``policy_atlas.top_run_id`` on every span started in a run's context."""
+class _Context(SpanProcessor):
+    """Put the top run, the session and the user of the context on every span it starts."""
 
     def on_start(self, span: Any, parent_context: Any = None) -> None:
-        try:
-            top = _top_run.get()
-            if top is not None:
-                span.set_attribute("policy_atlas.top_run_id", top)
-        except Exception:  # noqa: BLE001, S110 - an attribute never fails the work
-            pass
+        with suppress(Exception):  # an attribute never fails the work
+            for name, value in (
+                ("policy_atlas.top_run_id", _top_run.get()),
+                ("session.id", _session_id.get()),
+                ("user.id", _user_id.get()),
+            ):
+                if value is not None:
+                    span.set_attribute(name, value)
+
+
+def _resource() -> Resource:
+    """The provider's resource: OpenTelemetry's, plus the environment and release.
+
+    Langfuse's own provider put ``langfuse.environment`` and ``langfuse.release``
+    on its resource from ``LANGFUSE_TRACING_ENVIRONMENT`` and ``LANGFUSE_RELEASE``
+    (or a CI's commit variable), so they are put here from the same settings.
+    CloudWatch gets ``deployment.environment.name`` (when ``OTEL_RESOURCE_ATTRIBUTES``
+    does not set it) and ``service.version`` = the image's ``RELEASE``.
+    """
+    from langfuse._utils.environment import get_common_release_envs
+
+    environment = os.environ.get("LANGFUSE_TRACING_ENVIRONMENT")
+    attributes = {
+        "langfuse.environment": environment,
+        "langfuse.release": os.environ.get("LANGFUSE_RELEASE") or get_common_release_envs(),
+        "service.version": os.environ.get("RELEASE"),
+    }
+    if "deployment.environment.name" not in os.environ.get("OTEL_RESOURCE_ATTRIBUTES", ""):
+        attributes["deployment.environment.name"] = environment
+    return Resource.create({key: value for key, value in attributes.items() if value})
 
 
 def is_on() -> bool:
@@ -155,7 +193,7 @@ def is_on() -> bool:
 
 def sends_to_cloudwatch() -> bool:
     """Whether spans go to CloudWatch (web request spans are made only then)."""
-    return _tracing is not None and _tracing.cloudwatch
+    return _tracing is not None and _tracing.cloudwatch is not None
 
 
 def configure(
@@ -186,9 +224,13 @@ def configure(
     Returns:
         Whether tracing is on.
     """
-    global _tracing
-    if _tracing is not None and cloudwatch is None and langfuse is None:
-        return True
+    global _tracing, _stopped
+    if cloudwatch is None and langfuse is None:
+        if _tracing is not None:
+            return True
+        if _stopped:
+            return False
+    _stopped = False
     if langfuse is None:
         langfuse = bool(os.environ.get("LANGFUSE_PUBLIC_KEY"))
     if cloudwatch is None and os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
@@ -201,12 +243,13 @@ def configure(
         )
     if cloudwatch is None and not langfuse:
         return False
-    resource = Resource.create()
+    resource = _resource()
     # The default sampler keeps every span, so the plugin's always-record
     # sampler (which turns a dropped span into a counted one) is not needed.
     provider = TracerProvider(resource=resource, id_generator=_ChosenIds())
-    provider.add_span_processor(_TopRun())
+    provider.add_span_processor(_Context())
     meters = None
+    cloudwatch_processor: SpanProcessor | None = None
     if cloudwatch is not None:
         connector = None
         if metric_reader is not None:
@@ -215,13 +258,14 @@ def configure(
         copy = CloudWatchCopy(
             cloudwatch, model_io=os.environ.get("TRACE_MODEL_IO") == "1", count=connector
         )
-        provider.add_span_processor(SimpleSpanProcessor(copy) if sync else BatchSpanProcessor(copy))
+        cloudwatch_processor = SimpleSpanProcessor(copy) if sync else BatchSpanProcessor(copy)
+        provider.add_span_processor(cloudwatch_processor)
     _tracing = _Tracing(
         provider=provider,
         meters=meters,
         tracer=provider.get_tracer(TRACER_NAME),
         request_tracer=provider.get_tracer(REQUEST_TRACER_NAME),
-        cloudwatch=cloudwatch is not None,
+        cloudwatch=cloudwatch_processor,
     )
     return True
 
@@ -247,64 +291,94 @@ def to_langfuse(span: ReadableSpan) -> bool:
     return scope == TRACER_NAME or bool(is_default_export_span(span))
 
 
-def bounded(work: Callable[[], object], timeout_s: float) -> bool:
-    """Run ``work`` on a daemon thread and wait at most ``timeout_s`` seconds for it.
+def _parallel(works: Sequence[Callable[[], object]], timeout_s: float) -> None:
+    """Run each of ``works`` on its own daemon thread and wait at most ``timeout_s`` for all."""
+    deadline = time.monotonic() + timeout_s
+    threads = []
+    for work in works:
 
-    A flush blocks for as long as an exporter takes (the SDK's flush ignores
-    its own timeout), so the stop waits on a thread instead; a stuck send is
-    left behind and ends with the process. Errors are swallowed.
+        def run(work: Callable[[], object] = work) -> None:
+            with suppress(Exception):  # a flush never fails the stop
+                work()
 
-    Args:
-        work: What to run.
-        timeout_s: The longest wait.
+        thread = threading.Thread(target=run, name="policy-atlas-trace-flush", daemon=True)
+        thread.start()
+        threads.append(thread)
+    for thread in threads:
+        thread.join(max(0.0, deadline - time.monotonic()))
 
-    Returns:
-        Whether ``work`` finished in time.
-    """
 
-    def run() -> None:
-        with suppress(Exception):  # a flush never fails the stop
-            work()
+def _processors(provider: TracerProvider) -> list[Any]:
+    """The span processors on the provider (Langfuse's included), each flushed on its own."""
+    # The SDK keeps them on its multi-processor; the provider's own flush calls
+    # them one after another, so one that hangs would hold the rest.
+    found = list(getattr(getattr(provider, "_active_span_processor", None), "_span_processors", ()))
+    return found or [provider]
 
-    thread = threading.Thread(target=run, name="policy-atlas-trace-flush", daemon=True)
-    thread.start()
-    thread.join(timeout_s)
-    return not thread.is_alive()
+
+def _flushes(provider: TracerProvider, timeout_ms: int) -> list[Callable[[], object]]:
+    """One flush call for each span processor on the provider."""
+    return [partial(processor.force_flush, timeout_ms) for processor in _processors(provider)]
 
 
 def flush(timeout_s: float) -> None:
     """Send the spans waiting for both destinations, waiting at most ``timeout_s`` seconds.
+
+    Each processor (Langfuse's, CloudWatch's) flushes on its own thread, so a
+    destination that is slow or down never sits in front of the other.
 
     Args:
         timeout_s: The longest wait.
     """
     current = _tracing
     if current is not None:
-        bounded(lambda: current.provider.force_flush(int(timeout_s * 1000)), timeout_s)
+        _parallel(_flushes(current.provider, int(timeout_s * 1000)), timeout_s)
+
+
+def stop(langfuse_shutdown: Callable[[], object] | None) -> None:
+    """Stop tracing at the end of the process, in the order that loses nothing; each step bounded.
+
+    1. Every processor flushes on its own thread (:data:`SHUTDOWN_FLUSH_S`).
+    2. CloudWatch's processor stops (:data:`STOP_S`), so a CloudWatch send that
+       still hangs can no longer hold the provider's flush inside step 3.
+    3. Langfuse's own shutdown (:data:`STOP_S`): its spans, already sent, and
+       its score queue.
+    4. The provider and the span metrics stop (:func:`shutdown`, :data:`STOP_S`).
+
+    Args:
+        langfuse_shutdown: The Langfuse client's ``shutdown``, or ``None``.
+    """
+    flush(SHUTDOWN_FLUSH_S)
+    current = _tracing
+    if current is not None and current.cloudwatch is not None:
+        _parallel([current.cloudwatch.shutdown], STOP_S)
+    if langfuse_shutdown is not None:
+        _parallel([langfuse_shutdown], STOP_S)
+    shutdown(STOP_S)
 
 
 def shutdown(timeout_s: float) -> None:
     """Send the spans and figures still waiting, then stop; at most ``timeout_s`` seconds.
 
-    Call it once on the way out, after the runs and requests have ended and
-    after Langfuse's own shutdown (which sends its scores).
+    After it, :func:`configure` from the environment makes no new provider.
 
     Args:
         timeout_s: The longest wait.
     """
-    global _tracing
+    global _tracing, _stopped
     current, _tracing = _tracing, None
+    _stopped = True
     if current is None:
         return
     flush_ms = int(timeout_s * 1000)
 
-    def stop() -> None:
-        current.provider.force_flush(flush_ms)
+    def stop_provider() -> None:
         current.provider.shutdown()
         if current.meters is not None:
             current.meters.shutdown(timeout_millis=flush_ms)
 
-    bounded(stop, timeout_s)
+    _parallel(_flushes(current.provider, flush_ms), timeout_s / 2)
+    _parallel([stop_provider], timeout_s / 2)
 
 
 def trace_id() -> str | None:
@@ -336,40 +410,66 @@ def add_trace_id(
     return event_dict
 
 
-def set_user(user_id: str | None) -> contextvars.Token[str | None]:
-    """Name the person the work in this context is for (an opaque id), for model-call spans.
-
-    Returns:
-        The token that puts the earlier value back (``reset_user``).
-    """
-    return _user_id.set(user_id)
+def _live() -> trace.Span | None:
+    """The current span, when it is still recording (not ended, not a placeholder)."""
+    span = trace.get_current_span()
+    return span if span.is_recording() else None
 
 
-def reset_user(token: contextvars.Token[str | None]) -> None:
-    """Put back the user id that :func:`set_user` replaced."""
-    _user_id.reset(token)
+@contextmanager
+def scope(session_id: uuid.UUID | str | None, user_id: str | None) -> Iterator[None]:
+    """Langfuse's session and user for the work in this block, on our spans too.
 
-
-def note_scope(session_id: uuid.UUID | None, user_id: str | None) -> None:
-    """Put Langfuse's session and user ids on the current span (``session.id``, ``user.id``).
-
-    Called where Langfuse gets them (``tracing.trace_scope``), so a span opened
-    before the scope (a run's root) carries them too.
+    Every span started in the block gets ``session.id`` and ``user.id``; the
+    current span gets them too when it is still recording (a run's root opened
+    before the scope). A span that has ended (a request's, when a job runs in a
+    copy of its context) is left alone.
 
     Args:
-        session_id: The session id, or ``None`` to leave it.
-        user_id: The opaque user id, or ``None`` to leave it.
+        session_id: The session id, or ``None`` to keep the outer one.
+        user_id: The opaque user id, or ``None`` to keep the outer one.
     """
-    span = trace.get_current_span()
-    if not span.get_span_context().is_valid:
-        return
+    tokens = [
+        (var, var.set(str(value)))
+        for var, value in ((_session_id, session_id), (_user_id, user_id))
+        if value is not None
+    ]
+    span = _live()
+    if span is not None:
+        with suppress(Exception):  # an attribute never fails the work
+            if session_id is not None:
+                span.set_attribute("session.id", str(session_id))
+            if user_id is not None:
+                span.set_attribute("user.id", user_id)
     try:
-        if session_id is not None:
-            span.set_attribute("session.id", str(session_id))
-        if user_id is not None:
-            span.set_attribute("user.id", user_id)
-    except Exception:  # noqa: BLE001, S110 - an attribute never fails the work
-        pass
+        yield
+    finally:
+        for var, token in reversed(tokens):
+            var.reset(token)
+
+
+def root() -> trace.Span | None:
+    """The root span of the trace the code is in (a run, a child walk, a turn), or ``None``."""
+    return _root.get()
+
+
+def set_trace_io(input: str | None, output: str | None) -> None:
+    """Write the trace's input and output (text, as Langfuse's attributes) on the trace's root.
+
+    A Langfuse v3 server reads a trace's input and output from these attributes
+    on its root. CloudWatch's copy keeps them only with ``TRACE_MODEL_IO=1``.
+
+    Args:
+        input: The input as JSON text, or ``None``.
+        output: The output as JSON text, or ``None``.
+    """
+    root = _root.get()
+    if root is None or not root.is_recording():
+        return
+    with suppress(Exception):  # an attribute never fails the work
+        for key, value in (("input", input), ("output", output)):
+            if value is not None:
+                root.set_attribute(f"langfuse.trace.{key}", value)
 
 
 @contextmanager
@@ -483,12 +583,12 @@ def link_to_current(capability_run_id: uuid.UUID) -> dict[str, str] | None:
         capability_run_id: The run being queued.
 
     Returns:
-        ``{"trace_id", "span_id"}`` in hex, or ``None`` outside a span.
+        ``{"trace_id", "span_id"}`` in hex, or ``None`` outside a live span.
     """
-    span = trace.get_current_span()
-    context = span.get_span_context()
-    if not context.is_valid:
+    span = _live()
+    if span is None:  # outside a span, or in a copy of an ended request's context
         return None
+    context = span.get_span_context()
     with suppress(Exception):  # an attribute never fails the work
         span.set_attribute("policy_atlas.queued_run_trace_id", run_trace_id(capability_run_id))
     return {
@@ -512,6 +612,18 @@ def _link(ids: Any) -> list[Link] | None:
 
 
 @contextmanager
+def _rooted(span: trace.Span | None) -> Iterator[None]:
+    """Make ``span`` the trace's root for the block (its input and output), and no step current."""
+    root_token = _root.set(span)
+    step_token = _step.set(None)
+    try:
+        yield
+    finally:
+        _step.reset(step_token)
+        _root.reset(root_token)
+
+
+@contextmanager
 def _top(run_id: str) -> Iterator[None]:
     token = _top_run.set(run_id)
     try:
@@ -528,8 +640,15 @@ def run_span(
     capability: str,
     start_surface: str | None,
     link: Any = None,
+    fence: int | None = None,
+    resumed: bool = False,
 ) -> Iterator[None]:
     """The root span of a parentless run, from a claim to its end; trace id = the run's id.
+
+    A later claim of the run (a resume on any worker) opens another root in the
+    same trace, marked ``policy_atlas.resumed``; the root and the unfinished
+    step of the process that died were never sent, so their ended children
+    show without a parent.
 
     Args:
         capability_run_id: The run.
@@ -538,6 +657,8 @@ def run_span(
         start_surface: Where it was started.
         link: The ids of the span that queued the run (its queue payload's
             :data:`LINK_KEY`), linked from this span; anything else is ignored.
+        fence: The claim's fencing number (one more for each claim).
+        resumed: Whether this is a later claim of the run, not its first.
     """
     with (
         _top(str(capability_run_id)),
@@ -548,13 +669,16 @@ def run_span(
                 "policy_atlas.task_id": str(task_id),
                 "policy_atlas.capability": capability,
                 "policy_atlas.start_surface": start_surface,
+                "policy_atlas.fence": fence,
+                "policy_atlas.resumed": resumed,
                 "session.id": str(task_id),
             },
             kind=SpanKind.CONSUMER,
             root=True,
             trace_id=capability_run_id.int,
             links=_link(link) if link is not None else None,
-        ),
+        ) as span,
+        _rooted(span),
     ):
         yield
 
@@ -591,7 +715,8 @@ def child_walk_span(
             root=True,
             trace_id=capability_run_id.int,
             links=[Link(parent)] if parent.is_valid else None,
-        ),
+        ) as span,
+        _rooted(span),
     ):
         yield
 
@@ -643,15 +768,23 @@ def turn_span(name: str, attributes: Mapping[str, Any] | None = None) -> Iterato
     """
     current = trace.get_current_span()
     context = current.get_span_context()
-    scope = getattr(getattr(current, "instrumentation_scope", None), "name", None)
-    in_request = context.is_valid and scope == REQUEST_TRACER_NAME
+    tracer_name = getattr(getattr(current, "instrumentation_scope", None), "name", None)
+    root = not current.is_recording() or tracer_name == REQUEST_TRACER_NAME
     with _open(
         name,
         attributes or {},
-        root=in_request,
-        links=[Link(context)] if in_request else None,
+        root=root,
+        links=[Link(context)] if root and context.is_valid else None,
     ) as span:
-        yield span
+        if root:
+            with _rooted(span):
+                yield span
+        else:
+            step_token = _step.set(None)
+            try:
+                yield span
+            finally:
+                _step.reset(step_token)
 
 
 @contextmanager
@@ -687,12 +820,8 @@ def record_score(name: str, value: Any) -> None:
         name: The score name.
         value: The score.
     """
-    span = trace.get_current_span()
-    if (
-        not span.get_span_context().is_valid
-        or isinstance(value, bool)
-        or not isinstance(value, int | float)
-    ):
+    span = _live()
+    if span is None or isinstance(value, bool) or not isinstance(value, int | float):
         return
     with suppress(Exception):  # a score never fails the work
         span.add_event(
@@ -704,9 +833,11 @@ def record_score(name: str, value: Any) -> None:
 # --- the CloudWatch copy -----------------------------------------------------
 
 #: Attributes kept as they are on a CloudWatch copy, by prefix (ids and figures, no text).
-_KEPT_PREFIXES = ("policy_atlas.", "http.", "gen_ai.", "session.id", "user.id", "error.type")
-#: Text a CloudWatch copy keeps only with ``TRACE_MODEL_IO=1``.
-_TEXT_ATTRIBUTES = frozenset({"gen_ai.input.messages", "gen_ai.output.messages"})
+_KEPT_PREFIXES = ("policy_atlas.", "http.", "gen_ai.usage.", "session.id", "user.id", "error.type")
+#: The other ``gen_ai.`` attributes a CloudWatch copy keeps (an allow-list: a
+#: text-bearing name such as ``gen_ai.prompt`` never passes).
+_GEN_AI_KEPT = frozenset({"gen_ai.operation.name", "gen_ai.provider.name", "gen_ai.system",
+                          "gen_ai.request.model"})
 #: Langfuse's metadata keys kept on a CloudWatch copy, and their names there.
 _METADATA = {
     "step": "policy_atlas.step",
@@ -768,7 +899,8 @@ def cloudwatch_attributes(
     out: dict[str, Any] = {
         key: value
         for key, value in attributes.items()
-        if key.startswith(_KEPT_PREFIXES) and (model_io or key not in _TEXT_ATTRIBUTES)
+        if (key.startswith(_KEPT_PREFIXES) or key in _GEN_AI_KEPT)
+        and not key.startswith(("policy_atlas.input", "policy_atlas.output", "policy_atlas.trace."))
     }
     operation = _OPERATIONS.get(str(attributes.get(_LF + "type")))
     if operation is not None:
@@ -796,12 +928,15 @@ def cloudwatch_attributes(
         for kind, count in counts.items():
             if isinstance(count, int) and not isinstance(count, bool) and kind in _TOKENS:
                 out[_TOKENS[kind]] = count
-    if model_io:
-        for source, target in (("input", "messages"), ("output", "messages")):
+    if model_io:  # the only way text reaches a CloudWatch copy
+        for source in ("input", "output"):
             value = attributes.get(_LF + source)
             if value is not None:
-                where = f"gen_ai.{source}.{target}" if operation else f"policy_atlas.{source}"
+                where = f"gen_ai.{source}.messages" if operation else f"policy_atlas.{source}"
                 out[where] = _text(value)
+            trace_value = attributes.get(f"langfuse.trace.{source}")
+            if trace_value is not None:
+                out[f"policy_atlas.trace.{source}"] = _text(trace_value)
     error = None
     if attributes.get(_LF + "level") == "ERROR":
         error = _error_class(attributes.get(_LF + "status_message", "Error"))
@@ -854,8 +989,12 @@ class CloudWatchCopy(SpanExporter):
         )
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+        copies = []
+        for span in spans:
+            # One span that cannot be copied is left out, not the whole batch.
+            with suppress(Exception):
+                copies.append(self._copy(span))
         try:
-            copies = [self._copy(span) for span in spans]
             if self._count is not None:
                 for copy in copies:
                     self._count.on_end(copy)

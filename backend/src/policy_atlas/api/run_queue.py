@@ -484,6 +484,9 @@ def execute_claim(worker: Worker, claim: Claim, *, backends: Any, run_resume: bo
             capability=claim.capability,
             start_surface=claim.start_surface,
             link=claim.queue_payload.get(otel.LINK_KEY),
+            fence=claim.fence,
+            # A later claim has no queue wait: it took the run over.
+            resumed=claim.queue_wait_s is None,
         ),
         on_walk_end(functools.partial(_after_walk, claim=claim)),
         metrics.first_event_clock(claim.queue_wait_s),
