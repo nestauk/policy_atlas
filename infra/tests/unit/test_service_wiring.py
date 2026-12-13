@@ -30,6 +30,7 @@ API_ENVIRONMENT_NAMES = {
     "APP_ORIGIN",
     "PA_BACKEND_MODE",
     "RUN_EXECUTOR_MAX",
+    "RUN_CEILING",
     "RUNS_PER_USER",
     "TASK_QUOTA_PER_YEAR",
     "FORWARDED_ALLOW_IPS",
@@ -152,7 +153,8 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     assert set(environment) == API_ENVIRONMENT_NAMES | sender_names
     assert environment["APP_ORIGIN"] == "https://v3.policyatlas.uk"
     assert environment["PA_BACKEND_MODE"] == "live"
-    assert environment["RUN_EXECUTOR_MAX"] == "10"
+    assert environment["RUN_EXECUTOR_MAX"] == "5"
+    assert environment["RUN_CEILING"] == "15"
     assert environment["RUNS_PER_USER"] == "3"
     assert environment["TASK_QUOTA_PER_YEAR"] == "50"
     assert environment["FORWARDED_ALLOW_IPS"] == "1.2.3.4/5"
@@ -165,10 +167,10 @@ def test_api_container_has_the_complete_deployed_plain_environment_map():
     assert environment["POLICY_ATLAS_INGEST_MODE"] == "queued"
     assert "IngestQueue" in json.dumps(environment["POLICY_ATLAS_INGEST_QUEUE_URL"])
     assert environment["POLICY_ATLAS_UPLOAD_BUCKET"] == {"Ref": _uploads_bucket_id()}
-    assert environment["WORKER_MODE"] == "in_process"
+    assert environment["WORKER_MODE"] == "service"
     assert environment["DRAIN_SECONDS"] == "300"
-    assert environment["RUN_RESUME"] == "0"
-    assert environment["EVENTS_NOTIFY"] == "0"
+    assert environment["RUN_RESUME"] == "1"
+    assert environment["EVENTS_NOTIFY"] == "1"
     assert environment["TOKEN_DAY_CAP"] == "600000000"
     assert environment["TOKEN_DAY_SHARE"] == "0.85"
     assert environment["METRICS_NAMESPACE"] == "PolicyAtlas"
@@ -195,7 +197,10 @@ def test_run_queue_settings_reach_both_containers_only_when_config_sets_them():
     for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
         environment = _environment(family, SERVICE_MODE_APP_TEMPLATE)
         assert {name: environment.get(name) for name in expected} == expected
-        assert not set(expected) & set(_environment(family, PROD_APP_TEMPLATE))
+        # Production sets the ceiling and none of the queue's timings.
+        production = _environment(family, PROD_APP_TEMPLATE)
+        assert production["RUN_CEILING"] == "30"
+        assert not (set(expected) - {"RUN_CEILING"}) & set(production)
 
 
 def test_each_environment_passes_its_own_token_cap_to_the_api_and_the_workers():

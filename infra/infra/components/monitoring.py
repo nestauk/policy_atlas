@@ -4,13 +4,14 @@ In plain words: a CloudWatch alarm watches one figure and changes state when it
 crosses a line for long enough. Each alarm here is one of two kinds:
 
 * **Act now**: something users feel (errors, failing or stuck runs, a service
-  with no process left, a failed deploy).
+  with no process left, a container killed for memory, a failed deploy).
 * **Act this week**: a cause or a limit that is getting close (database
-  memory, swap, connections and processor; queue age; function errors; the
-  day's tokens against the daily cap).
+  memory, swap, connections and processor; service memory; the workers at
+  their largest count; queue age; function errors; provider throttles; answers
+  cut at their output cap; the day's tokens against the daily cap).
 
 Every line (threshold) comes from ``alarms`` and ``token_day`` in
-pa_config.json and is provisional until the load test measures real values.
+pa_config.json; infra/DEPLOYMENT.md gives the measurement behind each.
 Production emails every alarm to the alarm topic; staging emails only a failed
 deploy and the dead-letter queue (that alarm lives with the ingest function).
 
@@ -50,9 +51,14 @@ MIB = 1024 * 1024
 # The keys of the alarms block in pa_config.json (the "//" note aside).
 ALARM_SETTINGS = {
     "api_5xx_percent", "runs_failed_percent", "runs_waiting", "queue_wait_p95_s",
-    "first_event_p95_s", "db_free_memory_mib", "db_swap_mib", "db_connections",
-    "db_cpu_percent", "ingest_queue_age_s", "function_errors", "function_throttles",
+    "first_event_p95_s", "db_free_memory_mib", "db_swap_mib", "db_connections_percent",
+    "db_cpu_percent", "service_memory_percent", "provider_throttles",
+    "ingest_queue_age_s", "function_errors", "function_throttles",
 }
+# A stopped container's reason when the kernel killed it for memory, and the
+# exit code of any container killed outright (128 + signal 9).
+OUT_OF_MEMORY_REASON = "OutOfMemoryError"
+KILLED_EXIT_CODE = 137
 
 def check_alarm_settings(alarms_config: dict) -> dict:
     """The alarms block without its note, once its keys are exactly the known ones.
@@ -89,6 +95,9 @@ class Watched:
         api_service_name: The API service's name.
         worker_service_name: The worker service's name, or ``None`` while the
             workers are held at zero (worker mode ``in_process``).
+        walker_service_name: The service that walks runs: the workers, or the
+            API in worker mode ``in_process``.
+        walker_max_count: That service's largest count.
         target_group_full_name: The API target group's full name (for its metrics).
         load_balancer_full_name: The shared load balancer's full name.
         ingest_queue: The ingest queue.
@@ -101,6 +110,8 @@ class Watched:
     cluster_name: str
     api_service_name: str
     worker_service_name: str | None
+    walker_service_name: str
+    walker_max_count: int
     target_group_full_name: str
     load_balancer_full_name: str
     ingest_queue: object
@@ -128,6 +139,7 @@ class Monitoring(Construct):
         metrics_namespace: str,
         metrics_environment: str,
         notify_all_alarms: bool,
+        writer_max_connections: int,
         name_prefix: str = "",
     ) -> None:
         """Build the alarms.
@@ -143,6 +155,8 @@ class Monitoring(Construct):
             metrics_environment: The value of the app metrics' ``Environment`` dimension.
             notify_all_alarms: Production: every alarm emails. Staging: none here
                 does; the failed-deploy rules always do.
+            writer_max_connections: The database writer's ``max_connections``
+                (db_config.json, beside its class).
             name_prefix: The environment's name prefix (infra/naming.py).
 
         """
@@ -230,6 +244,34 @@ class Monitoring(Construct):
                 missing=cloudwatch.TreatMissingData.BREACHING)
 
         # --- Act this week ---
+        def ecs(name: str, service_name: str, statistic: str, period: Duration) -> cloudwatch.Metric:
+            return cloudwatch.Metric(namespace="AWS/ECS", metric_name=name,
+                dimensions_map={"ClusterName": watched.cluster_name, "ServiceName": service_name},
+                statistic=statistic, period=period)
+
+        for slug, service_name, label in services:
+            self._add(slug.replace("no-tasks", "memory"), ACT_THIS_WEEK,
+                f"One {label} task used more than the set share of its memory for 15 minutes.",
+                ecs("MemoryUtilization", service_name, "Maximum", five),
+                threshold=settings["service_memory_percent"], periods=3)
+
+        # The processor's sample count is the number of running tasks (no
+        # Container Insights needed), as on the dashboard.
+        minute = Duration.minutes(1)
+        self._add("at-worker-limit", ACT_THIS_WEEK,
+            "The service that walks runs was at its largest count with runs waiting for 15 minutes.",
+            cloudwatch.MathExpression(
+                expression=f"IF(tasks >= {watched.walker_max_count} AND FILL(waiting, 0) > 0, 1, 0)",
+                using_metrics={
+                    "tasks": ecs("CPUUtilization", watched.walker_service_name, "SampleCount", minute),
+                    "waiting": app_metric("RunsWaiting", "Minimum", minute),
+                },
+                period=minute,
+                label="at the largest count with runs waiting",
+            ),
+            threshold=1, periods=15,
+            comparison=cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD)
+
         writer = {"DBInstanceIdentifier": prefixed(name_prefix, WRITER_INSTANCE)}
 
         def rds(name: str, statistic: str) -> cloudwatch.Metric:
@@ -246,9 +288,10 @@ class Monitoring(Construct):
             rds("SwapUsage", "Maximum"), threshold=settings["db_swap_mib"] * MIB, periods=3,
             missing=cloudwatch.TreatMissingData.MISSING)
         self._add("db-connections", ACT_THIS_WEEK,
-            "The database writer held more connections than the set number for 15 minutes.",
-            rds("DatabaseConnections", "Maximum"), threshold=settings["db_connections"], periods=3,
-            missing=cloudwatch.TreatMissingData.MISSING)
+            "The database writer held more than the set share of its connection limit for 15 minutes.",
+            rds("DatabaseConnections", "Maximum"),
+            threshold=round(writer_max_connections * settings["db_connections_percent"] / 100),
+            periods=3, missing=cloudwatch.TreatMissingData.MISSING)
         self._add("db-cpu", ACT_THIS_WEEK,
             "The database writer's processor stayed above the set load for 15 minutes.",
             rds("CPUUtilization", "Average"), threshold=settings["db_cpu_percent"], periods=3,
@@ -266,6 +309,28 @@ class Monitoring(Construct):
             "The ingest function was held back by its concurrency limit more often than the set number in 15 minutes.",
             watched.ingest_function.metric_throttles(period=fifteen, statistic="Sum"),
             threshold=settings["function_throttles"], periods=1)
+        # Both figures carry dimensions with many values (provider and step;
+        # step and tier), so one Metrics Insights query adds up every series of
+        # the environment.
+        def insights_sum(name: str, period: Duration, label: str) -> cloudwatch.MathExpression:
+            return cloudwatch.MathExpression(
+                expression=(
+                    f"SELECT SUM(\"{name}\") FROM \"{metrics_namespace}\" "
+                    f"WHERE Environment = '{metrics_environment}'"
+                ),
+                using_metrics={},
+                period=period,
+                label=label,
+            )
+
+        self._add("provider-throttles", ACT_THIS_WEEK,
+            "Providers refused more calls for their rate limit than the set number in each 5 minutes, for 15 minutes.",
+            insights_sum("provider.throttles", five, "provider throttles"),
+            threshold=settings["provider_throttles"], periods=3)
+        self._add("calls-at-cap", ACT_THIS_WEEK,
+            "A model answer was stopped at its call's output cap in the last hour.",
+            insights_sum("model.calls_at_cap", hour, "answers at the output cap"),
+            threshold=0, periods=1)
         # Every run of the scheduled function in 15 minutes failed (three token reads).
         self._add("scheduled-function-errors", ACT_THIS_WEEK,
             "The scheduled function (token figure, pruning) failed three times in 15 minutes.",
@@ -285,6 +350,34 @@ class Monitoring(Construct):
 
         self._dashboard(watched, app_metric, alb, writer, token_day_config, name_prefix,
                         metrics_namespace, metrics_environment)
+
+        # --- A container killed for memory (act now) ---
+        # Any container of the cluster's tasks: the kernel's out-of-memory kill,
+        # or exit code 137 (killed outright, also after the 120 s stop time).
+        cluster_arn = Fn.join("", [
+            "arn:", stack.partition, ":ecs:", stack.region, ":", stack.account,
+            ":cluster/", watched.cluster_name,
+        ])
+        events.Rule(self, "ContainerOutOfMemoryRule",
+            rule_name=prefixed(name_prefix, ALARM_NAME_START + "container-out-of-memory"),
+            description=(
+                "Act now: a container was killed for memory: "
+                "runbook docs/runbooks/container-out-of-memory.md"
+            ),
+            event_pattern=events.EventPattern(
+                source=["aws.ecs"],
+                detail_type=["ECS Task State Change"],
+                detail={
+                    "clusterArn": [cluster_arn],
+                    "lastStatus": ["STOPPED"],
+                    "$or": [
+                        {"containers": {"reason": [{"prefix": OUT_OF_MEMORY_REASON}]}},
+                        {"containers": {"exitCode": [KILLED_EXIT_CODE]}},
+                    ],
+                },
+            ),
+            targets=[events_targets.SnsTopic(topic)] if notify_all_alarms else None,
+        )
 
         # --- A failed deploy: every environment emails it ---
         # ECS rolled a service back (circuit breaker), or a stack update failed.

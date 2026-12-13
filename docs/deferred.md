@@ -1905,16 +1905,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 
 ### Work to do
 
-- **Planned** (the rollout of the run queue, [DEPLOYMENT.md](../infra/DEPLOYMENT.md) § 4) The
-  new run shape ships switched off: both environments' `infra/pa_config.json` hold
-  `worker_mode: in_process` (the API walks the runs; the worker service is held at 0),
-  `run_resume: false` and `events_notify: false`. Until each is turned on, a restart or deploy
-  ends a running walk as `interrupted` and a person must start it again, and every open event
-  stream reads the database every 0.4 seconds. Before a worker service runs more than one worker,
-  set `backend.limits.run_ceiling` (the stack refuses worker mode `service` with a
-  `worker.max_count` above 1 and no ceiling): with no value it equals one worker's cap
-  (`run_executor_max`), so a second worker would add no room. The value needs the load test
-  (production's `worker.max_count` waits for it too). Condition: the staging rollout, then production.
 - **Planned** (the load test) From the index plans, read on a laptop: the claim sorts every
   queued and running top-level run (its order starts with an expression no index holds);
   `ix_capr_claim_scan` and `uq_capr_one_active` overlap for reads; the user stream's first tick
@@ -2015,9 +2005,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - `core/otel.py`: A run another worker takes over shows the stopped process's finished spans
   without a parent (its root and unfinished step were never sent); the new root is marked
   `policy_atlas.resumed`. Condition: none recorded.
-- `model.calls_at_cap` (answers stopped at their output cap) is counted, logged and drawn on the
-  dashboard, but has no alarm. Condition: cut answers are seen to cause failures; then an alarm
-  on it.
 
 ### Work to do
 

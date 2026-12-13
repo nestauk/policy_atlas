@@ -15,6 +15,7 @@ from infra.migrate_stack import PaV3MigrateStack
 from infra.network_stack import NetworkStack
 from infra.policy_atlas_stack import PolicyAtlasStack
 from tests.unit.test_synth import (
+    WRITER_MAX_CONNECTIONS,
     ANALYTICS_ALLOWLIST_SIZE,
     CDK_CONTEXT,
     CERT_ENV,
@@ -43,6 +44,13 @@ STAGING_FIXED_NAMES = sorted([
     "/policy_atlas_v3/scheduled",
     "policy-atlas-v3-api-5xx-rate",
     "policy-atlas-v3-api-no-tasks",
+    "policy-atlas-v3-api-memory",
+    "policy-atlas-v3-at-worker-limit",
+    "policy-atlas-v3-calls-at-cap",
+    "policy-atlas-v3-container-out-of-memory",
+    "policy-atlas-v3-provider-throttles",
+    "policy-atlas-v3-worker-memory",
+    "policy-atlas-v3-worker-no-tasks",
     "policy-atlas-v3-db-connections",
     "policy-atlas-v3-db-cpu",
     "policy-atlas-v3-db-free-memory",
@@ -105,7 +113,7 @@ STAGING_FIXED_NAMES = sorted([
     "policy-atlas-v3-cluster",
     "policy-atlas-v3-db-cluster",
     "policy-atlas-v3-db-writer",
-    "policy-atlas-v3-db-writer-cpu-credits",
+    "policy-atlas-v3-db-writer-surplus-credits",
     "policy-atlas-v3-ingest",
     "policy-atlas-v3-ingest-dlq",
     "policy-atlas-v3-ingest-dlq-depth",
@@ -179,7 +187,7 @@ def _prefixed_templates(name_prefix: str) -> list[dict]:
         application = PolicyAtlasStack(
             app, "Application", pa_config=PA_CONFIG, certificate=certificates.certificate,
             auth_certificate=certificates.auth_certificate, cross_region_references=True,
-            env=ENV, env_name=ENV_NAME, ops_allowlist_size=OPS_ALLOWLIST_SIZE,
+            env=ENV, env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS, ops_allowlist_size=OPS_ALLOWLIST_SIZE,
             metabase_host="metabase.example", name_prefix=name_prefix,
         )
         migrate = PaV3MigrateStack(app, "Migrate", env=ENV, name_prefix=name_prefix)

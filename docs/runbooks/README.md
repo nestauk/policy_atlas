@@ -18,12 +18,13 @@ arrives.
 - **Queue of runs**: runs that wait for a worker, kept as rows in the database.
 - **CLI** (Command Line Interface): the `aws` command in a terminal.
 
-## Every threshold is provisional
+## Where the thresholds come from
 
-Each threshold is in the `alarms` and `token_day` blocks of `infra/pa_config.json`. Each
-is a first guess until the load test measures real values. When an alarm fires often and
-nothing is wrong, the threshold may be too tight: tell the DevOps engineer. A change is a
-config edit plus a deploy; the owner decides.
+Each threshold is in the `alarms` and `token_day` blocks of `infra/pa_config.json`. The
+alarm table in `infra/DEPLOYMENT.md` gives the measurement behind each one (most come from
+the load test on a production-sized copy) and marks the ones that are still a first guess.
+When an alarm fires often and nothing is wrong, the threshold may be too tight: tell the
+DevOps engineer. A change is a config edit plus a deploy; the owner decides.
 
 ## Who gets the email
 
@@ -57,12 +58,18 @@ aws cloudwatch describe-alarm-history --alarm-name policy-atlas-v3-<slug> \
 | `api-no-tasks` | act now | No API process runs | [api-no-tasks.md](api-no-tasks.md) |
 | `worker-no-tasks` | act now | No worker process runs | [worker-no-tasks.md](worker-no-tasks.md) |
 | `ingest-dlq-depth` | act now | A document could not be read, twice | [ingest-dlq-depth.md](ingest-dlq-depth.md) |
+| `container-out-of-memory` (EventBridge rule, not an alarm) | act now | A process was killed for memory, or killed outright | [container-out-of-memory.md](container-out-of-memory.md) |
 | `deploy-failed-ecs`, `deploy-failed-stack` | act now | A deploy failed or was rolled back | [deploy-failed.md](deploy-failed.md) |
 | `db-free-memory` | act this week | The database is short of memory | [db-free-memory.md](db-free-memory.md) |
 | `db-swap` | act this week | The database uses disk as memory | [db-swap.md](db-swap.md) |
 | `db-connections` | act this week | The database holds many connections | [db-connections.md](db-connections.md) |
 | `db-cpu` | act this week | The database processor is busy | [db-cpu.md](db-cpu.md) |
-| `db-writer-cpu-credits` | act this week | The database is low on processor credits | [db-writer-cpu-credits.md](db-writer-cpu-credits.md) |
+| `db-writer-surplus-credits` | act this week | AWS billed the database for extra processor time (cost, not speed) | [db-writer-surplus-credits.md](db-writer-surplus-credits.md) |
+| `api-memory` | act this week | An API process is near its memory limit | [api-memory.md](api-memory.md) |
+| `worker-memory` | act this week | A worker process is near its memory limit | [worker-memory.md](worker-memory.md) |
+| `at-worker-limit` | act this week | The workers are at their largest count and runs still wait | [at-worker-limit.md](at-worker-limit.md) |
+| `provider-throttles` | act this week | Model or search services refuse calls for their rate limit | [provider-throttles.md](provider-throttles.md) |
+| `calls-at-cap` | act this week | A model answer was cut at its output cap | [calls-at-cap.md](calls-at-cap.md) |
 | `ingest-queue-age` | act this week | Documents wait long to be read | [ingest-queue-age.md](ingest-queue-age.md) |
 | `ingest-function-errors` | act this week | The document reader fails often | [ingest-function-errors.md](ingest-function-errors.md) |
 | `ingest-function-throttles` | act this week | AWS holds back the document reader | [ingest-function-throttles.md](ingest-function-throttles.md) |
@@ -75,7 +82,7 @@ aws cloudwatch describe-alarm-history --alarm-name policy-atlas-v3-<slug> \
 
 1. **"Are users' runs starting, progressing and finishing? If not, which step do they stop
    at?"** Alarms `runs-failed-rate`, `api-5xx-rate`, `api-no-tasks`, `worker-no-tasks`,
-   `deploy-failed`. Metric `RunsFinished` (by outcome). Dashboard widgets "Runs finished,
+   `deploy-failed`, `container-out-of-memory`, `calls-at-cap`. Metric `RunsFinished` (by outcome). Dashboard widgets "Runs finished,
    by outcome", "API requests and server errors", "Running tasks, by service". The step:
    the error lines in the application logs.
 2. **"How long does a run wait before it starts, and before its first event?"** Alarms
@@ -84,12 +91,13 @@ aws cloudwatch describe-alarm-history --alarm-name policy-atlas-v3-<slug> \
    worker", "Queue wait (seconds)", "Time to first event (seconds)".
 3. **"Is a provider (Bedrock, OpenAlex, Overton, document fetch) slow, failing or
    throttling us?"** Alarms `first-event-p95` (a slow provider shows here first),
-   `ingest-dlq-depth`, `ingest-queue-age`, `ingest-function-errors`,
+   `provider-throttles`, `ingest-dlq-depth`, `ingest-queue-age`, `ingest-function-errors`,
    `ingest-function-throttles`. Widgets "Ingest queue" and "Functions: errors and
    throttles". The app also publishes calls, errors and throttles for each provider.
 4. **"How close are we to a limit: database memory and connections, the token caps, the
    worker cap?"** Alarms `db-free-memory`, `db-swap`, `db-connections`, `db-cpu`,
-   `db-writer-cpu-credits`, `nat-network-out`, `token-day-share`, `token-day-stale`,
+   `db-writer-surplus-credits`, `api-memory`, `worker-memory`, `at-worker-limit`,
+   `nat-network-out`, `token-day-share`, `token-day-stale`,
    `scheduled-function-errors`. Metrics `RunsPerLiveWorker`, `WeightedTokensDay`,
    `TokenDayAgeSeconds`. Widgets for the database, "Weighted tokens today (UTC)", "Token
    figure age (seconds)".
@@ -114,15 +122,15 @@ are the five questions above.
 | `RunsWaiting` | metric | Runs waiting in the queue now (published every 10 s, 0 when none) | 2 |
 | `QueueWaitSeconds` | metric | How long a run waited before a worker first took it | 2 |
 | `TimeToFirstEventSeconds` | metric | Seconds from the start request to the run's first step on screen | 2 |
-| `RunsPerLiveWorker` | metric | Runs waiting or running, divided by the live workers; the workers scale on it | 4 |
-| `provider.calls`, `provider.errors`, `provider.throttles`, `provider.retries` (by `Provider`, `Step`) | metric | Calls to a model or search service, the failed ones, the ones refused for a rate limit, the ones sent again | 3 |
+| `RunsPerLiveWorker` | metric | Runs waiting or running, divided by the live workers; the workers scale on it. At the workers' largest count with runs waiting: [at-worker-limit.md](at-worker-limit.md) | 4 |
+| `provider.calls`, `provider.errors`, `provider.throttles`, `provider.retries` (by `Provider`, `Step`) | metric | Calls to a model or search service, the failed ones, the ones refused for a rate limit, the ones sent again. Alarm on the throttles: [provider-throttles.md](provider-throttles.md) | 3 |
 | `model_limit.wait_seconds`, `model_limit.held` (by `Tier`) | metric | How long a model call waited for a place under the shared limit, and how many places are taken | 3, 4 |
 | `WeightedTokensDay`, `TokenDayAgeSeconds` | metric | Today's model tokens for the account, and how old that figure is | 4 |
 | `RunsStarted` (by `Capability`) | metric | A run the queue accepted. Bad: it falls to 0 at a busy hour while people are signed in (starts are refused or failing); see [api-5xx-rate.md](api-5xx-rate.md) | 1 |
 | `RunsRunning` | metric | Runs running now across the deployment (published every 10 s). Bad: it stays at the run ceiling while `RunsWaiting` grows; see [runs-waiting.md](runs-waiting.md) | 2, 4 |
 | `RunsResumed` (by `Capability`) | metric | A run taken again from its last finished step after its worker was lost or a deploy stopped it. Bad: many outside a deploy, which means workers are dying; see [worker-no-tasks.md](worker-no-tasks.md) | 1 |
 | `provider.call_seconds` (by `Step`, `Outcome`) | metric | How long one model request took (read the 95th percentile). Bad: it climbs for one step, or `Outcome` `timeout` appears often; see [first-event-p95.md](first-event-p95.md) | 3 |
-| `model.calls_at_cap` (by `Step`, `Tier`) | metric | A model answer stopped at its output cap; the step fails as a cut answer. Bad: anything above a few a day for one step; see [runs-failed-rate.md](runs-failed-rate.md) | 1, 3 |
+| `model.calls_at_cap` (by `Step`, `Tier`) | metric | A model answer stopped at its output cap; the step fails as a cut answer. Bad: anything above a few a day for one step; see [calls-at-cap.md](calls-at-cap.md) | 1, 3 |
 | `WeightedTokens` (by `Tier`) | metric | Model tokens as the daily cap counts them, per call (sum a minute for the rate). Bad: a rate that would pass the daily cap before the day ends; see [token-day-share.md](token-day-share.md) | 4 |
 | `pool.wait_seconds` (by `Step`: `read`, `classify`, `ingest`, `option-search`, `toc-item`, `assess`) | metric | How long a piece of work waited for a place in a shared pool inside one process. Bad: waits of minutes, which slow runs without any error; see [queue-wait-p95.md](queue-wait-p95.md) | 2, 4 |
 | `pool.held` (by `Step`, as above) | metric | Places of that pool in use now. Bad: it sits at the pool's width for long stretches, so the pool is the bottleneck; see [queue-wait-p95.md](queue-wait-p95.md) | 4 |

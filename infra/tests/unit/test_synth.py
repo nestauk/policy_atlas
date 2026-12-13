@@ -119,6 +119,7 @@ os.environ["CDK_DEFAULT_ACCOUNT"] = DUMMY_ACCOUNT
 os.environ["JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION"] = "1"
 NETWORK_CONFIG = _load_config("network_config.json")
 DB_CONFIG = _load_config("db_config.json")
+WRITER_MAX_CONNECTIONS = DB_CONFIG["writer_max_connections"]
 PA_CONFIG = _load_config("pa_config.json")
 METABASE_CONFIG = _load_config("metabase_config.json")
 # Five CIDRs exercise the split: one full rule of four and a second rule of one.
@@ -195,7 +196,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         certificate=CERT_STACK.certificate,
         auth_certificate=AUTH_CERT_STACK.auth_certificate,
         env=ENV,
-        env_name=ENV_NAME,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         # As infra/app.py passes it where the analytics stack is deployed.
         metabase_host=(
@@ -221,7 +222,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
             certificate=CERT_STACK.certificate,
             auth_certificate=AUTH_CERT_STACK.auth_certificate,
             env=ENV,
-            env_name=ENV_NAME,
+            env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
             ops_allowlist_size=OPS_ALLOWLIST_SIZE,
             cross_region_references=True,
         )
@@ -236,7 +237,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         certificate=CERT_STACK.certificate,
         auth_certificate=AUTH_CERT_STACK.auth_certificate,
         env=ENV,
-        env_name=ENV_NAME,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         cross_region_references=True,
     )
@@ -249,7 +250,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         certificate=CERT_STACK.certificate,
         auth_certificate=AUTH_CERT_STACK.auth_certificate,
         env=ENV,
-        env_name=ENV_NAME,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         cross_region_references=True,
     )
@@ -264,7 +265,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         certificate=CERT_STACK.certificate,
         auth_certificate=AUTH_CERT_STACK.auth_certificate,
         env=ENV,
-        env_name=ENV_NAME,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         cross_region_references=True,
     )
@@ -291,7 +292,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
             certificate=AUTH_CERT_STACK.certificate,
             auth_certificate=AUTH_CERT_STACK.auth_certificate,
             env=ENV,
-            env_name=ENV_NAME,
+            env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
             ops_allowlist_size=OPS_ALLOWLIST_SIZE,
             cross_region_references=True,
         )
@@ -304,7 +305,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         certificate=CERT_STACK.certificate,
         auth_certificate=AUTH_CERT_STACK.auth_certificate,
         env=ENV,
-        env_name=ENV_NAME,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         cross_region_references=True,
     )
@@ -317,7 +318,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         certificate=CERT_STACK.certificate,
         auth_certificate=AUTH_CERT_STACK.auth_certificate,
         env=ENV,
-        env_name=ENV_NAME,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         cross_region_references=True,
     )
@@ -336,7 +337,25 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         certificate=AUTH_CERT_STACK.certificate,
         auth_certificate=AUTH_CERT_STACK.auth_certificate,
         env=ENV,
-        env_name=ENV_NAME,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
+        ops_allowlist_size=OPS_ALLOWLIST_SIZE,
+        cross_region_references=True,
+    )
+    # The shape the first deploy of the run queue needs (deploy.sh refuses it
+    # otherwise), and the way back: runs inside the API, resume, notices and
+    # automatic rollback off.
+    first_deploy_config = json.loads(json.dumps(PA_CONFIG))
+    first_deploy_config["policy_atlas_config"].update(
+        worker_mode="in_process", run_resume=False, events_notify=False, auto_rollback=False,
+    )
+    FIRST_DEPLOY_APP_STACK = PolicyAtlasStack(
+        APP,
+        "PaV3AppStackFirstDeploy",
+        pa_config=first_deploy_config,
+        certificate=AUTH_CERT_STACK.certificate,
+        auth_certificate=AUTH_CERT_STACK.auth_certificate,
+        env=ENV,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         cross_region_references=True,
     )
@@ -345,8 +364,9 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         APP,
         "PaV3AppStackProdCsp",
         pa_config=prod_config,
-        # As infra/app.py passes it for production.
+        # As infra/app.py passes them for production.
         notify_all_alarms=True,
+        writer_max_connections=_load_environments("db_config.json")["prod"]["writer_max_connections"],
         certificate=CERT_STACK.certificate,
         auth_certificate=AUTH_CERT_STACK.auth_certificate,
         env=ENV,
@@ -371,7 +391,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         pa_config=no_sign_in_config,
         certificate=AUTH_CERT_STACK.certificate,
         env=ENV,
-        env_name=ENV_NAME,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         cross_region_references=True,
     )
@@ -397,6 +417,7 @@ BEDROCK_APP_TEMPLATE = Template.from_stack(ROUTE_APP_STACKS["bedrock"]).to_json(
 OPENAI_APP_TEMPLATE = Template.from_stack(ROUTE_APP_STACKS["openai-direct"]).to_json()
 IN_PROCESS_APP_TEMPLATE = Template.from_stack(IN_PROCESS_APP_STACK).to_json()
 SERVICE_MODE_APP_TEMPLATE = Template.from_stack(SERVICE_MODE_APP_STACK).to_json()
+FIRST_DEPLOY_APP_TEMPLATE = Template.from_stack(FIRST_DEPLOY_APP_STACK).to_json()
 EMAIL_APP_TEMPLATE = Template.from_stack(EMAIL_APP_STACK).to_json()
 NO_EMAIL_APP_TEMPLATE = Template.from_stack(NO_EMAIL_APP_STACK).to_json()
 ANNOUNCEMENTS_APP_TEMPLATE = Template.from_stack(EMAIL_SWITCH_APP_STACKS[(True, True)]).to_json()
@@ -507,8 +528,8 @@ def test_autoscaling_pins_the_api_and_holds_the_workers_at_zero_in_process():
     for stack_name, template in TEMPLATES.items():
         if stack_name != "app":
             assert not _resources(template, "AWS::ApplicationAutoScaling::ScalableTarget"), stack_name
-    scaling = _scaling(TEMPLATES["app"])
-    assert set(scaling) == {"policy-atlas-v3-api-service", "policy-atlas-v3-worker-service"}
+    assert set(_scaling(TEMPLATES["app"])) == {"policy-atlas-v3-api-service", "policy-atlas-v3-worker-service"}
+    scaling = _scaling(FIRST_DEPLOY_APP_TEMPLATE)
     assert scaling["policy-atlas-v3-api-service"][:2] == (1, 1)
     assert scaling["policy-atlas-v3-worker-service"][:2] == (0, 0)
 
@@ -568,7 +589,7 @@ def test_no_rendered_container_or_environment_mentions_removed_products():
 
 def test_app_stack_deploy_invariant_values_are_template_pinned():
     # Autoscaling owns the API's count, so the template names none.
-    api = _service(TEMPLATES["app"], "policy-atlas-v3-api-service")["Properties"]
+    api = _service(FIRST_DEPLOY_APP_TEMPLATE, "policy-atlas-v3-api-service")["Properties"]
     assert "DesiredCount" not in api
     # Worker mode "in_process": the API walks the runs, so a deploy stops the
     # old process before it starts the new one, as before.
@@ -579,7 +600,7 @@ def test_app_stack_deploy_invariant_values_are_template_pinned():
     assert deployment["DeploymentCircuitBreaker"] == {"Enable": True, "Rollback": False}
 
     # The worker service is held at zero while the API walks the runs.
-    worker = _service(TEMPLATES["app"], "policy-atlas-v3-worker-service")["Properties"]
+    worker = _service(FIRST_DEPLOY_APP_TEMPLATE, "policy-atlas-v3-worker-service")["Properties"]
     assert worker["DesiredCount"] == 0
     assert "LoadBalancers" not in worker
     assert worker["AvailabilityZoneRebalancing"] == "DISABLED"
@@ -594,7 +615,7 @@ def test_app_stack_deploy_invariant_values_are_template_pinned():
     for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
         task_definition = _task_definition_by_family(TEMPLATES["app"], family)
         assert task_definition["Properties"]["ContainerDefinitions"][0]["StopTimeout"] == 120
-    api_task = _task_definition_by_family(TEMPLATES["app"], "policy-atlas-v3-api")["Properties"]
+    api_task = _task_definition_by_family(FIRST_DEPLOY_APP_TEMPLATE, "policy-atlas-v3-api")["Properties"]
     assert (api_task["Cpu"], api_task["Memory"]) == ("2048", "8192")
 
     _, target_group = next(
@@ -622,6 +643,47 @@ def test_worker_mode_service_shrinks_the_api_and_rolls_both_services():
     assert worker["DeploymentConfiguration"]["DeploymentCircuitBreaker"] == {"Enable": True, "Rollback": True}
 
 
+@pytest.mark.parametrize("env_name,template,workers,ceiling", [
+    ("staging", TEMPLATES["app"], (1, 3), "15"),
+    ("prod", PROD_APP_TEMPLATE, (1, 6), "30"),
+])
+def test_each_environment_walks_runs_in_the_worker_service(env_name, template, workers, ceiling):
+    app_config = _load_environments("pa_config.json")[env_name]["policy_atlas_config"]
+    # The settings the first deploy needed off are on after it.
+    assert (app_config["worker_mode"], app_config["run_resume"], app_config["events_notify"],
+            app_config["auto_rollback"]) == ("service", True, True, True)
+    scaling = _scaling(template)
+    assert scaling["policy-atlas-v3-api-service"][:2] == (1, 2)
+    assert scaling["policy-atlas-v3-worker-service"][:2] == workers
+    # The workers add one when they average 80% of the cap of 5.
+    assert scaling["policy-atlas-v3-worker-service"][2]["TargetValue"] == 4
+    api_task = _task_definition_by_family(template, "policy-atlas-v3-api")["Properties"]
+    assert (api_task["Cpu"], api_task["Memory"]) == ("1024", "2048")
+    for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
+        container = _task_definition_by_family(template, family)["Properties"]["ContainerDefinitions"][0]
+        environment = {item["Name"]: item["Value"] for item in container["Environment"]}
+        assert (environment["RUN_EXECUTOR_MAX"], environment["RUN_CEILING"]) == ("5", ceiling), family
+        assert (environment["WORKER_MODE"], environment["RUN_RESUME"], environment["EVENTS_NOTIFY"]) == (
+            "service", "1", "1"), family
+
+
+@pytest.mark.parametrize("env_name", ["staging", "prod"])
+def test_database_connections_at_the_largest_counts_stay_under_the_alarm_line(env_name):
+    app_config = _load_environments("pa_config.json")[env_name]["policy_atlas_config"]
+    writer_limit = _load_environments("db_config.json")[env_name]["writer_max_connections"]
+    backend, worker, ops = app_config["backend"], app_config["worker"], app_config["ops"]
+
+    def pools(block: dict, count: int) -> int:
+        return count * (block["db_pool_size"] + block["db_max_overflow"])
+
+    steady = pools(worker, worker["max_count"]) + pools(backend, backend["max_count"])
+    # A rolling deploy runs the old and new tasks side by side; ops stays at one.
+    deploy_peak = 2 * steady + pools(ops, ops["desired_count"])
+    assert deploy_peak <= writer_limit * app_config["alarms"]["db_connections_percent"] / 100
+    # Each run fits the ceiling: the workers' caps add up to it.
+    assert worker["max_count"] * backend["run_executor_max"] == backend["limits"]["run_ceiling"]
+
+
 def test_an_unknown_limit_setting_is_rejected_at_synth():
     config = json.loads(json.dumps(PA_CONFIG))
     config["policy_atlas_config"]["backend"]["limits"]["read_slot"] = 3
@@ -629,7 +691,7 @@ def test_an_unknown_limit_setting_is_rejected_at_synth():
         with patch("aws_cdk.aws_ecr_assets.DockerImageAsset", side_effect=_stub_backend_image_asset):
             PolicyAtlasStack(
                 cdk.App(context=CDK_CONTEXT), "PaV3AppStackBadLimit", pa_config=config,
-                certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME,
+                certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
                 ops_allowlist_size=OPS_ALLOWLIST_SIZE,
             )
 
@@ -654,7 +716,7 @@ def test_more_than_one_worker_without_a_run_ceiling_is_rejected_at_synth(ceiling
     config["policy_atlas_config"]["worker_mode"] = "service"
     assert config["policy_atlas_config"]["worker"]["max_count"] > 1
     limits = config["policy_atlas_config"]["backend"]["limits"]
-    assert "run_ceiling" not in limits
+    limits.pop("run_ceiling")
     if ceiling is not None:
         limits["run_ceiling"] = ceiling
     with pytest.raises(ValueError, match="backend.limits.run_ceiling"):
@@ -662,7 +724,7 @@ def test_more_than_one_worker_without_a_run_ceiling_is_rejected_at_synth(ceiling
             PolicyAtlasStack(
                 cdk.App(context=CDK_CONTEXT), f"PaV3AppStackNoCeiling{ceiling}".replace("-", "m"),
                 pa_config=config,
-                certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME,
+                certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
                 ops_allowlist_size=OPS_ALLOWLIST_SIZE,
             )
 
@@ -682,7 +744,7 @@ def test_an_unknown_worker_mode_is_rejected_at_synth():
         with patch("aws_cdk.aws_ecr_assets.DockerImageAsset", side_effect=_stub_backend_image_asset):
             PolicyAtlasStack(
                 cdk.App(context=CDK_CONTEXT), "PaV3AppStackBadWorkerMode", pa_config=config,
-                certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME,
+                certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
                 ops_allowlist_size=OPS_ALLOWLIST_SIZE,
             )
 
@@ -1682,7 +1744,7 @@ def test_ops_rejects_an_allowlist_size_outside_the_cap(allowlist_size):
     with pytest.raises(ValueError, match="ops_allowlist_size"):
         PolicyAtlasStack(
             cdk.App(), "InvalidOpsAllowlist", pa_config=PA_CONFIG,
-            certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME,
+            certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
             ops_allowlist_size=allowlist_size,
         )
 

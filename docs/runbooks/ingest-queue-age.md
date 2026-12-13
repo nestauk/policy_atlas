@@ -51,4 +51,4 @@ The DevOps engineer.
 ## Related alarms
 
 `ingest-function-throttles`, `ingest-function-errors`, `ingest-dlq-depth`,
-`nat-network-out`, `db-writer-cpu-credits`.
+`nat-network-out`, `db-writer-surplus-credits`.
