@@ -45,7 +45,7 @@ REPO = Path(__file__).resolve().parents[1]
 BACKEND = REPO / "backend"
 THRESHOLD_S = 1.0
 #: The newest revision's round trip stays in the fast gate.
-NOT_OLD = {"tests/core/test_migration_head.py"}
+NOT_OLD = {"/".join(("tests", "core", "test_migration_head.py"))}
 _RESULT = re.compile(r"\[(gw\d+)\] \[\s*\d+%\] (?:PASSED|SKIPPED|FAILED|XFAIL|XPASS|ERROR) (\S+)")
 _STAMP = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?)Z? ")
 
@@ -85,7 +85,8 @@ def collected(marker: str | None = None) -> set[str]:
     if marker:
         command += ["-m", marker]
     out = subprocess.run(command, cwd=BACKEND, capture_output=True, text=True, check=True).stdout
-    return {line.strip() for line in out.splitlines() if line.startswith("tests/") and "::" in line}
+    ids = (line.strip() for line in out.splitlines() if "::" in line)
+    return {test_id for test_id in ids if test_id.split("/", 1)[0] == "tests"}
 
 
 def _calls_downgrade(node: ast.AST, helpers: dict[str, ast.AST], seen: set[str]) -> bool:

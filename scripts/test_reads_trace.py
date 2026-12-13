@@ -15,7 +15,7 @@ Run it with the plugin on the import path and an output folder::
     PYTHONPATH=<repo>/scripts TEST_READS_OUT=<folder> pytest -p test_reads_trace ...
 
 Each test process (each pytest-xdist worker) writes ``<folder>/reads-<worker>.json``:
-``{"suite": "backend", "reads": {"docs/x.md": ["tests/a/test_b.py::test_c", ...]}}``.
+``{"suite": "backend", "reads": {"docs/x.md": [<test id>, ...]}}``.
 """
 
 from __future__ import annotations

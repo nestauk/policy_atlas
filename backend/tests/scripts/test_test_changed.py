@@ -75,3 +75,26 @@ def test_the_changed_paths_choose_their_tests(
     assert choice.tests == tests
     assert choice.other_suites == other_suites
     assert [line.split(":")[0] for line in choice.reasons] == sorted(changed)
+
+
+@pytest.mark.parametrize(
+    ("changed", "needed"),
+    [
+        (["infra/infra/monitoring.py", "docs/runbooks/alarms.md"], set()),
+        (["docs/adr/0001-x.md"], set()),
+        (["frontend/src/views/RunStatusBar.tsx"], {"frontend"}),
+        (["backend/src/policy_atlas/api/app.py"], {"backend"}),
+        # A file outside a suite's folder that its tests read still needs the suite.
+        (["scripts/cost_per_run.py"], {"backend"}),
+        (["frontend/src/api/sseFrame.ts"], {"backend", "frontend"}),
+        (["infra/infra/naming.py"], {"backend"}),
+        # Fail safe: a path the table does not list needs every suite.
+        (["infra/app.py", ".github/workflows/verify.yml"], {"backend", "frontend"}),
+    ],
+)
+def test_the_changed_paths_name_the_whole_suites_ci_must_run(
+    changed: list[str], needed: set[str]
+) -> None:
+    module = _load()
+    # The table CI reads, not a sample: this is the skip rule as it ships.
+    assert module.suites(changed, module.read_table(module.TABLE.read_text())) == needed

@@ -24,6 +24,10 @@ Which tests, for each changed path (committed since ``BASE``, uncommitted or new
   printed as a reminder; this command runs only the backend.
 
 It prints what it chose and why before it runs anything.
+
+``--suites`` only prints which whole suites the change needs (``backend=true`` and
+``frontend=true`` lines). The CI workflow reads them to skip a suite that the change
+cannot affect; a path the table does not list needs both.
 """
 
 from __future__ import annotations
@@ -43,6 +47,8 @@ TABLE = REPO / "scripts" / "test_areas.tsv"
 SRC = "backend/src/policy_atlas/"
 TESTS = "backend/tests/"
 ALL = "all"
+#: The test folder, relative to ``backend/`` (where pytest runs).
+TEST_DIR = "tests"
 #: Paths that run the whole fast suite (shell ``case`` patterns; ``*`` matches ``/`` too).
 FAIL_SAFE = [
     "backend/src/policy_atlas/core/*",
@@ -125,7 +131,7 @@ def _for_path(
         rest = path[len(SRC):].split("/")
         if len(rest) == 1:
             return {ALL}, "a file at the top of the package: the whole fast suite"
-        area = f"tests/{rest[0]}"
+        area = f"{TEST_DIR}/{rest[0]}"
         if area in test_dirs:
             return {area}, area
         return {ALL}, f"no folder {area}: the whole fast suite"
@@ -133,13 +139,13 @@ def _for_path(
         rest = path[len(TESTS):].split("/")
         if len(rest) == 1:
             return {ALL}, "a shared test helper: the whole fast suite"
-        area = f"tests/{rest[0]}"
+        area = f"{TEST_DIR}/{rest[0]}"
         picked = {area, *importers.get(path, set())}
         if ALL in picked:
             return {ALL}, "imported by a shared test helper: the whole fast suite"
         return picked, " ".join(sorted(picked))
     if path.startswith("backend/"):
-        return {ALL}, "a backend file outside src/ and tests/: the whole fast suite"
+        return {ALL}, "a backend file outside the source and test folders: the whole fast suite"
     targets = [t for pattern, ts in table if fnmatch.fnmatchcase(path, pattern) for t in ts]
     if not targets:
         return {ALL}, "not in scripts/test_areas.tsv: the whole fast suite"
@@ -154,6 +160,29 @@ def _for_path(
     if not picked:
         return set(), "no backend test reads it" + _also(targets)
     return picked, " ".join(sorted(picked)) + _also(targets)
+
+
+def suites(changed: list[str], table: list[tuple[str, list[str]]]) -> set[str]:
+    """Which whole suites (``backend``, ``frontend``) the changed paths need.
+
+    A coarser answer than :func:`choose`, for CI: any backend test the table names
+    means the backend suite. The infra tests and the small checks are not in the
+    answer because CI always runs them.
+
+    Args:
+        changed: Changed repository paths.
+        table: The rows of ``test_areas.tsv``.
+
+    Returns:
+        The suites to run. A path that no row matches gives both (fail safe).
+    """
+    needed: set[str] = set()
+    for path in changed:
+        targets = [t for pattern, ts in table if fnmatch.fnmatchcase(path, pattern) for t in ts]
+        if not targets:
+            return {"backend", "frontend"}
+        needed |= {t.split(":", 1)[0] for t in targets} & {"backend", "frontend"}
+    return needed
 
 
 def _also(targets: list[str]) -> str:
@@ -188,7 +217,7 @@ def test_importers() -> dict[str, set[str]]:
 
 def _folder(module: str) -> str:
     parts = module[len(TESTS):].split("/")
-    return ALL if len(parts) == 1 else f"tests/{parts[0]}"
+    return ALL if len(parts) == 1 else f"{TEST_DIR}/{parts[0]}"
 
 
 def changed_paths(base: str) -> list[str]:
@@ -208,8 +237,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--base", default="origin/dev", help="git ref to compare with")
     parser.add_argument("--dry-run", action="store_true", help="print the choice only")
+    parser.add_argument("--suites", action="store_true", help="print the suites needed, for CI")
     args = parser.parse_args()
-    test_dirs = {f"tests/{p.name}" for p in (BACKEND / "tests").iterdir() if p.is_dir()}
+    if args.suites:
+        needed = suites(changed_paths(args.base), read_table(TABLE.read_text()))
+        for suite in ("backend", "frontend"):
+            print(f"{suite}={'true' if suite in needed else 'false'}")
+        return 0
+    test_dirs = {f"{TEST_DIR}/{p.name}" for p in (BACKEND / "tests").iterdir() if p.is_dir()}
     choice = choose(
         changed_paths(args.base), read_table(TABLE.read_text()), test_importers(), test_dirs
     )

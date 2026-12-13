@@ -223,8 +223,13 @@ make target. `scripts/load/README.md` gives the steps and the commands.
 CI ([.github/workflows/verify.yml](../../.github/workflows/verify.yml)) runs the same Makefile
 targets as a local run, so the two stay the same. Jobs on every PR and every push to `dev`:
 
-- `verify`: `make setup`, `make frontend-install`, `make verify`. This job is a required check
-  for a merge to `dev`.
+- `backend`, `frontend` and `checks` run the parts of `make verify` side by side: the backend
+  suite with type check and lint; the frontend gate; the small checks with the infrastructure
+  tests. On a PR, `backend` or `frontend` is skipped when the change touches nothing that
+  suite reads (`scripts/test_areas.tsv`; a path it does not list runs both). A push to `dev`
+  runs everything.
+- `verify` passes when those jobs passed or were skipped on purpose. This job is a required
+  check for a merge to `dev`.
 - `fe-api-smoke`: `make fe-api-smoke` and `make deploy-build-guard-test`.
 - `mock-journey`: `pnpm e2e`.
 - `audit`: `make audit` (known vulnerabilities in the locked Python packages).
