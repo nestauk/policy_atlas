@@ -49,13 +49,16 @@ reset-test-db:
 	docker compose -f ../docker-compose.yml exec -T db \
 		dropdb --force --if-exists -U policy_atlas $(TEST_DB_NAME); \
 	docker compose -f ../docker-compose.yml exec -T db \
+		dropdb --force --if-exists -U policy_atlas $(TEST_DB_NAME)_template; \
+	docker compose -f ../docker-compose.yml exec -T db \
 		createdb -U policy_atlas $(TEST_DB_NAME)
 	@# The tests need the pgvector extension (vector search) in the fresh database.
 	@docker compose -f ../docker-compose.yml exec -T db \
 		psql -U policy_atlas -d $(TEST_DB_NAME) -X -c "CREATE EXTENSION IF NOT EXISTS vector"
 
-# -n auto: one pytest-xdist worker per core, each on its own copy of the test database
-# (tests/conftest.py makes the copies).
+# -n auto: one pytest-xdist worker per core, each on its own copy of the test database.
+# tests/conftest.py migrates one template database (`<name>_template`) and copies it for
+# each worker; dropping the template above makes every `make test` migrate it afresh.
 test: reset-test-db
 	DATABASE_URL="$(TEST_DATABASE_URL)" uv run pytest -n auto
 
