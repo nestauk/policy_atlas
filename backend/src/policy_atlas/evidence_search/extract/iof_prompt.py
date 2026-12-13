@@ -401,7 +401,7 @@ def _preflight_validate_example() -> None:
     """
     # Imported here, not at module top: quote_verify has no reason to exist in
     # this module's namespace beyond the pre-flight.
-    from policy_atlas.evidence_search.extract.quote_verify import QuoteMatcher, build_basis
+    from policy_atlas.core.quote_match import QuoteMatcher, build_basis
 
     matcher = QuoteMatcher(build_basis([(EXAMPLE_SEGMENT_ID, EXAMPLE_SEGMENT_TEXT)]))
     for finding_index, finding in enumerate(EXAMPLE_RESPONSE.findings):

@@ -427,8 +427,6 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   computed. Condition: a consumer needs it.
 - `evidence_search/extract/iof_prompt.py`: `study_geography` keeps the source's raw place strings
   with no normalisation to country codes. Condition: a consumer must group findings by country.
-- `extract/quote_verify.py` holds the generic matcher that synthesis also imports. Condition: a
-  third consumer; then move the matcher to `core/`.
 
 ### Work to do
 

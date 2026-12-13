@@ -613,7 +613,7 @@ def _preflight_validate_example() -> None:
         RuntimeError: If any example quote is not verbatim (after qv_v1
             normalisation) in the example title or abstract.
     """
-    from policy_atlas.evidence_search.extract.quote_verify import QuoteMatcher, build_basis
+    from policy_atlas.core.quote_match import QuoteMatcher, build_basis
 
     for title, abstract, response in (
         (EXAMPLE_TITLE, EXAMPLE_ABSTRACT, EXAMPLE_RESPONSE),

@@ -93,6 +93,7 @@ from policy_atlas.api.lifecycle import LIFECYCLE_EVENT_KINDS, both_generations
 from policy_atlas.api.read_models import history
 from policy_atlas.api.stage_vocabulary import activity
 from policy_atlas.core import run_status
+from policy_atlas.core.quote_match import build_basis, locate_unique_span
 from policy_atlas.core.run_status import parentless_walk
 from policy_atlas.core.schema import (
     GROUPING_FACETS,
@@ -138,7 +139,6 @@ from policy_atlas.evidence_search.extract.extract import record_ids_by_profile
 from policy_atlas.evidence_search.extract.interventions_records import (
     PROFILE_ID as INTERVENTIONS_PROFILE_ID,
 )
-from policy_atlas.evidence_search.extract.quote_verify import build_basis, locate_unique_span
 from policy_atlas.evidence_search.sourcing.ingest_full_text import (
     NOT_READ_YET_REASONS as _NOT_READ_YET_REASONS,
 )
@@ -3673,7 +3673,7 @@ def chunk_quote_context_out(
     The chunk must belong to the task's corpus (envelope or full-text
     snapshot link) — the same ownership boundary every read model enforces.
     Chat quotes are raw model output, so this locates the quote via
-    ``quote_verify.locate_unique_span`` — the canonical overlap-aware,
+    ``quote_match.locate_unique_span`` — the canonical overlap-aware,
     word-boundary-guarded, case-fold-round-tripped locator (task 029
     delta-review) — rather than a repository-side exact-match fast path plus
     a second, parallel normaliser. It tolerates casefold, collapsed

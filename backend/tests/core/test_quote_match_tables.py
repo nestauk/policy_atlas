@@ -11,7 +11,7 @@ import random
 import sys
 
 from policy_atlas.core.markup import markup_deletions
-from policy_atlas.evidence_search.extract.quote_verify import (
+from policy_atlas.core.quote_match import (
     _FOLD_MAP,
     _SOFT_HYPHEN,
     BasisText,

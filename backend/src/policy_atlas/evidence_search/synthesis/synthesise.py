@@ -31,6 +31,7 @@ from sqlalchemy.engine import Connection
 from policy_atlas.api.stage_vocabulary import activity
 from policy_atlas.core import liveness
 from policy_atlas.core.hashing import content_hash
+from policy_atlas.core.quote_match import BasisText, QuoteMatcher, build_basis
 from policy_atlas.core.schema import (
     EVIDENCE_TYPES,
     addressable_unit,
@@ -66,7 +67,6 @@ from policy_atlas.evidence_search.assess.screen import effective_screen_rows
 from policy_atlas.evidence_search.extract.extract import record_ids_by_profile
 from policy_atlas.evidence_search.extract.icf_records import PROFILE_ID as ICF_PROFILE_ID
 from policy_atlas.evidence_search.extract.iof_records import PROFILE_ID as IOF_PROFILE_ID
-from policy_atlas.evidence_search.extract.quote_verify import BasisText, QuoteMatcher, build_basis
 from policy_atlas.evidence_search.synthesis.grounding_judge import (
     ENVELOPE_VERSION,
     JUDGE_MODEL,

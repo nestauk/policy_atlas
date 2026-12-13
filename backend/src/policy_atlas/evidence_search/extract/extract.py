@@ -39,6 +39,12 @@ from policy_atlas.core.done_callbacks import add_done_callback_in_context
 from policy_atlas.core.model_routes import route
 from policy_atlas.core.openai_client import CallBudget
 from policy_atlas.core.prompt_fields import parse_guidance_channel
+from policy_atlas.core.quote_match import (
+    QUOTE_VERIFIER_VERSION,
+    QuoteMatch,
+    QuoteMatcher,
+    build_basis,
+)
 from policy_atlas.core.schema import (
     DIRECTIVE_STRING_MAX,
     MEMO_STATUSES,
@@ -123,10 +129,6 @@ from policy_atlas.evidence_search.extract.iof_records import (
 from policy_atlas.evidence_search.extract.quote_verify import (
     FIELD_RULES_VERSION,
     ICF_FIELD_RULES_VERSION,
-    QUOTE_VERIFIER_VERSION,
-    QuoteMatch,
-    QuoteMatcher,
-    build_basis,
     claim_key,
     dedup_icf_records,
     dedup_records,

@@ -17,9 +17,9 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
+from policy_atlas.core.quote_match import BasisText, build_basis
 from policy_atlas.core.schema import annotation, block, citation, synthesis_result
 from policy_atlas.core.usage import UsageResult
-from policy_atlas.evidence_search.extract.quote_verify import BasisText, build_basis
 from policy_atlas.evidence_search.synthesis import synthesise
 from policy_atlas.evidence_search.synthesis.section_prompt import (
     ChunkCitationWire,
