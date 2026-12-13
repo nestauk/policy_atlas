@@ -224,7 +224,8 @@ CI ([.github/workflows/verify.yml](../../.github/workflows/verify.yml)) runs the
 targets as a local run, so the two stay the same. Jobs on every PR and every push to `dev`:
 
 - `backend`, `frontend` and `checks` run the parts of `make verify` side by side: the backend
-  suite with type check and lint; the frontend gate; the small checks with the infrastructure
+  suite, split over four machines (`TEST_PART`; each test runs on exactly one), with type
+  check and lint; the frontend gate; the small checks with the infrastructure
   tests. On a PR, `backend` or `frontend` is skipped when the change touches nothing that
   suite reads (`scripts/test_areas.tsv`; a path it does not list runs both). A push to `dev`
   runs everything.

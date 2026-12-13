@@ -44,23 +44,29 @@ jobs:
           fi
           cat suites.txt >> "$GITHUB_OUTPUT"
 
-  # The backend suite, type check, lint and package build.
+  # The backend suite, split over four machines (each test runs on exactly one:
+  # TEST_PART in backend/tests/conftest.py), with the type check, lint and
+  # package build on the first.
   backend:
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     # The cap is the whole job, setup included.
-    timeout-minutes: 40
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     env:
-      # The runner has 4 processors but 2 physical cores, and the test runner's
-      # "auto" counts physical cores.
-      PYTEST_XDIST_AUTO_NUM_WORKERS: "4"
+      TEST_PART: ${{ matrix.part }}/4
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: cp backend/.env.example backend/.env
       - run: make setup
-      - run: make -C backend verify
+      - run: make -C backend test
+      - if: matrix.part == 1
+        run: make -C backend typecheck lint build
 
   # Type check, lint, unit tests and production build of the frontend.
   frontend:

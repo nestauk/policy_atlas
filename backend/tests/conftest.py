@@ -10,6 +10,7 @@ import hashlib
 import itertools
 import os
 import threading
+import zlib
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
@@ -298,3 +299,27 @@ def _empty_search_cache() -> Generator[None, None, None]:
     with search_live._SEARCH_CACHE_LOCK:
         search_live._SEARCH_CACHE.clear()
     yield
+
+
+def in_part(test_id: str, part: str) -> bool:
+    """Whether a test belongs to one part of the suite, for a run split over machines.
+
+    Args:
+        test_id: The test's id (``tests/api/test_x.py::test_y[case]``).
+        part: ``"<number>/<total>"``, numbered from 1 (``"2/4"``: the second of four).
+
+    Returns:
+        True for exactly one ``number`` of each ``total``: every test runs in one part.
+    """
+    number, total = (int(piece) for piece in part.split("/"))
+    return zlib.crc32(test_id.encode()) % total == number - 1
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Keep only this machine's part of the suite when ``TEST_PART`` is set (CI sets it)."""
+    part = os.environ.get("TEST_PART")
+    if not part:
+        return
+    dropped = [item for item in items if not in_part(item.nodeid, part)]
+    items[:] = [item for item in items if in_part(item.nodeid, part)]
+    config.hook.pytest_deselected(items=dropped)
