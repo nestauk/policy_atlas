@@ -459,15 +459,17 @@ export const WAITING_LINE_AFTER_MS = 5_000;
  *   reason: The server's reason, or none.
  *
  * Returns:
- *   The sentence: the day's limit and an update each say so; any other wait
- *   says other runs are in progress.
+ *   The sentence: the day's limit, an update and the deployment's limit on
+ *   runs each say so. With no reason, or no worker free, `null`: the state
+ *   word stands alone.
  */
-export function waitingReasonSentence(reason: WaitingReason): string {
+export function waitingReasonSentence(reason: WaitingReason): string | null {
   if (reason === "token_limit") {
     return "Policy Atlas has reached today's usage limit; the run starts when capacity returns.";
   }
   if (reason === "deploy") return "Policy Atlas is being updated.";
-  return "Other runs are in progress.";
+  if (reason === "ceiling") return "Other runs are in progress.";
+  return null;
 }
 
 /**
@@ -477,10 +479,12 @@ export function waitingReasonSentence(reason: WaitingReason): string {
  *   reason: The server's reason, or none.
  *
  * Returns:
- *   The state word, then why the run waits.
+ *   The state word, then why the run waits; the state word alone when there
+ *   is no sentence for the reason.
  */
 export function waitingLine(reason: WaitingReason): string {
-  return `${WAITING_WORD}. ${waitingReasonSentence(reason)}`;
+  const sentence = waitingReasonSentence(reason);
+  return sentence === null ? WAITING_WORD : `${WAITING_WORD}. ${sentence}`;
 }
 
 /** Why a run ended `interrupted` when it ran out of resumes, and how to carry on. */

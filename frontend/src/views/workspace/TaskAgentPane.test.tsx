@@ -1296,6 +1296,23 @@ describe("TaskAgentPane — the run trace", () => {
     expect(screen.getByRole("region", { name: "Analysis run" })).not.toHaveTextContent("being updated");
   });
 
+  it("says only that a waiting run waits when the server gives no reason or no worker is free", () => {
+    for (const reason of [null, "no_worker"] as const) {
+      taskReadOf({ status: "queued", waiting_reason: reason }, "active_run");
+      const view = renderPane({
+        runStatus: "queued",
+        stream: liveStream({
+          run: { id: LIVE, status: "queued", startedAt: "2026-11-05T09:30:00Z", queuedAt: "2026-11-05T09:30:00Z" },
+          stages: [],
+        }),
+      });
+      const trace = screen.getByRole("region", { name: "Analysis run" });
+      expect(within(trace).getByRole("status").textContent).toBe("Waiting to start.");
+      expect(trace).not.toHaveTextContent("Other runs are in progress");
+      view.unmount();
+    }
+  });
+
   it("says the reader stopped the run when its read says it ended cancelled", () => {
     taskReadOf({ status: "aborted", ended_at: "2026-11-05T09:31:00Z", end_reason: "cancelled" }, "latest_run");
     renderPane({ runStatus: "aborted", stream: liveStream({ run: { id: LIVE, status: "aborted", startedAt: "2026-11-05T09:30:00Z", endedAt: "2026-11-05T09:31:00Z" } }) });

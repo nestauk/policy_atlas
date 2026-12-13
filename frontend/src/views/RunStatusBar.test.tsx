@@ -455,7 +455,8 @@ describe("RunStatusBar while a run waits to start", () => {
     renderStrip();
     expect(statusBar()).toHaveAttribute("data-open", "true");
     const line = within(statusBar()).getByRole("button");
-    expect(flat(line.children[1]?.textContent)).toBe("Waiting to start. Other runs are in progress.");
+    // No reason from the server: the state word alone, nothing after it.
+    expect(flat(line.children[1]?.textContent)).toBe("Waiting to start");
     expect(line.lastElementChild).toHaveTextContent(/^$/);
   });
 
@@ -465,7 +466,8 @@ describe("RunStatusBar while a run waits to start", () => {
       "token_limit",
       "Waiting to start. Policy Atlas has reached today's usage limit; the run starts when capacity returns.",
     ],
-    ["no_worker", "Waiting to start. Other runs are in progress."],
+    ["ceiling", "Waiting to start. Other runs are in progress."],
+    ["no_worker", "Waiting to start"],
   ])("names the reason the server gives (%s)", (reason, words) => {
     taskRead.latestRun = { capability_run_id: "r1", status: "queued", waiting_reason: reason };
     live("sources", waiting(30));
