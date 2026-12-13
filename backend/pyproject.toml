@@ -76,6 +76,9 @@ dependencies = [
     "opentelemetry-exporter-otlp",
     "opentelemetry-instrumentation-botocore",
     "opentelemetry-sdk",
+    # AWS's span-metrics processor (core/otel.py): request, error and duration
+    # figures from our own spans, for CloudWatch Omni's service views.
+    "cloudwatch-plugin-otel>=0.1.1,<0.2",
 ]
 
 [build-system]

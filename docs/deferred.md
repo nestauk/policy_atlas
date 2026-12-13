@@ -1970,10 +1970,28 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   with a task.
 - `core/tracing.py`: A streamed turn cut by the between-chunks timeout records no usage; Langfuse
   shows an error generation with no tokens. Condition: none recorded.
-- `ops/ingest_worker.py`: The fetch function writes no OpenTelemetry span (it puts the run's trace
-  id on its log lines), and the request that starts a run is not linked to the run's own trace
-  (`core/otel.py`, `run_trace_id`), so no one trace follows a run end to end. Condition: an
-  incident needs the whole path in one trace.
+- `ops/ingest_worker.py`: The fetch function writes no OpenTelemetry span of its own (it puts the
+  run's trace id on its log lines; Lambda's active tracing records each invocation in a trace of
+  its own). AWS documents three ways for a function built from a container image, each a new
+  package: the X-Ray SDK (`aws-xray-sdk`), Powertools for AWS Lambda, or the ADOT SDK
+  (`aws-opentelemetry-distro`); the ADOT layer is for zip functions only. Condition: the owner
+  approves one of them; then one span per document under the run's trace (`otel.run_trace_id`).
+- `core/otel.py`: The request that starts a run and the run's root span point at each other (an
+  attribute and a span link, `link_to_current`), but no AWS page says whether Omni's trace view
+  follows a span link. Condition: check on staging; if Omni does not show it, the attribute is
+  the way across.
+- `core/otel.py`: The span metrics come from `cloudwatch-plugin-otel` in the app. The CloudWatch
+  agent can make the same kind of figures itself (`span_metrics_enabled` in its `otlp` source),
+  which Omni's ECS page does not use; turning both on would count each span twice. The plugin's
+  always-record sampler is not installed, because no span is sampled out. Condition: sampling is
+  turned on; then wrap the sampler (`AlwaysRecordSampler`).
+- `scripts/test_omni_setup.sh` (the set-up script's check against a stubbed AWS CLI) is not run
+  by any `make` target or CI job. Condition: the next change to `scripts/omni_setup.sh`; then
+  chain it beside `waf-report-test`.
+- `infra/infra/policy_atlas_stack.py`: The API and worker task roles hold
+  `CloudWatchAgentServerPolicy` (the agent's managed policy, as Omni's ECS page gives it), which
+  also allows log and metric writes the app does not need. Condition: a least-privilege pass on
+  the task roles; then an inline policy with the X-Ray and metric actions only.
 - `model.calls_at_cap` (answers stopped at their output cap) is counted, logged and drawn on the
   dashboard, but has no alarm. Condition: cut answers are seen to cause failures; then an alarm
   on it.

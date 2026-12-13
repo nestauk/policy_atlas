@@ -130,7 +130,7 @@ are the five questions above.
 | `walk_id`, `step` | log field | The walk (a run, or a search under it) and the step, on every line written inside a step | 1, 5 |
 | `trace_id` | log field | The run's trace (staging); the same as the run's id without dashes | 5 |
 | `release`, `environment`, `service` | log field | Which deploy, which environment, which service wrote the line | 1, 5 |
-| run trace: span `run`, then `step <name>`, then `model.call` | trace | One run from its claim to its end, each step and each model call with its time | 1, 3, 5 |
+| run trace: span `run`, then `step <name>`, then `chat <model>` | trace | One run from its claim to its end, each step and each model call with its time | 1, 3, 5 |
 | request trace: span `HTTP <method> <route>` | trace | One API request, its route and status | 1 |
 
 To find a run's trace on staging: in CloudWatch, Transaction Search, search for the trace

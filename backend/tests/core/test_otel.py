@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 from structlog.testing import capture_logs
 
@@ -137,7 +137,7 @@ def test_a_model_call_is_a_span_under_its_step_with_tokens_but_no_text_when_mode
     assert _model_call(client) == ANSWER
 
     named = _by_name(spans)
-    call = named["model.call"]
+    call = named["chat m-1"]
     assert call.parent is not None and call.parent.span_id == named["step screen"].context.span_id
     assert call.attributes is not None
     assert call.attributes["gen_ai.usage.input_tokens"] == 7
@@ -157,7 +157,7 @@ def test_the_model_call_span_carries_the_callers_opaque_user_id(
     with tracing.trace_scope(user_id="sub-opaque-1"):
         _model_call(_FakeLangfuse())
 
-    attributes = _by_name(spans)["model.call"].attributes
+    attributes = _by_name(spans)["chat m-1"].attributes
     assert attributes is not None and attributes["user.id"] == "sub-opaque-1"
 
 
@@ -172,7 +172,7 @@ def test_with_model_io_on_the_text_is_on_the_model_call_span_only(
     _model_call(_FakeLangfuse())
 
     named = _by_name(exporter)
-    call_texts = " ".join(_texts(named["model.call"]))
+    call_texts = " ".join(_texts(named["chat m-1"]))
     assert PROMPT in call_texts and ANSWER in call_texts
     for name in ("run", "step screen"):
         assert not any(PROMPT in text or ANSWER in text for text in _texts(named[name]))
@@ -186,6 +186,7 @@ def test_with_tracing_off_no_span_is_made_and_langfuse_still_gets_the_call(
     client = _FakeLangfuse()
 
     assert not otel.configure()
+    assert otel._tracing is None  # no tracer, no meter, no span-metrics processor
     assert _model_call(client) == ANSWER
 
     (generation,) = client.spans
@@ -228,6 +229,134 @@ def test_an_api_request_is_a_server_span_named_by_its_route_without_its_query(
     assert span.attributes is not None
     assert span.attributes["http.response.status_code"] == 200
     assert not any("secret" in text for text in _texts(span))
+
+
+def test_a_request_yields_request_error_and_duration_metrics_from_its_span(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import FastAPI, Response
+    from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+
+    monkeypatch.setattr(otel, "_tracing", None)
+    reader = InMemoryMetricReader()
+    assert otel.configure(SimpleSpanProcessor(InMemorySpanExporter()), metric_reader=reader)
+    app = FastAPI()
+
+    @app.get("/boom")
+    def boom() -> Response:
+        return Response(status_code=503)
+
+    app.add_middleware(otel.RequestSpans)
+    assert TestClient(app).get("/boom").status_code == 503
+
+    data = reader.get_metrics_data()
+    assert data is not None
+    points = {
+        metric.name: point
+        for resource in data.resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+        for point in metric.data.data_points
+    }
+    calls = points["traces.span.metrics.calls"].attributes
+    assert calls is not None
+    assert calls["span.name"] == "HTTP GET /boom"
+    assert calls["span.kind"] == "SERVER"
+    assert calls["status.code"] == "ERROR"
+    assert calls["error.type"] == "503"
+    assert "traces.span.metrics.duration" in points
+
+
+def test_the_request_that_queues_a_run_and_the_run_point_at_each_other(
+    engine: Engine, spans: InMemorySpanExporter
+) -> None:
+    task_id, scope_id = _seed_task(engine)
+    plan_id = _insert_plan_row(
+        engine,
+        task_id=task_id,
+        scope_id=scope_id,
+        plan=_base_plan(steering_mode="unattended", steer_point_defaults=[]),
+    )
+    try:
+        with otel._child("HTTP POST /start", {}) as request, engine.begin() as conn:
+            run_id = queue_run(
+                conn,
+                task_id=task_id,
+                evidence_scope_id=scope_id,
+                plan_row={"plan_id": plan_id, "version": 1},
+                started_by="user-1",
+                start_surface="start",
+            )
+        with engine.connect() as conn:
+            payload = conn.execute(
+                select(capability_run.c.queue_payload).where(
+                    capability_run.c.capability_run_id == run_id
+                )
+            ).scalar_one()
+    finally:
+        with engine.begin() as conn:
+            delete_task_data(conn, task_id)
+    with otel.run_span(
+        capability_run_id=run_id,
+        task_id=task_id,
+        capability="evidence_search",
+        start_surface="start",
+        link=payload.get(otel.LINK_KEY),
+    ):
+        pass
+
+    named = _by_name(spans)
+    assert request is not None
+    assert named["HTTP POST /start"].attributes == {
+        "policy_atlas.queued_run_trace_id": otel.run_trace_id(run_id)
+    }
+    (link,) = named["run"].links
+    assert link.context.trace_id == request.get_span_context().trace_id
+    assert link.context.span_id == request.get_span_context().span_id
+    assert named["run"].attributes is not None
+    assert named["run"].attributes["session.id"] == str(task_id)
+
+
+def test_a_model_call_span_carries_the_generative_ai_convention(
+    spans: InMemorySpanExporter,
+) -> None:
+    _model_call(_FakeLangfuse())
+
+    (call,) = [span for span in spans.get_finished_spans() if span.kind.name == "CLIENT"]
+    assert call.name == "chat m-1"
+    assert call.attributes is not None
+    assert call.attributes["gen_ai.operation.name"] == "chat"
+    assert call.attributes["gen_ai.provider.name"] in {"aws.bedrock", "openai"}
+    assert call.attributes["gen_ai.request.model"] == "m-1"
+    assert call.attributes["gen_ai.usage.output_tokens"] == 3
+    assert not any(PROMPT in text or ANSWER in text for text in _texts(call))
+
+
+def test_a_failed_model_call_span_names_the_error_type_only(
+    spans: InMemorySpanExporter,
+) -> None:
+    def fail() -> str:
+        raise ValueError(PROMPT)
+
+    with pytest.raises(ValueError):
+        tracing.traced_attempts(
+            cast(Any, _FakeLangfuse()), name="screen:call", step="screen", call=fail
+        )
+
+    (call,) = spans.get_finished_spans()
+    assert call.attributes is not None and call.attributes["error.type"] == "ValueError"
+    assert not any(PROMPT in text for text in _texts(call))
+
+
+def test_a_log_line_inside_a_span_carries_its_span_id(spans: InMemorySpanExporter) -> None:
+    configure_logging()
+    with capture_logs(processors=[otel.add_trace_id]) as logs, otel._child("work", {}) as span:
+        tracing.log.info("inside")
+
+    (line,) = logs
+    assert span is not None
+    assert line["span_id"] == format(span.get_span_context().span_id, "016x")
+    assert len(line["trace_id"]) == 32
 
 
 @pytest.fixture

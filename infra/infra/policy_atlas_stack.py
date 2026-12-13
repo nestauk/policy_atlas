@@ -94,13 +94,15 @@ SCALING_METRIC_DIMENSION = "Environment"
 # Workers are added when they average more than this share of the runs one
 # process may walk at once (RUN_EXECUTOR_MAX).
 WORKER_TARGET_SHARE = 0.8
-# Tracing (tracing.enabled in pa_config.json; staging only for now): the
-# CloudWatch agent runs beside the API and worker containers and takes their
-# OpenTelemetry traces on localhost, sending them to AWS X-Ray, whose
-# Transaction Search keeps them in CloudWatch Logs. The image is pinned.
+# Tracing (tracing.enabled in pa_config.json): the CloudWatch agent runs
+# beside the API and worker containers and takes their OpenTelemetry traces and
+# span metrics on localhost. Its "opentelemetry" section (agent 1.300070.0 or
+# later) sends the traces to X-Ray's OTLP endpoint, whose Transaction Search
+# keeps them in CloudWatch Logs (it must be on in the account first), and the
+# metrics to CloudWatch's OTLP metrics endpoint. The image is pinned.
 TRACING_AGENT_IMAGE = "public.ecr.aws/cloudwatch-agent/cloudwatch-agent:1.300075.0b2061"
 TRACING_AGENT_MEMORY_MIB = 256
-TRACING_AGENT_CONFIG = {"traces": {"traces_collected": {"otlp": {
+TRACING_AGENT_CONFIG = {"opentelemetry": {"collect": {"otlp": {
     "grpc_endpoint": "127.0.0.1:4317", "http_endpoint": "127.0.0.1:4318",
 }}}}
 
@@ -299,8 +301,9 @@ class PolicyAtlasStack(Stack):
             # START, not HEALTHY: the agent image has no health check.
             app_container.add_container_dependencies(ecs.ContainerDependency(
                 container=agent, condition=ecs.ContainerDependencyCondition.START))
+            # The agent's managed policy: traces (X-Ray) and metrics (CloudWatch).
             task_def.task_role.add_managed_policy(
-                iam.ManagedPolicy.from_aws_managed_policy_name("AWSXrayWriteOnlyAccess"))
+                iam.ManagedPolicy.from_aws_managed_policy_name("CloudWatchAgentServerPolicy"))
 
         limits = be_config.get("limits", {})
         unknown_limits = set(limits) - LIMIT_SETTINGS
