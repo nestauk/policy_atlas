@@ -909,7 +909,7 @@ def test_the_worker_flushes_its_traces_once_after_its_runs_stop(
         "load_worker_settings",
         lambda: SimpleNamespace(
             release="r", posthog_project_token=None, posthog_host=None,
-            posthog_environment="local",
+            posthog_environment="local", events_notify=False,
         ),
     )
     monkeypatch.setattr(worker_main, "configure_logging", lambda: None)

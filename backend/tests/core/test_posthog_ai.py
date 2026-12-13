@@ -369,7 +369,7 @@ def test_the_worker_installs_its_client_at_start_and_flushes_it_at_stop(
         "load_worker_settings",
         lambda: SimpleNamespace(
             release="r", posthog_project_token="phc_test", posthog_host="http://127.0.0.1",
-            posthog_environment="local",
+            posthog_environment="local", events_notify=False,
         ),
     )
     monkeypatch.setattr(worker_main, "configure_logging", lambda: None)
