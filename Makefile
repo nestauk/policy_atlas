@@ -1,4 +1,4 @@
-.PHONY: setup dev dev-ops dev-seed test test-fast typecheck lint build verify verify-fast eval-check okf-validate audit audit-paths rules-check prompt-guard eval-search-recall frontend-install openapi-sync drift-check font-guard frontend-verify frontend-verify-fast fe-api-smoke deploy-build-guard-test deploy-migration-wait-test waf-report-test infra-setup deploy-check deploy-update deploy-bootstrap
+.PHONY: setup dev dev-ops dev-seed test test-fast test-changed typecheck lint build verify verify-fast eval-check okf-validate audit audit-paths rules-check prompt-guard eval-search-recall frontend-install openapi-sync drift-check font-guard frontend-verify frontend-verify-fast fe-api-smoke deploy-build-guard-test deploy-migration-wait-test waf-report-test infra-setup deploy-check deploy-update deploy-bootstrap
 
 # Root Makefile (025 A.2 monorepo hoist): the Python project lives in
 # backend/; this Makefile owns the shared db service + the root-level gates
@@ -148,6 +148,11 @@ test:
 
 test-fast:
 	$(MAKE) -C backend test-fast
+
+# The backend tests of the areas this branch changed, then type check and lint
+# (BASE=<git ref>, default origin/dev). See backend/Makefile.
+test-changed:
+	$(MAKE) -C backend test-changed
 
 typecheck:
 	$(MAKE) -C backend typecheck

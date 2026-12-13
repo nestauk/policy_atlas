@@ -1,4 +1,4 @@
-.PHONY: setup dev reset-test-db test test-fast typecheck lint build verify verify-fast okf-validate audit openapi
+.PHONY: setup dev reset-test-db test test-fast test-changed typecheck lint build verify verify-fast okf-validate audit openapi
 
 # Tests run against a dedicated database on the same local container, so committing
 # tests can't pollute the dev DB. Override for a different host/DB.
@@ -67,6 +67,14 @@ test: reset-test-db
 # Full `make test` / `make verify` remain the gate.
 test-fast: reset-test-db
 	DATABASE_URL="$(TEST_DATABASE_URL)" uv run pytest -n auto -m "not slow"
+
+# The quick gate for a commit between full gates: the fast tests of the areas this
+# branch changed since BASE (default origin/dev, plus uncommitted and new files), then
+# type check and lint. It prints what it chose and why; an unlisted or shared path runs
+# the whole fast suite. See scripts/test_changed.py and scripts/test_areas.tsv.
+BASE ?= origin/dev
+test-changed:
+	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" python3 ../scripts/test_changed.py --base $(BASE)
 
 typecheck:
 	uv run mypy src tests
