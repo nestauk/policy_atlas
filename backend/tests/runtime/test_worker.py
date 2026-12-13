@@ -1,13 +1,14 @@
 """The worker: heartbeat, lease, claim, ceiling and fencing, driven by hand.
 
-No test waits on real time: a lease runs out because a test sets
-``heartbeat_at`` in the past, and a worker's own clock is a list the test
-moves. A dead worker is a worker object that stops renewing.
+Apart from the notice listener's test, no test waits on real time: a lease
+runs out because a test sets ``heartbeat_at`` in the past, and a worker's own
+clock is a list the test moves. A dead worker is a worker object that stops renewing.
 """
 
 from __future__ import annotations
 
 import threading
+import time
 import uuid
 from collections.abc import Iterator
 from datetime import timedelta
@@ -19,6 +20,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 
 from policy_atlas.api.settings import load_worker_settings
+from policy_atlas.api.streams import ACCESS_CHANNEL
 from policy_atlas.core import events, tracing
 from policy_atlas.core.schema import capability_run, deploy_state, event_log, runs, worker
 from policy_atlas.runtime import fencing
@@ -918,3 +920,59 @@ def test_the_health_check_passes_only_while_this_hosts_heartbeat_is_fresh(
         assert entry.main(["--healthy"]) == 1
     finally:
         made.stop()
+
+
+def test_a_worker_process_claims_a_run_at_once_on_its_queued_notice(
+    engine: Engine, quiet_queue: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import policy_atlas.worker as entry
+
+    monkeypatch.setattr(events, "_notify", True)
+    claimed = threading.Event()
+    # The timed scan is ten minutes away: only the notice can explain a claim.
+    made = Worker(
+        engine,
+        WorkerConfig(cap=1, ceiling=100, scan_s=600.0),
+        execute=lambda _w, _c: claimed.set(),
+        heartbeat_engine=engine,
+    )
+    made.register()
+    made.start()
+    database_url = engine.url.render_as_string(hide_password=False)
+    stop_listener = entry.start_run_notice_listener(database_url, made.wake)
+    try:
+        # Queue only once the listener listens (a notice before that is lost).
+        # A new transaction each look: one transaction sees one fixed snapshot.
+        deadline = time.monotonic() + 10
+        while not _listening(engine):
+            assert time.monotonic() < deadline, "the listener never connected"
+            time.sleep(0.05)
+        with engine.begin() as conn:
+            task_id = make_task(conn, owner_user_id=f"owner-{uuid.uuid4()}")
+            quiet_queue.append(task_id)
+            walk = seed_walk(conn, task_id, capability="evidence_search", status="queued")
+            events.append(
+                conn,
+                task_id=task_id,
+                run_id=None,
+                event_type="run.queued",
+                payload={"capability_run_id": str(walk.walk_id), "status": "queued"},
+            )
+
+        assert claimed.wait(timeout=5.0)
+    finally:
+        stop_listener()
+        made.stop()
+
+
+def _listening(engine: Engine) -> bool:
+    with engine.connect() as conn:
+        return (
+            conn.execute(
+                text(
+                    "SELECT 1 FROM pg_stat_activity WHERE datname = current_database()"
+                    f" AND query = 'LISTEN {ACCESS_CHANNEL}'"
+                )
+            ).first()
+            is not None
+        )
