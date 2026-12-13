@@ -27,6 +27,7 @@ finding.
 from __future__ import annotations
 
 import math
+from array import array
 from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -98,7 +99,7 @@ _OTHER_NULLABLE_FIELDS = (
 # --- qv_v2 quote verification ---------------------------------------------
 
 
-def _build_norm(raw_text: str) -> tuple[str, list[int], list[int]]:
+def _build_norm(raw_text: str) -> tuple[str, array[int], array[int]]:
     """Normalise ``raw_text`` and record each normalised char's raw span.
 
     The normalised copy is built character by character so that one normalised
@@ -127,24 +128,26 @@ def _build_norm(raw_text: str) -> tuple[str, list[int], list[int]]:
         A ``(normalised, raw_start, raw_end)`` triple. ``raw_start[i]`` /
         ``raw_end[i]`` are the raw offsets the i-th normalised char consumed;
         the raw interval of a normalised match ``[i, j)`` is
-        ``[raw_start[i], raw_end[j - 1])``.
+        ``[raw_start[i], raw_end[j - 1])``. The two tables are 4-byte integer
+        arrays: a Python list would cost about 70 bytes for each character.
     """
-    # Raw position -> end of the <br> span starting there; raw positions to skip.
+    # Raw position -> end of the <br> span starting there; a 1 marks a raw
+    # position to skip (one byte for each character, not a set entry).
     br_end_at: dict[int, int] = {}
-    skipped: set[int] = set()
+    skipped = bytearray(len(raw_text))
     for start, end, replacement in markup_deletions(raw_text):
         if replacement:
             br_end_at[start] = end
-            skipped.update(range(start + 1, end))
+            skipped[start + 1 : end] = b"\x01" * (end - start - 1)
         else:
-            skipped.update(range(start, end))
+            skipped[start:end] = b"\x01" * (end - start)
 
     norm: list[str] = []
-    raw_start: list[int] = []
-    raw_end: list[int] = []
+    raw_start = array("i")
+    raw_end = array("i")
     prev_space = False
     for idx, ch in enumerate(raw_text):
-        if idx in skipped or ch == _SOFT_HYPHEN:
+        if skipped[idx] or ch == _SOFT_HYPHEN:
             continue
         span_end = br_end_at.get(idx)
         if span_end is not None:
@@ -219,15 +222,16 @@ class BasisText:
     Attributes:
         raw_text: The concatenated raw basis text.
         normalised: The qv_v2 normalised copy of ``raw_text``.
-        raw_start: Per normalised-char raw start offsets.
-        raw_end: Per normalised-char raw end offsets (just past consumed raw).
+        raw_start: Per normalised-char raw start offsets (4-byte integer array).
+        raw_end: Per normalised-char raw end offsets, just past consumed raw
+            (4-byte integer array).
         segments: Ordered ``(chunk_id, doc_start, doc_end)`` spans.
     """
 
     raw_text: str
     normalised: str
-    raw_start: list[int]
-    raw_end: list[int]
+    raw_start: array[int]
+    raw_end: array[int]
     segments: list[tuple[str | None, int, int]]
 
     def split_interval(self, start: int, end: int) -> tuple[AnchorSpan, ...]:
