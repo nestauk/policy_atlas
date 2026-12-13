@@ -39,12 +39,20 @@ def deployment_model_statements(region: str, account: str, models: list[str]) ->
 
     Returns:
         The policy statements: invoke through the profiles, invoke the foundation
-        models only through those profiles, and use a Bedrock API key.
+        models only through those profiles, invoke in the account's default Bedrock
+        project, and use a Bedrock API key.
     """
     profiles = [f"arn:aws:bedrock:{region}:{account}:inference-profile/{model}" for model in models]
     foundation_models = sorted({_foundation_model_id(model) for model in models})
     return [
         iam.PolicyStatement(actions=INVOKE_ACTIONS, resources=profiles),
+        # Bedrock's OpenAI-format address files a call with no project under the
+        # account's "default" project and checks the invoke right on that project
+        # too. Without it a key made from a role is refused (HTTP 401).
+        iam.PolicyStatement(
+            actions=INVOKE_ACTIONS,
+            resources=[f"arn:aws:bedrock:{region}:{account}:project/default"],
+        ),
         iam.PolicyStatement(
             actions=INVOKE_ACTIONS,
             resources=[

@@ -71,6 +71,8 @@ def test_the_deployment_calls_only_its_route_models():
     # The foundation models are reachable only through those profiles.
     (through_profiles,) = [s for s in model_statements if "Condition" in s]
     assert "bedrock:InferenceProfileArn" in through_profiles["Condition"]["StringEquals"]
+    # The OpenAI-format address also checks the invoke right on the default project.
+    assert ":project/default" in rendered
 
 
 def test_deployment_models_match_the_bedrock_route():
