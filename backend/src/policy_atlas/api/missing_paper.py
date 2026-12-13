@@ -33,11 +33,13 @@ from policy_atlas.api.read_models.repository import (
     _selected_ids,
 )
 from policy_atlas.core import tracing
+from policy_atlas.core.feedback import step_observation
 from policy_atlas.core.schema import (
     artefact,
     capability_run,
     feedback_event,
     missing_paper_resolution,
+    runs,
     source_snapshot,
     task_source_snapshot,
 )
@@ -426,6 +428,7 @@ def resolve_and_store(
                 feedback_event.c.surface,
                 feedback_event.c.trace_id,
                 feedback_event.c.capability_run_id,
+                feedback_event.c.created_at,
                 capability_run.c.task_id,
             )
             .join(
@@ -434,6 +437,17 @@ def resolve_and_store(
             )
             .where(feedback_event.c.feedback_event_id == feedback_event_id)
         ).one()
+        # The step the record joined to (the walk's newest before it), in the trace.
+        step_run = conn.execute(
+            select(runs.c.run_id)
+            .where(
+                runs.c.trace_id == event.trace_id,
+                runs.c.capability_run_id == event.capability_run_id,
+                runs.c.started_at <= event.created_at,
+            )
+            .order_by(runs.c.started_at.desc())
+            .limit(1)
+        ).scalar_one_or_none()
         artefact_id = conn.execute(
             select(artefact.c.artefact_id)
             .where(artefact.c.capability_run_id == event.capability_run_id)
@@ -477,6 +491,9 @@ def resolve_and_store(
             langfuse,
             feedback_event_id=feedback_event_id,
             trace_id=event.trace_id,
+            observation_id=step_observation(
+                event.trace_id, event.capability_run_id, step_run
+            ),
             name="missing_paper",
             value=stage,
             comment=event.payload.get("why"),

@@ -1951,8 +1951,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   update the secret. Condition: the next staging session.
 - **Now** Owner checks after deploy: parse wall time on staging (2 CPUs), chunk quality of the XML
   route on live documents, the 60-second timeout on the long extraction and vetter steps, and saved
-  Metabase questions and Langfuse filters that the renames broke. Condition: the next staging
-  session.
+  Metabase questions and Langfuse filters that the renames broke (a saved Langfuse view on a
+  `run:<component>` trace name now needs the `component:<component>` observation: one trace per
+  run, ADR 0038 amendment). Condition: the next staging session.
 
 ## Observability (Langfuse)
 
@@ -1977,8 +1978,8 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   (`aws-opentelemetry-distro`); the ADOT layer is for zip functions only. Condition: the owner
   approves one of them; then one span per document under the run's trace (`otel.run_trace_id`).
 - `core/otel.py`: The request that starts a run and the run's root span point at each other (an
-  attribute and a span link, `link_to_current`), but no AWS page says whether Omni's trace view
-  follows a span link. Condition: check on staging; if Omni does not show it, the attribute is
+  attribute and a span link, `link_to_current`), and a child walk links to its parent's step, but
+  no AWS page says whether Omni's trace view follows a span link. Condition: check on staging; if Omni does not show it, the attribute is
   the way across.
 - `core/otel.py`: The span metrics come from `cloudwatch-plugin-otel` in the app. The CloudWatch
   agent can make the same kind of figures itself (`span_metrics_enabled` in its `otlp` source),
@@ -1992,6 +1993,26 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   `CloudWatchAgentServerPolicy` (the agent's managed policy, as Omni's ECS page gives it), which
   also allows log and metric writes the app does not need. Condition: a least-privilege pass on
   the task roles; then an inline policy with the X-Ray and metric actions only.
+- `core/otel.py`: One run is one trace in both Langfuse and CloudWatch, and a deep Evidence
+  search run makes about 1,600 to 1,750 model calls. Neither tool documents how it shows a trace
+  that size; X-Ray's own trace document limit is 100 to 500 KB. Child walks are their own traces,
+  which keeps an options-scoping run's trace small. Condition: check one large run in both tools
+  on staging; then decide whether a step should be a trace of its own again.
+- `core/otel.py`: CloudWatch's OTLP traces endpoint refuses spans older than 14 days, so a run
+  paused at a check-in for longer and then resumed writes spans that start in a trace begun more
+  than 14 days before; whether Omni joins them is not known. Condition: a run resumed after 14 days.
+- `core/otel.py`: Web request spans go to CloudWatch only. A model call made inside a web request
+  (not in a run or a turn) therefore has no parent in Langfuse, which marks it an app root.
+  Condition: none recorded.
+- `core/otel.py`: With Langfuse off and CloudWatch on (the load-test copy), a model call is a
+  client span with its name, step, attempt and error, but no model or tokens: Langfuse's
+  generation carries those. Condition: CloudWatch-only tracing is used with real models.
+- `core/feedback.py`: A feedback or correction score on a trace stored before one trace per run
+  goes on that (per-step) trace, with no observation; one on a newer trace names the step
+  (`step_observation`). Scores written after a trace ends reach Langfuse only, never CloudWatch.
+  Condition: none recorded.
+- `core/otel.py`: Spans carry no release (`service.version`), so Omni cannot split figures by
+  deploy; log lines carry `release`. Condition: deploy comparisons are wanted in Omni.
 - `model.calls_at_cap` (answers stopped at their output cap) is counted, logged and drawn on the
   dashboard, but has no alarm. Condition: cut answers are seen to cause failures; then an alarm
   on it.

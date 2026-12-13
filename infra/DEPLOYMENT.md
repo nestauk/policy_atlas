@@ -1189,33 +1189,52 @@ aws logs put-retention-policy --log-group-name <name> --retention-in-days 30
 ### Tracing
 
 Tracing records what the services did and how long each part took, so a person
-can follow one run, one request or one model call. It is on in both
-environments (`tracing.enabled` in `pa_config.json`) and is read in
-**CloudWatch Omni**, AWS's observability site for CloudWatch data (one "space"
-per account, signed in to at its own address).
+can follow one run, one request or one model call. The app makes **one set of
+spans** (timed boxes) and sends it to two places: **Langfuse** (our model-call
+tracing tool) and **CloudWatch Omni** (AWS's observability site for CloudWatch
+data, one "space" per account, signed in to at its own address). Both show the
+same tree, the same names and the same ids. CloudWatch tracing is on in both
+environments (`tracing.enabled` in `pa_config.json`); Langfuse is on wherever
+its keys are set. How the two compare, feature by feature:
+[observability-parity.md](../docs/agentic-ops/observability-parity.md).
+
+**The shape of a trace** (the same in both tools):
+
+```
+run:<capability>            one run, from its claim to its end; trace id = the run's id
+  component:<step>          one try of a step (its span id comes from the step's row)
+    <call name>             one attempt of a model call, as Langfuse names it (screen:abstract)
+run:<kind>                  a child walk (an option search, an assessment): a trace of its own,
+                            linked to the parent's step; every span carries the top run's id
+run:chat / turn:task_agent  one chat turn / one Task Agent turn
+HTTP <method> <route>       one web request (CloudWatch only); linked to a run it queues
+```
+
+Sessions group a task's runs and Task Agent turns (the task id) and a chat's
+turns (the conversation id). Every span carries `policy_atlas.top_run_id`.
 
 **What is sent, and where it is kept**
 
 | What | From | Where it is kept |
 |---|---|---|
-| Spans (timed boxes): one trace per run (`run`, then `step <name>`, then `chat <model>` for each model call) and one per API request (`HTTP <method> <route>`) | API and worker containers, through the CloudWatch agent beside each (`localhost:4318`) | Log group `aws/spans` (Transaction Search), 30 days |
-| Span metrics: a count and a duration for every finished span, by span name, kind and status (`traces.span.metrics.calls`, `traces.span.metrics.duration`) | The same containers, made by AWS's `cloudwatch-plugin-otel` package and sent once a minute through the same agent | CloudWatch OpenTelemetry metrics (15 months, included in the price) |
+| Spans, as above, to Langfuse (without the web request spans) | API and worker containers, straight to the Langfuse host | Langfuse |
+| The same spans, rewritten for CloudWatch: Langfuse's attributes become OpenTelemetry's generative-AI names, prompt and answer text only with `model_io` | API and worker containers, through the CloudWatch agent beside each (`localhost:4318`) | Log group `aws/spans` (Transaction Search), 30 days |
+| Span metrics: a count and a duration for every finished span, by span name, kind and status (`traces.span.metrics.calls`, `traces.span.metrics.duration`), so one series per run kind, step, call name and route | The same containers, made by AWS's `cloudwatch-plugin-otel` package and sent once a minute through the same agent | CloudWatch OpenTelemetry metrics (15 months, included in the price) |
 | Application log lines (JSON), with `trace_id` and `span_id` when written inside a span | All containers and the ingest function | Their own log groups, as before (no second copy) |
 | The ingest function's invocations | Lambda's own tracing (active tracing in X-Ray, AWS's tracing service) | `aws/spans` |
 
 Omni draws its service pages (requests, errors, time taken) from the span
 metrics, its trace pages from `aws/spans`, and opens a trace's log lines by
-their `trace_id`. A model-call span follows OpenTelemetry's generative-AI
-convention (a client span with `gen_ai.operation.name=chat`, the provider,
-the model id and the token counts), which Omni's AI pages and its cost
-estimate read. A run's root span carries `session.id` (the task), so a task's
-runs show as one session. The request that starts a run carries the run's
-trace id (`policy_atlas.queued_run_trace_id`), and the run's root span links
-back to that request.
+their `trace_id`. On CloudWatch's copy a model call is a client span with
+`gen_ai.operation.name=chat`, the provider, the model id and the token counts
+(cached and reasoning included), which Omni's AI pages and its cost estimate
+read. The request that starts a run carries the run's trace id
+(`policy_atlas.queued_run_trace_id`), and the run's root span links back to it.
+A score Langfuse records on a step also goes on the step's span as an event.
 
-`tracing.model_io` (`TRACE_MODEL_IO`) decides whether a model call's prompt and
-answer text also go on its span (yes in both environments). No other span
-carries text. With it on, `aws/spans` holds what users asked and text from
+`tracing.model_io` (`TRACE_MODEL_IO`) decides whether prompt, answer and
+summary text also go to CloudWatch (yes in both environments); Langfuse always
+gets them, as before. With it on, `aws/spans` holds what users asked and text from
 their documents, so it is personal data: keep its retention at 30 days and
 check who can read it, as for the application logs. Omni's AI features (its
 assistant, judge-model evaluations) may process what they read in another EU
@@ -1223,9 +1242,14 @@ Region ([cross-Region inference](https://docs.aws.amazon.com/AmazonCloudWatch/la
 **To turn the text off** for one environment, set its `model_io` to `false`
 and deploy; the timings, ids and token counts still arrive.
 
-Tracing never stops the service: the agent container is not essential, and a
-failed send is dropped in the background. Locally and in tests nothing is set
-up (no `OTEL_EXPORTER_OTLP_ENDPOINT`), and the app runs as before.
+Tracing never stops the service: the agent container is not essential, each
+destination has its own background queue (one that is down neither slows nor
+drops the other), and a failed send is dropped. At a stop, the spans are sent
+within 5 seconds, then Langfuse's own queue and the provider stop within 2
+seconds each. The four modes: both on (deployed); Langfuse only (a laptop with
+Langfuse keys: no web request spans are made); CloudWatch only (the load-test
+copy: model calls are client spans without tokens, since Langfuse records
+those); both off (tests, stub mode: nothing is installed).
 
 **Done once for each account, by hand** (not in CDK: no CDK construct for them was found, and
 staging's were made in the console in November).
@@ -1300,18 +1324,9 @@ times the month's log and span intake, then charged per GB scanned
 - An AWS Budgets alert on the usage type `Omni-DataScanned-Bytes`, to hear when
   queries pass the free allowance; keep dashboard refresh at 5 minutes or more.
 
-**What the traces now show, against Langfuse** (the parity question; Langfuse
-is unchanged):
-
-| Langfuse feature | In the traces |
-|---|---|
-| A trace per run step, grouped by task | One trace per run; runs of a task grouped as one session (`session.id`) |
-| Model input and output | On the model-call span, with `TRACE_MODEL_IO` and Langfuse on |
-| Token counts | Input and output tokens (no cache or reasoning breakdown) |
-| Cost | Omni estimates it from the model id and tokens, for Bedrock models it can price |
-| Scores | Not sent |
-| Retries | One span per attempt (`policy_atlas.attempt`); the shared call id is not sent |
-| Errors | The error's type only (`error.type`), never its message |
+**Can Omni replace Langfuse, and does it cover application monitoring?** The
+feature-by-feature record is
+[docs/agentic-ops/observability-parity.md](../docs/agentic-ops/observability-parity.md).
 
 ### The database writer: size, lock-wait log, Postgres log
 

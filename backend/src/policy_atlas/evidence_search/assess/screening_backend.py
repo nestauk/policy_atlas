@@ -180,12 +180,14 @@ class OpenAIScreeningBackend:
                 return
             rep, _usage = result
             confidence = float(rep.confidence)
-            langfuse_client.score_current_trace(
+            tracing.score_trace(
+                langfuse_client,
                 name="screen_rep_valid",
                 value=1.0 if confidence_is_valid(confidence) else 0.0,
                 data_type="NUMERIC",
             )
-            langfuse_client.score_current_trace(
+            tracing.score_trace(
+                langfuse_client,
                 name="screen_rep_confidence",
                 value=confidence,
                 data_type="NUMERIC",
@@ -256,12 +258,14 @@ class OpenAIScreeningBackend:
                 return
             rep, _usage = result
             confidence = float(rep.confidence)
-            langfuse_client.score_current_trace(
+            tracing.score_trace(
+                langfuse_client,
                 name="screen_rep_valid",
                 value=1.0 if confidence_is_valid(confidence) else 0.0,
                 data_type="NUMERIC",
             )
-            langfuse_client.score_current_trace(
+            tracing.score_trace(
+                langfuse_client,
                 name="screen_rep_confidence",
                 value=confidence,
                 data_type="NUMERIC",

@@ -10,9 +10,10 @@ from types import TracebackType
 from typing import Any, Literal, cast
 
 import pytest
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from structlog.testing import capture_logs
 
-from policy_atlas.core import tracing
+from policy_atlas.core import otel, tracing
 from policy_atlas.core.model_routes import route
 from policy_atlas.core.usage import TokenUsage
 from policy_atlas.evidence_search.synthesis.grounding_judge import (
@@ -739,7 +740,6 @@ def test_component_span_opens_the_root_span_inside_the_session_scope(
     """The real seam is ``propagate_attributes`` (SDK 4.13 has no ``update_current_trace``):
     the whole root-span creation must sit inside its scope, since attributes only reach
     observations OPENED while the scope is active — updating after opening is a no-op."""
-    fake_client = _FakeLangfuse()
     session_id = uuid.uuid4()
     events: list[str] = []
 
@@ -750,31 +750,30 @@ def test_component_span_opens_the_root_span_inside_the_session_scope(
         events.append("session_exit")
 
     monkeypatch.setattr(tracing, "propagate_attributes", fake_propagate_attributes)
-    original_start = fake_client.start_as_current_observation
+    real_turn_span = otel.turn_span
 
-    def recording_start(*, name: str, as_type: str) -> _FakeObservation:
-        events.append(f"observation:{name}")
-        return original_start(name=name, as_type=as_type)
+    @contextmanager
+    def recording_turn_span(name: str, attributes: Any = None) -> Iterator[Any]:
+        events.append(f"span:{name}")
+        with real_turn_span(name, attributes) as span:
+            yield span
 
-    fake_client.start_as_current_observation = recording_start  # type: ignore[method-assign]
+    monkeypatch.setattr(otel, "turn_span", recording_turn_span)
+    monkeypatch.setattr(otel, "_tracing", None)
+    assert otel.configure(InMemorySpanExporter(), langfuse=False, sync=True)
+    try:
+        with tracing.component_span(
+            cast(Any, _FakeLangfuse()),
+            run_id=uuid.uuid4(),
+            task_id=uuid.uuid4(),
+            component="synthesise",
+            session_id=session_id,
+        ):
+            pass
+    finally:
+        otel.shutdown(1.0)
 
-    with tracing.component_span(
-        cast(Any, fake_client),
-        run_id=uuid.uuid4(),
-        task_id=uuid.uuid4(),
-        component="synthesise",
-        session_id=session_id,
-    ):
-        pass
-
-    enter_index = events.index(f"session_enter:{session_id}")
-    exit_index = events.index("session_exit")
-    observation_indexes = [i for i, event in enumerate(events) if event.startswith("observation:")]
-    assert observation_indexes
-    assert all(enter_index < index < exit_index for index in observation_indexes)
-    assert fake_client.spans[0][0] == "run:synthesise"
-    assert [span[1] for span in fake_client.spans] == ["span", "span"]
-    assert fake_client.spans[1][0] == "component:synthesise"
+    assert events == [f"session_enter:{session_id}", "span:run:synthesise", "session_exit"]
 
 
 def test_session_scope_propagates_session_id_into_the_real_otel_context() -> None:

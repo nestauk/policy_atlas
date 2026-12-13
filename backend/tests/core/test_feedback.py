@@ -16,8 +16,13 @@ from sqlalchemy import inspect, select
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
-from policy_atlas.core import tracing
-from policy_atlas.core.feedback import record_feedback, retract_feedback, trace_id_for
+from policy_atlas.core import otel, tracing
+from policy_atlas.core.feedback import (
+    record_feedback,
+    retract_feedback,
+    trace_for,
+    trace_id_for,
+)
 from policy_atlas.core.schema import app_user, feedback_event, runs
 from policy_atlas.runtime.runner import _store_trace_id
 from tests.conftest import _alembic_cfg
@@ -182,6 +187,40 @@ def test_the_trace_is_the_newest_run_of_the_component(conn: Connection) -> None:
     assert trace_id_for(conn, capability_run_id=walk_id, component="screen_abstract") == "new"
     assert trace_id_for(conn, capability_run_id=walk_id) == "synth"
     assert trace_id_for(conn, capability_run_id=walk_id, component="screen_full") is None
+
+
+def test_a_feedback_record_names_the_step_in_its_walks_trace(conn: Connection) -> None:
+    """In a walk's own trace the step is an observation, found from its stored row."""
+    task_id, _ = seed_task_and_run(conn)
+    walk = seed_walk(conn, task_id, capability="evidence_search")
+    walk_trace = otel.run_trace_id(walk.walk_id)
+    screen = seed_component_run(conn, task_id, walk.walk_id, "screen_abstract", trace_id=walk_trace)
+    seed_component_run(conn, task_id, walk.walk_id, "synthesise", trace_id=walk_trace)
+
+    recorded = _flag(conn, _user(conn), capability_run_id=walk.walk_id, component="screen_abstract")
+
+    assert recorded.trace_id == walk_trace
+    assert recorded.observation_id == otel.step_span_id(screen)
+    client = FakeLangfuse()
+    tracing.score_feedback(
+        client,  # type: ignore[arg-type]
+        feedback_event_id=recorded.feedback_event_id,
+        trace_id=recorded.trace_id,
+        observation_id=recorded.observation_id, name="citation_flag", value=1.0,
+    )
+    assert client.scores[0]["observation_id"] == otel.step_span_id(screen)
+
+
+def test_a_trace_stored_before_one_trace_per_walk_names_no_step(conn: Connection) -> None:
+    """A step's own older trace takes the score on the trace."""
+    task_id, _ = seed_task_and_run(conn)
+    walk = seed_walk(conn, task_id, capability="evidence_search")
+    seed_component_run(conn, task_id, walk.walk_id, "synthesise", trace_id="0" * 32)
+
+    assert trace_for(conn, capability_run_id=walk.walk_id, component="synthesise") == (
+        "0" * 32,
+        None,
+    )
 
 
 def test_a_run_with_no_stored_trace_gives_no_trace(conn: Connection) -> None:

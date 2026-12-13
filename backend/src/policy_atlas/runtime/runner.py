@@ -12,7 +12,7 @@ import contextvars
 import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast, runtime_checkable
@@ -186,6 +186,7 @@ from policy_atlas.runtime.toc_plan import (
     TOC_STUDIES_KEY,
     TOC_WALK_CHECK,
     TOC_WALK_KEY,
+    TocPlan,
     link_scale_for,
 )
 from policy_atlas.theory_of_change.backend import TocBackend
@@ -1962,6 +1963,35 @@ def walk_end_status(
     return "succeeded"
 
 
+def _child_walk_trace(
+    plan: AnyPlan,
+    *,
+    task_id: uuid.UUID,
+    capability_run_id: uuid.UUID,
+    parent_capability_run_id: uuid.UUID | None,
+) -> AbstractContextManager[None]:
+    """A child walk's own trace (``otel.child_walk_span``); nothing for a parentless walk.
+
+    The span is named for the kind of walk the plan is (an option search runs
+    an Evidence search plan).
+    """
+    if parent_capability_run_id is None:
+        return nullcontext()
+    kind = (
+        "theory_of_change"
+        if isinstance(plan, TocPlan)
+        else "options_scoping"
+        if isinstance(plan, ScopingPlan)
+        else "evidence_search"
+    )
+    return otel.child_walk_span(
+        capability_run_id=capability_run_id,
+        parent_capability_run_id=parent_capability_run_id,
+        task_id=task_id,
+        capability=kind,
+    )
+
+
 def run_plan(
     engine: Engine,
     *,
@@ -2017,7 +2047,15 @@ def run_plan(
         capability_run_id = resume_from.capability_run_id
     elif capability_run_id is None:
         capability_run_id = uuid.uuid4()
-    with structlog.contextvars.bound_contextvars(walk_id=str(capability_run_id)):
+    with (
+        structlog.contextvars.bound_contextvars(walk_id=str(capability_run_id)),
+        _child_walk_trace(
+            plan,
+            task_id=task_id,
+            capability_run_id=capability_run_id,
+            parent_capability_run_id=parent_capability_run_id,
+        ),
+    ):
         try:
             return _run_plan_impl(
                 engine,
@@ -6400,6 +6438,7 @@ def _run_step_tries(
             engine,
             step=step,
             capability_run_id=capability_run_id,
+            attempt_number=attempt_index + 1,
             slot=slot,
             last_try=attempt_index == retry_cap,
             end_state=_with_earlier(end_state, list(attempts)),
@@ -6508,21 +6547,35 @@ def _settle_step(
 
 
 def _run_step_attempt(
-    engine: Engine, *, step: ComponentStep, capability_run_id: uuid.UUID, **kwargs: Any
+    engine: Engine,
+    *,
+    step: ComponentStep,
+    capability_run_id: uuid.UUID,
+    attempt_number: int | None = None,
+    **kwargs: Any,
 ) -> _AttemptOutcome:
     """Run one try of a step (:func:`_step_attempt`) in its span, the step bound to each log line.
+
+    The try's ``runs.run_id`` is made here, so the span's id can come from it
+    (a score on the step finds its span from the stored row).
 
     Args:
         engine: SQLAlchemy engine.
         step: The step.
         capability_run_id: The walk the step belongs to.
+        attempt_number: The try's number in its slot, from 1.
         **kwargs: The rest of :func:`_step_attempt`'s arguments.
     """
+    run_id = uuid.uuid4()
     with (
         structlog.contextvars.bound_contextvars(step=step.component),
-        otel.step_span(step=step.component, walk_id=capability_run_id),
+        otel.step_span(
+            step=step.component, walk_id=capability_run_id, run_id=run_id, attempt=attempt_number
+        ),
     ):
-        return _step_attempt(engine, step=step, capability_run_id=capability_run_id, **kwargs)
+        return _step_attempt(
+            engine, step=step, capability_run_id=capability_run_id, run_id=run_id, **kwargs
+        )
 
 
 def _step_attempt(
@@ -6543,6 +6596,7 @@ def _step_attempt(
     slot: int | None = None,
     last_try: bool = True,
     end_state: Callable[[_AttemptOutcome, bool], dict[str, Any]] | None = None,
+    run_id: uuid.UUID | None = None,
 ) -> _AttemptOutcome:
     """Run one try of a step: its opening writes, its work, its end.
 
@@ -6558,9 +6612,10 @@ def _step_attempt(
         last_try: Whether a failure of this try ends the slot (no try follows).
         end_state: Given this try as it ended and whether it ends the slot,
             the walk's state to store in the end transaction.
+        run_id: The try's ``runs.run_id``; a new one by default.
     """
     registry_component = registry_component_for(step.component)
-    run_id = uuid.uuid4()
+    run_id = run_id or uuid.uuid4()
     plan_payload = _plan_compiled_payload(
         step=step,
         registry_component=registry_component,

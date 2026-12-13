@@ -21,6 +21,7 @@ from sqlalchemy.engine import Connection
 
 from policy_atlas.api.contract.feedback import RatingIn
 from policy_atlas.api.routers.access import NOT_FOUND_DETAIL, own_chat_leg
+from policy_atlas.core.feedback import step_observation
 from policy_atlas.core.hashing import content_hash
 from policy_atlas.core.schema import (
     artefact,
@@ -63,6 +64,8 @@ class Rated(NamedTuple):
         trace_id: The trace, when the reader knows it. Then ``component`` is
             not used.
         metadata: Fields for the score metadata. No free text.
+        observation_id: The writing step's observation in ``trace_id``, when
+            the trace has one (``core.feedback.step_observation``).
     """
 
     target_id: str
@@ -71,6 +74,7 @@ class Rated(NamedTuple):
     component: str | None = None
     trace_id: str | None = None
     metadata: dict[str, Any] = {}
+    observation_id: str | None = None
 
 
 def _not_found() -> HTTPException:
@@ -249,6 +253,7 @@ def rated_finding(conn: Connection, body: RatingIn, user_id: str) -> Rated:
                 source_extraction_record.c.extraction_fingerprint,
                 runs.c.capability_run_id,
                 runs.c.trace_id,
+                runs.c.run_id,
             )
             .select_from(
                 table.join(
@@ -270,6 +275,9 @@ def rated_finding(conn: Connection, body: RatingIn, user_id: str) -> Rated:
                 capability_run_id=found.capability_run_id,
                 trace_id=found.trace_id,
                 metadata={"profile": profile},
+                observation_id=step_observation(
+                    found.trace_id, found.capability_run_id, found.run_id
+                ),
             )
     raise _not_found()
 
@@ -326,7 +334,7 @@ def rated_toc_link(conn: Connection, body: RatingIn, user_id: str) -> Rated:
         raise _not_found()
     link_id = str(body.target_id)
     wrote = conn.execute(
-        select(runs.c.capability_run_id, runs.c.trace_id)
+        select(runs.c.capability_run_id, runs.c.trace_id, runs.c.run_id)
         .select_from(event_log.join(runs, runs.c.run_id == event_log.c.run_id))
         .where(
             event_log.c.task_id == body.task_id,
@@ -348,6 +356,11 @@ def rated_toc_link(conn: Connection, body: RatingIn, user_id: str) -> Rated:
         },
         capability_run_id=wrote.capability_run_id if wrote else None,
         trace_id=wrote.trace_id if wrote else None,
+        observation_id=(
+            step_observation(wrote.trace_id, wrote.capability_run_id, wrote.run_id)
+            if wrote
+            else None
+        ),
     )
 
 
@@ -378,7 +391,9 @@ def rated_toc_section(conn: Connection, body: RatingIn, user_id: str) -> Rated:
         raise _not_found()
     version = report_version(report)
     wrote = conn.execute(
-        select(runs.c.capability_run_id, runs.c.trace_id).where(runs.c.run_id == event.run_id)
+        select(runs.c.capability_run_id, runs.c.trace_id, runs.c.run_id).where(
+            runs.c.run_id == event.run_id
+        )
     ).first()
     return Rated(
         target_id=f"{body.task_id}:{body.section_key}:{version}",
@@ -389,6 +404,11 @@ def rated_toc_section(conn: Connection, body: RatingIn, user_id: str) -> Rated:
         },
         capability_run_id=wrote.capability_run_id if wrote else None,
         trace_id=wrote.trace_id if wrote else None,
+        observation_id=(
+            step_observation(wrote.trace_id, wrote.capability_run_id, wrote.run_id)
+            if wrote
+            else None
+        ),
     )
 
 
