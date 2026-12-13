@@ -564,6 +564,7 @@ def _judged(engine: Engine, task_id: uuid.UUID) -> list[tuple[Any, Any]]:
         ]
 
 
+@pytest.mark.slow
 def test_judge_cut_after_a_link_was_saved_judges_only_the_others_again(
     engine: Engine, walks: Walks, clean_runs: dict[str, CleanRun]
 ) -> None:
@@ -646,6 +647,7 @@ def _figure_stamps(engine: Engine, task_id: uuid.UUID) -> list[Any]:
 # --- a caught failure -----------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_a_step_failing_after_its_call_leaves_no_partial_work(
     engine: Engine, walks: Walks, monkeypatch: pytest.MonkeyPatch
 ) -> None:

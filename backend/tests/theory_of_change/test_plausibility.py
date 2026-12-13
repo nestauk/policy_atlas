@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import pytest
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.routers.toc import toc_graph_out
@@ -147,6 +148,7 @@ def test_the_report_leads_with_the_overall_verdict(
     assert backend.inputs["report"][0]["theory"]["overall_verdict"]["label"] == report.verdict.label
 
 
+@pytest.mark.slow
 def test_a_failed_verdict_leaves_the_report_without_one(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:

@@ -156,6 +156,7 @@ def _by_backend_record_id(conn: Connection, task_id: uuid.UUID, record_id: str) 
     return matches[0]
 
 
+@pytest.mark.slow
 def test_outcome_distribution(ingested_corpus: CorpusFixture) -> None:
     _, _, _, summary, _ = ingested_corpus
     assert summary["eligible"] == EXPECTED_ELIGIBLE

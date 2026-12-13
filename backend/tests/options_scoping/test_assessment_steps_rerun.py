@@ -61,6 +61,8 @@ from tests.runtime.test_option_search import (
 )
 from tests.runtime.test_runner import _cleanup
 
+pytestmark = pytest.mark.slow
+
 __all__ = ["_no_progress_poll_outlives_its_test", "child_run_plan"]
 
 #: The option walk's own steps that call a model. Its first read is the

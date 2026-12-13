@@ -356,6 +356,7 @@ def _delete_seeded_rows(engine: Engine, *task_ids: uuid.UUID) -> None:
         cleanup_conn.execute(task.delete().where(task.c.task_id.in_(task_ids)))
 
 
+@pytest.mark.slow
 def test_migration_roundtrip_organisation_tenancy(engine: Engine) -> None:
     """``a4f1c8e3b6d2`` (organisation tenancy) round-trips, and ``created_by`` backfills.
 
@@ -499,6 +500,7 @@ def test_the_tenancy_migrations_lock_timeout_cannot_outlive_the_migration() -> N
             assert found == ["SET LOCAL lock_timeout = '5s'"], (revision_id, name, found)
 
 
+@pytest.mark.slow
 def test_downgrade_erases_chat_authorship_exposing_colleague_chats(engine: Engine) -> None:
     """Evidence for the documented rollback exposure (contract § Rollback posture).
 

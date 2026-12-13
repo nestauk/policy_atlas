@@ -165,6 +165,7 @@ class _FreshRecords:
         raise NotImplementedError
 
 
+@pytest.mark.slow
 def test_the_children_only_acquire_and_the_longlist_scope_screens_their_documents_once(
     engine: Engine,
 ) -> None:

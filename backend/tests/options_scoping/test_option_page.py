@@ -226,6 +226,7 @@ def walked(engine: Engine, tmp_path_factory: pytest.TempPathFactory) -> Iterator
 # --- the chain ------------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_the_stored_chain_passes_the_theory_of_change_check_and_loads_as_its_import_form(
     engine: Engine, walked: _Walked
 ) -> None:
@@ -264,6 +265,7 @@ def test_the_stored_chain_passes_the_theory_of_change_check_and_loads_as_its_imp
     assert check_graph(chain_from_json(json.loads(json.dumps(chain))), as_drawn=True) == []
 
 
+@pytest.mark.slow
 def test_a_chain_that_fails_its_check_gets_one_repair_and_failing_again_fails_the_step(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -289,6 +291,7 @@ def test_a_chain_that_fails_its_check_gets_one_repair_and_failing_again_fails_th
     )
 
 
+@pytest.mark.slow
 def test_a_repair_that_moves_the_critical_link_stores_no_reason_for_it(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -309,6 +312,7 @@ def test_a_repair_that_moves_the_critical_link_stores_no_reason_for_it(
     assert chain["leap_why"] is None
 
 
+@pytest.mark.slow
 def test_a_chain_left_with_only_form_problems_is_stored_with_them(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -331,6 +335,7 @@ def test_a_chain_left_with_only_form_problems_is_stored_with_them(
     assert row.chain["counts"]["form_problems"] == 1
 
 
+@pytest.mark.slow
 def test_a_placement_whose_quote_is_not_in_the_document_is_removed_and_counted(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -351,6 +356,7 @@ def test_a_placement_whose_quote_is_not_in_the_document_is_removed_and_counted(
     assert kept["line_from"] is not None and kept["line_to"] >= kept["line_from"]
 
 
+@pytest.mark.slow
 def test_a_placement_on_a_first_read_notes_quote_is_found_in_its_document(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -414,6 +420,7 @@ def test_every_chain_step_has_an_evidence_paragraph_that_stores_its_step(
     assert [p["index"] for p in evidence["paragraphs"]] == list(range(len(steps)))
 
 
+@pytest.mark.slow
 def test_a_step_paragraph_emptied_by_repair_goes_and_the_later_paragraphs_keep_their_steps(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -451,6 +458,7 @@ def test_a_step_paragraph_emptied_by_repair_goes_and_the_later_paragraphs_keep_t
     assert prose.split("\n\n") == [f"Stub step {step}." for step in steps]
 
 
+@pytest.mark.slow
 def test_a_page_that_misses_a_step_is_refused(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -467,6 +475,7 @@ def test_a_page_that_misses_a_step_is_refused(
     assert len(writes) == 2 * (COMPONENT_RETRY_CAP + 1)  # one more attempt within each step
 
 
+@pytest.mark.slow
 def test_the_page_of_an_option_in_place_in_part_receives_what_exists_and_what_would_be_new(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -513,6 +522,7 @@ def store_sentence(conn: Any, block_id: uuid.UUID, text: str, *, flagged: bool) 
     )
 
 
+@pytest.mark.slow
 def test_a_flagged_baseline_sentence_reaches_the_page_writer_as_one_not_to_restate(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -546,6 +556,7 @@ def test_with_no_flagged_sentence_the_page_writer_is_told_none(walked: _Walked) 
     assert page_input.split(_FLAGGED_BLOCK, 1)[1].rstrip().endswith(":\nnone")
 
 
+@pytest.mark.slow
 def test_the_page_stores_no_synthesis_result_and_the_artefact_read_stays_the_baseline(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -594,6 +605,7 @@ class _HeadlineJudge(StubSynthesisBackend):
         return super().judge_summary(summary=summary, detail=detail)
 
 
+@pytest.mark.slow
 def test_a_headline_that_fails_as_a_summary_of_the_key_findings_after_repair_is_not_shown(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -649,6 +661,7 @@ class _RecordingJudge(StubGroundingJudgeBackend):
         return super().judge_block(envelope)
 
 
+@pytest.mark.slow
 def test_an_own_sentence_that_states_a_fact_is_not_judged_and_not_flagged(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -683,6 +696,7 @@ def test_an_own_sentence_that_states_a_fact_is_not_judged_and_not_flagged(
     assert not any(payload.get("flagged") for _, payload in payloads)
 
 
+@pytest.mark.slow
 def test_a_page_rewrite_makes_no_search_read_or_analyst_call(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -713,6 +727,7 @@ def test_a_page_rewrite_makes_no_search_read_or_analyst_call(
 # --- preferences ----------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_a_preference_never_excludes_an_option(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -846,6 +861,7 @@ class _Counting(_PerQuery):
         return super().search(query, **kwargs)
 
 
+@pytest.mark.slow
 def test_the_option_screen_excludes_a_retracted_document_without_a_call(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -867,6 +883,7 @@ def test_the_option_screen_excludes_a_retracted_document_without_a_call(
     assert not any("Retracted paper" in message for message in sent)
 
 
+@pytest.mark.slow
 def test_a_planned_query_the_runner_would_refuse_is_dropped_and_its_lane_kept_empty(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -925,6 +942,7 @@ def _baseline_citing(engine: Engine, seeded: dict[str, uuid.UUID]) -> Any:
     return before
 
 
+@pytest.mark.slow
 def test_the_page_writer_and_the_analysts_see_no_handle_the_option_does_not_hold(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -951,6 +969,7 @@ def test_the_page_writer_and_the_analysts_see_no_handle_the_option_does_not_hold
         assert set(_HANDLE.findall(text)) <= held
 
 
+@pytest.mark.slow
 def test_a_page_sentence_citing_a_held_baseline_document_passes_the_citation_check(
     engine: Engine, tmp_path: Path
 ) -> None:

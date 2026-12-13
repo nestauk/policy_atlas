@@ -111,6 +111,7 @@ def _fan_out_and_join(
 @pytest.mark.parametrize(
     "stage", [option_search.OPTION_SEARCHES_STAGE, option_search.TOC_ITEM_SEARCHES_STAGE]
 )
+@pytest.mark.slow
 def test_a_child_that_waited_past_its_deadline_in_the_pool_then_ran_inside_it_is_not_failed(
     engine: Engine,
     child_run_plan: Any,

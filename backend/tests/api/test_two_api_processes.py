@@ -28,6 +28,8 @@ from tests.api.org_support import make_task, seeded
 from tests.helpers import delete_task_data
 from tests.runtime.test_runner import _base_plan
 
+pytestmark = pytest.mark.slow
+
 _ISSUER = "http://dev-issuer.local"
 _CLIENT = "two-api-processes"
 

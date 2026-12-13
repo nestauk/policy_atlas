@@ -239,6 +239,7 @@ def _no_progress_poll_outlives_its_test() -> Iterator[None]:
 # --- the walk end to end on the stub backends -------------------------------
 
 
+@pytest.mark.slow
 def test_a_stub_longlist_walk_fans_out_after_suggest_and_joins_before_the_screen(
     engine: Engine,
 ) -> None:
@@ -1069,6 +1070,7 @@ def test_option_searches_run_at_the_configured_width(engine: Engine, child_run_p
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_the_classify_slots_bound_every_walk_together() -> None:
     """Three concurrent classify fan-outs share one budget of provider calls."""
     lock = threading.Lock()
@@ -1113,6 +1115,7 @@ def test_the_classify_slots_bound_every_walk_together() -> None:
     assert limits.slots("classify").in_flight == 0
 
 
+@pytest.mark.slow
 def test_the_ingest_slots_are_all_returned() -> None:
     """Each parse job holds one slot while it runs and gives it back, including
     a job killed at its timeout (task 057: one process per document)."""

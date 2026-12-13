@@ -16,6 +16,7 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import httpx
+import pytest
 from pydantic import TypeAdapter
 from sqlalchemy import false, select, update
 from sqlalchemy.engine import Connection, Engine
@@ -590,6 +591,7 @@ def test_sse_replay_idempotence_and_cursor_suffix(engine: Engine, tmp_path: Path
     asyncio.run(exercise())
 
 
+@pytest.mark.slow
 def test_sse_backlog_to_tail_has_no_duplicate_or_missing_mapped_sequences(
     engine: Engine, tmp_path: Path, monkeypatch: Any
 ) -> None:
@@ -1115,6 +1117,7 @@ def test_encode_ephemeral_names_the_card_frame() -> None:
     assert '"index":1,"title":"Leeds","prose":"Breakfast."' in encoded
 
 
+@pytest.mark.slow
 def test_sse_sends_every_tick_one_read_finds(engine: Engine, tmp_path: Path) -> None:
     """One authorised read sends every live row it finds, then the next read ends the stream."""
 
@@ -2262,6 +2265,7 @@ def test_sse_skips_an_ephemeral_message_that_cannot_be_encoded_and_keeps_streami
     asyncio.run(exercise())
 
 
+@pytest.mark.slow
 def test_sse_writes_a_polls_durable_rows_before_its_live_messages(
     engine: Engine, tmp_path: Path
 ) -> None:

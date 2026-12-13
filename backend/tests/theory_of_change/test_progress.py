@@ -236,6 +236,7 @@ def test_a_check_walk_reports_each_step_with_the_server_words_and_counts(
 # --- A3 and A4: the live counts --------------------------------------------------
 
 
+@pytest.mark.slow
 def test_the_check_loops_publish_their_live_counts_under_toc_stages(
     engine: Engine, cleanup: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -332,6 +333,7 @@ def test_an_uploaded_theory_keeps_its_review_line(
 # --- A5: the walk kind on the run read ---------------------------------------------
 
 
+@pytest.mark.slow
 def test_the_run_read_names_the_toc_walk_kind_and_the_draft_a_check_follows(
     engine: Engine, tmp_path: Path, cleanup: list[uuid.UUID]
 ) -> None:

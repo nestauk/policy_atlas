@@ -153,6 +153,7 @@ def test_neighbour_lines_name_the_steps_before_and_after() -> None:
     assert neighbour_lines(lone, "ab") == ""
 
 
+@pytest.mark.slow
 def test_each_judge_call_carries_its_neighbouring_steps(stub_walk: FinishedWalk) -> None:
     sent = {call["neighbours"] for call in stub_walk.backend.inputs["judge"]}
     # Stub draft: l1 b1->b2, l2 b2->b3, l3 b3->b6, l4 b2->b5, l5 b6->b4.
@@ -268,6 +269,7 @@ def test_the_judge_stores_support_quote_and_relevance(
         assert len(critical) == 1
 
 
+@pytest.mark.slow
 def test_an_unverified_quote_is_dropped_and_counted(
     engine: Engine, unverifiable_walk: FinishedWalk
 ) -> None:
@@ -291,6 +293,7 @@ def test_an_unverified_quote_is_dropped_and_counted(
     assert stored and set(stored) == {("not_about", None, 0, None)}
 
 
+@pytest.mark.slow
 def test_each_link_reads_at_most_k_documents_of_its_own_search(
     engine: Engine, stub_walk_12: FinishedWalk
 ) -> None:
@@ -364,6 +367,7 @@ class _Discovers(StubTocBackend):
         return DiscoverResponse(proposals=[proposal]), None
 
 
+@pytest.mark.slow
 def test_discovered_links_are_judged_against_the_whole_pool(
     engine: Engine, discovered_walk: FinishedWalk
 ) -> None:
@@ -469,6 +473,7 @@ def _found(engine: Engine, task_id: uuid.UUID) -> tuple[list[str], list[str]]:
         return list(boxes), sorted(labels)
 
 
+@pytest.mark.slow
 def test_repeated_proposals_are_joined_into_one_pathway_and_one_box(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
@@ -485,6 +490,7 @@ class _ConsolidatesTooMany(_Consolidates):
     paths = CONSOLIDATE_MAX_NEW_SUCCESS + 2
 
 
+@pytest.mark.slow
 def test_consolidate_adds_at_most_the_new_pathway_limit(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
@@ -499,6 +505,7 @@ class _ConsolidatesUnknown(_Consolidates):
     from_proposals = ("q9",)
 
 
+@pytest.mark.slow
 def test_a_pathway_that_joins_no_checked_proposal_is_dropped(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
@@ -529,6 +536,7 @@ class _DiscoversRepeats(_Discovers):
     conditions = ("Condition for l1 holds", "It holds", "Third", "Fourth")
 
 
+@pytest.mark.slow
 def test_a_discovered_link_never_repeats_a_condition_and_keeps_two(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
@@ -568,6 +576,7 @@ class _ConditionsOverTheRule(StubTocBackend):
         return response.model_copy(update={"added_conditions": added}), usage
 
 
+@pytest.mark.slow
 def test_choose_keeps_the_conditions_rule_and_counts_what_it_skipped(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
@@ -580,6 +589,7 @@ def test_choose_keeps_the_conditions_rule_and_counts_what_it_skipped(
     assert all(len(link.conditions) <= 2 for link in out.links)
 
 
+@pytest.mark.slow
 def test_a_condition_added_by_choose_leaves_the_link_checked(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
@@ -608,6 +618,7 @@ def _many_pathways() -> Any:
     return draft.model_copy(update={"pathways": success + failure})
 
 
+@pytest.mark.slow
 def test_choose_keeps_at_most_six_success_and_three_failure_pathways(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
@@ -639,6 +650,7 @@ class _BadCitation(StubTocBackend):
         return response.model_copy(update={"links": links}), usage
 
 
+@pytest.mark.slow
 def test_the_citation_check_replaces_a_bad_sentence(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
@@ -674,6 +686,7 @@ def _two_success_draft() -> Any:
     )
 
 
+@pytest.mark.slow
 def test_merge_keeps_one_of_each_kind_and_the_thread_lists_its_changes(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
@@ -758,6 +771,7 @@ def test_the_check_message_leaves_found_pathways_to_the_result_tab(
     assert "Found route" not in reply
 
 
+@pytest.mark.slow
 def test_the_check_message_leaves_out_a_found_pathway_merged_in_the_same_check(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
@@ -950,6 +964,7 @@ def test_a_link_without_its_own_search_reads_the_closest_documents() -> None:
     assert nearest(None, docs, vectors, text="the step") == docs[:JUDGE_TOP_K]
 
 
+@pytest.mark.slow
 def test_summarise_writes_titles_cited_sentences_and_box_texts(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
@@ -994,6 +1009,7 @@ def test_summarise_writes_titles_cited_sentences_and_box_texts(
     assert summary["replaced"] >= len(out.boxes)
 
 
+@pytest.mark.slow
 def test_an_as_drawn_diagram_gets_found_routes_as_one_suggestion(
     engine: Engine, cleanup: list[uuid.UUID], monkeypatch: Any
 ) -> None:

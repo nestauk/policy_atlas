@@ -10,6 +10,8 @@ from __future__ import annotations
 import random
 import sys
 
+import pytest
+
 from policy_atlas.core.markup import markup_deletions
 from policy_atlas.core.quote_match import (
     _FOLD_MAP,
@@ -110,6 +112,7 @@ def _quotes(rng: random.Random, raw: str) -> list[str]:
     return quotes
 
 
+@pytest.mark.slow
 def test_compact_tables_match_the_reference_tables_matches_and_spans() -> None:
     rng = random.Random(7)
     for text in _texts():

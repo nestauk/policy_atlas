@@ -265,6 +265,7 @@ def test_a_source_the_owner_can_no_longer_read_is_skipped_and_named(conn: Connec
     assert out["degrades_walk"] is True
 
 
+@pytest.mark.slow
 def test_a_failed_link_degrades_the_longlist_walk_which_carries_on(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

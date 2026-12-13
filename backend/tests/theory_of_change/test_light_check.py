@@ -7,6 +7,7 @@ import uuid
 from typing import Any
 
 import httpx
+import pytest
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
@@ -78,6 +79,7 @@ def test_each_link_with_more_than_ten_documents_gets_one_pick_call(
     assert "usage_totals" in summary
 
 
+@pytest.mark.slow
 def test_a_failed_pick_call_falls_back_to_round_robin(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
@@ -254,6 +256,7 @@ def test_a_fold_across_layers_or_from_a_user_box_is_refused(
     assert ids["b7"] in remaining and ids["b1"] in remaining
 
 
+@pytest.mark.slow
 def test_merge_folds_boxes_first_and_the_thread_lists_it(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
@@ -361,6 +364,7 @@ class _PicksTheShared(StubTocBackend):
         return PickResponse(ids=[str(c["id"]) for c in candidates[-n:]]), None
 
 
+@pytest.mark.slow
 def test_a_link_can_pick_and_judge_a_study_another_link_found(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
@@ -451,6 +455,7 @@ class _OnlyTheProgrammeIsOnTopic(StubTocBackend):
         return super().judge(**kwargs)
 
 
+@pytest.mark.slow
 def test_the_second_search_keeps_the_programme_s_documents_classified(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
@@ -476,6 +481,7 @@ def test_the_second_search_keeps_the_programme_s_documents_classified(
     assert programme and programme <= classified
 
 
+@pytest.mark.slow
 def test_classify_reads_only_what_the_judge_found_on_topic(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:

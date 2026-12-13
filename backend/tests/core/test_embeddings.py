@@ -1206,6 +1206,7 @@ def _widths(logs: Sequence[Mapping[str, Any]]) -> list[tuple[int, str]]:
     return [(e["width"], e["reason"]) for e in logs if e["event"] == "embed.pool_width"]
 
 
+@pytest.mark.slow
 def test_adaptive_pool_converges_under_a_quota_and_never_splits_for_throttling(
     conn: Connection,
 ) -> None:

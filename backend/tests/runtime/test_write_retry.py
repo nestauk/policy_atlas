@@ -209,6 +209,7 @@ def test_an_item_write_that_loses_a_deadlock_runs_again_and_its_rows_land_once(
     assert len(saved) == 1
 
 
+@pytest.mark.slow
 def test_two_writers_that_deadlock_both_land(
     engine: Engine, seeded: tuple[uuid.UUID, uuid.UUID], pauses: list[float]
 ) -> None:

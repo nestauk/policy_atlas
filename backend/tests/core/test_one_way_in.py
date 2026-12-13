@@ -3,6 +3,10 @@
 import ast
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.slow
+
 REPO = Path(__file__).resolve().parents[3]
 SHARED_MODULE = REPO / "backend/src/policy_atlas/core/openai_client.py"
 

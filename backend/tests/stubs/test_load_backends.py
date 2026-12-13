@@ -7,6 +7,7 @@ import hashlib
 import uuid
 from pathlib import Path
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
@@ -16,6 +17,8 @@ from policy_atlas.runtime.runner import NullIO, run_plan
 from policy_atlas.stubs import corpus
 from policy_atlas.stubs.load import load_test_backends
 from tests.runtime.test_runner import _base_plan, _cleanup, _seed_task
+
+pytestmark = pytest.mark.slow
 
 _REPO = Path(__file__).resolve().parents[3]
 _PROFILE = _REPO / "scripts" / "load" / "stub_profile.json"

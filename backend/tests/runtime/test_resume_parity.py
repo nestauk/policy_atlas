@@ -48,6 +48,8 @@ from tests.runtime.test_runner import _base_plan, _runner_backends, _seed_task
 from tests.runtime.test_steering import _insert_plan_row
 from tests.theory_of_change.test_walks import Records, seed_toc
 
+pytestmark = pytest.mark.slow
+
 __all__ = ["quiet_queue"]
 
 #: Events only a run taken over writes: the take-over's own record (stream

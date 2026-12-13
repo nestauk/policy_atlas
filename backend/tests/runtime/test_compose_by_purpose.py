@@ -278,6 +278,7 @@ def _set_purpose(engine: Engine, scope_id: uuid.UUID, purpose: str) -> None:
         )
 
 
+@pytest.mark.slow
 def test_a_walk_under_a_longlist_intent_record_runs_the_longlist_chain(
     engine: Engine,
 ) -> None:

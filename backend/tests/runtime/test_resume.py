@@ -26,6 +26,8 @@ from tests.runtime.step_checks import task_rows
 from tests.runtime.test_resume_parity import _evidence_search, _longlist
 from tests.runtime.test_runner import _runner_backends
 
+pytestmark = pytest.mark.slow
+
 __all__ = ["quiet_queue"]
 
 

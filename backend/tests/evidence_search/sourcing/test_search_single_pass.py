@@ -892,6 +892,7 @@ def test_an_error_in_one_concurrent_call_is_recorded_at_its_plan_position(
     assert counts["by_backend"]["openalex"]["acquired"] == 4
 
 
+@pytest.mark.slow
 def test_worker_threads_carry_the_task_context(conn: Connection) -> None:
     """Liveness ticks and structlog context reach the threads the pass uses."""
     task_id, run_id = seed_task_and_run(conn)

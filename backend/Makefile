@@ -62,9 +62,9 @@ reset-test-db:
 test: reset-test-db
 	DATABASE_URL="$(TEST_DATABASE_URL)" uv run pytest -n auto
 
-# Inner-loop convenience: everything except the tests marked "slow" (slow by nature:
-# whole-corpus parses, whole chains run again). Full `make test` / `make verify`
-# remain the gate.
+# Inner-loop convenience: everything except the tests marked "slow" (1 second or more
+# on CI, or an old migration's round trip; scripts/mark_slow_tests.py picks them).
+# Full `make test` / `make verify` remain the gate.
 test-fast: reset-test-db
 	DATABASE_URL="$(TEST_DATABASE_URL)" uv run pytest -n auto -m "not slow"
 

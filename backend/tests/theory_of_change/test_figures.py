@@ -128,6 +128,7 @@ def _check_walk(engine: Engine, cleanup: list[uuid.UUID], backend: StubTocBacken
     return task_id
 
 
+@pytest.mark.slow
 def test_the_step_stores_checked_figures_and_the_read_attaches_them_to_the_box(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:

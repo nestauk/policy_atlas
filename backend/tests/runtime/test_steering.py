@@ -556,6 +556,7 @@ def test_pause_points_compile_pinned_for_all_modes() -> None:
     assert pause_points("unattended", chain) == set()
 
 
+@pytest.mark.slow
 def test_frequent_run_pauses_after_every_component_and_continue_matches_nullio(
     engine: Engine,
 ) -> None:
@@ -622,6 +623,7 @@ def test_frequent_run_pauses_after_every_component_and_continue_matches_nullio(
         _cleanup_task(engine, null_task_id)
 
 
+@pytest.mark.slow
 def test_adjustment_writes_new_plan_version_and_changes_not_yet_run_group_directive(
     engine: Engine,
 ) -> None:
@@ -679,6 +681,7 @@ def test_adjustment_writes_new_plan_version_and_changes_not_yet_run_group_direct
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_minimal_partial_delta_round_trips_despite_composer_injected_siblings(
     engine: Engine,
 ) -> None:
@@ -736,6 +739,7 @@ def test_minimal_partial_delta_round_trips_despite_composer_injected_siblings(
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_appraise_adjustment_accepted_end_to_end_but_absent_from_plan_payload(
     engine: Engine,
 ) -> None:
@@ -814,6 +818,7 @@ def test_delta_round_trip_still_rejects_a_request_plan_fields_cannot_express() -
         )
 
 
+@pytest.mark.slow
 def test_adjustment_naming_already_run_component_reprompts_without_plan_write(
     engine: Engine,
 ) -> None:
@@ -921,6 +926,7 @@ def test_abort_at_pause_stops_walk_marks_plan_abandoned_and_preserves_prior_runs
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_unattended_auto_resolves_steer_point_without_pause_and_collates_flag(
     engine: Engine,
 ) -> None:
@@ -1260,6 +1266,7 @@ def test_emphasis_options_reorder_selection_through_the_real_select_path() -> No
     assert [record["tss_id"] for record in emphasised_relevance.selected] == [str(doc_d.tss_id)]
 
 
+@pytest.mark.slow
 def test_moderate_steer_point_reselect_reruns_select_and_threads_new_run_id(
     engine: Engine,
 ) -> None:
@@ -1351,6 +1358,7 @@ def test_moderate_steer_point_reselect_reruns_select_and_threads_new_run_id(
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_p2_recharacterise_option_reruns_and_rethreads_reference(engine: Engine) -> None:
     """A canonical P2 (before select) re-characterise option Adjust re-runs
     characterise (replacement) — both characterisation rows persist and select
@@ -1431,6 +1439,7 @@ def test_p2_recharacterise_option_reruns_and_rethreads_reference(engine: Engine)
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_p4_regroup_option_reruns_and_rethreads_reference(engine: Engine) -> None:
     """A canonical P4 (before synthesise) re-group option Adjust re-runs group
     (replacement) — both grouping rows persist and synthesise references the NEW
@@ -1503,6 +1512,7 @@ def test_p4_regroup_option_reruns_and_rethreads_reference(engine: Engine) -> Non
 # --- Pending commit-layer overlays (task 024, 15c) -------------------------
 
 
+@pytest.mark.slow
 def test_pending_overlay_appraise_rubric_reaches_run(engine: Engine) -> None:
     """A pending appraise rubric adjustment (commit-layer, no plan field) is
     stored as an overlay and reaches the appraise run: every appraisal row carries
@@ -1554,6 +1564,7 @@ def test_pending_overlay_appraise_rubric_reaches_run(engine: Engine) -> None:
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_pending_overlay_characterise_echoes_and_does_not_leak(engine: Engine) -> None:
     """A pending characterise themes/guidance overlay echoes on characterise's
     plan.compiled event and does NOT leak onto other components' events."""
@@ -1591,6 +1602,7 @@ def test_pending_overlay_characterise_echoes_and_does_not_leak(engine: Engine) -
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_plan_mappable_screening_criteria_takes_plan_path_no_overlay(engine: Engine) -> None:
     """Guard: a plan-mappable delta (screening criteria) takes the EXISTING plan
     path — it maps to the plan payload and is NOT overlaid (no double-apply)."""
@@ -1648,6 +1660,7 @@ def _scope_context(engine: Engine, scope_id: uuid.UUID) -> dict[str, Any]:
     return context
 
 
+@pytest.mark.slow
 def test_pending_extract_split_maps_profiles_and_overlays_refresh_and_emphasis(
     engine: Engine,
 ) -> None:
@@ -1712,6 +1725,7 @@ def test_pending_extract_split_maps_profiles_and_overlays_refresh_and_emphasis(
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_pending_group_split_maps_facets_and_overlays_granularity_guidance(
     engine: Engine,
 ) -> None:
@@ -1780,6 +1794,7 @@ def test_p3_refresh_extraction_is_retired_from_the_floor() -> None:
     assert "refresh_extraction" not in {option["id"] for option in options}
 
 
+@pytest.mark.slow
 def test_pending_select_commit_layer_key_overlays_to_run(engine: Engine) -> None:
     """FIX 3b: a non-budget select key on PENDING select is now a commit-layer
     directive — it folds into the pending overlay and reaches select's executed
@@ -1919,6 +1934,7 @@ def _replacement_decisions(engine: Engine, task_id: uuid.UUID) -> list[dict[str,
         ]
 
 
+@pytest.mark.slow
 def test_re_characterise_moves_reference_preserves_rows_and_stamps_replacement(
     engine: Engine,
 ) -> None:
@@ -2003,6 +2019,7 @@ def test_re_characterise_moves_reference_preserves_rows_and_stamps_replacement(
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_re_group_moves_reference_preserves_rows_and_stamps_replacement(
     engine: Engine,
 ) -> None:
@@ -2083,6 +2100,7 @@ def test_re_group_moves_reference_preserves_rows_and_stamps_replacement(
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_reselect_preserves_both_selection_rows_and_moves_reference(
     engine: Engine,
 ) -> None:
@@ -2161,6 +2179,7 @@ def test_reselect_preserves_both_selection_rows_and_moves_reference(
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_failed_replacement_rerun_blocks_downstream_discretionary(
     engine: Engine,
     monkeypatch: pytest.MonkeyPatch,
@@ -2234,6 +2253,7 @@ def test_failed_replacement_rerun_blocks_downstream_discretionary(
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_finding_groups_regroup_option_reruns_group_from_the_pause(engine: Engine) -> None:
     """Answering the FG pause with the canonical regroup delta re-runs group as
     a replacement wired from the pause itself (review 028 M1: the affordance was

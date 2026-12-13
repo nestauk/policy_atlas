@@ -359,6 +359,7 @@ def _end_as_succeeded(
     return result
 
 
+@pytest.mark.slow
 def test_full_stub_chain_commits_each_step_and_checks_in(engine: Engine) -> None:
     """Full step-by-step chain commits one run and check-in per step."""
     task_id: uuid.UUID | None = None
@@ -564,6 +565,7 @@ def test_standard_depth_composes_select_and_synthesises_referencing_it(
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_reference_threading_uses_group_then_deepest_available_reference(
     engine: Engine,
 ) -> None:
@@ -1376,6 +1378,7 @@ def test_failed_discretionary_run_id_never_feeds_downstream(
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_directive_application_replaces_only_top_level_delta_keys(
     engine: Engine,
 ) -> None:

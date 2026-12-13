@@ -302,6 +302,7 @@ _SYNTHESISE_CUTS = [
     slow_but(_SYNTHESISE_CUTS, _SYNTHESISE_CUTS[1]),
     ids=["in_a_section", "in_the_summaries", "in_the_end_write"],
 )
+@pytest.mark.slow
 def test_synthesise_cut_and_run_again_matches_a_run_never_cut(
     engine: Engine, tasks: Any, cut_point: Any, report_saved: bool
 ) -> None:

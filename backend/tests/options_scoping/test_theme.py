@@ -228,6 +228,7 @@ def _longlist_walk(engine: Engine) -> tuple[uuid.UUID, Any]:
     return task_id, outcome
 
 
+@pytest.mark.slow
 def test_option_profile_then_constrain_then_theme_run_last_and_the_stream_carries_them(
     engine: Engine,
 ) -> None:
@@ -267,6 +268,7 @@ def test_option_profile_then_constrain_then_theme_run_last_and_the_stream_carrie
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_a_failed_theme_step_degrades_the_walk_and_keeps_the_verdicts(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

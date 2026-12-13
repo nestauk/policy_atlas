@@ -250,6 +250,7 @@ def test_a_start_assesses_the_shortlisted_options_with_no_finished_assessment(
         end_walks(engine, built.task_id)
 
 
+@pytest.mark.slow
 def test_a_second_start_with_nothing_new_is_refused(
     engine: Engine, tmp_path: Path
 ) -> None:
@@ -400,6 +401,7 @@ def one_of_three_failed(
     delete_committed_tasks(engine, [built.task_id])
 
 
+@pytest.mark.slow
 def test_one_option_failing_leaves_the_others_assessed_and_the_run_degraded(
     engine: Engine, one_of_three_failed: _Failed
 ) -> None:
@@ -415,6 +417,7 @@ def test_one_option_failing_leaves_the_others_assessed_and_the_run_degraded(
     assert "option map step failed" in states[mentoring][1]
 
 
+@pytest.mark.slow
 def test_an_option_moves_through_every_state_and_each_is_readable_while_it_runs(
     engine: Engine,
     tmp_path: Path,
@@ -473,6 +476,7 @@ def test_the_report_step_runs_after_every_option_walk_has_ended(
     assert report_started >= children_ended
 
 
+@pytest.mark.slow
 def test_the_rerun_finds_the_stored_search_plan_and_makes_none(
     engine: Engine,
     tmp_path: Path,
@@ -611,6 +615,7 @@ def _until_cut_off(engine: Engine, name: str) -> Callable[..., dict[str, Any]]:
     return step
 
 
+@pytest.mark.slow
 def test_an_option_walk_past_its_time_limit_stops_before_its_next_step(
     engine: Engine,
     tmp_path: Path,
@@ -643,6 +648,7 @@ def test_an_option_walk_past_its_time_limit_stops_before_its_next_step(
     assert "after it started, the most one option may take" in row.failure_reason
 
 
+@pytest.mark.slow
 def test_an_option_walk_cut_off_during_a_step_stores_none_of_that_steps_writes(
     engine: Engine,
     tmp_path: Path,
@@ -800,6 +806,7 @@ def _assess_one_queued_behind_another(
     assert looked == [True, True], "the join did not look at a walk while it ran"
 
 
+@pytest.mark.slow
 def test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time(
     engine: Engine,
     tmp_path: Path,
@@ -811,6 +818,7 @@ def test_an_option_walk_queued_for_the_shared_pool_is_not_failed_for_time(
     )
 
 
+@pytest.mark.slow
 def test_an_option_walk_queued_past_the_whole_wait_then_run_inside_it_is_not_failed(
     engine: Engine,
     tmp_path: Path,
@@ -823,6 +831,7 @@ def test_an_option_walk_queued_past_the_whole_wait_then_run_inside_it_is_not_fai
     _assess_one_queued_behind_another(engine, tmp_path, monkeypatch, waited_s=ceiling + 60)
 
 
+@pytest.mark.slow
 def test_the_wait_running_out_fails_the_option_still_being_assessed(
     engine: Engine,
     tmp_path: Path,

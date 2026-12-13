@@ -763,6 +763,7 @@ def _longlist_walk(engine: Engine) -> tuple[uuid.UUID, uuid.UUID, Any]:
     return task_id, plan_id, outcome
 
 
+@pytest.mark.slow
 def test_the_longlist_walk_ends_with_the_proposal(engine: Engine) -> None:
     task_id: uuid.UUID | None = None
     try:
@@ -784,6 +785,7 @@ def test_the_longlist_walk_ends_with_the_proposal(engine: Engine) -> None:
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_a_failed_shortlist_degrades_the_walk_and_keeps_themes_and_places(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -858,6 +860,7 @@ def _shortlist_walk(
     )
 
 
+@pytest.mark.slow
 def test_the_shortlist_walk_runs_the_one_component(engine: Engine) -> None:
     task_id: uuid.UUID | None = None
     try:

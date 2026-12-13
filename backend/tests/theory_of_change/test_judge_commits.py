@@ -60,6 +60,7 @@ def _judge_changes(engine: Engine, task_id: uuid.UUID) -> list[uuid.UUID]:
         )
 
 
+@pytest.mark.slow
 def test_a_retried_judge_skips_the_links_it_wrote_and_leaves_no_duplicates(
     engine: Engine, cleanup: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -123,6 +124,7 @@ class _HoldsOtherLinks(StubTocBackend):
         return super().judge(**kwargs)
 
 
+@pytest.mark.slow
 def test_a_graph_read_between_two_link_commits_shows_the_first_link_graded(
     engine: Engine, cleanup: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch
 ) -> None:

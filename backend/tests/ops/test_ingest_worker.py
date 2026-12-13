@@ -154,6 +154,7 @@ def _retry(message_id: str = "msg-1") -> dict[str, list[dict[str, str]]]:
     return {"batchItemFailures": [{"itemIdentifier": message_id}]}
 
 
+@pytest.mark.slow
 def test_ingested_then_a_redelivery_is_not_queued(engine: Engine, use_worker: Any) -> None:
     """The document is fetched, parsed and linked; a second delivery of the same
     message finds the row no longer ``queued`` and does nothing. Only the message
@@ -393,6 +394,7 @@ def test_log_lines_carry_urls_without_their_query_strings() -> None:
     assert "SECRET" not in repr(event)
 
 
+@pytest.mark.slow
 def test_importing_the_handler_pulls_in_neither_the_cli_nor_the_runtime() -> None:
     """The image leaves out the CLI's dependency group (its Cognito type stubs);
     the handler must import without it, and without the runtime package."""

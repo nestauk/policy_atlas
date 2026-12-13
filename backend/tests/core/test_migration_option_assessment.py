@@ -20,6 +20,8 @@ from policy_atlas.core.schema import evidence_scope
 from tests.conftest import _alembic_cfg
 from tests.helpers import delete_task_data, seed_task_and_run
 
+pytestmark = pytest.mark.slow
+
 PRE_REVISION = "b8d2f4a6c1e3"
 REVISION = "d4e7a2c9f1b6"
 
