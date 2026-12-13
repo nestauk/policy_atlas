@@ -1,12 +1,14 @@
 """Live OpenAlex and Overton search backends with redacted HTTP transport.
 
-Search-response caching is in-process only and TTL bounded. It trusts exactly
+Search-response caching is in-process only, bounded by age (TTL, time to live)
+and by total size, and stores each response as compact JSON text. It trusts exactly
 the same origin payload the uncached path would consume, and keys include every
 non-credential request parameter so differing filters do not collide. API keys
 and polite-pool mailto values are excluded from cache structures.
 """
 
 import html
+import json
 import os
 import random
 import re
@@ -15,7 +17,6 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
-from copy import deepcopy
 from typing import Any, Literal, cast
 from urllib.parse import parse_qsl, quote, urlparse
 
@@ -112,7 +113,13 @@ _CACHE_CREDENTIAL_PARAMS = frozenset({"api_key", "mailto"})
 _UNLOGGABLE_PARAMS = _CACHE_CREDENTIAL_PARAMS | {"select"}
 _DEFAULT_SEARCH_CACHE_TTL_S = 3600.0
 _SEARCH_CACHE_MAX_ENTRIES = 512
-_SEARCH_CACHE: OrderedDict[_SearchCacheKey, tuple[float, Any]] = OrderedDict()
+# The whole cache's limit, counted in bytes of stored JSON text. One 50-result
+# OpenAlex page is about 0.7 MB as JSON (2.4 MB once parsed into Python objects),
+# so 64 MiB keeps roughly the last 90 full pages, about a run or two of searches:
+# enough for a repeat of the same question soon after, while the process stays small.
+_SEARCH_CACHE_MAX_BYTES = 64 * 1024 * 1024
+# Each value is (time stored, the response as compact UTF-8 JSON).
+_SEARCH_CACHE: OrderedDict[_SearchCacheKey, tuple[float, bytes]] = OrderedDict()
 _SEARCH_CACHE_LOCK = threading.Lock()
 _DEFAULT_MAX_RESULTS = 50
 _OPENALEX_MAX_PER_PAGE = 200
@@ -336,7 +343,7 @@ class _TransportMixin:
             # A fetch that returns has passed ``raise_for_status``: the provider answered 200.
             _log_request(host, sent_at, 200, sent_at - paced_at)
             if cache_key is not None and _cacheable_payload(data):
-                _search_cache_set(cache_key, data)
+                _search_cache_set(cache_key, data, ttl_s=cache_ttl_s)
             return data
 
 
@@ -1094,20 +1101,40 @@ def _search_cache_get(key: _SearchCacheKey, *, ttl_s: float) -> Any | None:
         cached = _SEARCH_CACHE.get(key)
         if cached is None:
             return None
-        cached_at, payload = cached
+        cached_at, blob = cached
         if _monotonic() - cached_at >= ttl_s:
             _SEARCH_CACHE.pop(key, None)
             return None
         _SEARCH_CACHE.move_to_end(key)
-        return deepcopy(payload)
+    # A fresh parse gives every caller its own objects, so edits never reach the cache.
+    return json.loads(blob)
 
 
-def _search_cache_set(key: _SearchCacheKey, payload: Any) -> None:
+def _search_cache_set(key: _SearchCacheKey, payload: Any, *, ttl_s: float) -> None:
+    """Store one response, then drop expired entries and the least recently used over the limits.
+
+    Expired entries go on every write, so dead entries never crowd out live
+    ones. A process that falls idle keeps what it last held, at most the size
+    limit, until its next search.
+    """
+    try:
+        blob = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+    except (TypeError, ValueError):
+        return
+    if len(blob) > _SEARCH_CACHE_MAX_BYTES:
+        return
+    now = _monotonic()
     with _SEARCH_CACHE_LOCK:
-        _SEARCH_CACHE[key] = (_monotonic(), deepcopy(payload))
+        _SEARCH_CACHE[key] = (now, blob)
         _SEARCH_CACHE.move_to_end(key)
-        while len(_SEARCH_CACHE) > _SEARCH_CACHE_MAX_ENTRIES:
-            _SEARCH_CACHE.popitem(last=False)
+        # Use moves entries to the end, so expired ones can sit anywhere: check all
+        # (at most a few hundred).
+        for stale in [k for k, (at, _) in _SEARCH_CACHE.items() if now - at >= ttl_s]:
+            del _SEARCH_CACHE[stale]
+        total = sum(len(stored) for _, stored in _SEARCH_CACHE.values())
+        while total > _SEARCH_CACHE_MAX_BYTES or len(_SEARCH_CACHE) > _SEARCH_CACHE_MAX_ENTRIES:
+            _, (_, evicted) = _SEARCH_CACHE.popitem(last=False)
+            total -= len(evicted)
 
 
 def _cacheable_payload(data: Any) -> bool:
