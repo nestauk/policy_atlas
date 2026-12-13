@@ -4,14 +4,15 @@ A walk runs as the worker runs it up to the step under test, where a cut (a
 killed worker) stops it before the step does anything. The step's slot then
 runs again as a resumed walk would: on one task straight through, and on a
 second task first cut at a named point and then run again. The two tasks'
-rows and events and the model calls are compared.
+rows and events and the model calls are compared. The run straight through
+also checks that no slow call holds a connection and, for the slowest steps,
+that a stop asked during a model call is not held up by the step.
 """
 
 from __future__ import annotations
 
 import contextlib
 import threading
-import time
 import uuid
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -20,9 +21,8 @@ import pytest
 from sqlalchemy import func, select, update
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.run_queue import cancel_run, execute_claim, queue_run
+from policy_atlas.api.run_queue import execute_claim, queue_run
 from policy_atlas.api.toc_start import start_scope
-from policy_atlas.core import events
 from policy_atlas.core.embeddings import EMBEDDING_DIMENSIONS, StubEmbeddingBackend
 from policy_atlas.core.schema import (
     capability_run,
@@ -42,12 +42,12 @@ from policy_atlas.theory_of_change.check import selecting as selecting_module
 from tests.helpers import delete_task_data, now, run_queued
 from tests.runtime.step_checks import (
     Cut,
-    HeldConnections,
+    StopCheck,
     cut_at,
-    held_connections,
     run_slot,
     slow_but,
     task_rows,
+    watched_engine,
 )
 from tests.theory_of_change.test_check_steps import (
     _Conditions,
@@ -57,8 +57,6 @@ from tests.theory_of_change.test_check_steps import (
 )
 from tests.theory_of_change.test_seminal import _Citing
 from tests.theory_of_change.test_walks import Records, seed_toc, toc_plan
-
-__all__ = ["held_connections"]
 
 Walk = tuple[uuid.UUID, uuid.UUID, uuid.UUID]
 
@@ -260,75 +258,6 @@ def _writes_apart(sample: Callable[[], None]) -> Iterator[Callable[[], None]]:
         step_io.StepIO.write_item = item_write  # type: ignore[method-assign]
 
 
-# --- no connection held while slow ---------------------------------------------
-
-
-@pytest.mark.parametrize("step", list(_STEPS))
-def test_a_step_holds_no_connection_during_its_slow_calls(
-    engine: Engine,
-    held_connections: HeldConnections,
-    walks: Walks,
-    step: str,
-) -> None:
-    base, search = _STEPS[step]
-    [walk] = walks(step, _backends(base(), search()))
-    seen: list[str] = []
-    with _writes_apart(held_connections.sample) as sample:
-
-        def hook(name: str) -> None:
-            seen.append(name)
-            sample()
-
-        lookups = search()
-        if step == "toc_select":
-            # The seminal works lookup is slow too.
-            original = lookups.lookup_ids
-
-            def lookup_ids(*args: Any, **kwargs: Any) -> Any:
-                hook("lookup_ids")
-                return original(*args, **kwargs)
-
-            lookups.lookup_ids = lookup_ids
-        outcome = _slot(held_connections.engine, walk, step, hooked(base, hook), lookups)
-    assert outcome.status == "succeeded"
-    assert seen, f"{step} made no slow call"
-
-
-# --- a stop during a slow step --------------------------------------------------
-
-
-@pytest.mark.parametrize("step", ["toc_select", "toc_judge", "toc_report"])
-def test_a_stop_during_a_slow_step_is_not_held_up_by_it(
-    engine: Engine, walks: Walks, step: str
-) -> None:
-    base, search = _STEPS[step]
-    [walk] = walks(step, _backends(base(), search()))
-    task_id, _scope_id, walk_id = walk
-    started, release = threading.Event(), threading.Event()
-
-    def hold(_name: str) -> None:
-        started.set()
-        assert release.wait(timeout=30)
-
-    worker = threading.Thread(
-        target=lambda: _slot(engine, walk, step, hooked(base, hold), search())
-    )
-    worker.start()
-    try:
-        assert started.wait(timeout=60)
-        began = time.monotonic()
-        with engine.begin() as conn:
-            cancel_run(engine, conn, task_id=task_id, run_id=walk_id, actor="test")
-            events.append(
-                conn, task_id=task_id, run_id=None, event_type="test.stop_asked", payload={}
-            )
-        assert time.monotonic() - began < 5
-    finally:
-        release.set()
-        worker.join(timeout=60)
-    assert not worker.is_alive()
-
-
 # --- cut, then run again ------------------------------------------------------
 
 
@@ -365,6 +294,51 @@ def _frames_left_out(rows: dict[str, int]) -> dict[str, int]:
     return {k: v for k, v in rows.items() if not k.startswith("event:artefact.")}
 
 
+#: The steps whose run never cut is also stopped during a model call.
+_STOPPED_IN = frozenset({"toc_select", "toc_judge", "toc_report"})
+
+
+def _never_cut(engine: Engine, walk: Walk, step: str, calls: _Calls) -> None:
+    """Run ``step`` on ``walk`` straight through, checking two things on the way.
+
+    No slow call (a model call, or select's seminal works lookup) finds a
+    connection held. For the steps in ``_STOPPED_IN``, a stop asked while a
+    model call waits is not held up by the step (the stop is rolled back, so
+    the walk stays a run never cut).
+    """
+    base, search = _STEPS[step]
+    task_id, _scope_id, walk_id = walk
+    stop = StopCheck(engine, task_id=task_id, run_id=walk_id) if step in _STOPPED_IN else None
+    seen: list[str] = []
+    with watched_engine(engine) as watch, _writes_apart(watch.sample) as sample:
+
+        def hook(name: str) -> None:
+            calls(name)
+            seen.append(name)
+            sample()
+            if stop is not None:
+                stop.hold()
+
+        lookups = search()
+        if step == "toc_select":
+            # The seminal works lookup is slow too.
+            original = lookups.lookup_ids
+
+            def lookup_ids(*args: Any, **kwargs: Any) -> Any:
+                seen.append("lookup_ids")
+                sample()
+                return original(*args, **kwargs)
+
+            lookups.lookup_ids = lookup_ids
+
+        def slot() -> Any:
+            return _slot(watch.engine, walk, step, hooked(base, hook), lookups)
+
+        outcome = slot() if stop is None else stop.run(slot)
+    assert outcome.status == "succeeded"
+    assert seen, f"{step} made no slow call"
+
+
 def _cut_and_run_again(
     engine: Engine,
     walks: Walks,
@@ -374,7 +348,8 @@ def _cut_and_run_again(
 ) -> tuple[_Calls, _Calls, Walk, Walk]:
     """Run ``step`` on a clean walk, and on a second walk cut by ``cut`` then run again.
 
-    With ``clean_runs``, the step's clean run is made once and shared.
+    With ``clean_runs``, the step's clean run is made once and shared. The clean
+    run makes the checks of :func:`_never_cut`.
     """
     base, search = _STEPS[step]
     if clean_runs is not None and step in clean_runs:
@@ -383,7 +358,7 @@ def _cut_and_run_again(
     else:
         clean, other = walks(step, _backends(base(), search()), _backends(base(), search()))
         clean_calls = _Calls()
-        assert _slot(engine, clean, step, hooked(base, clean_calls), search()).status == "succeeded"
+        _never_cut(engine, clean, step, clean_calls)
         if clean_runs is not None:
             walks.made.remove(clean[0])  # the module's now, not the test's
             clean_runs[step] = (clean_calls, clean)

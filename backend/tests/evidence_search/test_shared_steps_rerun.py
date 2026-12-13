@@ -2,13 +2,14 @@
 
 Each step runs in a walk as the runner runs it. A cut (a killed worker) stops
 it at a named point; the step's slot then runs again, and the task's rows and
-the stubs' calls are compared with a run that was never cut.
+the stubs' calls are compared with a run that was never cut. That run never cut
+also checks that no slow call holds a connection and, for the search and the
+abstract screen, that a stop asked during a slow call is not held up by the step.
 """
 
 from __future__ import annotations
 
 import threading
-import time
 import uuid
 from collections import Counter
 from collections.abc import Callable
@@ -18,8 +19,6 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.run_queue import cancel_run
-from policy_atlas.core import events
 from policy_atlas.core.embeddings import StubEmbeddingBackend, embed_pending_chunks
 from policy_atlas.core.schema import (
     runs,
@@ -52,12 +51,14 @@ from tests.helpers import oa_record, seed_run
 from tests.runtime.step_checks import (
     Cut,
     HeldConnections,
+    StopCheck,
     cut_at,
     held_connections,
     open_walk,
     run_slot,
     slow_but,
     task_rows,
+    watched_engine,
 )
 from tests.runtime.test_runner import _base_plan, _cleanup, _seed_task
 
@@ -155,39 +156,59 @@ def tasks(engine: Engine) -> Any:
         _cleanup(engine, task_id)
 
 
-# --- acquire -----------------------------------------------------------------
+#: ``run(engine, hook, sample)``: runs a step on ``engine`` with ``hook`` inside each
+#: slow call; ``sample`` only watches, for a slow call no stop waits in.
+NeverCutRun = Callable[[Engine, Callable[[], None], Callable[[], None]], Any]
 
 
-def test_acquire_holds_no_connection_while_it_searches_and_embeds(
-    engine: Engine, held_connections: HeldConnections, tasks: Any
-) -> None:
-    stub = StubEmbeddingBackend()
-    original = stub.embed_texts
+def _never_cut(engine: Engine, task: Any, run: NeverCutRun, *, stopped: bool = False) -> None:
+    """Run a step on ``task`` straight through, checking on the way that it holds nothing.
 
-    def embed_texts(*args: Any, **kwargs: Any) -> Any:
-        held_connections.sample()
-        return original(*args, **kwargs)
+    No slow call finds a connection held. With ``stopped``, a stop asked while a
+    call waits is also not held up by the step (the stop is rolled back, so the
+    task stays a run never cut).
+    """
+    task_id, _scope, walk_id = task
+    stop = StopCheck(engine, task_id=task_id, run_id=walk_id) if stopped else None
+    with watched_engine(engine) as watch:
 
-    stub.embed_texts = embed_texts  # type: ignore[method-assign]
-    task = tasks()
-    outcome = _slot(
-        held_connections.engine,
-        task,
-        "acquire",
-        _backends(
-            search_backends=[FixedRecords(on_search=held_connections.sample)], embedding=stub
-        ),
-    )
+        def hook() -> None:
+            watch.sample()
+            if stop is not None:
+                stop.hold()
+
+        def slot() -> Any:
+            return run(watch.engine, hook, watch.sample)
+
+        outcome = slot() if stop is None else stop.run(slot)
     assert outcome.status == "succeeded"
 
 
-def _acquire(engine: Engine, task: Any, search: FixedRecords, generation: Any) -> Any:
+# --- acquire -----------------------------------------------------------------
+
+
+def _acquire(
+    engine: Engine, task: Any, search: FixedRecords, generation: Any, embedding: Any = None
+) -> Any:
     return _slot(
         engine,
         task,
         "acquire",
-        _backends(search_backends=[search], search_generation=generation),
+        _backends(search_backends=[search], search_generation=generation, embedding=embedding),
     )
+
+
+def _sampled_embedding(sample: Callable[[], None]) -> StubEmbeddingBackend:
+    """The stub embedder, with ``sample`` inside each call."""
+    stub = StubEmbeddingBackend()
+    original = stub.embed_texts
+
+    def embed_texts(*args: Any, **kwargs: Any) -> Any:
+        sample()
+        return original(*args, **kwargs)
+
+    stub.embed_texts = embed_texts  # type: ignore[method-assign]
+    return stub
 
 
 class _Generation(StubSearchGenerationBackend):
@@ -220,7 +241,14 @@ def test_acquire_cut_and_run_again_matches_a_run_never_cut(
 ) -> None:
     clean, cut = tasks(), tasks()
     clean_search, clean_generation = FixedRecords(), _Generation()
-    assert _acquire(engine, clean, clean_search, clean_generation).status == "succeeded"
+    # The run never cut: the search and the embedding hold no connection, and a stop
+    # asked during the search is not held up.
+
+    def clean_run(on: Engine, hook: Callable[[], None], sample: Callable[[], None]) -> Any:
+        clean_search.on_search = hook
+        return _acquire(on, clean, clean_search, clean_generation, _sampled_embedding(sample))
+
+    _never_cut(engine, clean, clean_run, stopped=True)
 
     search, generation = FixedRecords(), _Generation()
     with cut_at(*cut_point), pytest.raises(Cut):
@@ -272,24 +300,19 @@ def _screening(hook: Callable[[], None] = lambda: None) -> tuple[Any, Counter[st
     return stub, counted.calls
 
 
-def test_screen_holds_no_connection_during_its_calls(
-    engine: Engine, held_connections: HeldConnections, tasks: Any
-) -> None:
-    backend, _ = _screening(held_connections.sample)
-    outcome = _slot(
-        held_connections.engine, tasks(), "screen_abstract", _backends(screening=backend)
-    )
-    assert outcome.status == "succeeded"
-
-
 def test_screen_cut_after_a_documents_verdict_matches_a_run_never_cut(
     engine: Engine, tasks: Any
 ) -> None:
     clean, cut = tasks(), tasks()
-    clean_backend, clean_calls = _screening()
-    assert _slot(engine, clean, "screen_abstract", _backends(screening=clean_backend)).status == (
-        "succeeded"
-    )
+    clean_calls: Counter[str] = Counter()
+
+    def clean_run(on: Engine, hook: Callable[[], None], _sample: Callable[[], None]) -> Any:
+        clean_backend, calls = _screening(hook)
+        outcome = _slot(on, clean, "screen_abstract", _backends(screening=clean_backend))
+        clean_calls.update(calls)
+        return outcome
+
+    _never_cut(engine, clean, clean_run, stopped=True)
     backend, calls = _screening()
     with cut_at(screen_module, "_append_screened_event", after=1), pytest.raises(Cut):
         _slot(engine, cut, "screen_abstract", _backends(screening=backend))
@@ -332,15 +355,6 @@ def _screen_full(engine: Engine, task: Any, backend: Any) -> Any:
                  directive_delta={"screening": {"stage": 2}})
 
 
-def test_full_text_screen_holds_no_connection_during_its_calls(
-    engine: Engine, held_connections: HeldConnections, tasks: Any
-) -> None:
-    task = tasks()
-    _screened(engine, task)
-    backend, _ = _full_screening(held_connections.sample)
-    assert _screen_full(held_connections.engine, task, backend).status == "succeeded"
-
-
 @pytest.mark.slow
 def test_full_text_screen_cut_after_a_documents_verdict_matches_a_run_never_cut(
     engine: Engine, tasks: Any
@@ -348,8 +362,15 @@ def test_full_text_screen_cut_after_a_documents_verdict_matches_a_run_never_cut(
     clean, cut = tasks(), tasks()
     for task in (clean, cut):
         _screened(engine, task)
-    clean_backend, clean_calls = _full_screening()
-    assert _screen_full(engine, clean, clean_backend).status == "succeeded"
+    clean_calls: Counter[str] = Counter()
+
+    def clean_run(on: Engine, hook: Callable[[], None], _sample: Callable[[], None]) -> Any:
+        clean_backend, calls = _full_screening(hook)
+        outcome = _screen_full(on, clean, clean_backend)
+        clean_calls.update(calls)
+        return outcome
+
+    _never_cut(engine, clean, clean_run)
     assert sum(clean_calls.values()) > 1
     backend, calls = _full_screening()
     with cut_at(screen_module, "_append_screened_event", after=1), pytest.raises(Cut):
@@ -470,43 +491,6 @@ def test_a_rescreen_run_again_after_a_cut_finishes_its_own_generation(
     assert generations == {0: 2, 1: 2}
 
 
-def _until_released(started: threading.Event, release: threading.Event) -> Callable[[], None]:
-    def hook() -> None:
-        started.set()
-        assert release.wait(timeout=30)
-
-    return hook
-
-
-@pytest.mark.parametrize("component", ["screen_abstract", "acquire"])
-def test_a_stop_during_a_slow_step_is_not_held_up_by_it(
-    engine: Engine, tasks: Any, component: str
-) -> None:
-    task_id, scope_id, walk_id = tasks()
-    started, release = threading.Event(), threading.Event()
-    hook = _until_released(started, release)
-    if component == "acquire":
-        backends = _backends(search_backends=[FixedRecords(on_search=hook)])
-    else:
-        backends = _backends(screening=_screening(hook)[0])
-    worker = threading.Thread(
-        target=lambda: _slot(engine, (task_id, scope_id, walk_id), component, backends)
-    )
-    worker.start()
-    try:
-        assert started.wait(timeout=30)
-        began = time.monotonic()
-        with engine.begin() as conn:
-            cancel_run(engine, conn, task_id=task_id, run_id=walk_id, actor="test")
-            events.append(
-                conn, task_id=task_id, run_id=None, event_type="test.stop_asked", payload={}
-            )
-        assert time.monotonic() - began < 5
-    finally:
-        release.set()
-        worker.join(timeout=60)
-
-
 # --- classify ----------------------------------------------------------------
 
 
@@ -521,25 +505,18 @@ def _screened(engine: Engine, task: Any) -> None:
     assert _slot(engine, task, "screen_abstract", _backends()).status == "succeeded"
 
 
-def test_classify_holds_no_connection_during_its_calls(
-    engine: Engine, held_connections: HeldConnections, tasks: Any
-) -> None:
-    task = tasks()
-    _screened(engine, task)
-    backend, _ = _classifying(held_connections.sample)
-    outcome = _slot(held_connections.engine, task, "classify", _backends(classification=backend))
-    assert outcome.status == "succeeded"
-
-
 def test_classify_cut_after_a_saved_document_matches_a_run_never_cut(
     engine: Engine, tasks: Any
 ) -> None:
     clean, cut = tasks(), tasks()
     for task in (clean, cut):
         _screened(engine, task)
-    clean_backend, _ = _classifying()
-    assert _slot(engine, clean, "classify", _backends(classification=clean_backend)).status == (
-        "succeeded"
+    _never_cut(
+        engine,
+        clean,
+        lambda on, hook, _sample: _slot(
+            on, clean, "classify", _backends(classification=_classifying(hook)[0])
+        ),
     )
     backend, calls = _classifying()
     with cut_at(classify_module, "insert_source_tags", after=1), pytest.raises(Cut):
@@ -598,15 +575,6 @@ def _extract(engine: Engine, task: Any, selection: uuid.UUID, backend: Any) -> A
     )
 
 
-def test_extract_holds_no_connection_during_its_calls(
-    engine: Engine, held_connections: HeldConnections, tasks: Any
-) -> None:
-    task = tasks()
-    selection = _selected(engine, task)
-    backend, _ = _extraction(held_connections.sample)
-    assert _extract(held_connections.engine, task, selection, backend).status == "succeeded"
-
-
 # Slow: the classify cut keeps a step that saves each item before its end fast.
 @pytest.mark.slow
 @pytest.mark.parametrize(
@@ -618,8 +586,16 @@ def test_extract_cut_and_run_again_matches_a_run_never_cut(
     engine: Engine, tasks: Any, cut_point: tuple[Any, str, int]
 ) -> None:
     clean, cut = tasks(), tasks()
-    clean_backend, clean_calls = _extraction()
-    assert _extract(engine, clean, _selected(engine, clean), clean_backend).status == "succeeded"
+    clean_selection = _selected(engine, clean)
+    clean_calls: Counter[str] = Counter()
+
+    def clean_run(on: Engine, hook: Callable[[], None], _sample: Callable[[], None]) -> Any:
+        clean_backend, calls = _extraction(hook)
+        outcome = _extract(on, clean, clean_selection, clean_backend)
+        clean_calls.update(calls)
+        return outcome
+
+    _never_cut(engine, clean, clean_run)
     selection = _selected(engine, cut)
     backend, calls = _extraction()
     owner, name, after = cut_point
@@ -724,16 +700,6 @@ def _ingest(engine: Engine, task: Any, queue: Any) -> Any:
     return _slot(engine, task, "ingest_full_text", _backends(queue=queue, connect=engine.begin))
 
 
-def test_ingest_holds_no_connection_while_it_waits_for_fetches(
-    engine: Engine, held_connections: HeldConnections, tasks: Any
-) -> None:
-    task = tasks()
-    _acquired_and_screened(engine, task)
-    queue = FakeCloudQueue(engine, hook=held_connections.sample)
-    assert _ingest(held_connections.engine, task, queue).status == "succeeded"
-    assert queue.sent
-
-
 @pytest.mark.parametrize(
     "cut_point", slow_but(["after_the_claim", "after_the_first_document"], "after_the_claim")
 )
@@ -744,7 +710,14 @@ def test_ingest_cut_and_run_again_sends_no_second_message(
     for task in (clean, cut):
         _acquired_and_screened(engine, task)
     clean_queue = FakeCloudQueue(engine)
-    assert _ingest(engine, clean, clean_queue).status == "succeeded"
+
+    def clean_run(on: Engine, hook: Callable[[], None], _sample: Callable[[], None]) -> Any:
+        # The run never cut holds no connection while it waits for the fetches.
+        clean_queue.hook = hook
+        return _ingest(on, clean, clean_queue)
+
+    _never_cut(engine, clean, clean_run)
+    assert clean_queue.sent
 
     queue = FakeCloudQueue(engine, land=0 if cut_point == "after_the_claim" else 1)
     with cut_at(ingest_module, "_status_counts"), pytest.raises(Cut):

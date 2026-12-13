@@ -5,12 +5,12 @@ runner runs it, on the stub backends, after the steps before it; the report
 runs in the assessment run once two options are assessed. A cut (a killed
 worker) stops a step at a named point; the step's slot then runs again, and
 the task's rows and the stub's calls are compared with a run that was never cut.
+That run never cut also checks that no call holds a connection and, for the
+page, that a stop asked during a call is not held up by the step.
 """
 
 from __future__ import annotations
 
-import threading
-import time
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -21,8 +21,6 @@ import pytest
 from sqlalchemy import update
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.run_queue import cancel_run
-from policy_atlas.core import events
 from policy_atlas.core.schema import capability_run, option, option_assessment
 from policy_atlas.options_scoping.assess import analysts as analysts_module
 from policy_atlas.options_scoping.assess import options as options_module
@@ -47,12 +45,12 @@ from tests.options_scoping.test_longlist_steps_rerun import Walk as LonglistWalk
 from tests.options_scoping.test_longlist_steps_rerun import Watched
 from tests.runtime.step_checks import (
     Cut,
-    HeldConnections,
+    StopCheck,
     cut_at,
-    held_connections,
     run_slot,
     slow_but,
     task_rows,
+    watched_engine,
 )
 from tests.runtime.test_child_joins import _finish
 from tests.runtime.test_option_search import (
@@ -63,7 +61,7 @@ from tests.runtime.test_option_search import (
 )
 from tests.runtime.test_runner import _cleanup
 
-__all__ = ["_no_progress_poll_outlives_its_test", "child_run_plan", "held_connections"]
+__all__ = ["_no_progress_poll_outlives_its_test", "child_run_plan"]
 
 #: The option walk's own steps that call a model. Its first read is the
 #: baseline's step (tested there): here every document was read by the baseline.
@@ -237,12 +235,46 @@ def _run(built: Assessment, component: str, backends: RunnerBackends | None = No
 
 _never_cut: dict[str, tuple[dict[str, int], int]] = {}
 
+#: The steps whose run never cut is also stopped during a call (the stop is the
+#: assessment run's, the parent of the option's walk).
+_STOPPED_IN = ("page_write",)
+
 
 def _clean(assessments: Callable[..., Assessment], component: str) -> tuple[dict[str, int], int]:
-    if component not in _never_cut:
+    """The step's run never cut: its rows and its calls, made once per process.
+
+    For a step that calls a model, it checks on the way that no call holds a
+    connection (the calls run one at a time) and, for the steps in
+    ``_STOPPED_IN``, that a stop asked during a call is not held up by the step
+    (the stop is rolled back).
+    """
+    if component not in _never_cut and component not in _STEPS + ["scoping_report"]:
+        # The run's own step that calls no model (``assess_options``): nothing to watch.
         built = assessments(component)
         backend, backends = _backends()
         assert _run(built, component, backends).status == "succeeded"
+        _never_cut[component] = (built.rows(), sum(backend.calls.values()))
+    if component not in _never_cut:
+        built = assessments(component)
+        stop = (
+            StopCheck(built.engine, task_id=built.task_id, run_id=built.walk_id)
+            if component in _STOPPED_IN
+            else None
+        )
+        with pytest.MonkeyPatch.context() as patch, watched_engine(built.engine) as watch:
+            _one_at_a_time(patch, component)
+
+            def hook() -> None:
+                watch.sample()
+                if stop is not None:
+                    stop.hold()
+
+            backend, backends = _backends(hook)
+
+            def slot() -> Any:
+                return _run(built, component, backends, watch.engine)
+
+            assert (slot() if stop is None else stop.run(slot)).status == "succeeded"
         _never_cut[component] = (built.rows(), sum(backend.calls.values()))
     return _never_cut[component]
 
@@ -262,48 +294,6 @@ def _one_at_a_time(monkeypatch: pytest.MonkeyPatch, component: str) -> None:
             "ThreadPoolExecutor",
             lambda max_workers, **kwargs: ThreadPoolExecutor(max_workers=1, **kwargs),
         )
-
-
-@pytest.mark.parametrize("component", [*_STEPS, "scoping_report"])
-def test_an_assessment_step_holds_no_connection_during_its_calls(
-    held_connections: HeldConnections,
-    assessments: Callable[..., Assessment],
-    monkeypatch: pytest.MonkeyPatch,
-    component: str,
-) -> None:
-    built = assessments(component)
-    _one_at_a_time(monkeypatch, component)
-    _, backends = _backends(held_connections.sample)
-    assert _run(built, component, backends, held_connections.engine).status == "succeeded"
-
-
-def test_a_stop_during_an_option_step_s_call_is_not_held_up_by_it(
-    assessments: Callable[..., Assessment],
-) -> None:
-    built = assessments("page_write")
-    started, release = threading.Event(), threading.Event()
-
-    def hook() -> None:
-        started.set()
-        assert release.wait(timeout=60)
-
-    _, backends = _backends(hook)
-    worker = threading.Thread(target=lambda: _run(built, "page_write", backends))
-    worker.start()
-    try:
-        assert started.wait(timeout=120)
-        began = time.monotonic()
-        with built.engine.begin() as conn:
-            cancel_run(
-                built.engine, conn, task_id=built.task_id, run_id=built.walk_id, actor="test"
-            )
-            events.append(
-                conn, task_id=built.task_id, run_id=None, event_type="test.stop_asked", payload={}
-            )
-        assert time.monotonic() - began < 5
-    finally:
-        release.set()
-        worker.join(timeout=120)
 
 
 @pytest.mark.parametrize(

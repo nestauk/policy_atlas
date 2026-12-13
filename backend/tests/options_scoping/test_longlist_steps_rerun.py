@@ -3,12 +3,12 @@
 Each step runs in a walk as the runner runs it, on the stub backends. A cut (a
 killed worker) stops it at a named point; the step's slot then runs again, and
 the task's rows and the stubs' calls are compared with a run that was never cut.
+That run never cut also checks that no call holds a connection and that a stop
+asked during a call is not held up by the step.
 """
 
 from __future__ import annotations
 
-import threading
-import time
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterator
@@ -20,8 +20,6 @@ from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.longlist_actions import _mark_added_status
-from policy_atlas.api.run_queue import cancel_run
-from policy_atlas.core import events
 from policy_atlas.core.schema import (
     capability_run,
     option,
@@ -41,20 +39,18 @@ from policy_atlas.runtime.scoping_plan import BASELINE_CHAIN, LONGLIST_CHAIN
 from tests.helpers import seed_scope, seed_walk
 from tests.runtime.step_checks import (
     Cut,
-    HeldConnections,
+    StopCheck,
     cut_at,
-    held_connections,
     open_walk,
     run_slot,
     slow_but,
     task_rows,
+    watched_engine,
 )
 from tests.runtime.test_baseline_gate import scoping_plan
 from tests.runtime.test_inherit_documents import _Source, _target
 from tests.runtime.test_option_search import _longlist_plan, _seed_longlist
 from tests.runtime.test_runner import _cleanup
-
-__all__ = ["held_connections"]
 
 #: The steps of the chain that run before the one under test (the option
 #: searches' fan-out and ``acquire`` are left out: no search backend).
@@ -213,49 +209,25 @@ _never_cut: dict[str, tuple[dict[str, int], int]] = {}
 
 
 def _clean(walks: Callable[[str], Walk], component: str) -> tuple[dict[str, int], int]:
+    """The step's run never cut: its rows and its calls, made once per process.
+
+    On the way it checks that no call holds a connection and that a stop asked
+    during a call is not held up by the step (the stop is rolled back).
+    """
     if component not in _never_cut:
         walk = walks(component)
-        backend, backends = _watched(component)
-        assert walk.slot(component, backends).status == "succeeded"
+        stop = StopCheck(walk.engine, task_id=walk.task_id, run_id=walk.walk_id)
+        with watched_engine(walk.engine) as watch:
+
+            def hook() -> None:
+                watch.sample()
+                stop.hold()
+
+            backend, backends = _watched(component, hook)
+            outcome = stop.run(lambda: walk.slot(component, backends, engine=watch.engine))
+        assert outcome.status == "succeeded"
         _never_cut[component] = (walk.rows(), sum(backend.calls.values()))
     return _never_cut[component]
-
-
-@pytest.mark.parametrize("component", _STEPS)
-def test_a_longlist_step_holds_no_connection_during_its_calls(
-    held_connections: HeldConnections, walks: Callable[[str], Walk], component: str
-) -> None:
-    walk = walks(component)
-    _, backends = _watched(component, held_connections.sample)
-    assert walk.slot(component, backends, engine=held_connections.engine).status == "succeeded"
-
-
-@pytest.mark.parametrize("component", _STEPS)
-def test_a_stop_during_a_longlist_step_s_call_is_not_held_up_by_it(
-    walks: Callable[[str], Walk], component: str
-) -> None:
-    walk = walks(component)
-    started, release = threading.Event(), threading.Event()
-
-    def hook() -> None:
-        started.set()
-        assert release.wait(timeout=60)
-
-    _, backends = _watched(component, hook)
-    worker = threading.Thread(target=lambda: walk.slot(component, backends))
-    worker.start()
-    try:
-        assert started.wait(timeout=120)
-        began = time.monotonic()
-        with walk.engine.begin() as conn:
-            cancel_run(walk.engine, conn, task_id=walk.task_id, run_id=walk.walk_id, actor="test")
-            events.append(
-                conn, task_id=walk.task_id, run_id=None, event_type="test.stop_asked", payload={}
-            )
-        assert time.monotonic() - began < 5
-    finally:
-        release.set()
-        worker.join(timeout=120)
 
 
 @pytest.mark.parametrize("component", slow_but(_STEPS, "suggest"))
@@ -323,47 +295,11 @@ def test_suggest_keeps_the_user_s_own_options_when_its_call_is_cut(
 # --- the verb add ------------------------------------------------------------
 
 
-def test_an_added_option_s_status_call_holds_no_connection(
-    held_connections: HeldConnections, walks: Callable[[str], Walk]
-) -> None:
-    walk = walks("add")
-    option_id = uuid.uuid4()
-    with walk.engine.begin() as conn:
-        conn.execute(
-            option.insert().values(
-                option_id=option_id,
-                task_id=walk.task_id,
-                name="A youth guarantee",
-                description="A job or training for every young person.",
-                design={},
-                outcomes=[],
-                origin="added_by_you",
-                state="included",
-                secondary_lever_types=[],
-                created_at=datetime.now(UTC),
-                updated_at=datetime.now(UTC),
-            )
-        )
-    backend = Watched(StubReadsBackend(), held_connections.sample)
-    _mark_added_status(
-        held_connections.engine,
-        task_id=walk.task_id,
-        option_id=option_id,
-        plan_row={"payload": walk.plan.model_dump(mode="json")},
-        backends=RunnerBackends(search_backends=[], reads=backend),
-    )
-    with walk.engine.connect() as conn:
-        status = conn.execute(
-            select(option.c.status).where(option.c.option_id == option_id)
-        ).scalar_one()
-    assert status is not None
-
-
 # --- the intervention profile ------------------------------------------------
 
 
-def _interventions() -> tuple[Watched, RunnerBackends]:
-    backend = Watched(StubInterventionsBackend())
+def _interventions(hook: Callable[[], None] = lambda: None) -> tuple[Watched, RunnerBackends]:
+    backend = Watched(StubInterventionsBackend(), hook)
     return backend, RunnerBackends(search_backends=[], interventions=backend)
 
 
@@ -376,17 +312,6 @@ _PROFILE_CUTS = [
 ]
 
 
-def test_the_intervention_profile_holds_no_connection_during_its_calls(
-    held_connections: HeldConnections, walks: Callable[[str], Walk]
-) -> None:
-    walk = walks("extract_interventions")
-    backend = Watched(StubInterventionsBackend(), held_connections.sample)
-    backends = RunnerBackends(search_backends=[], interventions=backend)
-    outcome = walk.slot("extract_interventions", backends, engine=held_connections.engine)
-    assert outcome.status == "succeeded"
-    assert sum(backend.calls.values()) > 0
-
-
 @pytest.mark.slow
 @pytest.mark.parametrize(
     "cut_point", _PROFILE_CUTS, ids=["after_first_document", "before_the_roll_up", "before_the_end"]
@@ -395,8 +320,11 @@ def test_the_intervention_profile_cut_and_run_again_matches_a_run_never_cut(
     walks: Callable[[str], Walk], cut_point: tuple[Any, str, int]
 ) -> None:
     clean_walk = walks("extract_interventions")
-    clean, clean_backends = _interventions()
-    assert clean_walk.slot("extract_interventions", clean_backends).status == "succeeded"
+    # The run never cut: no call holds a connection.
+    with watched_engine(clean_walk.engine) as watch:
+        clean, clean_backends = _interventions(watch.sample)
+        outcome = clean_walk.slot("extract_interventions", clean_backends, engine=watch.engine)
+    assert outcome.status == "succeeded"
     walk = walks("extract_interventions")
     cutting, cutting_backends = _interventions()
     owner, name, after = cut_point
@@ -503,9 +431,9 @@ def _added(walk: Walk) -> uuid.UUID:
     return option_id
 
 
-def _mark(walk: Walk, option_id: uuid.UUID, backend: Any) -> None:
+def _mark(walk: Walk, option_id: uuid.UUID, backend: Any, engine: Engine | None = None) -> None:
     _mark_added_status(
-        walk.engine,
+        engine or walk.engine,
         task_id=walk.task_id,
         option_id=option_id,
         plan_row={"payload": walk.plan.model_dump(mode="json")},
@@ -526,8 +454,12 @@ def test_an_added_option_s_status_cut_and_run_again_matches_one_never_cut(
     walks: Callable[[str], Walk], cut_point: str
 ) -> None:
     clean_walk = walks("add")
-    clean = Watched(StubReadsBackend())
-    _mark(clean_walk, _added(clean_walk), clean)
+    clean_option = _added(clean_walk)
+    # The add never cut: its status call holds no connection.
+    with watched_engine(clean_walk.engine) as watch:
+        clean = Watched(StubReadsBackend(), watch.sample)
+        _mark(clean_walk, clean_option, clean, watch.engine)
+    assert _status(clean_walk, clean_option) is not None
     walk = walks("add")
     option_id = _added(walk)
     if cut_point == "in_the_call":

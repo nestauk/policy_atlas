@@ -3,13 +3,12 @@ while slow, a stop is not held up by them, and safe to run again.
 
 Each step runs in a walk as the runner runs it. A cut (a killed worker) stops it
 at a named point; the step's slot then runs again, and the task's rows and the
-stubs' calls are compared with a run that was never cut.
+stubs' calls are compared with a run that was never cut. That run never cut also
+makes the first two checks.
 """
 
 from __future__ import annotations
 
-import threading
-import time
 import uuid
 from collections import Counter
 from collections.abc import Callable
@@ -19,8 +18,6 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.run_queue import cancel_run
-from policy_atlas.core import events
 from policy_atlas.core.schema import artefact, block, runs, synthesis_result
 from policy_atlas.evidence_search.corpus.ranking import StubRankingBackend
 from policy_atlas.evidence_search.corpus.theme_grouping import StubThemeGroupingBackend
@@ -31,20 +28,14 @@ from tests.evidence_search.test_shared_steps_rerun import (
     _backends,
     _extract,
     _extraction,
+    _never_cut,
     _selected,
     _slot,
     tasks,
 )
-from tests.runtime.step_checks import (
-    Cut,
-    HeldConnections,
-    cut_at,
-    held_connections,
-    slow_but,
-    task_rows,
-)
+from tests.runtime.step_checks import Cut, cut_at, slow_but, task_rows
 
-__all__ = ["held_connections", "tasks"]
+__all__ = ["tasks"]
 
 #: The graph's steps this file tests.
 _STEPS = ["characterise", "select", "group", "synthesise"]
@@ -201,98 +192,6 @@ def _rows(engine: Engine, task_id: uuid.UUID) -> dict[str, int]:
     }
 
 
-# --- no connection held while slow ---------------------------------------------------
-
-
-def test_characterise_holds_no_connection_during_its_calls(
-    engine: Engine, held_connections: HeldConnections, tasks: Any
-) -> None:
-    task = tasks()
-    _screened(engine, task)
-    backend, _ = _themes(held_connections.sample)
-    assert _characterise(held_connections.engine, task, backend).status == "succeeded"
-
-
-def test_select_holds_no_connection_during_its_rerank_calls(
-    engine: Engine, held_connections: HeldConnections, tasks: Any
-) -> None:
-    task = tasks()
-    _screened(engine, task)
-    assert _characterise(engine, task, _OneTheme()).status == "succeeded"
-    backend, _ = _ranking(held_connections.sample)
-    assert _select(held_connections.engine, task, backend).status == "succeeded"
-
-
-def test_group_holds_no_connection_during_its_calls(
-    engine: Engine, held_connections: HeldConnections, tasks: Any
-) -> None:
-    task = tasks()
-    _extracted(engine, task)
-    assert _group(held_connections.engine, task, _Grouping(held_connections.sample)).status == (
-        "succeeded"
-    )
-
-
-def test_synthesise_holds_no_connection_during_its_calls(
-    engine: Engine, held_connections: HeldConnections, tasks: Any
-) -> None:
-    task = tasks()
-    _grouped(engine, task)
-    backend, calls = _synthesis(held_connections.sample)
-    assert _synthesise(held_connections.engine, task, backend).status == "succeeded"
-    # The summary calls were sampled too.
-    assert calls["write_block_summary"] > 0
-
-
-# --- a stop is not held up by a slow step ---------------------------------------------
-
-
-def _until_released(started: threading.Event, release: threading.Event) -> Callable[[], None]:
-    def hook() -> None:
-        started.set()
-        assert release.wait(timeout=30)
-
-    return hook
-
-
-@pytest.mark.parametrize("component", _STEPS)
-def test_a_stop_during_a_slow_report_step_is_not_held_up_by_it(
-    engine: Engine, tasks: Any, component: str
-) -> None:
-    task = tasks()
-    task_id, _scope, walk_id = task
-    if component in ("characterise", "select"):
-        _screened(engine, task)
-    if component == "select":
-        assert _characterise(engine, task, _OneTheme()).status == "succeeded"
-    if component == "group":
-        _extracted(engine, task)
-    if component == "synthesise":
-        _grouped(engine, task)
-    started, release = threading.Event(), threading.Event()
-    hook = _until_released(started, release)
-    run: Callable[[], Any] = {
-        "characterise": lambda: _characterise(engine, task, _themes(hook)[0]),
-        "select": lambda: _select(engine, task, _ranking(hook)[0]),
-        "group": lambda: _group(engine, task, _Grouping(hook)),
-        "synthesise": lambda: _synthesise(engine, task, _synthesis(hook)[0]),
-    }[component]
-    worker = threading.Thread(target=run)
-    worker.start()
-    try:
-        assert started.wait(timeout=30)
-        began = time.monotonic()
-        with engine.begin() as conn:
-            cancel_run(engine, conn, task_id=task_id, run_id=walk_id, actor="test")
-            events.append(
-                conn, task_id=task_id, run_id=None, event_type="test.stop_asked", payload={}
-            )
-        assert time.monotonic() - began < 5
-    finally:
-        release.set()
-        worker.join(timeout=60)
-
-
 # --- cut and run again: characterise, select, group -----------------------------------
 
 
@@ -303,7 +202,13 @@ def test_characterise_cut_and_run_again_matches_a_run_never_cut(
     clean, cut = tasks(), tasks()
     for task in (clean, cut):
         _screened(engine, task)
-    assert _characterise(engine, clean, _themes()[0]).status == "succeeded"
+    # The run never cut holds no connection in a call, and a stop is not held up by it.
+    _never_cut(
+        engine,
+        clean,
+        lambda on, hook, _sample: _characterise(on, clean, _themes(hook)[0]),
+        stopped=True,
+    )
     backend, _ = _themes()
     owner, name = (backend, "assign") if cut_point == "in_a_call" else (step_io, "store_step_end")
     with cut_at(owner, name), pytest.raises(Cut):
@@ -322,7 +227,9 @@ def test_select_cut_and_run_again_matches_a_run_never_cut(
     for task in (clean, cut):
         _screened(engine, task)
         assert _characterise(engine, task, _OneTheme()).status == "succeeded"
-    assert _select(engine, clean, _ranking()[0]).status == "succeeded"
+    _never_cut(
+        engine, clean, lambda on, hook, _sample: _select(on, clean, _ranking(hook)[0]), stopped=True
+    )
     backend, _ = _ranking()
     owner, name = (backend, "rank") if cut_point == "in_a_call" else (step_io, "store_step_end")
     with cut_at(owner, name), pytest.raises(Cut):
@@ -340,7 +247,9 @@ def test_group_cut_and_run_again_matches_a_run_never_cut(
     clean, cut = tasks(), tasks()
     for task in (clean, cut):
         _extracted(engine, task)
-    assert _group(engine, clean, _Grouping()).status == "succeeded"
+    _never_cut(
+        engine, clean, lambda on, hook, _sample: _group(on, clean, _Grouping(hook)), stopped=True
+    )
     if cut_point == "in_a_call":
         def killed() -> None:
             raise Cut("group call cut")
@@ -399,8 +308,17 @@ def test_synthesise_cut_and_run_again_matches_a_run_never_cut(
     clean, cut = tasks(), tasks()
     for task in (clean, cut):
         _grouped(engine, task)
-    clean_backend, clean_calls = _synthesis()
-    assert _synthesise(engine, clean, clean_backend).status == "succeeded"
+    clean_calls: Counter[str] = Counter()
+
+    def clean_run(on: Engine, hook: Callable[[], None], _sample: Callable[[], None]) -> Any:
+        backend, calls = _synthesis(hook)
+        outcome = _synthesise(on, clean, backend)
+        clean_calls.update(calls)
+        return outcome
+
+    _never_cut(engine, clean, clean_run, stopped=True)
+    # The summary calls were watched too.
+    assert clean_calls["write_block_summary"] > 0
 
     backend, calls = _synthesis()
     if cut_point == "store_step_end":
