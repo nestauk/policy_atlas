@@ -24,7 +24,7 @@ from sqlalchemy.engine import Engine
 
 from policy_atlas.api.correction_scores import score_id
 from policy_atlas.api.deps import get_langfuse_client
-from policy_atlas.core import events
+from policy_atlas.core import events, otel
 from policy_atlas.core.schema import (
     baseline_measure,
     event_log,
@@ -566,3 +566,26 @@ def test_a_corrected_and_a_removed_baseline_measure_are_scored(
             (sid, "corrected", "trace-ledger", {"fields": ["state"]}),
             (sid, "removed", "trace-ledger", {"fields": ["state"]}),
         ]
+
+
+def test_a_correction_score_names_the_step_in_its_walks_trace(
+    engine: Engine, tmp_path: Path
+) -> None:
+    langfuse = FakeLangfuse()
+    with _client(tmp_path, langfuse) as (client, owner, user_id):
+        task_id, walk_id, _check_in, _plan = _park_at_gate(engine)
+        with engine.begin() as conn:
+            conn.execute(
+                update(task).where(task.c.task_id == task_id).values(owner_user_id=user_id)
+            )
+            ledger_run = seed_component_run(
+                conn, task_id, walk_id, "measures_ledger", trace_id=otel.run_trace_id(walk_id)
+            )
+        measure_id = _measure(engine, task_id, walk_id, "Youth guarantee")
+        base = f"/api/v1/tasks/{task_id}/baseline/measures"
+        changed = client.patch(f"{base}/{measure_id}", headers=owner, json={"state": "ended"})
+        assert changed.status_code == 200, changed.text
+
+        (score,) = langfuse.scores
+        assert score["trace_id"] == otel.run_trace_id(walk_id)
+        assert score["observation_id"] == otel.step_span_id(ledger_run)

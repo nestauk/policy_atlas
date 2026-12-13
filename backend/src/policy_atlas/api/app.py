@@ -450,7 +450,8 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
     )
     app.state.settings = app_settings
     # Traces (staging): added first, so it sits innermost and sees the route.
-    if otel.configure():
+    otel.configure()
+    if otel.sends_to_cloudwatch():
         app.add_middleware(otel.RequestSpans)
     # Added first, so it runs inside every middleware added after it (Starlette puts
     # a later middleware outside an earlier one): its 413 then carries the CORS and

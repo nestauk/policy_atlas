@@ -31,6 +31,9 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
         1, "done 1.2: a TocPlan writes purpose='toc', context.toc_walk='draft'"
     ),
     # Done in 054 steps 1.3 and 1.4.
+    ("runtime/runner.py", "_child_walk_trace"): (
+        1, "names a child walk's trace by its plan's kind; a toc item search is covered"
+    ),
     ("runtime/runner.py", "_run_plan_impl"): (
         1, "done 1.4: toc item searches dispatch and join in their own branch beside it"
     ),

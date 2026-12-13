@@ -144,12 +144,14 @@ class OpenAIClassificationBackend:
                 return
             wire, _usage = result
             confidence = float(wire.confidence)
-            langfuse_client.score_current_trace(
+            tracing.score_trace(
+                langfuse_client,
                 name="classify_valid",
                 value=1.0 if confidence_is_valid(confidence) else 0.0,
                 data_type="NUMERIC",
             )
-            langfuse_client.score_current_trace(
+            tracing.score_trace(
+                langfuse_client,
                 name="classify_confidence",
                 value=confidence,
                 data_type="NUMERIC",

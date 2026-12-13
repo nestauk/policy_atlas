@@ -24,7 +24,7 @@ from sqlalchemy.engine import Engine
 from policy_atlas.api import missing_paper
 from policy_atlas.api.deps import get_job_executor, get_langfuse_client, get_paper_lookup
 from policy_atlas.api.routers import sse
-from policy_atlas.core import events
+from policy_atlas.core import events, otel
 from policy_atlas.core.schema import missing_paper_resolution, model_job
 from tests.api.resource_support import api_client, create_task
 from tests.api.test_feedback import URL, _row
@@ -98,7 +98,15 @@ def _seed_run(engine: Engine, task_id: str) -> dict[str, str]:
         screen_run = seed_component_run(
             conn, task_uuid, walk.walk_id, "screen_abstract", trace_id="trace-screen", age_minutes=9
         )
-        seed_component_run(conn, task_uuid, walk.walk_id, "synthesise", trace_id="trace-synthesise")
+        synthesise_run = seed_component_run(
+            conn, task_uuid, walk.walk_id, "synthesise", trace_id=otel.run_trace_id(walk.walk_id),
+            age_minutes=3,
+        )
+        # A later step of another component in the same trace: the score stays on synthesise.
+        seed_component_run(
+            conn, task_uuid, walk.walk_id, "appraise", trace_id=otel.run_trace_id(walk.walk_id),
+            age_minutes=1,
+        )
         _, source_id = seed_source(
             conn, task_uuid, {"title": "A screened-out paper", **SCREENED_OUT_DOCUMENT}
         )
@@ -117,6 +125,8 @@ def _seed_run(engine: Engine, task_id: str) -> dict[str, str]:
         "source_id": str(source_id),
         "kept_id": str(kept_id),
         "retracted_id": str(retracted_id),
+        "trace_id": otel.run_trace_id(walk.walk_id),
+        "observation_id": otel.step_span_id(synthesise_run),
     }
 
 
@@ -153,7 +163,7 @@ def test_a_missing_paper_is_stored_resolved_and_mirrored(tmp_path: Path, engine:
         row = _row(engine, event_id)
         assert (row["surface"], row["kind"]) == ("sources_tab", "missing_paper")
         assert (row["target_type"], row["target_id"]) == ("run", seeded["run_id"])
-        assert row["trace_id"] == "trace-synthesise"
+        assert row["trace_id"] == seeded["trace_id"]
         assert row["payload"] == {
             "raw_input": f"https://doi.org/{SCREENED_OUT_DOI}",
             "why": "The main UK trial.",
@@ -172,7 +182,8 @@ def test_a_missing_paper_is_stored_resolved_and_mirrored(tmp_path: Path, engine:
             "screened_out_s1",
             event_id,
         )
-        assert score["trace_id"] == "trace-synthesise"
+        assert score["trace_id"] == seeded["trace_id"]
+        assert score["observation_id"] == seeded["observation_id"]
         assert score["comment"] == "The main UK trial."
         assert score["metadata"]["failure_stage"] == "screened_out_s1"
 

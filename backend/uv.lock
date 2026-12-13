@@ -437,6 +437,22 @@ wheels = [
 ]
 
 [[package]]
+name = "cloudwatch-plugin-otel"
+version = "0.1.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-instrumentation" },
+    { name = "opentelemetry-sdk" },
+    { name = "opentelemetry-semantic-conventions" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f1/3e/80352d97cbaaccd4c027c07ee4cfd71f2cc268f6a586c4a8bcac429b89f3/cloudwatch_plugin_otel-0.1.1.tar.gz", hash = "sha256:14e75835a2a9b0f1c4c46b94355061e527f5ce7b4af97f1b8154b2ef7e0ba171", size = 22808, upload-time = "2026-09-18T22:48:46.69Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/53/30/2ace8c478cd91ba5852c6bda34c1c382a1f84b34ef47e223d72e835a9009/cloudwatch_plugin_otel-0.1.1-py3-none-any.whl", hash = "sha256:a1c6f8ae3f13910c7830028ed825d54a7c437e17b8156ecd6d0ae3bca020e36e", size = 15900, upload-time = "2026-09-18T22:48:45.391Z" },
+]
+
+[[package]]
 name = "colorama"
 version = "0.4.6"
 source = { registry = "https://pypi.org/simple" }
@@ -2049,6 +2065,7 @@ dependencies = [
     { name = "alembic" },
     { name = "awslambdaric", marker = "sys_platform == 'linux'" },
     { name = "boto3" },
+    { name = "cloudwatch-plugin-otel" },
     { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpcore" },
@@ -2096,6 +2113,7 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.14" },
     { name = "awslambdaric", marker = "sys_platform == 'linux'", specifier = ">=3,<4" },
     { name = "boto3", specifier = ">=1.44.6,<2" },
+    { name = "cloudwatch-plugin-otel", specifier = ">=0.1.1,<0.2" },
     { name = "cryptography", specifier = ">=50,<51" },
     { name = "fastapi", specifier = ">=0.121,<1" },
     { name = "httpcore", specifier = ">=1,<2" },

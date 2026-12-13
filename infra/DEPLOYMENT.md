@@ -1188,32 +1188,155 @@ aws logs put-retention-policy --log-group-name <name> --retention-in-days 30
 
 ### Tracing
 
-`tracing.enabled` in `pa_config.json` (true in both environments) adds the CloudWatch agent beside the API and worker
-containers. The app sends OpenTelemetry traces to it on `localhost:4318`; the
-agent sends them to AWS X-Ray, and Transaction Search keeps every span in the
-log group `aws/spans`. `tracing.model_io` (`TRACE_MODEL_IO`) decides whether
-model calls' prompt and answer text go on their spans too (yes in both
-environments). The ingest function gets X-Ray's active tracing.
+Tracing records what the services did and how long each part took, so a person
+can follow one run, one request or one model call. The app makes **one set of
+spans** (timed boxes) and sends it to two places: **Langfuse** (our model-call
+tracing tool) and **CloudWatch Omni** (AWS's observability site for CloudWatch
+data, one "space" per account, signed in to at its own address). Both show the
+same tree, the same names and the same ids. CloudWatch tracing is on in both
+environments (`tracing.enabled` in `pa_config.json`); Langfuse is on wherever
+its keys are set. How the two compare, feature by feature:
+[observability-parity.md](../docs/agentic-ops/observability-parity.md).
 
-With `model_io` on, the spans hold what users asked and text from their
-documents. So the log group `aws/spans` is personal data: in each account, set
-how long it is kept (its retention) and check who can read it, as for the
-application logs. To stop the text for one environment, set its `model_io` to
-`false` and deploy; the timings and ids still arrive.
+**The shape of a trace** (the same in both tools):
 
-**By hand, not in CDK** (each exists on staging already, made in November; a
-CloudFormation create would collide with it, so it is recorded here instead).
-Production needs the same two steps once, **before its first deploy with
-tracing on**; without Transaction Search the spans reach X-Ray only and are not
-kept in `aws/spans`:
+```
+run:<capability>            one run, from its claim to its end; trace id = the run's id
+  component:<step>          one try of a step (its span id comes from the step's row)
+    <call name>             one attempt of a model call, as Langfuse names it (screen:abstract)
+run:<kind>                  a child walk (an option search, an assessment): a trace of its own,
+                            linked to the parent's step; every span carries the top run's id
+run:chat / turn:task_agent  one chat turn / one Task Agent turn
+HTTP <method> <route>       one web request (CloudWatch only); linked to a run it queues
+```
 
-- Transaction Search: on, destination CloudWatch Logs, 1% indexing
-  (`aws xray get-trace-segment-destination` shows `ACTIVE`). To turn it on in
-  an account: `aws xray update-trace-segment-destination --destination CloudWatchLogs`.
-- The CloudWatch Omni space and its dataset integration, with the two roles the
-  console made (`CloudWatchOmniSpaceAccessRole-…`,
-  `CloudWatchOmniDatasetIntegrationExecutionRole-…`). Sign-in through IAM
-  Identity Center is the DevOps engineer's (an AWS Organization setting).
+Sessions group a task's runs and Task Agent turns (the task id) and a chat's
+turns (the conversation id). Every span carries `policy_atlas.top_run_id`; every
+span's resource carries the environment and the release (`service.version`,
+the image's `RELEASE`). When another worker takes over a run (after a deploy or
+a lost worker), its root opens again in the same trace, marked
+`policy_atlas.resumed`; the stopped process's root and unfinished step were
+never sent, so their finished children show without a parent.
+
+**What is sent, and where it is kept**
+
+| What | From | Where it is kept |
+|---|---|---|
+| Spans, as above, to Langfuse (without the web request spans) | API and worker containers, straight to the Langfuse host | Langfuse |
+| The same spans, rewritten for CloudWatch: Langfuse's attributes become OpenTelemetry's generative-AI names, prompt and answer text only with `model_io` | API and worker containers, through the CloudWatch agent beside each (`localhost:4318`) | Log group `aws/spans` (Transaction Search), 30 days |
+| Span metrics: a count and a duration for every finished span, by span name, kind and status (`traces.span.metrics.calls`, `traces.span.metrics.duration`), so one series per run kind, step, call name and route | The same containers, made by AWS's `cloudwatch-plugin-otel` package and sent once a minute through the same agent | CloudWatch OpenTelemetry metrics (15 months, included in the price) |
+| Application log lines (JSON), with `trace_id` and `span_id` when written inside a span | All containers and the ingest function | Their own log groups, as before (no second copy) |
+| The ingest function's invocations | Lambda's own tracing (active tracing in X-Ray, AWS's tracing service) | `aws/spans` |
+
+Omni draws its service pages (requests, errors, time taken) from the span
+metrics, its trace pages from `aws/spans`, and opens a trace's log lines by
+their `trace_id`. On CloudWatch's copy a model call is a client span with
+`gen_ai.operation.name=chat`, the provider, the model id and the token counts
+(cached and reasoning included), which Omni's AI pages and its cost estimate
+read. The request that starts a run carries the run's trace id
+(`policy_atlas.queued_run_trace_id`), and the run's root span links back to it.
+A score Langfuse records on a step also goes on the step's span as an event.
+
+`tracing.model_io` (`TRACE_MODEL_IO`) decides whether prompt, answer and
+summary text also go to CloudWatch (yes in both environments); Langfuse always
+gets them, as before. With it on, `aws/spans` holds what users asked and text from
+their documents, so it is personal data: keep its retention at 30 days and
+check who can read it, as for the application logs. Omni's AI features (its
+assistant, judge-model evaluations) may process what they read in another EU
+Region ([cross-Region inference](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/omni-cross-region-inference-in-cloudwatch-omni.html)).
+**To turn the text off** for one environment, set its `model_io` to `false`
+and deploy; the timings, ids and token counts still arrive.
+
+Tracing never stops the service: the agent container is not essential, each
+destination has its own background queue (one that is down neither slows nor
+drops the other), and a failed send is dropped. At a stop, the spans are sent
+within 5 seconds, then Langfuse's own queue and the provider stop within 2
+seconds each. The four modes: both on (deployed); Langfuse only (a laptop with
+Langfuse keys: no web request spans are made); CloudWatch only (the load-test
+copy: model calls are client spans without tokens, since Langfuse records
+those); both off (tests, stub mode: nothing is installed).
+
+**Done once for each account, by hand** (not in CDK: no CDK construct for them was found, and
+staging's were made in the console in November).
+
+1. In the console, open the [CloudWatch Omni setup page](https://setup.cloudwatch-omni.global.app.aws/)
+   in Region Europe (London) and create the space for the account. This
+   also makes the Dataset integration (which forwards logs and spans into the
+   space) and its roles (`CloudWatchOmniSpaceAccessRole-…`,
+   `CloudWatchOmniDatasetIntegrationExecutionRole-…`). Staging has one.
+2. Sign-in: people sign in with an IAM role (IAM is AWS's identity and
+   permissions service), or through IAM Identity Center (single sign-on),
+   which must be in the same Region as the space (an AWS Organization
+   setting, the DevOps engineer's).
+3. Run the set-up script, which prints what is set and, with `--apply`, does
+   what is missing and skips the rest: the logs policy that lets X-Ray write
+   `aws/spans`, Transaction Search on (destination CloudWatch Logs), 1% of
+   spans indexed for the trace list (free), `aws/spans` kept 30 days, and the
+   Dataset integration if step 1 did not make one. Before it changes anything
+   it names the account (its alias, or the last four digits of its id) and the
+   environment that account's API service was deployed for, refuses when that
+   is not the environment you gave, and asks you to type the name:
+
+   ```bash
+   AWS_PROFILE=<profile> scripts/omni_setup.sh                # look only
+   AWS_PROFILE=<profile> scripts/omni_setup.sh --apply prod   # make the changes
+   ```
+
+   Spans become searchable about 10 minutes after Transaction Search is
+   turned on. `aws/spans` is made when the first spans arrive: if the script
+   says it is missing, run it again after the deploy. The Dataset lines need
+   an AWS CLI recent enough to have `aws observabilityadmin list-dataset-integrations`.
+
+**Production, before the deploy that carries this change**: steps 1 to 3
+above. Until Transaction Search is on, the agent's spans are refused (the
+service runs on; only the traces are lost).
+
+**How to check it works** (with the environment's `AWS_PROFILE`):
+
+- Transaction Search is on: `aws xray get-trace-segment-destination` shows
+  `CloudWatchLogs` and `ACTIVE`.
+- Spans arrive: `aws logs tail aws/spans --since 15m | grep -m1 policy-atlas-api`
+  prints a line.
+- The task roles hold only `AWSXrayWriteOnlyAccess` and `cloudwatch:PutMetricData` for
+  the agent (not the agent's wider managed policy); an `AccessDenied` in the agent's log
+  means one more action is needed.
+- The agent sends without errors: `aws logs tail /policy_atlas_v3/application --since 15m --log-stream-name-prefix CloudWatchAgent | grep -i -m5 error`
+  prints nothing.
+- Log lines carry the span ids: `aws logs tail /policy_atlas_v3/application --since 15m --log-stream-name-prefix PolicyAtlasBackend --filter-pattern '{ $.span_id = * }' | head -1`
+  prints a line.
+- Span metrics arrive: in CloudWatch, Query Studio, PromQL
+  `{"traces.span.metrics.calls", "@resource.service.name"="policy-atlas-api"}`
+  returns series (a console check: there is no CLI command for it here).
+- In the Omni space: **Application map** shows `policy-atlas-api` and
+  `policy-atlas-worker`; **Traces** finds a run by its id (the trace id is the
+  run id without dashes); **Show logs for this trace** opens its log lines.
+
+**What it costs, in broad terms** (rates per Region on
+[Amazon CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/); how
+Omni adds up in [Understand CloudWatch Omni pricing](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/omni-understand-pricing.html)):
+spans are charged per GB taken in (usage type `Application-Signals-Bytes`) and
+stored per GB-month; span metrics per GB taken in (among the OpenTelemetry usage types, such as `CW:OTEL:Bytes`), storage
+included; indexing is free for the first 1% of spans (`XRay-Spans-Indexed`);
+Omni itself has no fee, and its queries of logs and spans are free up to five
+times the month's log and span intake, then charged per GB scanned
+(`Omni-DataScanned-Bytes`). Prompt text on spans is most of the span volume.
+
+**Worth turning on in the Omni space** (console, once per environment):
+
+- A service-level objective (SLO: a target with an error budget) for
+  availability of `policy-atlas-api` (the share of requests without a server
+  error), and one for the time from a run's start to its first event
+  (`TimeToFirstEventSeconds`, namespace `PolicyAtlas`). The 1 December 2026
+  launch notice describes SLOs with burn-rate alerts; the exact console steps
+  were not checked.
+- Alerts sent to the existing alarm topic (Amazon SNS, the one the alarms use),
+  so they reach the same email.
+- An AWS Budgets alert on the usage type `Omni-DataScanned-Bytes`, to hear when
+  queries pass the free allowance; keep dashboard refresh at 5 minutes or more.
+
+**Can Omni replace Langfuse, and does it cover application monitoring?** The
+feature-by-feature record is
+[docs/agentic-ops/observability-parity.md](../docs/agentic-ops/observability-parity.md).
 
 ### The database writer: size, lock-wait log, Postgres log
 

@@ -84,7 +84,7 @@ from policy_atlas.api.settings import Settings
 from policy_atlas.api.stage_vocabulary import STAGE_PRESENTATION, STAGE_ROW
 from policy_atlas.api.titles import TitleWriter, in_background, name_task_from_question
 from policy_atlas.api.toc_start import walk_kind as toc_walk_kind
-from policy_atlas.core import events, run_status, tracing
+from policy_atlas.core import events, otel, run_status, tracing
 from policy_atlas.core.embeddings import EmbeddingBackend
 from policy_atlas.core.schema import (
     artefact,
@@ -1060,20 +1060,26 @@ def create_task_agent_turn(
 
         def run_turn() -> None:
             try:
-                turn = _settle_turn(
-                    engine,
-                    task_id=task_id,
-                    payload=payload,
-                    phase_one=phase_one,
-                    user_id=user.user_id,
-                    task_agent=task_agent,
-                    agent=agent,
-                    chat_backend=chat_backend,
-                    embedding_backend=embedding_backend,
-                    runner_backends=runner_backends,
-                    titles=titles,
-                    settings=settings,
-                )
+                # One trace for the turn, opened in the thread that runs it:
+                # its model calls (the streamed one too) sit under it.
+                with otel.turn_span(
+                    "turn:task_agent",
+                    {"policy_atlas.task_id": str(task_id), "session.id": str(task_id)},
+                ):
+                    turn = _settle_turn(
+                        engine,
+                        task_id=task_id,
+                        payload=payload,
+                        phase_one=phase_one,
+                        user_id=user.user_id,
+                        task_agent=task_agent,
+                        agent=agent,
+                        chat_backend=chat_backend,
+                        embedding_backend=embedding_backend,
+                        runner_backends=runner_backends,
+                        titles=titles,
+                        settings=settings,
+                    )
             except Exception as exc:
                 code = (
                     exc.code

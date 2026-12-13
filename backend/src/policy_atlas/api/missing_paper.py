@@ -33,6 +33,7 @@ from policy_atlas.api.read_models.repository import (
     _selected_ids,
 )
 from policy_atlas.core import tracing
+from policy_atlas.core.feedback import trace_for
 from policy_atlas.core.schema import (
     artefact,
     capability_run,
@@ -44,6 +45,9 @@ from policy_atlas.core.schema import (
 from policy_atlas.evidence_search.sourcing.acquire import normalize_doi
 
 log = structlog.get_logger()
+
+#: The step whose trace a missing-paper record joins to (``routers/feedback.py``).
+RECORD_COMPONENT = "synthesise"
 
 #: A title match from OpenAlex is accepted only at or above this similarity
 #: (0 to 1, :func:`title_similarity`). Chosen to accept a difference in case,
@@ -426,6 +430,7 @@ def resolve_and_store(
                 feedback_event.c.surface,
                 feedback_event.c.trace_id,
                 feedback_event.c.capability_run_id,
+                feedback_event.c.created_at,
                 capability_run.c.task_id,
             )
             .join(
@@ -434,6 +439,16 @@ def resolve_and_store(
             )
             .where(feedback_event.c.feedback_event_id == feedback_event_id)
         ).one()
+        # The step the record joined to: the walk's newest run of the record's
+        # component before it, in the same trace.
+        trace_id, observation_id = trace_for(
+            conn,
+            capability_run_id=event.capability_run_id,
+            component=RECORD_COMPONENT,
+            before=event.created_at,
+        )
+        if trace_id != event.trace_id:
+            observation_id = None
         artefact_id = conn.execute(
             select(artefact.c.artefact_id)
             .where(artefact.c.capability_run_id == event.capability_run_id)
@@ -477,6 +492,7 @@ def resolve_and_store(
             langfuse,
             feedback_event_id=feedback_event_id,
             trace_id=event.trace_id,
+            observation_id=observation_id,
             name="missing_paper",
             value=stage,
             comment=event.payload.get("why"),

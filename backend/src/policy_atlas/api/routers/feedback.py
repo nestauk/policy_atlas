@@ -86,7 +86,7 @@ from policy_atlas.api.follow_up import (
     toc_report_walk,
 )
 from policy_atlas.api.identity import provision_user
-from policy_atlas.api.missing_paper import PaperLookup, resolve_and_store
+from policy_atlas.api.missing_paper import RECORD_COMPONENT, PaperLookup, resolve_and_store
 from policy_atlas.api.rated_outputs import (
     Rated,
     rated_assessment,
@@ -256,6 +256,7 @@ class _Prepared(NamedTuple):
         score_comment: Free text from the user for the score comment, if any.
         score_metadata: Fields for filters in Langfuse. No free text.
         trace_id: The trace, when the kind knows it without the trace join.
+        observation_id: The step's observation in ``trace_id``, when known.
     """
 
     target_type: str
@@ -267,6 +268,7 @@ class _Prepared(NamedTuple):
     score_comment: str | None
     score_metadata: dict[str, Any]
     trace_id: str | None = None
+    observation_id: str | None = None
 
 
 def _not_found() -> HTTPException:
@@ -666,7 +668,7 @@ def _missing_paper(conn: Connection, body: MissingPaperIn, user_id: str) -> _Pre
         target_id=str(run_id),
         payload=payload,
         capability_run_id=run_id,
-        component="synthesise",
+        component=RECORD_COMPONENT,
         score_value=None,
         score_comment=None,
         score_metadata={},
@@ -1121,6 +1123,7 @@ def _rating(conn: Connection, body: RatingIn, user_id: str) -> _Prepared:
         score_comment=body.note,
         score_metadata={**choice, **rated.metadata},
         trace_id=rated.trace_id,
+        observation_id=rated.observation_id,
     )
 
 
@@ -1288,6 +1291,7 @@ def submit_feedback(
                     capability_run_id=prepared.capability_run_id,
                     component=prepared.component,
                     trace_id=prepared.trace_id,
+                    observation_id=prepared.observation_id,
                     pa_version=settings.pa_version,
                 )
                 if isinstance(body, MissingPaperIn):
@@ -1323,6 +1327,7 @@ def submit_feedback(
             langfuse,
             feedback_event_id=recorded.feedback_event_id,
             trace_id=recorded.trace_id,
+            observation_id=recorded.observation_id,
             name=body.kind,
             value=prepared.score_value,
             comment=prepared.score_comment,

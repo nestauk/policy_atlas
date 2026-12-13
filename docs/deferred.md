@@ -1951,8 +1951,9 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   update the secret. Condition: the next staging session.
 - **Now** Owner checks after deploy: parse wall time on staging (2 CPUs), chunk quality of the XML
   route on live documents, the 60-second timeout on the long extraction and vetter steps, and saved
-  Metabase questions and Langfuse filters that the renames broke. Condition: the next staging
-  session.
+  Metabase questions and Langfuse filters that the renames broke (a saved Langfuse view on a
+  `run:<component>` trace name now needs the `component:<component>` observation: one trace per
+  run, ADR 0038 amendment). Condition: the next staging session.
 
 ## Observability (Langfuse)
 
@@ -1970,10 +1971,50 @@ sit in the last two sections. A code path with no top folder is under `backend/s
   with a task.
 - `core/tracing.py`: A streamed turn cut by the between-chunks timeout records no usage; Langfuse
   shows an error generation with no tokens. Condition: none recorded.
-- `ops/ingest_worker.py`: The fetch function writes no OpenTelemetry span (it puts the run's trace
-  id on its log lines), and the request that starts a run is not linked to the run's own trace
-  (`core/otel.py`, `run_trace_id`), so no one trace follows a run end to end. Condition: an
-  incident needs the whole path in one trace.
+- `ops/ingest_worker.py`: The fetch function writes no OpenTelemetry span of its own (it puts the
+  run's trace id on its log lines; Lambda's active tracing records each invocation in a trace of
+  its own). AWS documents three ways for a function built from a container image, each a new
+  package: the X-Ray SDK (`aws-xray-sdk`), Powertools for AWS Lambda, or the ADOT SDK
+  (`aws-opentelemetry-distro`); the ADOT layer is for zip functions only. Condition: the owner
+  approves one of them; then one span per document under the run's trace (`otel.run_trace_id`).
+- `core/otel.py`: The request that starts a run and the run's root span point at each other (an
+  attribute and a span link, `link_to_current`), and a child walk links to its parent's step, but
+  no AWS page says whether Omni's trace view follows a span link. Condition: check on staging; if Omni does not show it, the attribute is
+  the way across.
+- `core/otel.py`: The span metrics come from `cloudwatch-plugin-otel` in the app. The CloudWatch
+  agent can make the same kind of figures itself (`span_metrics_enabled` in its `otlp` source),
+  which Omni's ECS page does not use; turning both on would count each span twice. The plugin's
+  always-record sampler is not installed, because no span is sampled out. Condition: sampling is
+  turned on; then wrap the sampler (`AlwaysRecordSampler`).
+- `scripts/test_omni_setup.sh` (the set-up script's check against a stubbed AWS CLI) is not run
+  by any `make` target or CI job. Condition: the next change to `scripts/omni_setup.sh`; then
+  chain it beside `waf-report-test`.
+- `infra/infra/policy_atlas_stack.py`: The API and worker task roles hold `AWSXrayWriteOnlyAccess`
+  and `cloudwatch:PutMetricData` for the agent beside them, not the agent's managed policy that
+  Omni's ECS page gives (`CloudWatchAgentServerPolicy`, which adds log, EC2 and Parameter Store
+  rights). That the agent sends traces and metrics with these alone is not yet seen. Condition:
+  the first deploy; the agent's log (stream prefix `CloudWatchAgent`) shows no `AccessDenied`.
+- `core/otel.py`: One run is one trace in both Langfuse and CloudWatch, and a deep Evidence
+  search run makes about 1,600 to 1,750 model calls. Neither tool documents how it shows a trace
+  that size; X-Ray's own trace document limit is 100 to 500 KB. Child walks are their own traces,
+  which keeps an options-scoping run's trace small. Condition: check one large run in both tools
+  on staging; then decide whether a step should be a trace of its own again.
+- `core/otel.py`: CloudWatch's OTLP traces endpoint refuses spans older than 14 days, so a run
+  paused at a check-in for longer and then resumed writes spans that start in a trace begun more
+  than 14 days before; whether Omni joins them is not known. Condition: a run resumed after 14 days.
+- `core/otel.py`: Web request spans go to CloudWatch only. A model call made inside a web request
+  (not in a run or a turn) therefore has no parent in Langfuse, which marks it an app root.
+  Condition: none recorded.
+- `core/otel.py`: With Langfuse off and CloudWatch on (the load-test copy), a model call is a
+  client span with its name, step, attempt and error, but no model or tokens: Langfuse's
+  generation carries those. Condition: CloudWatch-only tracing is used with real models.
+- `core/feedback.py`: A feedback or correction score on a trace stored before one trace per run
+  goes on that (per-step) trace, with no observation; one on a newer trace names the step
+  (`step_observation`). Scores written after a trace ends reach Langfuse only, never CloudWatch.
+  Condition: none recorded.
+- `core/otel.py`: A run another worker takes over shows the stopped process's finished spans
+  without a parent (its root and unfinished step were never sent); the new root is marked
+  `policy_atlas.resumed`. Condition: none recorded.
 - `model.calls_at_cap` (answers stopped at their output cap) is counted, logged and drawn on the
   dashboard, but has no alarm. Condition: cut answers are seen to cause failures; then an alarm
   on it.

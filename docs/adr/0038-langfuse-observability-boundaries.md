@@ -80,3 +80,36 @@ should carry.
 
 Revert the one `session_id=` line in `chat_turns.py` to `task_id` to return to
 the ADR 0036 V9 grouping. No schema or data change is involved.
+
+## Amendment, 2026-12-13: one set of spans for Langfuse and CloudWatch (as built)
+
+Langfuse and CloudWatch Omni now get the same spans, with the same names and ids, from one
+OpenTelemetry tracer provider that `core/otel.py` owns and hands to the Langfuse client
+(`tracer_provider=`). Langfuse's SDK calls stay the instrumentation of model calls, scores,
+sessions, users and masking; the run, step and turn spans are ours. What a trace is changes:
+
+- **A run is one trace**, `run:<capability>` (for example `run:evidence_search`), whose trace id
+  is the run's own id. Under it, `component:<component>` for each try of a step (replacing
+  the `run:{component}` → `component:{component}` pair of decision 6, which was one trace per
+  step), and under that the generations, named as before. A step try's span id is made from
+  its `runs.run_id`, so a score on a step names the step as its observation.
+- **A child walk** (an option search, an assessment, a theory-of-change item) **is its own
+  trace**, `run:<kind of walk>`, with the child walk's id, linked to the parent's step.
+- **Every span carries `policy_atlas.top_run_id`**, the run at the top, so the work of one run
+  and its child walks can be summed in either tool.
+- **A chat turn** keeps its root name `run:chat`; **a Task Agent turn** now has one,
+  `turn:task_agent`, opened in the thread that runs the turn, with its model calls under it.
+- **Sessions and users are unchanged** (decisions 1 and 2): task id for runs and Task Agent
+  turns, conversation id for chat.
+- **Web request spans** go to CloudWatch only; Langfuse's export rule leaves them out.
+- CloudWatch gets a copy of each span with the generative-AI convention's attribute names and
+  without prompt, answer or trace text unless `TRACE_MODEL_IO=1`; Langfuse's copy is not changed.
+
+Decision 6's names otherwise stand (generation names, `metadata.step`, `prompt_version`,
+`usage_details`). The rename of the root spans is the breaking change decision 6 asks to note:
+`scripts/cost_per_run.py` and `backend/tutorials/synthesise_explained.ipynb` read the new shape
+and still read the old; saved Langfuse views that filter traces by `run:<component>` need the
+`component:<component>` observation instead. Decision 5's client lifetime now ends with the
+shared provider's bounded flush (`runtime/process.py`). The guide is
+[infra/DEPLOYMENT.md § Tracing](../../infra/DEPLOYMENT.md#tracing) and the comparison of the two tools is
+[observability-parity.md](../agentic-ops/observability-parity.md).

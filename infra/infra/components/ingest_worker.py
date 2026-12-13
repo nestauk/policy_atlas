@@ -167,8 +167,8 @@ class IngestWorker(Construct):
             vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS),
             security_groups=[self.security_group],
             log_group=log_group,
-            # Tracing on (staging): AWS X-Ray records each invocation; the
-            # image's OpenTelemetry set-up adds the spans inside it.
+            # Tracing on: AWS X-Ray records each invocation. The handler writes
+            # no span of its own; its log lines carry the run's trace id.
             tracing=lambda_.Tracing.ACTIVE if tracing else lambda_.Tracing.DISABLED,
             environment={
                 # The ARN only: the function fetches the secret at cold start.

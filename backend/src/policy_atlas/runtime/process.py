@@ -64,12 +64,11 @@ class WalkRuntime:
         if self.refresh is not None:
             self.refresh.join(timeout=5.0)
         tick_store.stop()
+        # Both tools' spans, then Langfuse's scores, each step bounded
+        # (``otel.stop``). A detached chat thread mid-turn at the stop can
+        # still lose its last spans; accepted.
         langfuse_client = tracing.get_langfuse()
-        if langfuse_client is not None:
-            # A detached chat thread mid-turn at the stop can still lose its
-            # last spans; accepted.
-            langfuse_client.shutdown()
-        otel.shutdown(otel.SHUTDOWN_FLUSH_S)
+        otel.stop(langfuse_client.shutdown if langfuse_client is not None else None)
         posthog_ai.flush()
         flush_posthog_logs()
         self.engine.dispose()

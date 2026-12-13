@@ -685,7 +685,9 @@ def test_each_environment_traces_through_a_cloudwatch_agent_beside_the_api_and_t
         assert not agent["Image"].endswith(":latest")
         assert agent["Essential"] is False
         config = json.loads({e["Name"]: e["Value"] for e in agent["Environment"]}["CW_CONFIG_CONTENT"])
-        assert config["traces"]["traces_collected"]["otlp"]["http_endpoint"] == "127.0.0.1:4318"
+        assert config == {"opentelemetry": {"collect": {"otlp": {
+            "grpc_endpoint": "127.0.0.1:4317", "http_endpoint": "127.0.0.1:4318",
+        }}}}
         app = _container(task)
         assert app["DependsOn"] == [{"Condition": "START", "ContainerName": "cloudwatch-agent"}]
         # The containers' memory fits the task's.
@@ -698,6 +700,16 @@ def test_each_environment_traces_through_a_cloudwatch_agent_beside_the_api_and_t
         role = task["TaskRoleArn"]["Fn::GetAtt"][0]
         managed = json.dumps(template["Resources"][role]["Properties"].get("ManagedPolicyArns", []))
         assert "AWSXrayWriteOnlyAccess" in managed
+        assert "CloudWatchAgentServerPolicy" not in managed
+        policy_statements = [
+            statement
+            for _, policy in _resources(template, "AWS::IAM::Policy")
+            if {"Ref": role} in policy["Properties"]["Roles"]
+            for statement in policy["Properties"]["PolicyDocument"]["Statement"]
+        ]
+        assert {"Action": "cloudwatch:PutMetricData", "Effect": "Allow", "Resource": "*"} in (
+            policy_statements
+        )
     function = next(
         resource["Properties"] for _, resource in _resources(template, "AWS::Lambda::Function")
         if resource["Properties"].get("FunctionName") == "policy-atlas-v3-ingest"

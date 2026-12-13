@@ -40,7 +40,7 @@ from sqlalchemy.engine import Connection, Engine
 from policy_atlas.api.deps import get_engine, get_langfuse_client, get_settings
 from policy_atlas.api.settings import Settings
 from policy_atlas.core import tracing
-from policy_atlas.core.feedback import trace_id_for
+from policy_atlas.core.feedback import step_observation, trace_for
 from policy_atlas.core.schema import (
     baseline_measure,
     event_log,
@@ -98,19 +98,26 @@ class Correction(NamedTuple):
     table: str | None = None
 
 
+class Trace(NamedTuple):
+    """Where a score goes: a trace, and the step's observation in it when it has one."""
+
+    trace_id: str | None = None
+    observation_id: str | None = None
+
+
 class _Score(NamedTuple):
     """What one score must be now.
 
     Attributes:
         score_id: The id of the score.
         value: The categorical value, or ``None`` to delete the score.
-        trace_id: The trace of the step that wrote the corrected thing.
+        trace: The trace and observation of the step that wrote the corrected thing.
         metadata: Fields for filters in Langfuse. No free text.
     """
 
     score_id: uuid.UUID
     value: str | None
-    trace_id: str | None = None
+    trace: Trace = Trace()
     metadata: dict[str, Any] = {}
 
 
@@ -136,7 +143,7 @@ def _step_trace(
     before: datetime,
     task_id: uuid.UUID | None = None,
     walk_id: uuid.UUID | None = None,
-) -> str | None:
+) -> Trace:
     """Find the trace of the newest run of some steps that started before a time.
 
     Used where a row does not name the run that wrote it: the row's own time
@@ -150,10 +157,11 @@ def _step_trace(
         walk_id: Look in this walk only.
 
     Returns:
-        The trace id, or ``None`` when no such run has a stored trace.
+        The trace and the step's observation; empty when no such run has a
+        stored trace.
     """
     query = (
-        select(runs.c.trace_id)
+        select(runs.c.trace_id, runs.c.capability_run_id, runs.c.run_id)
         .where(
             runs.c.trace_id.is_not(None),
             runs.c.started_at <= before,
@@ -171,16 +179,27 @@ def _step_trace(
         query = query.where(runs.c.task_id == task_id)
     if walk_id is not None:
         query = query.where(runs.c.capability_run_id == walk_id)
-    return conn.execute(query).scalar_one_or_none()
+    return _trace_of(conn.execute(query).first())
 
 
-def _run_trace(conn: Connection, run_id: Any) -> str | None:
-    """Return the stored trace of one component run, or ``None``."""
+def _trace_of(row: Any) -> Trace:
+    """A ``runs`` row's trace and step observation (``core.feedback.step_observation``)."""
+    if row is None or row.trace_id is None:
+        return Trace()
+    return Trace(row.trace_id, step_observation(row.trace_id, row.capability_run_id, row.run_id))
+
+
+def _run_trace(conn: Connection, run_id: Any) -> Trace:
+    """Return the stored trace of one component run (empty when it has none)."""
     if run_id is None:
-        return None
-    return conn.execute(
-        select(runs.c.trace_id).where(runs.c.run_id == uuid.UUID(str(run_id)))
-    ).scalar_one_or_none()
+        return Trace()
+    return _trace_of(
+        conn.execute(
+            select(runs.c.trace_id, runs.c.capability_run_id, runs.c.run_id).where(
+                runs.c.run_id == uuid.UUID(str(run_id))
+            )
+        ).first()
+    )
 
 
 def _evidence(conn: Connection, correction: Correction) -> list[_Score]:
@@ -395,8 +414,8 @@ def _baseline_measure(conn: Connection, correction: Correction) -> list[_Score]:
     # ponytail: the ledger step inserts the measures, and the analysts step
     # can change them later; the row does not say which touched it last. Read
     # both traces if the analysts' changes need their own labels.
-    trace_id = trace_id_for(
-        conn, capability_run_id=row.capability_run_id, component="measures_ledger"
+    trace_id = Trace(
+        *trace_for(conn, capability_run_id=row.capability_run_id, component="measures_ledger")
     )
     value = "removed" if row.removed else "corrected"
     return [_Score(sid, value, trace_id, {"fields": changed})]
@@ -499,7 +518,8 @@ def sync_corrections(
                 tracing.score_correction(
                     langfuse,
                     score_id=score.score_id,
-                    trace_id=score.trace_id,
+                    trace_id=score.trace.trace_id,
+                    observation_id=score.trace.observation_id,
                     name=name,
                     value=score.value,
                     metadata=score.metadata,

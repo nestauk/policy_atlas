@@ -18,7 +18,7 @@ import pytest
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.rated_outputs import evidence_version
-from policy_atlas.core import events
+from policy_atlas.core import events, otel
 from policy_atlas.core.hashing import content_hash
 from policy_atlas.core.schema import (
     artefact,
@@ -83,6 +83,8 @@ def _seed_chat_answer(engine: Engine, client: Any, owner: Any) -> dict[str, Any]
                     answer="Tutoring works.",
                     answer_payload={
                         "trace_id": "trace-chat",
+                        # The answer's span: inside a Task Agent turn it is not the root.
+                        "trace_observation_id": "00000000000000aa",
                         "model_id": "model-1",
                         "prompt_version": "chat_v1",
                     },
@@ -95,6 +97,7 @@ def _seed_chat_answer(engine: Engine, client: Any, owner: Any) -> dict[str, Any]
         "target_id": str(ids["answer"]),
         "not_rateable": str(ids["pending"]),
         "trace_id": "trace-chat",
+        "observation_id": "00000000000000aa",
         "run_id": None,
         "pin": {
             "task_id": task_id,
@@ -195,8 +198,9 @@ def _seed_finding(engine: Engine, client: Any, owner: Any) -> dict[str, Any]:
     record_id, finding_id = uuid.uuid4(), uuid.uuid4()
     with engine.begin() as conn:
         walk = seed_walk(conn, task_uuid, capability="evidence_search")
+        # The extract step in its walk's own trace: the score names the step.
         run_id = seed_component_run(
-            conn, task_uuid, walk.walk_id, "extract", trace_id="trace-extract"
+            conn, task_uuid, walk.walk_id, "extract", trace_id=otel.run_trace_id(walk.walk_id)
         )
         snapshot_id, source_id = seed_source(conn, task_uuid, DOCUMENT)
         conn.execute(
@@ -233,7 +237,8 @@ def _seed_finding(engine: Engine, client: Any, owner: Any) -> dict[str, Any]:
         "task_id": task_id,
         "target_id": str(finding_id),
         "not_rateable": str(record_id),
-        "trace_id": "trace-extract",
+        "trace_id": otel.run_trace_id(walk.walk_id),
+        "observation_id": otel.step_span_id(run_id),
         "run_id": walk.walk_id,
         "pin": {
             "task_id": task_id,
@@ -450,6 +455,7 @@ def test_a_rating_is_stored_with_its_pin_and_joins_to_the_trace(
         [score] = langfuse.scores
         assert (score["name"], score["value"]) == ("rating", -1.0)
         assert (score["trace_id"], score["comment"]) == (seeded["trace_id"], "Not right.")
+        assert score.get("observation_id") == seeded.get("observation_id")
         assert score["metadata"]["target_type"] == target_type
         assert score["metadata"]["reasons"] == [seeded["reason"]]
         # The list finds the rating, with or without a run.

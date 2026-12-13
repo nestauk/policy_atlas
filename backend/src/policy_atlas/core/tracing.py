@@ -9,11 +9,12 @@ no-op, keeping the suite deterministic and egress-free and avoiding SDK auto-ini
 from __future__ import annotations
 
 import contextvars
+import json
 import os
 import random
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Executor, Future
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
@@ -280,7 +281,14 @@ def get_langfuse() -> Langfuse | None:
             f"Langfuse host must be https:// (or http://localhost): got {host!r}. "
             "Full-I/O traces must not travel over plaintext HTTP."
         )
-    return Langfuse(host=host, mask=hide_files)
+    # The process's one tracer provider (core/otel.py): Langfuse's spans and
+    # ours are one tree, sent to Langfuse and to CloudWatch.
+    return Langfuse(
+        host=host,
+        mask=hide_files,
+        tracer_provider=otel.provider(),
+        should_export_span=otel.to_langfuse,
+    )
 
 
 #: What a trace shows in place of a file sent to a model (a user's uploaded diagram).
@@ -749,35 +757,6 @@ def _verb(step: str) -> str | None:
     return STEP_VERBS.get(step)
 
 
-class _CopyToSpan:
-    """A Langfuse generation that also copies what is recorded on it to the OpenTelemetry span.
-
-    The model and token counts always; the prompt and answer text only when
-    ``TRACE_MODEL_IO`` is on (:func:`policy_atlas.core.otel.record_model_call`).
-    Everything else goes to the generation alone.
-    """
-
-    def __init__(self, observation: Any, span: Any) -> None:
-        self._observation = observation
-        self._span = span
-
-    def update(self, **fields: Any) -> Any:
-        result = self._observation.update(**fields)
-        metadata = fields.get("metadata") or {}
-        otel.record_model_call(
-            self._span,
-            input=hide_files(data=fields.get("input")),
-            output=fields.get("output"),
-            model=fields.get("model"),
-            usage_details=fields.get("usage_details"),
-            prompt_version=metadata.get("prompt_version"),
-        )
-        return result
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._observation, name)
-
-
 def traced_attempts[T](
     client: Langfuse | None,
     *,
@@ -862,44 +841,45 @@ def traced_attempts[T](
             metrics.count("provider.calls", provider="model", step=step)
             try:
                 try:
-                    with otel.model_call_span(step=step, name=name, attempt=attempt) as call_span:
-                        if client is None:
-                            with _session_scope(session_id):
-                                return timed()
+                    if client is None:
+                        # Langfuse's generation is the model-call span; without
+                        # Langfuse, CloudWatch still gets one.
                         with (
+                            otel.model_call_span(
+                                step=step, name=name, attempt=attempt, call_id=logical_call_id
+                            ),
                             _session_scope(session_id),
-                            _observation(client, name=name, as_type="generation") as observation,
-                            request_id_scope() as request_id,
                         ):
-                            span = (
-                                observation
-                                if call_span is None
-                                else _CopyToSpan(observation, call_span)
-                            )
+                            return timed()
+                    with (
+                        _session_scope(session_id),
+                        _observation(client, name=name, as_type="generation") as span,
+                        request_id_scope() as request_id,
+                    ):
+                        span.update(
+                            metadata={
+                                "step": step,
+                                "attempt": attempt,
+                                "logical_call_id": logical_call_id,
+                            }
+                        )
+                        if before is not None:
+                            before(span)
+                        try:
+                            result = timed()
+                        except Exception as exc:
                             span.update(
-                                metadata={
-                                    "step": step,
-                                    "attempt": attempt,
-                                    "logical_call_id": logical_call_id,
-                                }
+                                level="ERROR",
+                                status_message=f"{type(exc).__name__}: {exc}",
+                                metadata=request_id.metadata(),
                             )
-                            if before is not None:
-                                before(span)
-                            try:
-                                result = timed()
-                            except Exception as exc:
-                                span.update(
-                                    level="ERROR",
-                                    status_message=f"{type(exc).__name__}: {exc}",
-                                    metadata=request_id.metadata(),
-                                )
-                                raise
-                            span.update(metadata=request_id.metadata())
-                            if update is not None:
-                                update(span, result)
-                            if after is not None:
-                                after(span, result)
-                            return result
+                            raise
+                        span.update(metadata=request_id.metadata())
+                        if update is not None:
+                            update(span, result)
+                        if after is not None:
+                            after(span, result)
+                        return result
                 finally:
                     liveness.model_call_closed()
             except Exception as exc:
@@ -941,17 +921,15 @@ def trace_scope(session_id: uuid.UUID | None = None, user_id: str | None = None)
         attributes["session_id"] = str(session_id)
     if user_id is not None:
         attributes["user_id"] = user_id
-    user_token = otel.set_user(user_id) if user_id is not None else None
-    try:
-        with posthog_ai_context(session_id=session_id, user_id=user_id):
-            if not attributes:
-                yield
-                return
-            with propagate_attributes(**attributes):
-                yield
-    finally:
-        if user_token is not None:
-            otel.reset_user(user_token)
+    with (
+        otel.scope(session_id, user_id),
+        posthog_ai_context(session_id=session_id, user_id=user_id),
+    ):
+        if not attributes:
+            yield
+            return
+        with propagate_attributes(**attributes):
+            yield
 
 
 def _session_scope(session_id: uuid.UUID | None) -> AbstractContextManager[None]:
@@ -1141,6 +1119,70 @@ class TracedThemeGroupingBackend:
         )
 
 
+class SpanHandle:
+    """One of our spans as Langfuse callers use a span: its ids, and its input, output and metadata.
+
+    Input, output and metadata are written under Langfuse's attribute names, so
+    Langfuse shows them on the observation; CloudWatch's copy keeps them only
+    as ``TRACE_MODEL_IO`` allows (``otel.CloudWatchCopy``).
+
+    Args:
+        span: The OpenTelemetry span.
+    """
+
+    def __init__(self, span: Any) -> None:
+        self._span = span
+
+    @property
+    def trace_id(self) -> str:
+        """The trace id (32 hex digits), as Langfuse and ``runs.trace_id`` hold it."""
+        return otel.ids(self._span)[0]
+
+    @property
+    def id(self) -> str:
+        """The span id (16 hex digits), Langfuse's observation id."""
+        return otel.ids(self._span)[1]
+
+    def update(
+        self,
+        *,
+        input: Any = None,
+        output: Any = None,
+        metadata: Mapping[str, Any] | None = None,
+        **_: Any,
+    ) -> None:
+        """Write input, output and metadata on the span, as Langfuse's SDK writes them."""
+        try:
+            for key, value in (("input", input), ("output", output)):
+                if value is not None:
+                    self._span.set_attribute(
+                        f"langfuse.observation.{key}",
+                        json.dumps(hide_files(data=value), default=str),
+                    )
+            for key, value in (metadata or {}).items():
+                self._span.set_attribute(
+                    f"langfuse.observation.metadata.{key}",
+                    value
+                    if isinstance(value, str | int | float | bool)
+                    else json.dumps(value, default=str),
+                )
+        except Exception:  # noqa: BLE001 - a span field never fails the work
+            log.warning("tracing.span_update_failed")
+        if self._span is otel.root():
+            self.set_trace_io(input=input, output=output)
+
+    def set_trace_io(self, *, input: Any = None, output: Any = None) -> None:
+        """Write the trace's input and output on the trace's root (a v3 Langfuse server reads them).
+
+        For a step, the root is its run's (or child walk's) ``run:`` span, so
+        the run's trace shows the input and output of the step that wrote last.
+        """
+        otel.set_trace_io(
+            None if input is None else json.dumps(hide_files(data=input), default=str),
+            None if output is None else json.dumps(hide_files(data=output), default=str),
+        )
+
+
 @contextmanager
 def component_span(
     client: Langfuse | None,
@@ -1150,45 +1192,65 @@ def component_span(
     component: str,
     session_id: uuid.UUID | None = None,
     conversation_id: uuid.UUID | None = None,
-) -> Iterator[Any]:
-    """Open run and component spans when tracing is enabled.
+) -> Iterator[SpanHandle | None]:
+    """The span a step's work or a chat turn runs in, under the task's Langfuse session.
+
+    Inside a step try (the runner opened ``otel.step_span``) it is that try's
+    ``component:<component>`` span. Otherwise (a chat turn) it opens
+    ``run:<component>``, the root of the turn's trace, or a child of the Task
+    Agent turn it runs inside. Langfuse and CloudWatch get the same span.
 
     Args:
-        client: Langfuse client, or ``None`` for no-op tracing.
-        run_id: Current run id.
+        client: Langfuse client, or ``None`` (the span is still made when
+            CloudWatch tracing is on).
+        run_id: The step try's ``runs.run_id``, or the chat turn's id.
         task_id: Current task id.
         component: Component name.
-        session_id: Optional Langfuse session id shared by the Task's traces
-            (no longer the conversation id).
-        conversation_id: Optional chat/task_agent conversation id recorded in
-            trace metadata next to ``task_id``, so one chat is still
-            filterable now that ``session_id`` groups by task.
+        session_id: The Langfuse session id (the task; a chat's conversation).
+        conversation_id: The chat or Task Agent conversation id, kept in the
+            span's metadata next to ``task_id``.
 
     Yields:
-        The root ``run:{component}:{run_id}`` span (trace-level input/output
-        derive from the root observation in the OTel SDK; the component in the
-        name makes the Langfuse trace list scannable without opening traces),
-        or ``None`` when tracing is off.
+        The span's handle (its ``trace_id``, ``update``), or ``None`` when
+        tracing is off.
     """
-    if client is None:
-        yield None
-        return
+    del client  # the span is ours; Langfuse gets it through the shared provider
+    metadata = {"task_id": str(task_id), "run_id": str(run_id)}
+    if conversation_id is not None:
+        metadata["conversation_id"] = str(conversation_id)
+    with _session_scope(session_id):
+        step = otel.current_step()
+        if step is not None:
+            handle = SpanHandle(step)
+            handle.update(metadata=metadata)
+            yield handle
+            return
+        with otel.turn_span(f"run:{component}", {"policy_atlas.task_id": str(task_id)}) as span:
+            if span is None:
+                yield None
+                return
+            turn = SpanHandle(span)
+            turn.update(metadata=metadata)
+            yield turn
 
-    with (
-        _session_scope(session_id),
-        _observation(client, name=f"run:{component}", as_type="span") as run_span,
-    ):
-        metadata = {"task_id": str(task_id), "run_id": str(run_id)}
-        if conversation_id is not None:
-            metadata["conversation_id"] = str(conversation_id)
-        run_span.update(metadata=metadata)
-        with _observation(
-            client,
-            name=f"component:{component}",
-            as_type="span",
-        ) as component_observation:
-            component_observation.update(metadata={"component": component})
-            yield run_span
+
+def score_trace(client: Langfuse, **score: Any) -> None:
+    """Score the step try the code is inside (its observation), or else the current trace.
+
+    The score also goes on the current span as a ``gen_ai.evaluation.result``
+    event, which CloudWatch gets.
+
+    Args:
+        client: Langfuse client.
+        **score: ``create_score``'s arguments (``name``, ``value``, ``data_type``).
+    """
+    step = otel.current_step()
+    if step is not None:
+        trace_id, observation_id = otel.ids(step)
+        client.create_score(trace_id=trace_id, observation_id=observation_id, **score)
+    else:
+        client.score_current_trace(**score)
+    otel.record_score(score["name"], score["value"])
 
 
 def _trace_root(root_span: Any, *, input: dict[str, Any], output: Any) -> None:
@@ -1237,12 +1299,14 @@ def score_summary(
     if client is None:
         return
     _trace_root(root_span, input={"component": "characterise", "intent": intent}, output=summary)
-    client.score_current_trace(
+    score_trace(
+        client,
         name="unclustered_share",
         value=float(summary["unclustered"]["share"]),
         data_type="NUMERIC",
     )
-    client.score_current_trace(
+    score_trace(
+        client,
         name="grouping_repair_taken",
         value=1.0 if "repair_path_taken" in summary.get("flags", []) else 0.0,
         data_type="NUMERIC",
@@ -1280,14 +1344,16 @@ def extraction_score_summary(
     findings = iof_findings if isinstance(iof_findings, dict) else {}
     total = findings.get("total", 0)
     if total > 0:
-        client.score_current_trace(
+        score_trace(
+            client,
             name="quote_verified_share",
             value=1.0 - findings.get("quote_unverified", 0) / total,
             data_type="NUMERIC",
         )
     selected = counts.get("selected", 0)
     if selected > 0 and iof_counts:
-        client.score_current_trace(
+        score_trace(
+            client,
             name="no_findings_share",
             value=iof_counts.get("no_findings", 0) / selected,
             data_type="NUMERIC",
@@ -1295,12 +1361,14 @@ def extraction_score_summary(
     failure_count = sum(
         block.get("failed", 0) for block in profiles.values() if isinstance(block, dict)
     )
-    client.score_current_trace(
+    score_trace(
+        client,
         name="extraction_failure_count",
         value=float(failure_count),
         data_type="NUMERIC",
     )
-    client.score_current_trace(
+    score_trace(
+        client,
         name="dedup_collapsed_count",
         value=float(findings.get("dedup_collapsed", 0)),
         data_type="NUMERIC",
@@ -1309,7 +1377,8 @@ def extraction_score_summary(
     icf_counts = icf_block if isinstance(icf_block, dict) else {}
     icf_findings = icf_counts.get("findings")
     if isinstance(icf_findings, dict):
-        client.score_current_trace(
+        score_trace(
+            client,
             name="icf_findings_total",
             value=float(icf_findings.get("total", 0)),
             data_type="NUMERIC",
@@ -1341,7 +1410,8 @@ def grouping_score_summary(
     )
     # Reaching component.completed means the partition validated; a failed
     # partition raises before this point, so 0.0 is unreachable here.
-    client.score_current_trace(
+    score_trace(
+        client,
         name="partition_valid",
         value=1.0,
         data_type="NUMERIC",
@@ -1363,28 +1433,33 @@ def grouping_score_summary(
         no_value = 0
         group_count = 0
     if findings_total > 0:
-        client.score_current_trace(
+        score_trace(
+            client,
             name="ungrouped_share",
             value=ungrouped / findings_total,
             data_type="NUMERIC",
         )
-        client.score_current_trace(
+        score_trace(
+            client,
             name="no_value_share",
             value=no_value / findings_total,
             data_type="NUMERIC",
         )
     else:
-        client.score_current_trace(
+        score_trace(
+            client,
             name="ungrouped_share",
             value=0.0,
             data_type="NUMERIC",
         )
-        client.score_current_trace(
+        score_trace(
+            client,
             name="no_value_share",
             value=0.0,
             data_type="NUMERIC",
         )
-    client.score_current_trace(
+    score_trace(
+        client,
         name="group_count",
         value=float(group_count),
         data_type="NUMERIC",
@@ -1418,23 +1493,27 @@ def synthesis_score_summary(
     claims_total = sum(counts["claims_total"].values())
     unsupported = counts["claims_by_verdict_lane"].get("unsupported_mis_cited", 0)
     if claims_total > 0:
-        client.score_current_trace(
+        score_trace(
+            client,
             name="claims_valid_share",
             value=(claims_total - unsupported) / claims_total,
             data_type="NUMERIC",
         )
-        client.score_current_trace(
+        score_trace(
+            client,
             name="unsupported_share",
             value=unsupported / claims_total,
             data_type="NUMERIC",
         )
     else:
-        client.score_current_trace(
+        score_trace(
+            client,
             name="claims_valid_share",
             value=0.0,
             data_type="NUMERIC",
         )
-        client.score_current_trace(
+        score_trace(
+            client,
             name="unsupported_share",
             value=0.0,
             data_type="NUMERIC",
@@ -1446,13 +1525,15 @@ def synthesis_score_summary(
     anchors_unverified = counts.get("anchors_unverified", 0)
     anchors_seen = anchors_verified + anchors_unverified
     if anchors_seen > 0:
-        client.score_current_trace(
+        score_trace(
+            client,
             name="citation_verified_share",
             value=anchors_verified / anchors_seen,
             data_type="NUMERIC",
         )
     else:
-        client.score_current_trace(
+        score_trace(
+            client,
             name="citation_verified_share",
             value=0.0,
             data_type="NUMERIC",
@@ -1461,13 +1542,15 @@ def synthesis_score_summary(
     chunk_claims_rejected = counts["chunk_claims_rejected"]
     chunk_denominator = chunk_claims_total + chunk_claims_rejected
     if chunk_denominator > 0:
-        client.score_current_trace(
+        score_trace(
+            client,
             name="chunk_rejection_share",
             value=chunk_claims_rejected / chunk_denominator,
             data_type="NUMERIC",
         )
     else:
-        client.score_current_trace(
+        score_trace(
+            client,
             name="chunk_rejection_share",
             value=0.0,
             data_type="NUMERIC",
@@ -1496,7 +1579,8 @@ def screening_score_summary(
     if client is None:
         return
     _trace_root(root_span, input={"component": "screen"}, output=summary)
-    client.score_current_trace(
+    score_trace(
+        client,
         name="screen_failure_count",
         value=float(summary.get("failed", 0)),
         data_type="NUMERIC",
@@ -1504,7 +1588,8 @@ def screening_score_summary(
     if "relevant" in summary and "not_relevant" in summary:
         decided = summary["relevant"] + summary["not_relevant"]
         if decided > 0:
-            client.score_current_trace(
+            score_trace(
+                client,
                 name="second_call_kept_count",
                 value=float(summary.get("second_call_kept", 0)),
                 data_type="NUMERIC",
@@ -1512,12 +1597,14 @@ def screening_score_summary(
     if "stage2_screened" in summary:
         stage2_screened = summary["stage2_screened"]
         demoted_share = summary.get("demoted", 0) / stage2_screened if stage2_screened > 0 else 0.0
-        client.score_current_trace(
+        score_trace(
+            client,
             name="stage2_demoted_share",
             value=demoted_share,
             data_type="NUMERIC",
         )
-        client.score_current_trace(
+        score_trace(
+            client,
             name="stage2_failure_count",
             value=float(summary.get("failed", 0)),
             data_type="NUMERIC",
@@ -1543,7 +1630,8 @@ def classification_score_summary(
     if client is None:
         return
     _trace_root(root_span, input={"component": "classify"}, output=summary)
-    client.score_current_trace(
+    score_trace(
+        client,
         name="classify_failure_count",
         value=float(summary.get("failed", 0)),
         data_type="NUMERIC",
@@ -1553,12 +1641,14 @@ def classification_score_summary(
     unknown_share = (
         by_type.get("Unknown / Insufficient information", 0) / classified if classified > 0 else 0.0
     )
-    client.score_current_trace(
+    score_trace(
+        client,
         name="unknown_share",
         value=unknown_share,
         data_type="NUMERIC",
     )
-    client.score_current_trace(
+    score_trace(
+        client,
         name="tags_rejected_count",
         value=float(summary.get("tags_rejected", 0)),
         data_type="NUMERIC",
@@ -1589,6 +1679,7 @@ def score_feedback(
     value: float | str,
     comment: str | None = None,
     metadata: dict[str, Any] | None = None,
+    observation_id: str | None = None,
 ) -> None:
     """Mirror one feedback event as a Langfuse score on a finished trace.
 
@@ -1607,6 +1698,8 @@ def score_feedback(
         value: A number (NUMERIC score) or a label (CATEGORICAL score).
         comment: Free text from the user, if any.
         metadata: Other fields of the event, for filters in Langfuse.
+        observation_id: The step the event is about, in ``trace_id``
+            (``core.feedback.step_observation``), or ``None`` for the trace.
     """
     if client is None or trace_id is None:
         return
@@ -1617,6 +1710,8 @@ def score_feedback(
         "comment": comment,
         "metadata": {**(metadata or {}), "feedback_event_id": str(feedback_event_id)},
     }
+    if observation_id is not None:
+        common["observation_id"] = observation_id
     # Two calls, because the SDK types a label and a number as separate overloads.
     if isinstance(value, str):
         client.create_score(value=value, data_type="CATEGORICAL", **common)
@@ -1632,6 +1727,7 @@ def score_correction(
     name: str,
     value: str,
     metadata: dict[str, Any],
+    observation_id: str | None = None,
 ) -> None:
     """Write the score of one correction that a user made to a model output.
 
@@ -1648,12 +1744,25 @@ def score_correction(
         name: The score name.
         value: The label (a CATEGORICAL score).
         metadata: Fields for filters in Langfuse. No free text.
+        observation_id: The step that wrote the corrected thing, in
+            ``trace_id``, or ``None`` for the trace.
     """
     if client is None or trace_id is None:
+        return
+    if observation_id is None:
+        client.create_score(
+            score_id=str(score_id),
+            trace_id=trace_id,
+            name=name,
+            value=value,
+            data_type="CATEGORICAL",
+            metadata=metadata,
+        )
         return
     client.create_score(
         score_id=str(score_id),
         trace_id=trace_id,
+        observation_id=observation_id,
         name=name,
         value=value,
         data_type="CATEGORICAL",

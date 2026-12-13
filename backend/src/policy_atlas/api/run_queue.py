@@ -161,6 +161,9 @@ def queue_run(
         select(task.c.capability).where(task.c.task_id == task_id)
     ).scalar_one()
     queue_payload = {"v": QUEUE_PAYLOAD_VERSION, "unattended": unattended, **(payload or {})}
+    link = otel.link_to_current(run_id)
+    if link is not None:
+        queue_payload[otel.LINK_KEY] = link
     savepoint = conn.begin_nested()
     try:
         conn.execute(
@@ -480,6 +483,10 @@ def execute_claim(worker: Worker, claim: Claim, *, backends: Any, run_resume: bo
             task_id=claim.task_id,
             capability=claim.capability,
             start_surface=claim.start_surface,
+            link=claim.queue_payload.get(otel.LINK_KEY),
+            fence=claim.fence,
+            # A later claim has no queue wait: it took the run over.
+            resumed=claim.queue_wait_s is None,
         ),
         on_walk_end(functools.partial(_after_walk, claim=claim)),
         metrics.first_event_clock(claim.queue_wait_s),

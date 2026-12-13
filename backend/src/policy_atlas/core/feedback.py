@@ -20,6 +20,7 @@ from langfuse import Langfuse
 from sqlalchemy import exists, select
 from sqlalchemy.engine import Connection
 
+from policy_atlas.core import otel
 from policy_atlas.core.schema import FEEDBACK_TOGGLE_KINDS, event_log, feedback_event, runs
 
 log = structlog.get_logger()
@@ -47,11 +48,17 @@ class RecordedFeedback(NamedTuple):
     feedback_event_id: uuid.UUID
     trace_id: str | None
     replaced_id: uuid.UUID | None
+    #: The step's observation in the trace (its span id), when the trace has one.
+    observation_id: str | None = None
 
 
-def trace_id_for(
-    conn: Connection, *, capability_run_id: uuid.UUID, component: str | None = None
-) -> str | None:
+def trace_for(
+    conn: Connection,
+    *,
+    capability_run_id: uuid.UUID,
+    component: str | None = None,
+    before: datetime | None = None,
+) -> tuple[str | None, str | None]:
     """Find the Langfuse trace that a feedback event on a run joins to.
 
     A user-facing run (``capability_run``) has one component run (``runs`` row)
@@ -65,17 +72,21 @@ def trace_id_for(
         capability_run_id: The user-facing run.
         component: The pipeline step that the feedback is about (for example
             ``synthesise``), or ``None`` for the newest component run.
+        before: Only runs started at or before this time (a record read later).
 
     Returns:
-        The trace id of the newest matching component run, or ``None`` when no
+        The trace id of the newest matching component run and its step's
+        observation id (:func:`step_observation`); ``(None, None)`` when no
         matching run has a stored trace (an old run, or tracing was off).
     """
     query = (
-        select(runs.c.trace_id)
+        select(runs.c.trace_id, runs.c.capability_run_id, runs.c.run_id)
         .where(runs.c.capability_run_id == capability_run_id, runs.c.trace_id.is_not(None))
         .order_by(runs.c.started_at.desc())
         .limit(1)
     )
+    if before is not None:
+        query = query.where(runs.c.started_at <= before)
     if component is not None:
         query = query.where(
             exists().where(
@@ -85,7 +96,40 @@ def trace_id_for(
                 event_log.c.payload["component"].astext == component,
             )
         )
-    return conn.execute(query).scalar_one_or_none()
+    row = conn.execute(query).first()
+    if row is None:
+        return None, None
+    return row.trace_id, step_observation(row.trace_id, row.capability_run_id, row.run_id)
+
+
+def trace_id_for(
+    conn: Connection, *, capability_run_id: uuid.UUID, component: str | None = None
+) -> str | None:
+    """The trace id alone of :func:`trace_for`."""
+    return trace_for(conn, capability_run_id=capability_run_id, component=component)[0]
+
+
+def step_observation(trace_id: Any, walk_id: Any, run_id: Any) -> str | None:
+    """The observation id of a step try in its walk's trace, or ``None`` for an older trace.
+
+    A walk's trace id is the walk's own id and a step try's span id is made
+    from its ``runs.run_id`` (``core.otel``), so the step is found from the
+    stored row. A trace stored before that (one trace per step) has no such
+    span: then the score goes on the trace, which is the step's own.
+
+    Args:
+        trace_id: The stored ``runs.trace_id``.
+        walk_id: The row's ``capability_run_id`` (the walk).
+        run_id: The row's ``run_id`` (the step try).
+
+    Returns:
+        16 hex digits, or ``None``.
+    """
+    if trace_id is None or walk_id is None or run_id is None:
+        return None
+    if str(trace_id) != otel.run_trace_id(uuid.UUID(str(walk_id))):
+        return None
+    return otel.step_span_id(run_id)
 
 
 def retract_feedback(
@@ -129,6 +173,7 @@ def record_feedback(
     component: str | None = None,
     trace_id: str | None = None,
     pa_version: str | None = None,
+    observation_id: str | None = None,
 ) -> RecordedFeedback:
     """Insert one feedback record with the full envelope.
 
@@ -154,6 +199,8 @@ def record_feedback(
         trace_id: The trace, when the caller knows it (a chat answer's trace
             is in its own payload, with no run). Then no trace is looked up.
         pa_version: The version of the running application, if known.
+        observation_id: The step's observation in ``trace_id``, when the
+            caller knows the trace and its step.
 
     Returns:
         The ids that the caller needs to mirror the record to Langfuse.
@@ -174,7 +221,9 @@ def record_feedback(
         ).scalar_one_or_none()
 
     if trace_id is None and capability_run_id is not None:
-        trace_id = trace_id_for(conn, capability_run_id=capability_run_id, component=component)
+        trace_id, observation_id = trace_for(
+            conn, capability_run_id=capability_run_id, component=component
+        )
     feedback_event_id = uuid.uuid4()
     conn.execute(
         feedback_event.insert().values(
@@ -191,7 +240,7 @@ def record_feedback(
             created_at=datetime.now(UTC),
         )
     )
-    return RecordedFeedback(feedback_event_id, trace_id, replaced_id)
+    return RecordedFeedback(feedback_event_id, trace_id, replaced_id, observation_id)
 
 
 def route_problem_report(

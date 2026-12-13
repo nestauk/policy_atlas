@@ -124,6 +124,42 @@ def _citable_tools(**_: Any) -> dict[str, Any]:
     }
 
 
+def test_a_traced_chat_answer_stores_the_span_its_rating_lands_on(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stored payload names the answer's ``run:chat`` span (its observation)."""
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from policy_atlas.core import otel
+
+    monkeypatch.setattr(otel, "_tracing", None)
+    exporter = InMemorySpanExporter()
+    assert otel.configure(exporter, langfuse=False, sync=True)
+    task_id: uuid.UUID | None = None
+    try:
+        task_id, scope_id, conversation_id = _chat(engine)
+        _walk(engine, task_id=task_id, scope_id=scope_id, status="succeeded")
+        monkeypatch.setattr(answer_core, "build_section_tools", _citable_tools)
+        with otel.turn_span("turn:task_agent"):
+            turn = chat_turns.run_chat_turn(
+                engine,
+                task_id=task_id,
+                conversation_id=conversation_id,
+                user_id="chat-owner",
+                message="What does the evidence say?",
+                client_turn_id=uuid.uuid4(),
+                chat_backend=OutputCappedChatBackend(),
+            )
+    finally:
+        otel.shutdown(1.0)
+        _cleanup(engine, task_id)
+
+    chat = next(span for span in exporter.get_finished_spans() if span.name == "run:chat")
+    assert turn.answer_payload is not None
+    assert turn.answer_payload["trace_id"] == format(chat.context.trace_id, "032x")
+    assert turn.answer_payload["trace_observation_id"] == format(chat.context.span_id, "016x")
+
+
 def test_stub_turn_completes_durably_and_replays(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
