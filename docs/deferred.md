@@ -1940,6 +1940,13 @@ sit in the last two sections. A code path with no top folder is under `backend/s
 - **Now** The firewall has no alarms. Add an alarm on `BlockedRequests`, sent to the alarm topic
   (`infra/infra/components/alerts.py`), for the general rate rule and the managed
   groups (an infra change needs approval). Condition: the next cleanup chore.
+- `infra/infra/components/alerts.py`: Alarms and cost alerts go to one email address in each
+  environment, read from one Parameter Store value (`/policy_atlas_v3/alerts/email`). The topic
+  makes one email subscription from it, so a list of addresses does not work, and only the
+  person behind that address sees an alarm. Not built: a shared place the team can see, such as a
+  Slack channel (the alarm topic can send to one through AWS's chat service, or the address can
+  be a group mailbox), and more than one subscriber. Condition: more than one person is on
+  call, or an alarm is missed because its one reader was away.
 - **Now** The staging inspection secret's password no longer matches the database. Rotate it and
   update the secret. Condition: the next staging session.
 - **Now** Owner checks after deploy: parse wall time on staging (2 CPUs), chunk quality of the XML

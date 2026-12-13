@@ -553,6 +553,8 @@ def _assert_key_from_role(template: dict) -> None:
         rendered = json.dumps(statements)
         for model in models:
             assert f"inference-profile/{model}" in rendered
+        # A key made from the role is refused without the default project's invoke right.
+        assert ":project/default" in rendered
         for statement in statements:
             if statement["Action"] == "bedrock:CallWithBearerToken":
                 continue  # this action takes no resource but "*"
