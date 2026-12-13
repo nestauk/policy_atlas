@@ -15,6 +15,7 @@ from infra.components.security_headers import (
 from infra.cert_stack import PaV3CertStack
 from infra.policy_atlas_stack import PolicyAtlasStack
 from tests.unit.test_synth import (
+    WRITER_MAX_CONNECTIONS,
     CERT_ENV,
     COUPLING_APP_TEMPLATE,
     DUMMY_IMAGE,
@@ -221,7 +222,7 @@ def test_s3_whole_stack_rejects_missing_or_unknown_mode_from_config(mode):
             certificate=cert_stack.certificate,
             auth_certificate=cert_stack.auth_certificate,
             env=ENV,
-            env_name=ENV_NAME,
+            env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
             cross_region_references=True,
         )
 

@@ -371,19 +371,52 @@ if ! grep -q 'policy_atlas.ops.deploy_stop","--wait","300"' "$work_dir/full_stop
   exit 1
 fi
 # Both ranges go to 0, then back to the config's ranges once the new services
-# are deployed (worker mode in_process: the API 1 to 1, the workers 0 to 0).
+# are deployed (staging's worker mode service: the API 1 to 2, the workers 1 to 3).
 ranges="$(grep '^range ' "$work_dir/full_stop.calls" \
   | sed -E 's/.*service\/[^ ]*\/([a-z0-9-]+) --min-capacity ([0-9]+) --max-capacity ([0-9]+).*/\1 \2 \3/')"
-expected_ranges=$'policy-atlas-v3-api-service 0 0\npolicy-atlas-v3-worker-service 0 0\npolicy-atlas-v3-api-service 1 1\npolicy-atlas-v3-worker-service 0 0'
+expected_ranges=$'policy-atlas-v3-api-service 0 0\npolicy-atlas-v3-worker-service 0 0\npolicy-atlas-v3-api-service 1 2\npolicy-atlas-v3-worker-service 1 3'
 if [[ "$ranges" != "$expected_ranges" ]]; then
   echo "ERROR: the full stop did not restore the ranges after the services started" >&2
   printf '%s\n' "$ranges" >&2
   exit 1
 fi
 
-# The database has no deploy_state table: the first deploy. Frontend first,
-# then the migration and the take-over, then the services.
-run_order first 20
+# The database has no deploy_state table: the first deploy. The committed
+# config (worker mode service, resume and rollback on) is refused before
+# anything stops.
+if run_order first_refused 20 2>"$work_dir/first_refused.err" || \
+   ! grep -q "the first deploy needs worker_mode in_process" "$work_dir/first_refused.err" || \
+   grep -qx "stop api" "$work_dir/first_refused.out"; then
+  echo "ERROR: the first deploy ran without the safe settings" >&2
+  exit 1
+fi
+
+# With the safe settings, in a copy of the repository whose pa_config.json
+# holds them: frontend first, then the migration and the take-over, then the
+# services.
+safe_root="$work_dir/safe-root"
+mkdir -p "$safe_root/infra"
+for entry in "$repo_root"/* "$repo_root"/.git; do
+  [[ "$(basename "$entry")" == "infra" ]] || ln -s "$entry" "$safe_root/$(basename "$entry")"
+done
+for entry in "$repo_root"/infra/* "$repo_root"/infra/.venv; do
+  [[ -e "$entry" ]] && ln -s "$entry" "$safe_root/infra/$(basename "$entry")"
+done
+rm "$safe_root/infra/pa_config.json"
+python3 - "$repo_root/infra/pa_config.json" "$safe_root/infra/pa_config.json" <<'PY'
+import json, sys
+environments = json.load(open(sys.argv[1]))
+environments["staging"]["policy_atlas_config"].update(
+    worker_mode="in_process", run_resume=False, events_notify=False, auto_rollback=False,
+)
+json.dump(environments, open(sys.argv[2], "w"))
+PY
+rm "$safe_root/scripts"
+mkdir -p "$safe_root/scripts"
+for entry in "$repo_root"/scripts/*; do ln -s "$entry" "$safe_root/scripts/$(basename "$entry")"; done
+rm "$safe_root/scripts/deploy.sh"
+cp "$deploy_script" "$safe_root/scripts/deploy.sh"
+deploy_script="$safe_root/scripts/deploy.sh" run_order first 20
 expect_order first $'check ops allowlist\nbuild ops pages\ncdk deploy migrate stack\nstop api\nstop ops\npublish frontend\nmigrate\ntake over\ncdk deploy\ncheck ops secret\ncheck ops service\nrestore ranges\nwait for services\ncheck ops login\nstart ops'
 if ! grep -q 'policy_atlas.ops.takeover' "$work_dir/first.calls"; then
   echo "ERROR: the first deploy did not run the take-over" >&2

@@ -7,7 +7,7 @@ rule:
 
 * the parser strips markup from newly parsed text (parse profile v2), using
   :func:`strip_markup`;
-* the quote verifier (``evidence_search.extract.quote_verify``, version ``qv_v2``)
+* the quote verifier (``core.quote_match``, version ``qv_v2``)
   ignores markup on both the quote and the chunk text, using :func:`markup_deletions`,
   which says *which raw characters* the rule removes so the verifier can keep its map
   from the cleaned text back to the original character positions.

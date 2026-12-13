@@ -12,6 +12,7 @@ from sqlalchemy import select, update
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.core import tracing
+from policy_atlas.core.quote_match import QuoteMatcher, build_basis
 from policy_atlas.core.schema import (
     chat_turn,
     conversation,
@@ -23,7 +24,6 @@ from policy_atlas.core.schema import (
     tss_owns_snapshot,
 )
 from policy_atlas.core.schema import chunk as chunk_table
-from policy_atlas.evidence_search.extract.quote_verify import QuoteMatcher, build_basis
 from policy_atlas.evidence_search.synthesis.grounding_judge import (
     ENVELOPE_VERSION,
     JUDGE_MODEL,

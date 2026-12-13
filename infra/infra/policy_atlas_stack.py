@@ -143,6 +143,7 @@ class PolicyAtlasStack(Stack):
                  name_prefix: str = "",
                  release: str = "0",
                  notify_all_alarms: bool = False,
+                 writer_max_connections: int = 0,
                  **kwargs) -> None:
         super().__init__(scope, id, **kwargs)
 
@@ -266,6 +267,9 @@ class PolicyAtlasStack(Stack):
         # run against; a new task that fails its health check otherwise rolls back.
         auto_rollback = pa_app_config["auto_rollback"]
         check_alarm_settings(pa_app_config["alarms"])
+        # The database alarm's line follows the writer's connection limit.
+        if type(writer_max_connections) is not int or writer_max_connections < 1:
+            raise ValueError("writer_max_connections (db_config.json) must be a whole number above 0")
         tracing = pa_app_config["tracing"]
         tracing_on = tracing["enabled"]
         # The app container gives up the agent's share of the task's memory.
@@ -1017,6 +1021,11 @@ class PolicyAtlasStack(Stack):
                 worker_service_name=(
                     prefixed(name_prefix, WORKER_SERVICE_NAME) if workers_separate else None
                 ),
+                walker_service_name=prefixed(
+                    name_prefix,
+                    WORKER_SERVICE_NAME if workers_separate else "policy-atlas-v3-api-service",
+                ),
+                walker_max_count=worker_config["max_count"] if workers_separate else 1,
                 target_group_full_name=backend_tg.target_group_full_name,
                 # The ARN ends in "loadbalancer/app/<name>/<id>"; metrics want "app/<name>/<id>".
                 load_balancer_full_name=Fn.select(1, Fn.split(
@@ -1035,6 +1044,7 @@ class PolicyAtlasStack(Stack):
             metrics_namespace=SCALING_METRIC_NAMESPACE,
             metrics_environment=metrics_environment,
             notify_all_alarms=notify_all_alarms,
+            writer_max_connections=writer_max_connections,
             name_prefix=name_prefix,
         )
 

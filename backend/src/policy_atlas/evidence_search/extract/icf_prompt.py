@@ -332,7 +332,7 @@ def _preflight_validate_example() -> None:
         RuntimeError: If any example anchor quote is not verbatim (after qv_v1
             normalisation) in the example segment text.
     """
-    from policy_atlas.evidence_search.extract.quote_verify import QuoteMatcher, build_basis
+    from policy_atlas.core.quote_match import QuoteMatcher, build_basis
 
     matcher = QuoteMatcher(
         build_basis([(ICF_EXAMPLE_SEGMENT_ID, ICF_EXAMPLE_SEGMENT_TEXT)])

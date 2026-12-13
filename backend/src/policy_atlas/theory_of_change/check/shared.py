@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection, Row
 
 from policy_atlas.core import tracing
+from policy_atlas.core.quote_match import QuoteMatcher, build_basis
 from policy_atlas.core.schema import (
     capability_run,
     event_log,
@@ -32,7 +33,6 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.evidence_search.corpus.characterise import screened_sources
-from policy_atlas.evidence_search.extract.quote_verify import QuoteMatcher, build_basis
 from policy_atlas.options_scoping.model_calls import CallOutcome, call_with_retry
 from policy_atlas.runtime.capability_registry import (
     THEORY_OF_CHANGE,

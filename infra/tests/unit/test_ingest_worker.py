@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.unit.test_synth import (
+    WRITER_MAX_CONNECTIONS,
     ASSEMBLY,
     BACKEND_IMAGE_ASSET_CALLS,
     IN_PROCESS_APP_TEMPLATE,
@@ -337,7 +338,7 @@ def test_an_unknown_ingest_mode_is_rejected_at_synth():
             pa_config=bad_config,
             certificate=CERT_STACK.certificate,
             env=Environment(account=DUMMY_ACCOUNT, region="eu-west-2"),
-            env_name="staging",
+            env_name="staging", writer_max_connections=WRITER_MAX_CONNECTIONS,
         )
 
 
@@ -385,17 +386,20 @@ def test_nat_network_out_alarm_watches_every_fck_nat_group():
     assert "AlarmActions" not in alarm  # staging emails the dead-letter alarm only
 
 
-def test_writer_cpu_credit_balance_alarm():
-    alarm = _alarm(TEMPLATES["database"], "policy-atlas-v3-db-writer-cpu-credits")
+def test_writer_surplus_credits_alarm_is_a_cost_signal():
+    alarm = _alarm(TEMPLATES["database"], "policy-atlas-v3-db-writer-surplus-credits")
     assert alarm["Namespace"] == "AWS/RDS"
-    assert alarm["MetricName"] == "CPUCreditBalance"
+    assert alarm["MetricName"] == "CPUSurplusCreditsCharged"
     assert alarm["Dimensions"] == [
         {"Name": "DBInstanceIdentifier", "Value": "policy-atlas-v3-db-writer"}
     ]
-    assert alarm["Statistic"] == "Minimum"
-    assert alarm["Period"] == 300
-    assert alarm["Threshold"] == 50
-    assert alarm["ComparisonOperator"] == "LessThanThreshold"
+    assert alarm["Statistic"] == "Sum"
+    assert alarm["Period"] == 3600
+    assert alarm["Threshold"] == 0
+    assert alarm["ComparisonOperator"] == "GreaterThanThreshold"
+    assert alarm["TreatMissingData"] == "notBreaching"
+    assert alarm["AlarmDescription"].startswith("Act this week")
+    assert "docs/runbooks/db-writer-surplus-credits.md" in alarm["AlarmDescription"]
     assert "AlarmActions" not in alarm  # staging emails the dead-letter alarm only
     # The alarm names the instance the database stack actually creates.
     (instance,) = [

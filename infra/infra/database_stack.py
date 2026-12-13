@@ -26,10 +26,10 @@ WRITER_INSTANCE_IDENTIFIER = "policy-atlas-v3-db-writer"
 # Our own parameter group for the writer: log every lock wait longer than
 # deadlock_timeout (1 s). Both are instance-level settings in Aurora PostgreSQL.
 WRITER_PARAMETERS = {"log_lock_waits": "1", "deadlock_timeout": "1000"}
-# A burstable (t3) writer earns CPU credits while idle and spends them when
-# busy; at zero it is throttled to its baseline. Up to 20 ingest
-# functions write at once, so warn while credits remain (credits, not %).
-WRITER_CPU_CREDIT_ALARM_THRESHOLD = 50
+# Aurora runs a burstable (t3, t4g) writer in Unlimited mode: when its CPU
+# credits run out it is not slowed, it is billed for the surplus credits it
+# spends. So the alarm is a cost signal: any surplus credit charged in an hour.
+WRITER_SURPLUS_CREDITS_ALARM = "policy-atlas-v3-db-writer-surplus-credits"
 
 
 class DatabaseStack(Stack):
@@ -156,27 +156,29 @@ class DatabaseStack(Stack):
             local_port=15432,
         )
 
-        # Emails only where every alarm notifies (production).
-        cpu_credit_alarm = cloudwatch.Alarm(self, "WriterCpuCreditAlarm",
-            alarm_name=prefixed(name_prefix, "policy-atlas-v3-db-writer-cpu-credits"),
+        # Emails only where every alarm notifies (production). A writer of a
+        # class with no credits publishes no figure, and the alarm stays quiet.
+        surplus_credits_alarm = cloudwatch.Alarm(self, "WriterSurplusCreditsAlarm",
+            alarm_name=prefixed(name_prefix, WRITER_SURPLUS_CREDITS_ALARM),
             alarm_description=(
-                "Act this week: the Aurora writer's CPU credit balance fell below 50; at "
-                "zero the writer has used its processor credits. "
-                "Runbook: docs/runbooks/db-writer-cpu-credits.md"
+                "Act this week: the Aurora writer was billed for surplus CPU credits in the "
+                "last hour: it has run above its baseline for longer than its credits last. "
+                "Runbook: docs/runbooks/db-writer-surplus-credits.md"
             ),
             metric=cloudwatch.Metric(
                 namespace="AWS/RDS",
-                metric_name="CPUCreditBalance",
+                metric_name="CPUSurplusCreditsCharged",
                 dimensions_map={"DBInstanceIdentifier": writer_identifier},
-                statistic="Minimum",
-                period=Duration.minutes(5),
+                statistic="Sum",
+                period=Duration.hours(1),
             ),
-            threshold=WRITER_CPU_CREDIT_ALARM_THRESHOLD,
+            threshold=0,
             evaluation_periods=1,
-            comparison_operator=cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD,
+            comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+            treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
         )
         if notify_all_alarms:
-            cpu_credit_alarm.add_alarm_action(cloudwatch_actions.SnsAction(import_alarm_topic(self, name_prefix)))
+            surplus_credits_alarm.add_alarm_action(cloudwatch_actions.SnsAction(import_alarm_topic(self, name_prefix)))
 
         # --- SSM parameter exports ---
 

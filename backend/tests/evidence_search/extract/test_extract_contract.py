@@ -5,7 +5,8 @@ Transcribes the remaining named-test list from
 section, at DB/component level. Core smoke paths (fresh extraction, memo
 reuse, abstract basis, window-failure, no_findings memo, empty selection,
 missing row, uploaded-envelope chunks) live in ``test_extract.py``; unit-level
-verifier/rules/dedup coverage lives in ``test_quote_verify.py``. This file
+rules/dedup coverage lives in ``test_quote_verify.py`` and quote matcher
+coverage in ``tests/core/test_quote_match.py``. This file
 covers everything else: schema constraint rejections, memo edge semantics,
 coverage invariants, quote verification, field rules, claim-keyed dedup,
 doc-status rules, windowing, basis rules, the schema/prompt line, edge

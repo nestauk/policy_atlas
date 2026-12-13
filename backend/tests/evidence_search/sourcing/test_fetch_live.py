@@ -527,6 +527,26 @@ def test_error_cache_hit_does_not_rehit_transport() -> None:
     assert calls == 1
 
 
+def test_failed_urls_and_hosts_stay_under_their_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fetch_live, "ERROR_CACHE_MAX_ENTRIES", 8)
+    monkeypatch.setattr(fetch_live, "HOST_STATES_MAX_ENTRIES", 8)
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        return httpx.Response(404)
+
+    fetcher, _, _ = _fetcher(handler)
+    for n in range(50):
+        assert fetcher.fetch(f"https://host{n}.example.com/missing").error == "not_found"
+
+    assert len(fetcher._error_cache) <= 8
+    assert len(fetcher._hosts) <= 8
+    # A URL that failed recently is still answered from the record, not fetched again.
+    assert fetcher.fetch("https://host49.example.com/missing").error == "not_found"
+    assert len(calls) == 50
+
+
 def test_concurrent_duplicate_success_coalesces_transport() -> None:
     body = b"shared body"
     calls = 0

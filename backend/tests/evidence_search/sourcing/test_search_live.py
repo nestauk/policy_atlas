@@ -7,8 +7,12 @@ Every test injects a fetch callable — zero real sockets, no sleeps (``_sleep``
 monkeypatched to a recorder), no RNG.
 """
 
+import gc
+import itertools
 import json
 import random
+import threading
+import tracemalloc
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -287,6 +291,109 @@ def test_search_cache_covers_validated_next_page_url(
     assert first == second
     assert len(calls) == 2
     assert len(sleeps) == 1
+
+
+def _real_shaped_page(page_id: int) -> dict[str, Any]:
+    """One 50-result OpenAlex page built from the sanitised provider records."""
+    path = Path(__file__).parents[2] / "data" / "provider_records" / "openalex_works.json"
+    records = json.loads(path.read_text())["records"]
+    results = [
+        {**records[i % len(records)], "id": f"https://openalex.org/W{page_id}{i}"}
+        for i in range(50)
+    ]
+    return {"meta": {"count": 50}, "results": results}
+
+
+def test_search_cache_stays_within_its_byte_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    bound = 4 * 1024 * 1024
+    monkeypatch.setattr(search_live, "_SEARCH_CACHE_MAX_BYTES", bound)
+    pages = [_real_shaped_page(n) for n in range(20)]
+    gc.collect()
+    tracemalloc.start()
+    try:
+        for n, page in enumerate(pages):
+            key = ("https", "api.openalex.org", "/works", (("q", str(n)),))
+            search_live._search_cache_set(key, page, ttl_s=3600.0)
+        held, _ = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    accounted = sum(len(blob) for _, blob in search_live._SEARCH_CACHE.values())
+    assert 0 < accounted <= bound
+    # The stored form plus the dict and key overheads, not 20 parsed pages (about 50 MB).
+    assert held <= bound * 1.25
+
+
+def test_search_cache_drops_an_expired_entry_on_a_later_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = {"value": 0.0}
+    monkeypatch.setattr(search_live, "_monotonic", lambda: now["value"])
+
+    def fetch(url: str, params: dict[str, str]) -> Any:
+        del url, params
+        return {"results": [_oa_stub_record()]}
+
+    backend = OpenAlexLiveBackend("KEY", fetch=fetch)
+    backend.search("old query", max_results=1)
+    now["value"] = 3601.0
+    backend.search("new query", max_results=1)
+
+    assert len(search_live._SEARCH_CACHE) == 1
+    [(_, _, _, params)] = search_live._SEARCH_CACHE.keys()
+    assert "new query" in dict(params)["filter"]
+
+
+def test_search_cache_hit_is_unchanged_by_caller_edits() -> None:
+    calls = {"n": 0}
+
+    def fetch(url: str, params: dict[str, str]) -> Any:
+        del url, params
+        calls["n"] += 1
+        return {"results": [_oa_stub_record()]}
+
+    backend = OpenAlexLiveBackend("KEY", fetch=fetch)
+    first = backend.search("policy", max_results=1)
+    first[0]["display_name"] = "edited after the fetch"
+    second = backend.search("policy", max_results=1)
+    second[0]["display_name"] = "edited after a hit"
+    third = backend.search("policy", max_results=1)
+
+    assert third == [_oa_stub_record()]
+    assert calls["n"] == 1
+
+
+def test_search_cache_concurrent_readers_and_writers_do_not_raise(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(search_live, "_SEARCH_CACHE_MAX_BYTES", 2_000)
+    ticks = itertools.count()
+    # Each clock read moves time on, so entries expire and get evicted while threads race.
+    monkeypatch.setattr(search_live, "_monotonic", lambda: float(next(ticks)))
+    threads = 8
+    barrier = threading.Barrier(threads)
+    errors: list[BaseException] = []
+
+    def worker(n: int) -> None:
+        barrier.wait()
+        try:
+            for i in range(300):
+                key = ("https", "api.openalex.org", "/works", (("q", str((n + i) % 7)),))
+                payload = {"results": [{"i": i, "pad": "x" * 200}]}
+                search_live._search_cache_set(key, payload, ttl_s=50.0)
+                hit = search_live._search_cache_get(key, ttl_s=50.0)
+                assert hit is None or isinstance(hit["results"], list)
+        except BaseException as exc:
+            errors.append(exc)
+
+    pool = [threading.Thread(target=worker, args=(n,)) for n in range(threads)]
+    for thread in pool:
+        thread.start()
+    for thread in pool:
+        thread.join()
+
+    assert errors == []
+    assert sum(len(blob) for _, blob in search_live._SEARCH_CACHE.values()) <= 2_000
 
 
 def test_search_cache_key_excludes_credentials_and_sorts_params() -> None:

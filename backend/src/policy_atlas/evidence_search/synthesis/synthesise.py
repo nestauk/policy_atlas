@@ -15,8 +15,8 @@ import hashlib
 import json
 import re
 import uuid
-from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections import Counter, OrderedDict
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import cached_property
@@ -31,6 +31,7 @@ from sqlalchemy.engine import Connection
 from policy_atlas.api.stage_vocabulary import activity
 from policy_atlas.core import liveness
 from policy_atlas.core.hashing import content_hash
+from policy_atlas.core.quote_match import BasisText, QuoteMatcher, build_basis
 from policy_atlas.core.schema import (
     EVIDENCE_TYPES,
     addressable_unit,
@@ -66,7 +67,6 @@ from policy_atlas.evidence_search.assess.screen import effective_screen_rows
 from policy_atlas.evidence_search.extract.extract import record_ids_by_profile
 from policy_atlas.evidence_search.extract.icf_records import PROFILE_ID as ICF_PROFILE_ID
 from policy_atlas.evidence_search.extract.iof_records import PROFILE_ID as IOF_PROFILE_ID
-from policy_atlas.evidence_search.extract.quote_verify import BasisText, QuoteMatcher, build_basis
 from policy_atlas.evidence_search.synthesis.grounding_judge import (
     ENVELOPE_VERSION,
     JUDGE_MODEL,
@@ -490,7 +490,7 @@ class SubstrateView:
     finding_by_id: dict[str, FindingInfo]
     icf_finding_by_id: dict[str, FindingInfo]
     icf_profile_available: bool
-    basis_by_snapshot_id: dict[str, BasisText]
+    basis_by_snapshot_id: Mapping[str, BasisText]
     selected_tss_ids: set[str]
 
     @cached_property
@@ -1131,11 +1131,63 @@ def _load_corpus_profile(
     )
 
 
+# Most characters of built quote-check bases held at once. A built basis costs
+# about 10 bytes for each character (16 at most: raw and normalised text, two
+# 4-byte offset tables), so the cache holds at most about 32 MiB, plus one
+# document longer than the budget on its own while it is checked.
+_BASIS_CACHE_CHARS = 2_000_000
+
+
+class _LazyBases(Mapping[str, BasisText]):
+    """Quote-check bases for a step's documents, each built when first looked up.
+
+    Holds each document's segments (text the step has loaded anyway) and builds
+    its :class:`BasisText` the first time a quote of that document is checked,
+    so only cited documents are built. A quote is matched against the whole
+    document, not only the cited chunk: the first occurrence anywhere wins, and
+    a quote may run across a chunk boundary. Built bases sit in a small
+    least-recently-used cache bounded by :data:`_BASIS_CACHE_CHARS`, so a
+    document cited many times is not rebuilt while it stays in use. A basis
+    depends only on its segments, so a rebuilt one is identical.
+
+    Args:
+        segments_by_snapshot: Each ``str(snapshot_id)``'s ordered
+            ``(chunk_id, content)`` pairs, as :func:`build_basis` takes them.
+    """
+
+    def __init__(self, segments_by_snapshot: dict[str, list[tuple[str | None, str]]]) -> None:
+        self.segments_by_snapshot = segments_by_snapshot
+        self._built: OrderedDict[str, BasisText] = OrderedDict()
+
+    def __getitem__(self, key: str) -> BasisText:
+        basis = self._built.get(key)
+        if basis is not None:
+            self._built.move_to_end(key)
+            return basis
+        basis = build_basis(self.segments_by_snapshot[key])
+        self._built[key] = basis
+        while (
+            len(self._built) > 1
+            and sum(len(built.raw_text) for built in self._built.values()) > _BASIS_CACHE_CHARS
+        ):
+            self._built.popitem(last=False)
+        return basis
+
+    def __contains__(self, key: object) -> bool:
+        return key in self.segments_by_snapshot
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.segments_by_snapshot)
+
+    def __len__(self) -> int:
+        return len(self.segments_by_snapshot)
+
+
 def _load_bases_for_snapshots(
     conn: Connection,
     snapshot_ids: Sequence[uuid.UUID],
     metadata_by_snapshot: Mapping[str, Any],
-) -> dict[str, BasisText]:
+) -> _LazyBases:
     """Batch-load basis text for a set of distinct source snapshots.
 
     Avoids a one-chunk-query-per-snapshot (N+1) pattern:
@@ -1154,10 +1206,11 @@ def _load_bases_for_snapshots(
             chunkless fallback.
 
     Returns:
-        Mapping from ``str(snapshot_id)`` to its :class:`BasisText`.
+        Mapping from ``str(snapshot_id)`` to its :class:`BasisText`, built when
+        first looked up.
     """
     if not snapshot_ids:
-        return {}
+        return _LazyBases({})
     chunk_rows = conn.execute(
         sa_select(
             chunk_table.c.source_snapshot_id,
@@ -1177,19 +1230,17 @@ def _load_bases_for_snapshots(
         chunks_by_snapshot.setdefault(key, []).append(
             (str(row.chunk_id), cast("str", row.content))
         )
-    basis_by_snapshot: dict[str, BasisText] = {}
+    segments_by_snapshot: dict[str, list[tuple[str | None, str]]] = {}
     for snapshot_id in snapshot_ids:
         key = str(snapshot_id)
         chunks = chunks_by_snapshot.get(key)
         if chunks:
-            basis_by_snapshot[key] = build_basis(chunks)
+            segments_by_snapshot[key] = list(chunks)
         else:
             metadata = metadata_by_snapshot.get(key)
             abstract = metadata.get("abstract") if isinstance(metadata, dict) else None
-            basis_by_snapshot[key] = build_basis(
-                [(None, abstract if isinstance(abstract, str) else "")]
-            )
-    return basis_by_snapshot
+            segments_by_snapshot[key] = [(None, abstract if isinstance(abstract, str) else "")]
+    return _LazyBases(segments_by_snapshot)
 
 
 def _load_screened_chunks(
@@ -1199,7 +1250,7 @@ def _load_screened_chunks(
     scope_id: uuid.UUID,
     selected_tss_ids: set[str],
     appraised_tss_ids: set[str],
-) -> tuple[dict[str, ChunkInfo], dict[str, list[ChunkInfo]], dict[str, BasisText]]:
+) -> tuple[dict[str, ChunkInfo], dict[str, list[ChunkInfo]], _LazyBases]:
     # The text-bearing snapshot per document: the fetched full-text snapshot when
     # the fetch pipeline ingested one, else the envelope snapshot acquired for
     # the doc. full_text_status is fetch-pipeline state, never text availability
@@ -1272,15 +1323,13 @@ def _load_screened_chunks(
         )
         chunk_by_id[chunk_id] = info
         chunks_by_tss.setdefault(tss_id, []).append(info)
-    basis_by_snapshot: dict[str, BasisText] = {}
+    segments_by_snapshot: dict[str, list[tuple[str | None, str]]] = {}
     for chunks in chunks_by_tss.values():
         if not chunks:
             continue
         snapshot_id = chunks[0].source_snapshot_id
-        basis_by_snapshot[snapshot_id] = build_basis(
-            [(chunk.chunk_id, chunk.content) for chunk in chunks]
-        )
-    return chunk_by_id, chunks_by_tss, basis_by_snapshot
+        segments_by_snapshot[snapshot_id] = [(chunk.chunk_id, chunk.content) for chunk in chunks]
+    return chunk_by_id, chunks_by_tss, _LazyBases(segments_by_snapshot)
 
 
 def _load_coverage_records(
@@ -1387,7 +1436,7 @@ def _load_findings(
     task_id: uuid.UUID,
     extraction_row: Mapping[str, Any] | None,
     relevance_annotations: Mapping[str, str] | None = None,
-) -> tuple[dict[str, FindingInfo], dict[str, FindingInfo], bool, dict[str, BasisText]]:
+) -> tuple[dict[str, FindingInfo], dict[str, FindingInfo], bool, _LazyBases]:
     annotations = relevance_annotations or {}
     profile_ids = _extraction_profile_ids(extraction_row)
     record_ids_by_profile = _extraction_record_ids_by_profile(extraction_row)
@@ -5680,7 +5729,9 @@ def _write_report(
             grouping_summary,
             {**finding_by_id, **icf_finding_by_id},
         )
-        basis_by_snapshot = {**chunk_bases, **finding_bases}
+        basis_by_snapshot = _LazyBases(
+            {**chunk_bases.segments_by_snapshot, **finding_bases.segments_by_snapshot}
+        )
         coverage_records = _load_coverage_records(
             conn, task_id=task_id, scope_id=context.scope_id
         )

@@ -11,7 +11,7 @@ import socket
 import ssl
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -60,6 +60,13 @@ _RETRY_AFTER_STATUSES = frozenset({429, 503})
 FETCH_MAX_CONCURRENCY = 10
 PER_HOST_MAX_CONCURRENCY = 2
 PER_HOST_MIN_INTERVAL_S = 1.0
+# The one fetcher a process keeps is shared by every run in it, so these two
+# records are capped (oldest out) rather than cleared when one run ends. A run
+# fails tens to a few hundred URLs, so 4,096 keeps every failure of several
+# concurrent runs (about half a kilobyte each, 2 MB at most).
+ERROR_CACHE_MAX_ENTRIES = 4_096
+# Per-host pacing state, about a kilobyte each; the least recently used goes first.
+HOST_STATES_MAX_ENTRIES = 1_024
 MAX_INFLIGHT_BYTES = 100_000_000
 BYTE_BUDGET_WAIT_TIMEOUT_S = 300.0  # ponytail: see _account_bytes
 PAYWALL_MARKERS = (
@@ -327,7 +334,7 @@ class LiveDocumentFetcher:
         )
         self._global_semaphore = threading.Semaphore(FETCH_MAX_CONCURRENCY)
         self._hosts_lock = threading.Lock()
-        self._hosts: dict[str, _HostState] = {}
+        self._hosts: OrderedDict[str, _HostState] = OrderedDict()
         self._byte_condition = threading.Condition()
         self._inflight_bytes = 0
         self._body_leases: dict[int, deque[int]] = {}
@@ -468,6 +475,8 @@ class LiveDocumentFetcher:
                 self._register_body_lease(len(result.body), inflight.waiters)
             if result.status == "error":
                 self._error_cache[url] = _clone_fetch_result(result)
+                if len(self._error_cache) > ERROR_CACHE_MAX_ENTRIES:
+                    del self._error_cache[next(iter(self._error_cache))]
             inflight.result = result
             del self._inflight[url]
             inflight.condition.notify_all()
@@ -591,6 +600,10 @@ class LiveDocumentFetcher:
                     lock=threading.Lock(),
                 )
                 self._hosts[host] = state
+                if len(self._hosts) > HOST_STATES_MAX_ENTRIES:
+                    self._hosts.popitem(last=False)
+            else:
+                self._hosts.move_to_end(host)
             return state
 
     def _response_outcome(

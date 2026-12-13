@@ -2,7 +2,7 @@
 
 ## What this alarm means
 
-Runs took more than 60 seconds to show their first progress, for two 15-minute periods
+Runs took more than 180 seconds to show their first progress, for two 15-minute periods
 in a row. The figure is the 95th percentile of `TimeToFirstEventSeconds`: 95 runs in 100
 were faster than this. Users see a run that seems stuck at the start.
 

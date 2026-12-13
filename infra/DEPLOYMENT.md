@@ -12,7 +12,7 @@ Four core CloudFormation stacks, plus a staging-only analytics stack:
 | Stack | Region | Contents |
 | --- | --- | --- |
 | `PaV3NetworkStack` | `eu-west-2` | VPC, fck-nat, S3 gateway endpoint, shared ALB + wildcard ACM cert, NAT traffic alarm, alarm email topic, monthly budget, cost anomaly detection |
-| `PaV3DatabaseStack` | `eu-west-2` | Aurora Postgres cluster (writer with its own parameter group, Postgres log group), generated credentials secret, `load_secret` Lambda, SSM jumpbox, writer CPU-credit alarm |
+| `PaV3DatabaseStack` | `eu-west-2` | Aurora Postgres cluster (writer with its own parameter group, Postgres log group), generated credentials secret, `load_secret` Lambda, SSM jumpbox, writer surplus-credits alarm |
 | `PaV3AppStack` | `eu-west-2` | ECS Fargate API service + migration task, document-ingest queue + Lambda function (§ 4, "The ingest function"), Cognito, S3 + CloudFront frontend, font bucket |
 | `PaV3CertStack` | `us-east-1` | CloudFront's ACM certificate (AWS requires this region for CloudFront certs) |
 | `PaV3AnalyticsStack` (staging only) | `eu-west-2` | Metabase Fargate service, dedicated RDS PostgreSQL application database, secrets, shared-ALB route + DNS |
@@ -613,10 +613,11 @@ requests), the **workers** (they walk runs taken from the queue) and **ops**
 (the operator pages). A setting in `pa_config.json`, `worker_mode`, says where
 runs are walked: `in_process` (inside the API process; the worker service is
 held at zero) or `service` (in the worker service; the API then runs no walk
-and is smaller, 1 vCPU and 2 GiB). Both environments are `in_process` until
-production's rollout turns the worker service on. Before that rollout lets an
-environment run more than one worker, set its run ceiling ("The run ceiling and
-more than one worker", in § 4 below).
+and is smaller, 1 vCPU and 2 GiB). Both environments run `service`, with
+resume (`run_resume`), database notices (`events_notify`) and automatic
+rollback (`auto_rollback`) on. Only the first deploy of the run queue needs
+them off (below). An environment that runs more than one worker needs a run
+ceiling ("The run ceiling and more than one worker", in § 4 below).
 
 **Autoscaling owns the counts.** The templates set no count for the API and
 the workers (the worker service is pinned at 0 only while it is unused).
@@ -627,7 +628,7 @@ service, keeps each between a smallest and a largest count from config
 | Service | Grows on | Worker mode `in_process` | Worker mode `service` |
 |---|---|---|---|
 | API | processor load, aim 60%; one process removed at most every 10 minutes | 1 to 1 | config, both environments 1 to 2 |
-| Workers | `RunsPerLiveWorker` (runs queued or running ÷ live workers, a metric the app publishes; namespace `PolicyAtlas`, dimension `Environment`), aim 80% of `run_executor_max` | 0 to 0 | config: staging 1 to 2; production 1 to 2 until the load test sets the largest |
+| Workers | `RunsPerLiveWorker` (runs queued or running ÷ live workers, a metric the app publishes; namespace `PolicyAtlas`, dimension `Environment`), aim 80% of `run_executor_max` (4 of 5) | 0 to 0 | config: staging 1 to 3; production 1 to 6 |
 | Ops | no autoscaling: the template pins 0, `deploy.sh` sets `ops.desired_count` | — | — |
 
 A worker that holds runs turns on ECS task protection (a flag that stops ECS
@@ -726,8 +727,10 @@ changes):
 **First deploy of the run queue** (the release before it cannot read the new
 shape, so this is a full stop that cannot ask the old release to stop its
 runs). `deploy.sh` refuses it unless config holds `worker_mode: in_process`,
-`run_resume: false` and `auto_rollback: false`. Announce it and ask people to
-reload open tabs afterwards. Then:
+`run_resume: false` and `auto_rollback: false`. The committed config has all
+three on (for an environment past its first deploy), so a first deploy into a
+new environment sets them back for that one deploy. Announce it and ask people
+to reload open tabs afterwards. Then:
 
 1. Stop the API and ops by count (they have no autoscaling range yet).
 2. Publish the new frontend (the old one cannot show a queued run).
@@ -745,12 +748,25 @@ settings (`events_notify` off; worker mode and resume are already at their
 safe values) and a fix forward. `bootstrap` (an empty account) takes this path
 too, after it has created the stacks.
 
+**Moving from `in_process` to `service`** is a rolling deploy (no migration,
+no outage). The API rolls to its smaller size and stops walking runs; the
+worker service starts at its smallest count (1) and autoscaling adds workers
+from there. A run that is in progress inside the old API process when it stops
+is told to stop at its step end, and the old process's own `run_resume`
+decides what follows. With resume already on, the run goes back to the queue
+whole and a worker carries it on from its last finished step. If resume is
+turned on in the same deploy, the old process still has it off: a run that
+reaches its step end within 90 s ends `interrupted` (its user starts it again),
+and a run still inside a step after 90 s is given up with the process and
+carried on by a new worker, which has resume on. Deploy this change in a quiet
+hour.
+
 **Automatic rollback.** Both the API and the worker service have ECS's
 deployment circuit breaker: when new tasks keep failing their health checks,
 ECS puts the previous release back without a person, `cdk deploy` fails and the
 script stops before the frontend. `auto_rollback` in config turns the rollback
 half on; it is off for the first deploy (nothing older can run on the new
-schema) and turned on afterwards. A worker's health check is
+schema) and turned on afterwards (on in both environments). A worker's health check is
 `python -m policy_atlas.worker --healthy` (`worker.health_command`), which
 answers from the worker's heartbeat.
 
@@ -1018,7 +1034,8 @@ stack. It sends email to one address. The alarms, the monthly AWS Budgets alerts
 and AWS Cost Anomaly Detection (an email when the bill grows unusually, by
 20 USD or more) all publish to it. `alerts.notify_all_alarms` in
 `network_config.json` decides which alarms email: `true` in production (every
-alarm), `false` in staging (the dead-letter alarm and a failed deploy only).
+alarm, and the rule for a container killed for memory), `false` in staging (the
+dead-letter alarm and a failed deploy only).
 
 **The address is never in the repository.** A person stores it once in each
 account, in Parameter Store (AWS Systems Manager's small key-value store), and
@@ -1054,8 +1071,10 @@ Every alarm is one of two kinds. **Act now**: something users feel. **Act this
 week**: a cause or a limit getting close. Production emails every alarm to the
 topic above; staging emails only a failed deploy and the dead-letter queue (its
 other alarms exist and change state, but send nothing). Each threshold is in
-`alarms` and `token_day` in `pa_config.json` and is **provisional until the
-load test** measures real values. Each alarm's description names its runbook:
+`alarms` and `token_day` in `pa_config.json`; the table gives the measurement
+behind it. Most come from the load test on a production-sized copy (writer
+`db.t4g.large`, workers with 2 vCPU and 8 GiB, up to 30 runs at once). The ones
+marked *provisional* have no measurement yet. Each alarm's description names its runbook:
 `docs/runbooks/<slug>.md`, where the slug is the alarm name without
 `policy-atlas-v3-`.
 
@@ -1065,29 +1084,40 @@ Format (EMF: a JSON log line that CloudWatch turns into a metric) in namespace
 publishes a figure, its alarm sees no data and stays quiet, except
 `token-day-stale`: no token figure at all means it is stale, so that alarm fires.
 
-| Alarm (`policy-atlas-v3-…`) | Kind | Watches | Fires when (provisional) | Runbook |
-|---|---|---|---|---|
-| `api-5xx-rate` | act now | load balancer `HTTPCode_Target_5XX_Count` ÷ `RequestCount`, API target group | over 5% of requests for 3 × 5 min (only with 20 or more requests) | `docs/runbooks/api-5xx-rate.md` |
-| `runs-failed-rate` | act now | app `RunsFinished` by `Outcome` | over 20% of the runs that ended in an hour failed or were interrupted (only with 5 or more) | `docs/runbooks/runs-failed-rate.md` |
-| `runs-waiting` | act now | app `RunsWaiting` (maximum) | over 20 runs waiting in 15 min | `docs/runbooks/runs-waiting.md` |
-| `queue-wait-p95` | act now | app `QueueWaitSeconds`, 95th percentile | over 600 s for 2 × 15 min | `docs/runbooks/queue-wait-p95.md` |
-| `first-event-p95` | act now | app `TimeToFirstEventSeconds`, 95th percentile | over 60 s for 2 × 15 min | `docs/runbooks/first-event-p95.md` |
-| `api-no-tasks` | act now | ECS `CPUUtilization` sample count, API service | no running task for 10 min (a full-stop deploy sets it off) | `docs/runbooks/api-no-tasks.md` |
-| `worker-no-tasks` | act now | the same, worker service (only with `worker_mode: service`) | no running task for 10 min | `docs/runbooks/worker-no-tasks.md` |
-| `ingest-dlq-depth` | act now | dead-letter queue messages (exists; both environments email) | 1 or more | `docs/runbooks/ingest-dlq-depth.md` |
-| `deploy-failed-ecs`, `deploy-failed-stack` (EventBridge rules, not alarms) | act now | an ECS deployment failed or rolled back; a `PaV3…` stack create or update failed | at once; both environments email | `docs/runbooks/deploy-failed.md` |
-| `db-free-memory` | act this week | database writer `FreeableMemory` | under 512 MiB for 15 min | `docs/runbooks/db-free-memory.md` |
-| `db-swap` | act this week | writer `SwapUsage` | over 256 MiB for 15 min | `docs/runbooks/db-swap.md` |
-| `db-connections` | act this week | writer `DatabaseConnections` | over 50 for 15 min | `docs/runbooks/db-connections.md` |
-| `db-cpu` | act this week | writer `CPUUtilization` | over 80% for 15 min | `docs/runbooks/db-cpu.md` |
-| `db-writer-cpu-credits` | act this week | writer CPU credit balance (exists, database stack) | under 50 | `docs/runbooks/db-writer-cpu-credits.md` |
-| `ingest-queue-age` | act this week | ingest queue `ApproximateAgeOfOldestMessage` | over 900 s for 15 min | `docs/runbooks/ingest-queue-age.md` |
-| `ingest-function-errors` | act this week | ingest function `Errors` | over 5 in 15 min | `docs/runbooks/ingest-function-errors.md` |
-| `ingest-function-throttles` | act this week | ingest function `Throttles` | over 10 in 15 min | `docs/runbooks/ingest-function-throttles.md` |
-| `scheduled-function-errors` | act this week | scheduled function `Errors` | 3 or more in 15 min (every token read failed) | `docs/runbooks/scheduled-function-errors.md` |
-| `nat-network-out` | act this week | NAT instances' network out (exists, network stack) | over 1 GB per 5 min for 15 min | `docs/runbooks/nat-network-out.md` |
-| `token-day-share` | act this week | app `WeightedTokensDay` | over 85% of the daily cap (production 310 million, staging 600 million); new runs wait | `docs/runbooks/token-day-share.md` |
-| `token-day-stale` | act this week | app `TokenDayAgeSeconds` | over 1,200 s, or no figure at all for 5 min (the guard then lets runs through) | `docs/runbooks/token-day-stale.md` |
+| Alarm (`policy-atlas-v3-…`) | Kind | Watches | Fires when | Evidence for the line | Runbook |
+|---|---|---|---|---|---|
+| `api-5xx-rate` | act now | load balancer `HTTPCode_Target_5XX_Count` ÷ `RequestCount`, API target group | over 5% of requests for 3 × 5 min (only with 20 or more requests) | load test: 0 server errors outside a database restart | `docs/runbooks/api-5xx-rate.md` |
+| `runs-failed-rate` | act now | app `RunsFinished` by `Outcome` | over 20% of the runs that ended in an hour failed or were interrupted (only with 5 or more) | provisional (the load test used stubbed model calls) | `docs/runbooks/runs-failed-rate.md` |
+| `runs-waiting` | act now | app `RunsWaiting` (maximum) | over 20 runs waiting in 15 min | load test: up to 15 waiting when 30 runs were asked of 15 places | `docs/runbooks/runs-waiting.md` |
+| `queue-wait-p95` | act now | app `QueueWaitSeconds`, 95th percentile | over 600 s for 2 × 15 min | load test: 64 s in the ramp to 30 runs; 545 s with twice the demand the ceiling allows | `docs/runbooks/queue-wait-p95.md` |
+| `first-event-p95` | act now | app `TimeToFirstEventSeconds`, 95th percentile | over 180 s for 2 × 15 min | load test: 83 s in the ramp to 30 runs (it includes the queue wait), so the old line of 60 s would fire at the planned ceiling | `docs/runbooks/first-event-p95.md` |
+| `api-no-tasks` | act now | ECS `CPUUtilization` sample count, API service | no running task for 10 min (a full-stop deploy sets it off) | a rule, not a measurement | `docs/runbooks/api-no-tasks.md` |
+| `worker-no-tasks` | act now | the same, worker service (only with `worker_mode: service`) | no running task for 10 min | a rule | `docs/runbooks/worker-no-tasks.md` |
+| `ingest-dlq-depth` | act now | dead-letter queue messages (exists; both environments email) | 1 or more | a rule | `docs/runbooks/ingest-dlq-depth.md` |
+| `deploy-failed-ecs`, `deploy-failed-stack` (EventBridge rules, not alarms) | act now | an ECS deployment failed or rolled back; a `PaV3…` stack create or update failed | at once; both environments email | a rule | `docs/runbooks/deploy-failed.md` |
+| `container-out-of-memory` (EventBridge rule, not an alarm) | act now | ECS "Task State Change" events of this cluster: a stopped task with a container whose `reason` starts `OutOfMemoryError` or whose `exitCode` is 137 | at once; production emails | load test: at 10 runs a worker ran out of memory; nothing watched it | `docs/runbooks/container-out-of-memory.md` |
+| `api-memory`, `worker-memory` | act this week | ECS `MemoryUtilization` (maximum), API service; worker service (only with `worker_mode: service`) | over 80% for 3 × 5 min | load test: a worker with 5 runs used 4,748 of 7,936 MiB (60%); 10 runs ran out | `docs/runbooks/api-memory.md`, `docs/runbooks/worker-memory.md` |
+| `at-worker-limit` | act this week | ECS `CPUUtilization` sample count (running tasks) of the worker service, with app `RunsWaiting` | for 15 × 1 min the workers ran at `worker.max_count` and at least 1 run waited (with `worker_mode: in_process`: the API at its 1 process) | load test: runs waited only when demand passed the ceiling | `docs/runbooks/at-worker-limit.md` |
+| `db-free-memory` | act this week | database writer `FreeableMemory` | under 512 MiB for 15 min | load test: lowest 4,666 MiB of 8 GiB at 30 runs | `docs/runbooks/db-free-memory.md` |
+| `db-swap` | act this week | writer `SwapUsage` | over 256 MiB for 15 min | provisional | `docs/runbooks/db-swap.md` |
+| `db-connections` | act this week | writer `DatabaseConnections` | over 70% of the writer's `max_connections` for 15 min: staging 280 (of about 400, `db.t3.medium`), production 587 (of 839, `db.t4g.large`) | load test: peak 71 of 839 at 30 runs; the pools at the largest counts add up to 290 at most | `docs/runbooks/db-connections.md` |
+| `db-cpu` | act this week | writer `CPUUtilization` (average) | over 80% for 15 min | load test: 89% to 95% at 30 runs at once, the first limit reached | `docs/runbooks/db-cpu.md` |
+| `db-writer-surplus-credits` | act this week | writer `CPUSurplusCreditsCharged` (sum, 1 hour; exists in the database stack) | above 0: AWS billed surplus CPU credits in the last hour | AWS: Aurora runs `db.t3` and `db.t4g` in Unlimited mode, so an empty credit balance is billed, not slowed. The old balance alarm (under 50) was in ALARM for the whole load test | `docs/runbooks/db-writer-surplus-credits.md` |
+| `ingest-queue-age` | act this week | ingest queue `ApproximateAgeOfOldestMessage` | over 900 s for 15 min | provisional | `docs/runbooks/ingest-queue-age.md` |
+| `ingest-function-errors` | act this week | ingest function `Errors` | over 5 in 15 min | provisional | `docs/runbooks/ingest-function-errors.md` |
+| `ingest-function-throttles` | act this week | ingest function `Throttles` | over 10 in 15 min | provisional | `docs/runbooks/ingest-function-throttles.md` |
+| `scheduled-function-errors` | act this week | scheduled function `Errors` | 3 or more in 15 min (every token read failed) | a rule | `docs/runbooks/scheduled-function-errors.md` |
+| `provider-throttles` | act this week | app `provider.throttles`, every provider and step added up (a Metrics Insights query: `SELECT SUM("provider.throttles") FROM "PolicyAtlas" WHERE Environment = '<environment>'`) | over 10 in each 5 min for 3 × 5 min | provisional: staging shows bursts from OpenAlex and Crossref of up to 67 in 15 min that do not last 15 min; the load test stubbed provider calls | `docs/runbooks/provider-throttles.md` |
+| `calls-at-cap` | act this week | app `model.calls_at_cap`, every step and tier added up (the same kind of query) | above 0 in an hour | a rule: any cut answer fails its step | `docs/runbooks/calls-at-cap.md` |
+| `nat-network-out` | act this week | NAT instances' network out (exists, network stack) | over 1 GB per 5 min for 15 min | provisional | `docs/runbooks/nat-network-out.md` |
+| `token-day-share` | act this week | app `WeightedTokensDay` | over 85% of the daily cap (production 310 million, staging 600 million); new runs wait | the account's daily token quota | `docs/runbooks/token-day-share.md` |
+| `token-day-stale` | act this week | app `TokenDayAgeSeconds` | over 1,200 s, or no figure at all for 5 min (the guard then lets runs through) | a rule | `docs/runbooks/token-day-stale.md` |
+
+The two app figures with many dimensions (`provider.throttles` by provider and
+step, `model.calls_at_cap` by step and tier) cannot be watched by one plain
+alarm, which needs one exact set of dimensions. Their alarms use a Metrics
+Insights query (CloudWatch's SQL-like way to add up every series of a metric),
+which also picks up a step or provider that appears later.
 
 The failed-deploy rules publish to the topic through EventBridge, so the topic
 admits `events.amazonaws.com` as well as CloudWatch, Budgets and cost alerts.
@@ -1128,23 +1158,79 @@ setting). Each worker's own cap is `backend.run_executor_max`.
 With no value, the ceiling equals one worker's cap. Then a second worker adds
 no room: the two workers share the same number of runs.
 
-**Set the ceiling before an environment's worker service runs more than one
-worker** (a `worker.max_count` above 1). The committed config has no
-`run_ceiling` in either environment, and both have `worker.max_count` 2, so
-`run_ceiling` must be added before `worker_mode` goes to `service`: the stack
-refuses to build (synthesise) with `worker_mode: service`, a `max_count`
-above 1 and no `run_ceiling`. Make it the worker cap times the
-largest worker count, and check that the database connections and the model
-provider's limits can carry that many runs at once. The workers' autoscaling
-rule assumes this: it adds a worker when the workers average more than 80% of
-their cap. If the ceiling equals one worker's cap, the rule adds a worker just
-when no worker may take another run.
+**The ceiling must be set when the worker service runs more than one worker**
+(a `worker.max_count` above 1): the stack refuses to build (synthesise) with
+`worker_mode: service`, a `max_count` above 1 and no `run_ceiling`. Make it the
+worker cap times the largest worker count. The workers' autoscaling rule assumes
+this: it adds a worker when the workers average more than 80% of their cap. If
+the ceiling equals one worker's cap, the rule adds a worker just when no worker
+may take another run.
+
+| | Worker cap (`run_executor_max`) | Workers (`min_count` to `max_count`) | Run ceiling | Database writer |
+|---|---|---|---|---|
+| Staging | 5 | 1 to 3 | 15 | `db.t3.medium` |
+| Production | 5 | 1 to 6 | 30 | `db.t4g.large` |
+
+**What the load test showed.** On a production-sized copy (writer
+`db.t4g.large`, workers with 2 vCPU and 8 GiB), 5 runs for each worker was
+safe and 10 was not: at 10 a worker ran out of memory, while at 5 it used about
+60% (4,748 of 7,936 MiB). A rolling deploy, a killed worker and the scale-down
+all worked at 5. With 30 runs going, the writer's processor ran at 89% to 95%,
+so 30 is production's ceiling until the writer grows; staging's smaller writer
+gets half. The memory per run comes mostly from the report-writing step:
+measure worker memory and the writer's processor again when that step changes.
+
+**Database connections at the largest counts.** Each process holds a pool of
+connections (pool size plus overflow): a worker 10 + 5, an API process 15 + 10
+(the same in both worker modes), ops 5 + 5. The ingest function opens one
+connection per copy (up to 20) and the scheduled function one.
+
+| | Workers | API | Ops | Pools in all | During a rolling deploy (old and new side by side) | Writer limit (`max_connections`) |
+|---|---|---|---|---|---|---|
+| Staging | 3 × 15 = 45 | 2 × 25 = 50 | 10 | 105 | 2 × 95 + 10 = 200 | about 400 |
+| Production | 6 × 15 = 90 | 2 × 25 = 50 | 10 | 150 | 2 × 140 + 10 = 290 | 839 |
+
+Add up to 21 for the two functions. Both stay under the `db-connections`
+alarm line (70% of the limit: 280 and 587). The load test's real peak was 71.
+`writer_max_connections` in `db_config.json` holds each writer's limit:
+Aurora PostgreSQL sets `max_connections` to `LEAST(DBInstanceClassMemory / 9531392, 5000)`;
+839 was read on the load test's `db.t4g.large`, and about 400 is the figure for
+`db.t3.medium` (4 GiB).
 
 The same block may set the run queue's timings: `lease_seconds`,
 `heartbeat_seconds`, `claim_scan_seconds`, `claim_streak_seconds` and
 `step_end_write_wait_seconds`. Each reaches the API and the workers only when
 it is set; with no value, the app's default applies (`api/settings.py` lists
 them).
+
+### When to scale what
+
+Each "act this week" alarm below points to the next scaling step. Every step is
+a config change and a deploy; the owner decides.
+
+- **`at-worker-limit`** (the workers at their largest count, runs waiting):
+  more workers and a higher ceiling. Raise `worker.max_count` and
+  `backend.limits.run_ceiling` together (ceiling = 5 × largest count), check
+  the connection table above, and check `db-cpu` first: if the writer is busy,
+  grow the writer before adding workers.
+- **`db-cpu`** (the writer's processor over 80%): a larger writer class. It is
+  one value, `writer_instance_size` in `db_config.json`, with
+  `writer_max_connections` beside it set to the new class's limit. Production's
+  next classes: `r7g.large` (2 vCPU that are not burstable, 16 GiB), then
+  `r7g.xlarge` (4 vCPU, 32 GiB). The deploy restarts the writer for a few
+  minutes ("The database writer: size, lock-wait log, Postgres log" below), so
+  run it in a quiet hour. Then re-measure before raising the ceiling.
+- **`db-connections`**: fewer or smaller pools, or the larger writer class
+  above (its limit grows with its memory).
+- **`worker-memory`** or **`container-out-of-memory`**: fewer runs per worker
+  (`backend.run_executor_max`, with `worker.max_count` raised to keep the
+  ceiling), or more memory per worker (`worker.memory_limit_mib`).
+- **`provider-throttles`**: for the model provider, ask AWS for a higher Amazon
+  Bedrock quota (Service Quotas console) before raising the ceiling; for a
+  search service, ask that service, or lower the search widths in
+  `backend.limits`.
+- **`db-writer-surplus-credits`**: a cost signal. If it fires most days, a
+  larger, non-burstable class may cost less and gives more processor.
 
 ### The limits on model calls
 
@@ -1529,7 +1615,7 @@ alarm shows in the CloudWatch console, Alarms page.
 | --- | --- | --- |
 | `policy-atlas-v3-ingest-dlq-depth` | app | at least 1 message in the dead-letter queue (5-minute check) |
 | `policy-atlas-v3-nat-network-out` | network | the busiest fck-nat instance sends over 1 GB per 5 minutes, 3 periods in a row (about 27 Mbit/s, near a `t4g.nano`'s 32 Mbit/s baseline). **A first guess: review on staging** after a few queued runs and adjust `NAT_NETWORK_OUT_ALARM_BYTES` in `network_stack.py`. |
-| `policy-atlas-v3-db-writer-cpu-credits` | database | the Aurora writer's CPU credit balance drops below 50 (at zero the writer is slowed to its baseline) |
+| `policy-atlas-v3-db-writer-surplus-credits` | database | AWS billed the Aurora writer for surplus CPU credits in the last hour (a cost signal: Aurora does not slow a burstable writer when its credits run out) |
 
 **Draining and inspecting the dead-letter queue.** A message there carries only
 two ids and a schema version (no URL, no user). The reason the document failed

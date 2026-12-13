@@ -104,12 +104,12 @@ def test_production_emails_every_alarm():
     network, database = _prod_templates()
     (topic_id, _), = _resources(network, "AWS::SNS::Topic")
     assert _alarm_actions(network, "policy-atlas-v3-nat-network-out") == [{"Ref": topic_id}]
-    (action,) = _alarm_actions(database, "policy-atlas-v3-db-writer-cpu-credits")
+    (action,) = _alarm_actions(database, "policy-atlas-v3-db-writer-surplus-credits")
     assert database["Parameters"][action["Ref"]]["Default"] == "/policy_atlas_v3/alerts/topic_arn"
 
 
 def test_staging_emails_only_the_dead_letter_alarm():
     assert _load_environments("network_config.json")["staging"]["alerts"]["notify_all_alarms"] is False
     assert not _alarm_actions(NETWORK, "policy-atlas-v3-nat-network-out")
-    assert not _alarm_actions(TEMPLATES["database"], "policy-atlas-v3-db-writer-cpu-credits")
+    assert not _alarm_actions(TEMPLATES["database"], "policy-atlas-v3-db-writer-surplus-credits")
     assert _alarm_actions(TEMPLATES["app"], "policy-atlas-v3-ingest-dlq-depth")

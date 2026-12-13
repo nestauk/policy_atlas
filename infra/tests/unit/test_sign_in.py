@@ -13,6 +13,7 @@ from infra.cognito_auth import CognitoAuth, sign_in_block
 from infra.policy_atlas_stack import PolicyAtlasStack
 from tests.unit.test_security_headers import _csp, _policy
 from tests.unit.test_synth import (
+    WRITER_MAX_CONNECTIONS,
     CDK_CONTEXT,
     CERT_ENV,
     DUMMY_IMAGE,
@@ -85,7 +86,7 @@ def _synth(sign_in: dict) -> tuple[dict, dict]:
             certificate=cert_stack.certificate,
             auth_certificate=cert_stack.auth_certificate,
             env=ENV,
-            env_name=ENV_NAME,
+            env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
             cross_region_references=True,
         )
     return Template.from_stack(app_stack).to_json(), Template.from_stack(cert_stack).to_json()

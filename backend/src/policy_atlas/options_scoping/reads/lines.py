@@ -31,8 +31,8 @@ from typing import Any, Literal, Protocol
 from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
+from policy_atlas.core.quote_match import QuoteMatcher, build_basis
 from policy_atlas.core.schema import chunk, source_snapshot, task_source_snapshot
-from policy_atlas.evidence_search.extract.quote_verify import QuoteMatcher, build_basis
 
 #: The name of the line rule above. Stored on every ``document_read`` row.
 LINE_POLICY = "lines_v1"

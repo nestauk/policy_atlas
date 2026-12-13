@@ -51,6 +51,7 @@ from policy_atlas.core.liveness import ACTIVITY_QUERY_MAX as ACTIVITY_QUERY_MAX
 from policy_atlas.core.liveness import normalise_query as normalise_query
 from policy_atlas.core.openai_client import CarriedTurn
 from policy_atlas.core.posthog_ai import capture_tool_span
+from policy_atlas.core.quote_match import QuoteMatcher, build_basis
 from policy_atlas.core.schema import (
     CONTEXT_TYPES,
     EFFECT_DIRECTIONS,
@@ -81,7 +82,6 @@ from policy_atlas.evidence_search.assess.screen import effective_screen_rows
 from policy_atlas.evidence_search.extract.extract import record_ids_by_profile
 from policy_atlas.evidence_search.extract.icf_records import PROFILE_ID as ICF_PROFILE_ID
 from policy_atlas.evidence_search.extract.iof_records import PROFILE_ID as IOF_PROFILE_ID
-from policy_atlas.evidence_search.extract.quote_verify import QuoteMatcher, build_basis
 
 if TYPE_CHECKING:
     from policy_atlas.evidence_search.synthesis.section_prompt import SectionProseWire

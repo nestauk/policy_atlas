@@ -31,8 +31,8 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.core import events
+from policy_atlas.core.quote_match import QuoteMatcher, build_basis
 from policy_atlas.core.schema import event_log
-from policy_atlas.evidence_search.extract.quote_verify import QuoteMatcher, build_basis
 from policy_atlas.evidence_search.sourcing.acquire import _reconstruct_abstract
 from policy_atlas.theory_of_change.backend import TocBackend
 

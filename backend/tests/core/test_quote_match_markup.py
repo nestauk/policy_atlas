@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from policy_atlas.evidence_search.extract.quote_verify import (
+from policy_atlas.core.quote_match import (
     QUOTE_VERIFIER_VERSION,
     QuoteMatcher,
     _normalise,
