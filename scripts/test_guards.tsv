@@ -1,0 +1,34 @@
+# Cross-cutting guards: tests and checks that read code spread across the backend, so the
+# folder rule of scripts/test_changed.py (source area -> test folder) never picks them.
+# Kept by hand, beside the generated scripts/test_areas.tsv; test_changed.py reads both.
+# Column 1: a path pattern as in test_areas.tsv (* matches any characters, / too).
+# Column 2: what a matching path must run: backend:<test path> (with its slow tests,
+# unless fast-only), or check:<make target> (run from the repository root).
+#
+# Where each trigger comes from:
+# - tests/core/test_request_capture.py pins the request every model call site sends. Its
+#   driver, tests/core/capture_requests.py, imports call sites from every area; through
+#   their packages that reaches 360 of the 375 Python files under backend/src, and the
+#   prompt .txt files and model_routes.toml (routes, efforts, step timeouts) are read
+#   when those modules load. So any source change can move a request.
+# - tests/runtime/test_step_lists_cover_every_step.py: runtime/harness.py registers the
+#   steps of every capability.
+# - test_step_timeout_sites, test_output_caps, test_image_hygiene,
+#   test_capability_registry, test_capability_branch_sites, test_one_way_in: each reads
+#   every Python file under backend/src/policy_atlas.
+# - check:prompt-guard hashes prompt files under backend/src/policy_atlas against
+#   scripts/prompt_hashes.json.
+# - check:drift-check rebuilds frontend/openapi.json, openapi-ops.json and the generated
+#   types from the API contract: the api package and the modules its contract imports.
+backend/src/policy_atlas/*	backend:tests/core/test_request_capture.py backend:tests/runtime/test_step_lists_cover_every_step.py backend:tests/core/test_step_timeout_sites.py backend:tests/core/test_output_caps.py backend:tests/core/test_image_hygiene.py backend:tests/runtime/test_capability_registry.py backend:tests/runtime/test_capability_branch_sites.py backend:tests/core/test_one_way_in.py check:prompt-guard
+scripts/prompt_hash*	check:prompt-guard
+backend/src/policy_atlas/api/*	check:drift-check
+backend/src/policy_atlas/core/tags.py	check:drift-check
+backend/src/policy_atlas/core/schema.py	check:drift-check
+backend/src/policy_atlas/core/run_status.py	check:drift-check
+backend/src/policy_atlas/ops/mail.py	check:drift-check
+backend/src/policy_atlas/options_scoping/baseline/ledger_prompt.py	check:drift-check
+backend/src/policy_atlas/theory_of_change/graph.py	check:drift-check
+frontend/openapi.json	check:drift-check
+frontend/openapi-ops.json	check:drift-check
+frontend/src/api/gen/*	check:drift-check

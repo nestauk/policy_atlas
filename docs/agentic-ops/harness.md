@@ -233,11 +233,15 @@ or model providers. Agent and developer network use is not gated.
 - **`make verify-fast`** covers the backend only: `test-fast` (the backend tests not marked
   `slow`: a test of 1 second or more on CI, or an old-migration round trip), `typecheck`,
   `lint`, then `eval-check`.
-- **`make test-changed`** (`BASE=<git ref>`, default `origin/dev`): the fast backend tests of
-  the areas the branch changed, then `typecheck` and `lint`. It prints its choice. Shared
-  code, and any path that `scripts/test_areas.tsv` does not list, runs the whole fast suite.
-  That table records what each suite reads outside its own folder; `scripts/test_reads.py`
-  makes it.
+- **`make test-changed`** (`BASE=<git ref>`, default `origin/dev`): every backend test of
+  the areas the branch changed, slow ones too, plus the cross-cutting guards the change
+  triggers, then `typecheck` and `lint`. It prints its choice. Shared code, and any path
+  that `scripts/test_areas.tsv` does not list, runs the whole fast suite plus the slow tests
+  of the folders it touched. That table records what each suite reads outside its own
+  folder; `scripts/test_reads.py` makes it. `scripts/test_guards.tsv` (kept by hand) lists
+  the guards: tests and checks (`prompt-guard`, `drift-check`) that read code from every
+  area, with the paths that trigger each. `FAST=1` leaves out the slow tests, for a quick
+  check while working; before a pull request run the default mode or `make verify`.
 - **`make frontend-verify-fast`**: frontend type check, lint and unit tests, without the
   production build.
 - **Which check gates which commit** (rule in `task-cycle-build` § Step 5):

@@ -98,8 +98,10 @@ requires. Each plan checkpoint ends with a commit on `task/NNN-slug`, gated by t
 **tiered commit gate**:
 
 - Intermediate commits gate **what the commit changed**: backend files → green
-  `make test-changed` (the fast tests of the changed areas + typecheck + lint; it prints
-  its choice and falls back to the whole fast suite for shared code); frontend files →
+  `make test-changed` (every test of the changed areas, slow ones too, plus the
+  cross-cutting guards the change triggers + typecheck + lint; it prints its choice and
+  falls back to the whole fast suite for shared code; `FAST=1` is for a quick check
+  while working, never a commit gate); frontend files →
   green `make frontend-verify-fast`; `infra/` → green `make -C infra test`. A commit
   that touches the schema runs `make test`: the migration round trips are marked `slow`.
 - **Full `make verify`** once at each join of parallel lanes and at the **step-6 exit**.

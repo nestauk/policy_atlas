@@ -68,13 +68,17 @@ test: reset-test-db
 test-fast: reset-test-db
 	DATABASE_URL="$(TEST_DATABASE_URL)" uv run pytest -n auto -m "not slow"
 
-# The quick gate for a commit between full gates: the fast tests of the areas this
-# branch changed since BASE (default origin/dev, plus uncommitted and new files), then
-# type check and lint. It prints what it chose and why; an unlisted or shared path runs
-# the whole fast suite. See scripts/test_changed.py and scripts/test_areas.tsv.
+# The gate for a commit between full gates: every test (slow ones too) of the areas this
+# branch changed since BASE (default origin/dev, plus uncommitted and new files), the
+# cross-cutting guards the change triggers (scripts/test_guards.tsv), then type check
+# and lint. It prints what it chose and why. An unlisted or shared path runs the whole
+# fast suite plus the slow tests of the folders it touched. FAST=1 leaves out the slow
+# tests, for a quick check while working; before a pull request use the default mode or
+# `make verify`. See scripts/test_changed.py and scripts/test_areas.tsv.
 BASE ?= origin/dev
+FAST ?=
 test-changed:
-	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" python3 ../scripts/test_changed.py --base $(BASE)
+	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" python3 ../scripts/test_changed.py --base $(BASE) $(if $(FAST),--fast)
 
 typecheck:
 	uv run mypy src tests

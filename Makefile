@@ -149,8 +149,9 @@ test:
 test-fast:
 	$(MAKE) -C backend test-fast
 
-# The backend tests of the areas this branch changed, then type check and lint
-# (BASE=<git ref>, default origin/dev). See backend/Makefile.
+# The backend tests of the areas this branch changed, slow ones too, and the guards the
+# change triggers, then type check and lint (BASE=<git ref>, default origin/dev;
+# FAST=1 for the fast tests only). See backend/Makefile.
 test-changed:
 	$(MAKE) -C backend test-changed
 

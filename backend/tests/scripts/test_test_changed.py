@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -51,20 +53,22 @@ def _load() -> ModuleType:
         # A doc no test reads runs nothing; one the infra tests read is reported.
         (["docs/specs/x.md", "docs/runbooks/alarms.md"], set(), {"infra"}),
         # Fail safe: shared code, the migrations, a conftest, a shared helper, an unlisted path.
-        (["backend/src/policy_atlas/core/db.py"], {"all"}, set()),
-        (["backend/src/policy_atlas/runtime/runner.py"], {"all"}, set()),
+        # The whole suite also names the touched folder: its slow tests run by default.
+        (["backend/src/policy_atlas/core/db.py"], {"all", "tests/core"}, set()),
+        (["backend/src/policy_atlas/runtime/runner.py"], {"all", "tests/runtime"}, set()),
         (["backend/src/policy_atlas/model_routes.toml"], {"all"}, set()),
         (["backend/alembic/versions/abc_new.py"], {"all"}, set()),
-        (["backend/tests/options_scoping/conftest.py"], {"all"}, set()),
+        (["backend/tests/options_scoping/conftest.py"], {"all", "tests/options_scoping"},
+         set()),
         (["backend/tests/helpers.py"], {"all"}, set()),
-        (["backend/tests/api/org_support.py"], {"all"}, set()),
+        (["backend/tests/api/org_support.py"], {"all", "tests/api"}, set()),
         (["backend/pyproject.toml"], {"all"}, set()),
         (["backend/Dockerfile"], {"all"}, set()),
         (["scripts/test_areas.tsv"], {"all"}, set()),
         (["README.md"], {"all"}, set()),
         # One fail-safe path among narrow ones runs everything.
-        (["backend/src/policy_atlas/api/app.py", "backend/src/policy_atlas/core/db.py"], {"all"},
-         set()),
+        (["backend/src/policy_atlas/api/app.py", "backend/src/policy_atlas/core/db.py"],
+         {"all", "tests/api", "tests/core"}, set()),
     ],
 )
 def test_the_changed_paths_choose_their_tests(
@@ -98,3 +102,70 @@ def test_the_changed_paths_name_the_whole_suites_ci_must_run(
     module = _load()
     # The table CI reads, not a sample: this is the skip rule as it ships.
     assert module.suites(changed, module.read_table(module.TABLE.read_text())) == needed
+
+
+def _choose_with_shipped_tables(changed: list[str]) -> Any:
+    module = _load()
+    return module.choose(
+        changed,
+        module.read_table(module.TABLE.read_text()),
+        _IMPORTERS,
+        _DIRS | {"tests/evidence_search"},
+        module.read_table(module.GUARDS.read_text()),
+    )
+
+
+def test_a_report_writer_prompt_change_selects_the_request_capture_test() -> None:
+    path = "backend/src/policy_atlas/evidence_search/synthesis/section_prompt.py"
+    choice = _choose_with_shipped_tables([path])
+    assert "tests/core/test_request_capture.py" in choice.tests
+    assert "tests/evidence_search" in choice.tests
+    assert "prompt-guard" in choice.checks
+    assert f"guard tests/core/test_request_capture.py: triggered by {path}" in choice.reasons
+
+
+def test_a_docs_only_change_selects_no_guard() -> None:
+    choice = _choose_with_shipped_tables(["docs/specs/x.md", "docs/adr/0001-x.md"])
+    assert choice.tests == set()
+    assert choice.checks == set()
+
+
+def test_an_api_contract_change_runs_the_drift_check() -> None:
+    choice = _choose_with_shipped_tables(["backend/src/policy_atlas/api/contract/runs.py"])
+    assert "drift-check" in choice.checks
+
+
+@pytest.mark.parametrize(("flags", "slow_left_out"), [([], False), (["--fast"], True)])
+def test_a_one_area_change_runs_its_slow_tests_unless_fast(
+    flags: list[str], slow_left_out: bool, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    module = _load()
+    path = "backend/src/policy_atlas/options_scoping/assess/page.py"
+    monkeypatch.setattr(module, "changed_paths", lambda base: [path])
+    ran: list[list[str]] = []
+
+    def run(step: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        ran.append(step)
+        return subprocess.CompletedProcess(step, 0)
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    monkeypatch.setattr(sys, "argv", ["test_changed.py", *flags])
+    monkeypatch.setenv("TEST_DATABASE_URL", "postgresql+psycopg://x@localhost/x_test")
+    assert module.main() == 0
+    (pytest_step,) = [step for step in ran if "pytest" in step]
+    assert "tests/options_scoping" in pytest_step
+    assert ("not slow" in pytest_step) is slow_left_out
+    assert ("fast only" in capsys.readouterr().out) is slow_left_out
+
+
+@pytest.mark.parametrize("flags", [[], ["--fast"]])
+def test_the_suites_output_is_the_same_two_lines_in_either_mode(
+    flags: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = _load()
+    paths = ["backend/src/policy_atlas/evidence_search/synthesis/section_prompt.py"]
+    monkeypatch.setattr(module, "changed_paths", lambda base: paths)
+    monkeypatch.setattr(sys, "argv", ["test_changed.py", "--suites", *flags])
+    assert module.main() == 0
+    assert capsys.readouterr().out == "backend=true\nfrontend=false\n"
