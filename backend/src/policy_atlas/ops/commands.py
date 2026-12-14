@@ -1808,7 +1808,8 @@ def resend_invitation(
         )
     cognito.admin_create_user(
         UserPoolId=pool_id,
-        Username=user["Username"],
+        # The pool signs in by email: AdminCreateUser takes only the email as the username.
+        Username=row["email"],
         MessageAction="RESEND",
         DesiredDeliveryMediums=["EMAIL"],
     )

@@ -710,7 +710,9 @@ def test_resend_honours_the_cooldown_and_resends_after_it(ops: Harness) -> None:
 
     ready = _seed_person(ops, org_id=org_id, label="ready", invited_at=now - timedelta(hours=2))
     expect_sub_lookup(ops.stubber, sub=ready, status="FORCE_CHANGE_PASSWORD")
-    expect_resend(ops.stubber, username=ready)
+    ready_row = _user(ops, ready)
+    assert ready_row is not None
+    expect_resend(ops.stubber, username=ready_row["email"])
     response, lines = _post(ops, "/api/v1/ops/people/resend", {"user_ids": [ready]})
     assert response.status_code == 200, response.text
     assert response.json()["results"][0]["outcome"] == "ok"
@@ -723,7 +725,9 @@ def test_resend_honours_the_cooldown_and_resends_after_it(ops: Harness) -> None:
         ops, org_id=org_id, label="ready2", invited_at=now - timedelta(hours=3)
     )
     expect_sub_lookup(ops.stubber, sub=ready_too, status="FORCE_CHANGE_PASSWORD")
-    expect_resend(ops.stubber, username=ready_too)
+    ready_too_row = _user(ops, ready_too)
+    assert ready_too_row is not None
+    expect_resend(ops.stubber, username=ready_too_row["email"])
     response, lines = _post(ops, "/api/v1/ops/people/resend", {"user_ids": [cooling, ready_too]})
     assert response.status_code == 200, response.text
     results = response.json()["results"]

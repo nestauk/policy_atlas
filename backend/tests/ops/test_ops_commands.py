@@ -1575,7 +1575,7 @@ def test_resend_after_the_hour_sends_with_message_action_resend_and_stamps_invit
         _set_flags(conn, sub, invited_at=moment - timedelta(hours=hours_ago))
     with cognito() as (client, stubber):
         expect_sub_lookup(stubber, sub=sub, status="FORCE_CHANGE_PASSWORD")
-        expect_resend(stubber, username=sub)
+        expect_resend(stubber, username=email)
         resend = commands.resend_invitation(conn, client, pool_id=POOL_ID, sub=sub, now=moment)
         stubber.assert_no_pending_responses()
     assert (resend.user_id, resend.email, resend.sent_at) == (sub, email, moment)
