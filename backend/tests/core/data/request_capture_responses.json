@@ -2061,7 +2061,7 @@
    "max_output_tokens": 16384,
    "model": "global.openai.gpt-6.1-terra",
    "reasoning": {
-    "effort": "low"
+    "effort": "medium"
    },
    "store": false,
    "stream": true,

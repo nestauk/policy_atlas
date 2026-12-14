@@ -84,7 +84,7 @@ STEP_TIER_AND_EFFORT: dict[str, tuple[str, str]] = {
     "synthesise_write_artefact_summary": ("standard", "none"),
     "synthesise_judge_summary": ("standard", "none"),
     "synthesise_section_turn": ("standard", "low"),
-    "synthesise_section_emit": ("standard", "low"),
+    "synthesise_section_emit": ("standard", "medium"),
     "synthesise_write_key_findings": ("standard", "medium"),
     "synthesise_write_case_studies": ("standard", "none"),
     "chat": ("standard", "none"),
