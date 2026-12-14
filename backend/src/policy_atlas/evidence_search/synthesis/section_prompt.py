@@ -58,7 +58,9 @@ SECTIONS_PROMPT_VERSION = "synthesise_sections_v5"
 # has gathered enough and writes the section on the next turn as a streamed
 # JSON reply; ``emit_section`` is no longer offered on open turns (the forced
 # fallback still calls it by name). Six tools on every request.
-SECTION_PROMPT_VERSION = "synthesise_section_v12"
+# v13: one search per point the section must cover, sources brought together
+# in a sentence; search_chunks results reach the writer grouped by document.
+SECTION_PROMPT_VERSION = "synthesise_section_v13"
 # The repair surface's own version. v1 was the unversioned repair
 # that rode SECTION_PROMPT_VERSION; v2 starts with the section's own first-turn
 # request (same tools, system, run and task messages) and appends the repair
@@ -781,6 +783,11 @@ How to work:
   scarce resource, not calls. Call write_section on a turn of its own, never
   alongside reads. Your turn budget is hard-capped; when told a turn is your
   final one you must write the section with whatever you have gathered.
+- Before searching, note the three or four points this section needs to
+  cover, and run a search for each. Where more than one source bears on a
+  point, bring them together in the sentence and cite each one that adds
+  something: a different place, method or result. State nothing that a
+  cited passage does not back. Do not go through sources one after another.
 - Tool results never repeat content: the first time a chunk, finding or
   lookup record is returned in this section it carries its full content; any
   later result that would return the same record carries only
@@ -914,7 +921,7 @@ SECTION_PREAMBLES: dict[str, str] = {
     "report": SECTION_REPORT_PREAMBLE,
 }
 
-# The Evidence search report's assembled prompt (synthesise_section_v12; the
+# The Evidence search report's assembled prompt (synthesise_section_v13; the
 # report template is the one the prompt-pin test hashes).
 SECTION_SYSTEM_PROMPT = SECTION_REPORT_PREAMBLE + SECTION_CORE
 
@@ -1386,9 +1393,78 @@ def build_section_prefix(seed: dict[str, Any]) -> list[dict[str, Any]]:
 NOT_USED_TOOL_RESULT = "Not used: this call was not run in this turn. If it is still needed, make it again."  # noqa: E501
 
 
+#: The keys of a ``search_chunks`` record that describe its document, not the passage.
+DOCUMENT_KEYS = (
+    "tss_id",
+    "document_title",
+    "year",
+    "description",
+    "evidence_type",
+    "appraisal_label",
+    "appraised",
+    "origin",
+    "text_basis",
+    "venue",
+    "cited_by",
+)
+
+
+def chunks_by_document(result: dict[str, Any]) -> dict[str, Any]:
+    """A ``search_chunks`` result as the report writer reads it: one unit per document.
+
+    Each document's header (its id, title, year, description and the other
+    document fields) comes once, then that document's passages, in the order
+    the documents first ranked. Records without content (already returned,
+    over the budget) are listed under ``not_shown`` as they were. A result with
+    a passage that names no document is returned unchanged.
+
+    Args:
+        result: The tool's result as stored in the transcript.
+
+    Returns:
+        The grouped view, for the model's input only.
+    """
+    records = result.get("chunks", [])
+    if any(
+        isinstance(r, dict) and "content" in r and not r.get("tss_id") for r in records
+    ):
+        return result
+    units: dict[str, dict[str, Any]] = {}
+    not_shown: list[Any] = []
+    for record in records:
+        tss_id = record.get("tss_id") if isinstance(record, dict) else None
+        if not tss_id or "content" not in record:
+            not_shown.append(record)
+            continue
+        if tss_id not in units:
+            units[tss_id] = {
+                "document": {k: record[k] for k in DOCUMENT_KEYS if k in record},
+                "passages": [],
+            }
+        units[tss_id]["passages"].append(
+            {k: v for k, v in record.items() if k not in DOCUMENT_KEYS}
+        )
+    view: dict[str, Any] = {
+        "documents": list(units.values()),
+        "truncated": result.get("truncated", False),
+    }
+    if not_shown:
+        view["not_shown"] = not_shown
+    return view
+
+
+def _result_json(exchange: ToolExchange, *, by_document: bool) -> str:
+    result = exchange["result"]
+    if by_document and exchange["tool"] == "search_chunks":
+        result = chunks_by_document(result)
+    return json.dumps(result, ensure_ascii=False, sort_keys=True)
+
+
 def tool_history_items(
     transcript: Sequence[ToolExchange],
     carried: Sequence[CarriedCall | None] | None = None,
+    *,
+    by_document: bool = False,
 ) -> list[Any]:
     """The tool exchanges so far, as request input items, in order.
 
@@ -1406,6 +1482,9 @@ def tool_history_items(
         transcript: Executed tool exchanges, in order.
         carried: One entry per exchange (the model turn it came from), or
             ``None`` to rebuild every exchange.
+        by_document: Show each ``search_chunks`` result grouped by document
+            (:func:`chunks_by_document`), as the report writer reads it. The
+            transcript itself keeps the flat records every reader uses.
 
     Returns:
         The items, rebuilt ones as dicts and carried turns as entries the
@@ -1438,7 +1517,7 @@ def tool_history_items(
                 {
                     "type": "function_call_output",
                     "call_id": call_id,
-                    "output": json.dumps(exchange["result"], ensure_ascii=False, sort_keys=True),
+                    "output": _result_json(exchange, by_document=by_document),
                 }
             )
             index += 1
@@ -1447,9 +1526,7 @@ def tool_history_items(
         while index < len(transcript) and (
             (other := links[index]) is not None and other.turn is link.turn
         ):
-            results[other.call_id] = json.dumps(
-                transcript[index]["result"], ensure_ascii=False, sort_keys=True
-            )
+            results[other.call_id] = _result_json(transcript[index], by_document=by_document)
             index += 1
         items.append(link.turn.with_results(results))
     return items
@@ -1486,7 +1563,7 @@ def build_section_messages(
         exchanges, then (when writing) the write-turn or final-turn message.
     """
     messages: list[Any] = build_section_prefix(seed)
-    messages.extend(tool_history_items(transcript, carried))
+    messages.extend(tool_history_items(transcript, carried, by_document=True))
     if streamed:
         messages.append({"role": "user", "content": SECTION_WRITE_TURN_MESSAGE})
     elif force_emit:

@@ -2,8 +2,7 @@
 
 One writer, one shared core, a preamble per output kind. The Evidence search
 report's assembled prompt is pinned byte for byte to its current version
-(``synthesise_section_v12``; it was ``v10`` before the split, and the words
-changed once since, in task 058).
+(``synthesise_section_v13``).
 """
 
 from __future__ import annotations
@@ -14,24 +13,22 @@ import pytest
 
 from policy_atlas.evidence_search.synthesis import section_prompt as sb
 
-# sha256 of SECTION_SYSTEM_PROMPT as pinned for synthesise_section_v12 (task 058,
-# 2026-11-05: the "How to work" bullet names write_section), with and without the
-# v8 priority block. Recorded from the live module, not retyped. The v10 values
-# (commit 91beec2a, before the split) were 87126525… and e38e6c1e….
-_V12_SHA256 = "0a1ea1045eba7aeb5057a10b3dd15c3f95f6145e90b8e37eb3da690cbf3beafb"
-_V12_WITH_PRIORITY_SHA256 = "ca63de3ab2c04ec5e44631aab3205b266ebcfa04b6a1709f4900188133911e41"
+# sha256 of SECTION_SYSTEM_PROMPT as pinned for synthesise_section_v13, with and
+# without the v8 priority block. Recorded from the live module, not retyped.
+_V13_SHA256 = "abb28829cf2cfd9b98937d0efa7dafb50d5792019414da7e43a4db10adab6738"
+_V13_WITH_PRIORITY_SHA256 = "3da6e717ceed56310378fa55db3e1817055380b5efc8ad9786d41964983ad478"
 
 
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def test_section_system_prompt_report_is_byte_identical_to_v12() -> None:
-    assert _sha(sb.SECTION_SYSTEM_PROMPT) == _V12_SHA256
-    assert _sha(sb._section_system_prompt({})) == _V12_SHA256
-    assert _sha(sb._section_system_prompt({"template": "report"})) == _V12_SHA256
+def test_section_system_prompt_report_is_byte_identical_to_v13() -> None:
+    assert _sha(sb.SECTION_SYSTEM_PROMPT) == _V13_SHA256
+    assert _sha(sb._section_system_prompt({})) == _V13_SHA256
+    assert _sha(sb._section_system_prompt({"template": "report"})) == _V13_SHA256
     assert _sha(sb._section_system_prompt({"priority_block_active": True})) == (
-        _V12_WITH_PRIORITY_SHA256
+        _V13_WITH_PRIORITY_SHA256
     )
 
 

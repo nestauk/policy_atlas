@@ -3066,3 +3066,103 @@ def test_normalise_query_cuts_at_120_characters() -> None:
 def test_normalise_query_non_string_is_empty() -> None:
     assert synthesis_tools.normalise_query(None) == ""
     assert synthesis_tools.normalise_query(["housing"]) == ""
+
+
+def _spread_scope(
+    conn: Connection,
+    chunks_per_doc: dict[str, int],
+    *,
+    chunk_chars: int = 40,
+    description: str | None = None,
+) -> _SeededScope:
+    """Documents with the given chunk counts; earlier chunks rank higher."""
+    docs: dict[str, dict[str, Any]] = {
+        name: {
+            "title": name.upper(),
+            "origin": "uploaded",
+            "primary_evidence_type": None,
+            "text_basis": "full_text",
+            "appraisal_tier": "3",
+            "tags": [],
+            "selected": False,
+            **({"description": description} if description else {}),
+        }
+        for name in chunks_per_doc
+    }
+    chunks: dict[str, dict[str, Any]] = {}
+    units: list[dict[str, Any]] = []
+    rank = 0
+    for name, count in chunks_per_doc.items():
+        for sequence in range(1, count + 1):
+            rank += 1
+            chunk_name = f"{name}-chunk-{sequence:02d}"
+            text = f"policy {chunk_name} " + "x" * max(0, chunk_chars - 30)
+            chunks[chunk_name] = {"content": text, "sequence": sequence, "tss_id": name}
+            units.append({
+                "unit_id": f"unit-{rank:03d}",
+                "chunk_id": chunk_name,
+                "tss_id": name,
+                "vector": _vector(1.0, rank / 100),
+                "text": "policy",
+            })
+    return _scope(conn, docs, chunks, units)
+
+
+def _spread_retriever(seeded: _SeededScope, *, spread: bool = True) -> ChunkRetriever:
+    return ChunkRetriever(
+        seeded.scope,
+        embedder=FakeEmbedder({"policy": _vector(1.0)}),
+        directive=SynthesisDirective(),
+        reranker=PassThroughChunkReranker(),
+        spread_documents=spread,
+    )
+
+
+def _docs_of(seeded: _SeededScope, results: Sequence[Mapping[str, Any]]) -> list[str]:
+    return [seeded.names[str(r["tss_id"])] for r in results if "content" in r]
+
+
+def test_report_retriever_takes_at_most_two_passages_per_document(conn: Connection) -> None:
+    seeded = _spread_scope(conn, {"doc-a": 9, "doc-b": 1, "doc-c": 1}, description="About it.")
+
+    spread = _spread_retriever(seeded).search("policy")
+    plain = _spread_retriever(seeded, spread=False).search("policy")
+
+    assert sorted(_docs_of(seeded, spread)) == ["doc-a", "doc-a", "doc-b", "doc-c"]
+    assert all(r["description"] == "About it." for r in spread)
+    assert _docs_of(seeded, plain) == ["doc-a"] * SYNTH_CHUNK_TOP_K
+    assert all("description" not in r for r in plain)
+
+
+def test_report_search_drops_passages_already_returned_before_the_cut(
+    conn: Connection,
+) -> None:
+    seeded = _spread_scope(conn, {f"doc-{i:02d}": 2 for i in range(6)})
+    tools = build_section_tools(
+        retriever=_spread_retriever(seeded),
+        findings_reader=None,
+        lookup_reader=lambda args: {"kind": args["kind"], "result": {}},
+    )
+
+    first = tools["search_chunks"]({"query": "policy"})["chunks"]
+    second = tools["search_chunks"]({"query": "policy"})["chunks"]
+
+    first_ids = {c["chunk_record_id"] for c in first}
+    assert len(first) == SYNTH_CHUNK_TOP_K
+    assert len(second) == 12 - SYNTH_CHUNK_TOP_K
+    assert all("content" in c for c in second)
+    assert first_ids.isdisjoint(c["chunk_record_id"] for c in second)
+
+
+def test_section_budget_lets_a_third_search_return_full_passages(conn: Connection) -> None:
+    seeded = _spread_scope(conn, {f"doc-{i:02d}": 2 for i in range(12)}, chunk_chars=1_500)
+    tools = build_section_tools(
+        retriever=_spread_retriever(seeded),
+        findings_reader=None,
+        lookup_reader=lambda args: {"kind": args["kind"], "result": {}},
+    )
+
+    results = [tools["search_chunks"]({"query": "policy"}) for _ in range(3)]
+
+    assert [sum("content" in c for c in r["chunks"]) for r in results] == [8, 8, 8]
+    assert not any(r["truncated"] for r in results)

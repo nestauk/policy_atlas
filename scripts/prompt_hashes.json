@@ -20,7 +20,7 @@
   "backend/src/policy_atlas/evidence_search/sourcing/search_queries_system_claude_v1.txt": "43cd60ef012e653f1ec299c5ce69fe1cfa0253b5659a877db9fbfe2dc5ebca08",
   "backend/src/policy_atlas/evidence_search/sourcing/search_queries_system_v3.txt": "c6e3206ca18f082f1ecfb5edd4df757661ef81194a7e66d66ec42bf482a0e49d",
   "backend/src/policy_atlas/evidence_search/synthesis/grounding_judge.py": "64f394d0e9b90c60e9d64ba6fa60fe4b0d7816bf8adf8a4ba7391dd9dc90dd21",
-  "backend/src/policy_atlas/evidence_search/synthesis/section_prompt.py": "3c2a0fc3b86ae9366e8f0ded470b6c7bfee1f929752fba3ed9bffc3930eeff33",
+  "backend/src/policy_atlas/evidence_search/synthesis/section_prompt.py": "e3a0b082d5577fb58eeff9191cc558097b4cad44f5d86f9dd2d6ede57d3b587f",
   "backend/src/policy_atlas/evidence_search/synthesis/summary_prompts.py": "74474ed58c6e51b01ea16bc67da19cf4f64d9dbfd6703f7506c53f3d1f9496e5",
   "backend/src/policy_atlas/evidence_search/synthesis/voice_prompt.py": "26f4dbac02d226616f3dfd1e8c341686c5dc6f5b7b6a3c7c26d7c30c9ba4f4e0",
   "backend/src/policy_atlas/options_scoping/assess/analyst_prompt.py": "4a05a23ef0dcefa84344c9bb4518d385c80e0452cfca4ee8a352443bb0c41b77",

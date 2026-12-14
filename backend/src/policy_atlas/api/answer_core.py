@@ -40,6 +40,7 @@ from policy_atlas.evidence_search.synthesis.section_prompt import (
     QUERY_FINDINGS_TOOL_SCHEMA,
 )
 from policy_atlas.evidence_search.synthesis.synthesis_tools import (
+    CHAT_CHUNK_CHAR_BUDGET,
     SECTION_TURN_CAP,
     CarriedHistory,
     ChunkRetriever,
@@ -521,6 +522,7 @@ def answer_over_scope(
         retriever=retriever,
         findings_reader=findings_reader,
         lookup_reader=lookup_reader,
+        char_budget=CHAT_CHUNK_CHAR_BUDGET,
     )
     messages = build_chat_messages(
         frame_text=frame.text,
