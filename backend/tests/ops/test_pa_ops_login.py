@@ -634,7 +634,7 @@ def test_pa_ops_can_resend_an_invitation(pa_ops_engine: Engine, engine: Engine) 
         )
     with cognito() as (client, stubber), pa_ops_engine.begin() as conn:
         expect_sub_lookup(stubber, sub=sub, status="FORCE_CHANGE_PASSWORD")
-        expect_resend(stubber, username=sub)
+        expect_resend(stubber, username=f"{sub}@example.test")
         sent = commands.resend_invitation(
             conn, client, pool_id=POOL_ID, sub=sub, now=datetime.now(UTC)
         )

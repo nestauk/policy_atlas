@@ -254,6 +254,8 @@ def expect_resend(stubber: Stubber, *, username: str) -> None:
     ``MessageAction: RESEND`` and ``DesiredDeliveryMediums: ["EMAIL"]`` are
     exact-matched, and so is the ABSENCE of ``UserAttributes`` and of any
     password parameter: a resend that re-created the account fails here.
+    ``username`` is the person's email: the real pool signs in by email and
+    refuses any other username on this call, which the stub cannot check.
     """
     stubber.add_response(
         "admin_create_user",
