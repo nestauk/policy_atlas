@@ -51,6 +51,15 @@ def test_step_lines_name_the_step_and_its_counts() -> None:
         done({"component": "screen_full", "screened": 38, "relevant": 30})
         == "Screening the full texts finished: 30 of 38 relevant."
     )
+    assert (
+        done({"component": "first_read", "read": 0, "already_read": 341})
+        == "Reading the documents finished: 341 read."
+    )
+    assert (
+        done({"component": "first_read", "read": 4, "already_read": 1})
+        == "Reading the documents finished: 5 read."
+    )
+    assert done({"component": "first_read", "read": 2}) == "Reading the documents finished: 2 read."
     assert done({"component": "not_a_stage"}) == "A step finished."
     assert (
         history.step_sentence("component.skipped", {"component": "select"})

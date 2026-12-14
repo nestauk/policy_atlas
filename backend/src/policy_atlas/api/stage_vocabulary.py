@@ -14,6 +14,7 @@ runtime, the stage loops and the model-call wrapper may all import it.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from policy_atlas.api.contract import STAGE_KEYS, StageKey
@@ -231,6 +232,8 @@ STAGE_COUNTS: dict[StageKey, tuple[tuple[str, str], ...]] = {
     "theme": (("themes", "themes"),),
     "shortlist": (("shortlisted", "shortlisted"),),
     "baseline_search_plan": (("queries", "searches"),),
+    # ``read`` on the row is :func:`displayed_counts`: this step's reads plus
+    # the ones stored while the full texts were collected (``already_read``).
     "first_read": (("read", "read"),),
     "measures_ledger": (("measures", "measures"),),
     "baseline_analysts": (("papers", "papers"),),
@@ -561,6 +564,42 @@ def stage_for_payload(payload: dict[str, Any]) -> StageKey | None:
     if registry_component == "screen_full":
         return None
     return STAGE_BY_REGISTRY.get(registry_component)
+
+
+def _count_int(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return int(value)
+
+
+def displayed_counts(stage: StageKey, summary: Mapping[str, Any]) -> list[tuple[int, str]]:
+    """The counts a finished stage shows, in table order.
+
+    ``first_read`` stores ``read`` (what this step read) and ``already_read``
+    (read while the full texts were collected). The row shows their sum, so
+    documents read during collection still count as read.
+
+    Args:
+        stage: A public stage key.
+        summary: The stage's summary. Nested values are ignored.
+
+    Returns:
+        ``(value, noun)`` pairs. A count the summary does not carry is left
+        out. Zero is shown when the figures are present and add to zero.
+    """
+    shown: list[tuple[int, str]] = []
+    for key, noun in STAGE_COUNTS.get(stage, ()):
+        if stage == "first_read" and key == "read":
+            fresh = _count_int(summary.get("read"))
+            earlier = _count_int(summary.get("already_read"))
+            if fresh is None and earlier is None:
+                continue
+            shown.append(((fresh or 0) + (earlier or 0), noun))
+            continue
+        value = _count_int(summary.get(key))
+        if value is not None:
+            shown.append((value, noun))
+    return shown
 
 
 def presentation(stage: StageKey) -> tuple[str, str]:

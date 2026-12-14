@@ -454,6 +454,33 @@ async def _caught_up(stream: _SseStream) -> None:
     await stream.collect_until(lambda item: item.comment == "replay.done")
 
 
+def test_reading_the_documents_counts_reads_done_while_collecting() -> None:
+    """Documents read during collection count on the reading row."""
+    frames = sse._frames_for_row(
+        cast(Connection, None),
+        task_id=uuid.uuid4(),
+        row={
+            "event_type": "component.completed",
+            "run_id": uuid.uuid4(),
+            "sequence": 4,
+            "occurred_at": datetime.now(UTC),
+            "payload": {
+                "component": "first_read",
+                "registry_component": "first_read",
+                "documents": 341,
+                "read": 0,
+                "already_read": 341,
+                "failed": 0,
+                "wall_clock_s": 0.12,
+            },
+        },
+        all_events=[],
+    )
+    assert len(frames) == 1
+    assert frames[0]["counts"] == [{"value": 341, "noun": "read"}]
+    assert frames[0]["seconds"] == 0.12
+
+
 def test_stage_completed_summary_flattens_nested_round_index() -> None:
     """Search-loop round_index is nested; the public summary must surface it."""
     summary = _summary(
