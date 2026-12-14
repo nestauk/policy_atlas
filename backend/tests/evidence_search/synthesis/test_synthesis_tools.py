@@ -3122,16 +3122,63 @@ def _docs_of(seeded: _SeededScope, results: Sequence[Mapping[str, Any]]) -> list
     return [seeded.names[str(r["tss_id"])] for r in results if "content" in r]
 
 
-def test_report_retriever_takes_at_most_two_passages_per_document(conn: Connection) -> None:
-    seeded = _spread_scope(conn, {"doc-a": 9, "doc-b": 1, "doc-c": 1}, description="About it.")
+def test_report_retriever_spreads_passages_before_filling_from_one_document(
+    conn: Connection,
+) -> None:
+    seeded = _spread_scope(conn, {"doc-a": 9, "doc-b": 1, "doc-c": 1})
 
     spread = _spread_retriever(seeded).search("policy")
+
+    # Two from the top document, then the others, then the rest from the top one.
+    assert _docs_of(seeded, spread) == ["doc-a", "doc-a", "doc-b", "doc-c"] + ["doc-a"] * 4
+
+
+def test_chat_retriever_keeps_the_plain_cut_to_eight(conn: Connection) -> None:
+    seeded = _spread_scope(conn, {"doc-a": 9, "doc-b": 1, "doc-c": 1})
+
     plain = _spread_retriever(seeded, spread=False).search("policy")
 
-    assert sorted(_docs_of(seeded, spread)) == ["doc-a", "doc-a", "doc-b", "doc-c"]
-    assert all(r["description"] == "About it." for r in spread)
     assert _docs_of(seeded, plain) == ["doc-a"] * SYNTH_CHUNK_TOP_K
     assert all("description" not in r for r in plain)
+
+
+def test_report_retriever_returns_a_full_result_from_a_single_document(
+    conn: Connection,
+) -> None:
+    seeded = _spread_scope(conn, {"doc-a": 9})
+
+    assert _docs_of(seeded, _spread_retriever(seeded).search("policy")) == (
+        ["doc-a"] * SYNTH_CHUNK_TOP_K
+    )
+
+
+def test_report_search_with_a_document_filter_returns_a_full_result(
+    conn: Connection,
+) -> None:
+    seeded = _spread_scope(conn, {"doc-a": 9, "doc-b": 3})
+    tools = build_section_tools(
+        retriever=_spread_retriever(seeded),
+        findings_reader=None,
+        lookup_reader=lambda args: {"kind": args["kind"], "result": {}},
+    )
+
+    result = tools["search_chunks"]({"query": "policy", "doc_ids": [seeded.ids["doc-a"]]})
+
+    assert _docs_of(seeded, result["chunks"]) == ["doc-a"] * SYNTH_CHUNK_TOP_K
+
+
+def test_report_passages_carry_the_first_sentence_of_the_stored_abstract(
+    conn: Connection,
+) -> None:
+    task_id, _run_id = seed_task_and_run(conn)
+    _snapshot_id, tss_id = seed_source(
+        conn, task_id, {"abstract": "Abstract. Speed limits cut injuries. More detail."}
+    )
+    seeded = _spread_scope(conn, {str(tss_id): 1})
+
+    [passage] = _spread_retriever(seeded).search("policy")
+
+    assert passage["description"] == "Speed limits cut injuries."
 
 
 def test_report_search_drops_passages_already_returned_before_the_cut(
@@ -3147,11 +3194,16 @@ def test_report_search_drops_passages_already_returned_before_the_cut(
     first = tools["search_chunks"]({"query": "policy"})["chunks"]
     second = tools["search_chunks"]({"query": "policy"})["chunks"]
 
+    third = tools["search_chunks"]({"query": "policy"})
+
     first_ids = {c["chunk_record_id"] for c in first}
     assert len(first) == SYNTH_CHUNK_TOP_K
     assert len(second) == 12 - SYNTH_CHUNK_TOP_K
     assert all("content" in c for c in second)
     assert first_ids.isdisjoint(c["chunk_record_id"] for c in second)
+    # Nothing new is told apart from nothing found.
+    assert third["chunks"] == []
+    assert third["already_returned"] == 12
 
 
 def test_section_budget_lets_a_third_search_return_full_passages(conn: Connection) -> None:

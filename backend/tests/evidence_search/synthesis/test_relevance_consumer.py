@@ -59,8 +59,7 @@ def _seed() -> dict[str, Any]:
 # --- 1. Version + conditional block ------------------------------------------
 
 
-def test_section_prompt_version_is_v11() -> None:
-    # v11 (task 056 D8/D10/X3): request-shape bump; the prompt text is unchanged.
+def test_section_prompt_version_names_the_current_section_prompt() -> None:
     assert SECTION_PROMPT_VERSION == "synthesise_section_v13"
 
 

@@ -15,8 +15,8 @@ from policy_atlas.evidence_search.synthesis import section_prompt as sb
 
 # sha256 of SECTION_SYSTEM_PROMPT as pinned for synthesise_section_v13, with and
 # without the v8 priority block. Recorded from the live module, not retyped.
-_V13_SHA256 = "abb28829cf2cfd9b98937d0efa7dafb50d5792019414da7e43a4db10adab6738"
-_V13_WITH_PRIORITY_SHA256 = "3da6e717ceed56310378fa55db3e1817055380b5efc8ad9786d41964983ad478"
+_V13_SHA256 = "ab020989f5fae2d06af3c618c8f70f0065c6475718d04affc868a020430fd78a"
+_V13_WITH_PRIORITY_SHA256 = "47a594b03623be65f41c8ef79bae7aa1030d97c17a7a4ef4167f9ecf3c75ceff"
 
 
 def _sha(text: str) -> str:
