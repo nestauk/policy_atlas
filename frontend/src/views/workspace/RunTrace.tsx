@@ -229,7 +229,11 @@ function SpineRow({
   } else {
     const counts =
       row.state === "failed" ? ["Stopped"] : row.state === "skipped" ? ["Skipped"] : progress ? [] : rowCounts(row);
-    const metaParts = [...counts, ...(seconds === null ? [] : [formatElapsed(seconds)])];
+    // A finished step under half a second has no clock. Rounding that to
+    // "0 s" reads as if the step did nothing.
+    const clock =
+      seconds === null || (!progress && Math.round(seconds) <= 0) ? null : formatElapsed(seconds);
+    const metaParts = [...counts, ...(clock === null ? [] : [clock])];
     const meta = metaParts.length === 0 ? null : metaParts.join(SEP);
     const section = progress && !stalled ? tick?.section?.trim() : undefined;
     const activity = progress ? (stalled ? STALLED_LINE : tick?.activity.trim()) : undefined;

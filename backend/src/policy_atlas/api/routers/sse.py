@@ -84,13 +84,13 @@ from policy_atlas.api.routers.access import (
 )
 from policy_atlas.api.routers.task_agent import plan_slot
 from policy_atlas.api.settings import Settings
+from policy_atlas.api.stage_vocabulary import (
+    STAGE_PRESENTATION as _STAGE_PRESENTATION,
+)
 
 # Shared with the check-in read model — one vocabulary, one leak surface.
 from policy_atlas.api.stage_vocabulary import (
-    STAGE_COUNTS,
-)
-from policy_atlas.api.stage_vocabulary import (
-    STAGE_PRESENTATION as _STAGE_PRESENTATION,
+    displayed_counts,
 )
 from policy_atlas.api.stage_vocabulary import (
     presentation as _presentation,
@@ -521,9 +521,8 @@ def _frames_for_row(
                 summary=summary,
                 seconds=_seconds(conn, task_id=task_id, row=row, payload=payload),
                 counts=[
-                    StageCount(value=int(summary[key]), noun=noun)
-                    for key, noun in STAGE_COUNTS.get(stage, ())
-                    if isinstance(summary.get(key), int | float)
+                    StageCount(value=value, noun=noun)
+                    for value, noun in displayed_counts(stage, summary)
                 ],
                 capability_run_id=stage_walk,
                 **persisted,

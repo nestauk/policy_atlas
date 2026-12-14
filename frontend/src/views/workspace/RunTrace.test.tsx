@@ -266,6 +266,25 @@ describe("RunTrace — live", () => {
     );
   });
 
+  it("counts documents read during collection and leaves off a zero clock", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    render(
+      trace({
+        stages: [
+          entry({
+            stage: "first_read",
+            label: "Reading the documents",
+            status: "completed",
+            seconds: 0.12,
+            counts: [{ value: 341, noun: "read" }],
+          }),
+        ],
+        liveness: {},
+      }),
+    );
+    expect(flat(rowOf("Reading the documents").textContent)).toBe("Reading the documents, done341 read");
+  });
+
   it("reads Writing's section above the action line in its row, and in the screen reader's words", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
     render(
