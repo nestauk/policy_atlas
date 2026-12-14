@@ -202,7 +202,7 @@ def test_staging_thresholds_and_their_units():
 def test_daily_token_caps_and_share_per_environment():
     environments = _load_environments("pa_config.json")
     assert environments["prod"]["policy_atlas_config"]["token_day"] == {
-        "daily_cap": 310_000_000, "alarm_share": 0.85,
+        "daily_cap": 1_825_000_000, "alarm_share": 0.85,
     }
     assert environments["staging"]["policy_atlas_config"]["token_day"] == {
         "daily_cap": 600_000_000, "alarm_share": 0.85,

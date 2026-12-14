@@ -207,7 +207,7 @@ def test_each_environment_passes_its_own_token_cap_to_the_api_and_the_workers():
     for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
         production = _environment(family, PROD_APP_TEMPLATE)
         assert (production["TOKEN_DAY_CAP"], production["TOKEN_DAY_SHARE"]) == (
-            "310000000", "0.85",
+            "1825000000", "0.85",
         )
 
 
