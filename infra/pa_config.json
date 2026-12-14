@@ -181,7 +181,7 @@
                 "function_errors": 5,
                 "function_throttles": 10
             },
-            "token_day": {"daily_cap": 310000000, "alarm_share": 0.85},
+            "token_day": {"daily_cap": 1825000000, "alarm_share": 0.85},
             "tracing": {"enabled": true, "model_io": true},
             "ops": {
                 "subdomain": "ops",
