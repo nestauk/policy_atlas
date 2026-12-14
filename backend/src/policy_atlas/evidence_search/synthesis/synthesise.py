@@ -5702,6 +5702,7 @@ def _write_report(
                 directive=directive,
                 reranker=reranker,
                 selection_reference_resolved=refs.selection_run_id is not None,
+                spread_documents=True,
             )
 
         selected_tss_ids_str = {str(item) for item in selected_tss_ids}

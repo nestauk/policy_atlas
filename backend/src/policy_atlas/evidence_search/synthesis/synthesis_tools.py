@@ -25,7 +25,7 @@ import math
 import re
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -103,7 +103,16 @@ SECTION_TURN_CAP = 6
 # retrieval/transcript envelope (turn_cap bounds turns, not work per turn).
 READ_CALLS_PER_TURN_CAP = 6
 SYNTH_CHUNK_TOP_K = 8
-SYNTH_CHUNK_CHAR_BUDGET = 24_000
+# Characters of passage text one report section may read, over all its searches.
+# Sized so each of the writer's usual three to four searches gets a full result.
+SYNTH_CHUNK_CHAR_BUDGET = 72_000
+# The same budget for a chat answer, which reads through the same tools.
+CHAT_CHUNK_CHAR_BUDGET = 24_000
+# For the report writer: at most this many passages of one document per search,
+# so one search's passages span more documents.
+PASSAGES_PER_DOCUMENT_CAP = 2
+# A document's description: the first sentence of its stored abstract, cut to this.
+DOCUMENT_DESCRIPTION_MAX_CHARS = 240
 # Top-N per relevance leg BEFORE fusion: priors/boosts/the
 # reranker operate on this bounded candidate set; "zero-relevance never
 # surfaced by boost alone" is defined as not-in-either-leg's-pool → not a
@@ -204,6 +213,8 @@ class ChunkSearchResult(TypedDict):
     appraisal_label: NotRequired[str]
     venue: NotRequired[str]
     cited_by: NotRequired[Any]
+    # The report writer's retriever only: the first sentence of the abstract.
+    description: NotRequired[str]
     window_start: NotRequired[int]
     window_end: NotRequired[int]
 
@@ -1237,6 +1248,22 @@ def _doc_record(row: Any, selected_tss_ids: set[uuid.UUID]) -> dict[str, Any]:
     return doc
 
 
+def _first_sentence(text: Any) -> str | None:
+    """The first sentence of ``text``, cut to :data:`DOCUMENT_DESCRIPTION_MAX_CHARS`."""
+    if not isinstance(text, str):
+        return None
+    flat = re.sub(r"\s+", " ", text).strip()
+    # A leading heading such as "Abstract." is not the first sentence.
+    flat = re.sub(r"^(abstract|summary|background)\s*[.:]\s*", "", flat, flags=re.IGNORECASE)
+    if not flat:
+        return None
+    match = re.match(r"(.+?[.!?])(\s|$)", flat)
+    sentence = match.group(1) if match else flat
+    if len(sentence) <= DOCUMENT_DESCRIPTION_MAX_CHARS:
+        return sentence
+    return sentence[: DOCUMENT_DESCRIPTION_MAX_CHARS - 1].rstrip() + "…"
+
+
 def chunk_text_basis_case(
     chunk_snapshot_id_col: ColumnElement[uuid.UUID],
     envelope_snapshot_id_col: ColumnElement[uuid.UUID],
@@ -1807,6 +1834,12 @@ class ChunkRetriever:
         reranker: Reranker seam applied after fusion and soft priors.
         selection_reference_resolved: Whether a selection run was referenced,
             which switches the screen-confidence factor off.
+        spread_documents: The report writer's retrieval: before the cut to
+            :data:`SYNTH_CHUNK_TOP_K`, drop the chunks the caller says it has
+            already been given, chunks whose text repeats a kept one, and any
+            chunk past :data:`PASSAGES_PER_DOCUMENT_CAP` of one document, so the
+            freed places go to other documents; and give each chunk its
+            document's description. Off (chat) keeps the plain cut.
     """
 
     def __init__(
@@ -1817,8 +1850,14 @@ class ChunkRetriever:
         directive: SynthesisDirective,
         reranker: ChunkRerankerBackend,
         selection_reference_resolved: bool = False,
+        spread_documents: bool = False,
     ) -> None:
         self._scope = scope
+        self._spread_documents = spread_documents
+        # Descriptions of the documents this retriever has returned, read on first return.
+        self._descriptions: dict[str, str | None] = {}
+        #: Matching chunks the last search left out because the caller already had them.
+        self.last_excluded_count = 0
         self._embedder = embedder
         self._directive = directive
         self._reranker = reranker
@@ -1833,13 +1872,19 @@ class ChunkRetriever:
         self._refresh_boost_matches()
 
     def search(
-        self, query: str, *, filters: _ChunkScopeFilters | None = None
+        self,
+        query: str,
+        *,
+        filters: _ChunkScopeFilters | None = None,
+        exclude: Collection[str] = (),
     ) -> list[ChunkSearchResult]:
         """Search the scope's chunks with hybrid content relevance and soft priors.
 
         Args:
             query: Content query supplied by the section loop.
             filters: Optional validated scope filters applied before ranking.
+            exclude: Chunk ids the caller already has; left out before the cut
+                when the retriever spreads documents, ignored otherwise.
 
         Returns:
             Ranked chunk records capped to :data:`SYNTH_CHUNK_TOP_K`.
@@ -1889,12 +1934,48 @@ class ChunkRetriever:
         sanitized = [
             candidate for candidate in reranked if candidate["chunk_record_id"] in allowed_ids
         ]
-        returned = sanitized[:SYNTH_CHUNK_TOP_K]
+        if self._spread_documents:
+            returned = _spread_across_documents(sanitized, exclude=exclude)
+            self.last_excluded_count = sum(
+                1 for candidate in sanitized if candidate["chunk_record_id"] in exclude
+            )
+            self._describe(returned)
+        else:
+            returned = sanitized[:SYNTH_CHUNK_TOP_K]
         # Provenance records the prior factors of the returned chunks only.
         for candidate in returned:
             chunk_id = candidate["chunk_record_id"]
             self._soft_prior_factors[chunk_id] = factors_by_chunk[chunk_id]
         return returned
+
+    def _describe(self, returned: Sequence[ChunkSearchResult]) -> None:
+        """Give each returned chunk its document's description, read once per document."""
+        unread = sorted({c["tss_id"] for c in returned} - set(self._descriptions))
+        if unread:
+            with self._scope.connect() as conn:
+                rows = conn.execute(
+                    sa_select(
+                        task_source_snapshot.c.task_source_snapshot_id,
+                        source_snapshot.c.metadata["abstract"].astext,
+                    )
+                    .join(
+                        source_snapshot,
+                        source_snapshot.c.source_snapshot_id
+                        == task_source_snapshot.c.source_snapshot_id,
+                    )
+                    .where(
+                        task_source_snapshot.c.task_source_snapshot_id.in_(
+                            [uuid.UUID(tss_id) for tss_id in unread]
+                        )
+                    )
+                ).fetchall()
+            found = {str(row[0]): _first_sentence(row[1]) for row in rows}
+            for tss_id in unread:
+                self._descriptions[tss_id] = found.get(tss_id)
+        for candidate in returned:
+            description = self._descriptions.get(candidate["tss_id"])
+            if description:
+                candidate["description"] = description
 
     def provenance(self) -> dict[str, Any]:
         """Return retrieval provenance for roll-up recording."""
@@ -2156,6 +2237,47 @@ class ChunkRetriever:
         self._unmatched_boosts = unmatched_result
 
 
+def _spread_across_documents(
+    ranked: Sequence[ChunkSearchResult], *, exclude: Collection[str]
+) -> list[ChunkSearchResult]:
+    """Cut a ranked list to :data:`SYNTH_CHUNK_TOP_K`, spread over documents.
+
+    Keeps rank order. Skips chunks in ``exclude`` and chunks whose
+    whitespace-folded text repeats one already kept. Chunks past
+    :data:`PASSAGES_PER_DOCUMENT_CAP` of one document wait, and fill any places
+    still free at the end in rank order, so a search never returns fewer chunks
+    than the plain cut would (a one-document corpus, a ``doc_ids`` filter).
+    """
+    kept: list[ChunkSearchResult] = []
+    waiting: list[ChunkSearchResult] = []
+    per_document: dict[str, int] = {}
+    seen_texts: set[str] = set()
+
+    def keep(candidate: ChunkSearchResult) -> None:
+        text = " ".join(candidate["content"].split()).casefold()
+        if text not in seen_texts:
+            seen_texts.add(text)
+            kept.append(candidate)
+
+    for candidate in ranked:
+        if len(kept) == SYNTH_CHUNK_TOP_K:
+            break
+        if candidate["chunk_record_id"] in exclude:
+            continue
+        if per_document.get(candidate["tss_id"], 0) >= PASSAGES_PER_DOCUMENT_CAP:
+            waiting.append(candidate)
+            continue
+        before = len(kept)
+        keep(candidate)
+        if len(kept) > before:
+            per_document[candidate["tss_id"]] = per_document.get(candidate["tss_id"], 0) + 1
+    for candidate in waiting:
+        if len(kept) == SYNTH_CHUNK_TOP_K:
+            break
+        keep(candidate)
+    return kept
+
+
 def build_section_tools(
     *,
     retriever: ChunkRetriever | None,
@@ -2202,7 +2324,7 @@ def build_section_tools(
                 retriever=retriever,
                 group_doc_ids_by_group_id=group_doc_ids_by_group_id,
             )
-            chunks = retriever.search(query, filters=filters)
+            chunks = retriever.search(query, filters=filters, exclude=returned_chunk_ids)
             remaining = char_budget - used_chars
             kept: list[dict[str, Any]] = []
             truncated = False
@@ -2235,7 +2357,12 @@ def build_section_tools(
                 remaining -= content_len
             if len(kept) < len(chunks):
                 truncated = True
-            return {"chunks": kept, "truncated": truncated}
+            result: dict[str, Any] = {"chunks": kept, "truncated": truncated}
+            left_out = getattr(retriever, "last_excluded_count", 0)
+            if left_out and len(kept) < SYNTH_CHUNK_TOP_K:
+                # "Nothing new" must not read as "nothing found".
+                result["already_returned"] = left_out
+            return result
 
         tools["search_chunks"] = search_chunks
 

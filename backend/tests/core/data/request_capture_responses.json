@@ -2049,11 +2049,11 @@
     "reasoning.encrypted_content"
    ],
    "input": [
-    "system:a6fd86b9125e372f",
+    "system:b4014353226f2aaa",
     "user:19b571753975d858",
     "user:ff3bc79e441f00a2",
     "function_call:bd879f29977c5b96",
-    "function_call_output:a6e5d32c9064da31",
+    "function_call_output:e4fdbfbeb4519cfb",
     "function_call:56b15d8fdc960399",
     "function_call_output:0620bad7e7441d50",
     "user:3be7d06fe44dcbde"
@@ -2067,7 +2067,7 @@
    "stream": true,
    "tool_choice": "none",
    "tools": {
-    "search_chunks": "64c4932c2a282834",
+    "search_chunks": "69444859a50e3d89",
     "query_findings": "befa017629d5ba10",
     "lookup": "ad60411b8f938ad9",
     "emit_section": "223d1fde258047f6",
@@ -2091,7 +2091,7 @@
     "reasoning.encrypted_content"
    ],
    "input": [
-    "system:a6fd86b9125e372f",
+    "system:b4014353226f2aaa",
     "user:19b571753975d858",
     "user:ff3bc79e441f00a2"
    ],
@@ -2125,7 +2125,7 @@
     "type": "allowed_tools"
    },
    "tools": {
-    "search_chunks": "64c4932c2a282834",
+    "search_chunks": "69444859a50e3d89",
     "query_findings": "befa017629d5ba10",
     "lookup": "ad60411b8f938ad9",
     "emit_section": "223d1fde258047f6",
@@ -2149,11 +2149,11 @@
     "reasoning.encrypted_content"
    ],
    "input": [
-    "system:a6fd86b9125e372f",
+    "system:b4014353226f2aaa",
     "user:19b571753975d858",
     "user:ff3bc79e441f00a2",
     "function_call:bd879f29977c5b96",
-    "function_call_output:a6e5d32c9064da31",
+    "function_call_output:e4fdbfbeb4519cfb",
     "function_call:56b15d8fdc960399",
     "function_call_output:0620bad7e7441d50",
     "user:7b07b5e51024da19"
@@ -2170,7 +2170,7 @@
     "type": "function"
    },
    "tools": {
-    "search_chunks": "64c4932c2a282834",
+    "search_chunks": "69444859a50e3d89",
     "query_findings": "befa017629d5ba10",
     "lookup": "ad60411b8f938ad9",
     "emit_section": "223d1fde258047f6",
@@ -2194,11 +2194,11 @@
     "reasoning.encrypted_content"
    ],
    "input": [
-    "system:a6fd86b9125e372f",
+    "system:b4014353226f2aaa",
     "user:19b571753975d858",
     "user:ff3bc79e441f00a2",
     "function_call:bd879f29977c5b96",
-    "function_call_output:a6e5d32c9064da31",
+    "function_call_output:e4fdbfbeb4519cfb",
     "function_call:56b15d8fdc960399",
     "function_call_output:0620bad7e7441d50"
    ],
@@ -2232,7 +2232,7 @@
     "type": "allowed_tools"
    },
    "tools": {
-    "search_chunks": "64c4932c2a282834",
+    "search_chunks": "69444859a50e3d89",
     "query_findings": "befa017629d5ba10",
     "lookup": "ad60411b8f938ad9",
     "emit_section": "223d1fde258047f6",
@@ -2256,7 +2256,7 @@
     "reasoning.encrypted_content"
    ],
    "input": [
-    "system:a6fd86b9125e372f",
+    "system:b4014353226f2aaa",
     "user:19b571753975d858",
     "user:ff3bc79e441f00a2",
     "user:226ea53713aa0743"
@@ -2273,7 +2273,7 @@
     "type": "function"
    },
    "tools": {
-    "search_chunks": "64c4932c2a282834",
+    "search_chunks": "69444859a50e3d89",
     "query_findings": "befa017629d5ba10",
     "lookup": "ad60411b8f938ad9",
     "emit_section": "223d1fde258047f6",
