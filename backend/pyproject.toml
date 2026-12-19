@@ -70,6 +70,10 @@ dependencies = [
     # group because the image leaves the `ops` group out (review finding 2); Linux
     # only, the platform the image is built for (it has no macOS build to install).
     "awslambdaric>=3,<4; sys_platform == 'linux'",
+    # Task 075 Labs (owner-approved dependency): the Model Context Protocol SDK for
+    # the local-only /mcp endpoint (POLICY_ATLAS_LABS_MCP=1). Exact pin: the
+    # prototype was proven on 2.4.0 and the 2.x API is still moving.
+    "mcp==2.4.0",
 ]
 
 [build-system]

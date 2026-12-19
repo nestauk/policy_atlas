@@ -370,6 +370,10 @@ STEP_VERBS: dict[str, str] = {
     "toc_sense_check": "Checking the plan",
     "toc_import": "Reading your diagram",
     "toc_verdict": "Weighing the whole theory",
+    "labs_agent": "Answering your message",
+    "labs_claims": "Finding the claims",
+    "labs_claim_check": "Checking the claims",
+    "labs_vfm_draft": "Drafting the value model",
 }
 
 #: Activity-line templates. The loops format these with their

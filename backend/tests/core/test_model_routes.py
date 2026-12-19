@@ -124,6 +124,10 @@ STEP_TIER_AND_EFFORT: dict[str, tuple[str, str]] = {
     "toc_sense_check": ("standard", "none"),
     "toc_import": ("frontier", "medium"),
     "toc_verdict": ("frontier", "medium"),
+    "labs_agent": ("standard", "none"),
+    "labs_claims": ("standard", "none"),
+    "labs_claim_check": ("fast", "medium"),
+    "labs_vfm_draft": ("frontier", "medium"),
 }
 
 # Which model each tier names after the switch, per route (gpt-6 family, D2).
@@ -187,6 +191,10 @@ STEP_TIMEOUT_S: dict[str, float] = {
         "toc_import": 90.0,
         "toc_verdict": 45.0,
     },
+    "labs_agent": 120.0,
+    "labs_claims": 60.0,
+    "labs_claim_check": 30.0,
+    "labs_vfm_draft": 90.0,
     "task_agent_toc": 180.0,
     "task_title": 20.0,
     "shortlist_note": 30.0,
@@ -232,7 +240,7 @@ def test_every_step_resolves_todays_model_and_effort_on_every_route(name: str) -
     route = load_route(ROUTE_FILE, name, {})
     assert set(route.steps) == set(STEP_TIER_AND_EFFORT)
     # task 058 adds synthesise_section_emit, task_title, chat_title and shortlist_note
-    assert len(route.steps) == 97
+    assert len(route.steps) == 101
     for step, (tier, effort) in STEP_TIER_AND_EFFORT.items():
         assert route.model_for(step) == TIER_MODELS[name][tier], step
         if name == "bedrock" and step == "judge_grounding":

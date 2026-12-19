@@ -255,6 +255,13 @@ SITES: tuple[Site, ...] = (
     Site("toc:report", "toc_report", 300, TOC),
     # the ToC profile runs on the same OpenAITaskAgentBackend client (runtime/task_agent.py)
     Site("task_agent_toc:turn", "task_agent_toc", 180, TASK_AGENT_TOC),
+    # Labs: a value model drafted from a theory of change (labs/vfm/draft.py)
+    Site("labs:vfm_draft", "labs_vfm_draft", 90, "labs/vfm/draft.py"),
+    # Labs: the Policy Agent's tool turns (labs/agent/loop.py)
+    Site("labs:agent", "labs_agent", 120, "labs/agent/loop.py"),
+    # Labs: critical review, claims then one check per claim (labs/review/ops.py)
+    Site("labs:claims", "labs_claims", 60, "labs/review/ops.py"),
+    Site("labs:claim_check", "labs_claim_check", 30, "labs/review/ops.py"),
 )
 
 

@@ -395,6 +395,10 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         *routers,
     ):
         app.include_router(router)
+    if app_settings.labs_enabled and app_settings.labs_mcp_enabled:
+        from policy_atlas.labs.mcp_server import mount_mcp
+
+        mount_mcp(app)
     return app
 
 

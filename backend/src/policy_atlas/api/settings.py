@@ -79,6 +79,9 @@ class Settings:
         labs_enabled: Whether the Labs tab and its routes are on
             (``POLICY_ATLAS_LABS=1``; off by default). Off, every Labs route
             answers 404.
+        labs_mcp_enabled: Whether the local-only Model Context Protocol endpoint
+            ``/mcp`` is mounted (``POLICY_ATLAS_LABS_MCP=1``; off by default; needs
+            ``labs_enabled`` too).
     """
 
     oidc_issuer: str
@@ -110,6 +113,7 @@ class Settings:
     public_api_url: str | None = None
     announcement_image_bucket: str | None = None
     labs_enabled: bool = False
+    labs_mcp_enabled: bool = False
 
 
 def load_settings() -> Settings:
@@ -179,6 +183,7 @@ def load_settings() -> Settings:
         public_api_url=_url("PUBLIC_API_URL"),
         announcement_image_bucket=_optional("ANNOUNCEMENT_IMAGE_BUCKET"),
         labs_enabled=_optional("POLICY_ATLAS_LABS") == "1",
+        labs_mcp_enabled=_optional("POLICY_ATLAS_LABS_MCP") == "1",
     )
 
 

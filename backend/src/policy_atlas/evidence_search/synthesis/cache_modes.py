@@ -128,6 +128,10 @@ CACHE_MODES: dict[str, PromptCache] = {
     "toc_sense_check": "breakpoint",
     "toc_import": "breakpoint",
     "toc_verdict": "breakpoint",
+    "labs_vfm_draft": "breakpoint",
+    "labs_agent": "auto",
+    "labs_claims": "breakpoint",
+    "labs_claim_check": "breakpoint",
 }
 
 
