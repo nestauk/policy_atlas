@@ -1,0 +1,335 @@
+{
+  "id": "a_oral_language",
+  "title": "Oral language programme in reception",
+  "plain": "Reception staff run short small-group talk sessions (like NELI, the Nuffield Early Language Intervention) for 4 and 5 year olds who are behind in language.",
+  "toc_ref": {
+    "task_id": "demo",
+    "revision": 1
+  },
+  "toc": {
+    "boxes": [
+      {
+        "id": "funding",
+        "layer": "input",
+        "text": "Funding, materials and staff training"
+      },
+      {
+        "id": "eligible",
+        "layer": "input",
+        "text": "Children starting reception behind in language"
+      },
+      {
+        "id": "reached",
+        "layer": "output",
+        "text": "Children who get the programme as designed"
+      },
+      {
+        "id": "gain",
+        "layer": "outcome_short",
+        "text": "Language gain"
+      },
+      {
+        "id": "expected",
+        "layer": "outcome_long",
+        "text": "Extra children at the expected level at age 5"
+      },
+      {
+        "id": "value",
+        "layer": "impact",
+        "text": "Lifetime value of a better start"
+      }
+    ],
+    "links": [
+      {
+        "id": "l_signup",
+        "from": "funding",
+        "to": "reached",
+        "text": "schools sign up and train staff"
+      },
+      {
+        "id": "l_select",
+        "from": "eligible",
+        "to": "reached",
+        "text": "staff screen and pick children"
+      },
+      {
+        "id": "l_sessions",
+        "from": "reached",
+        "to": "gain",
+        "text": "sessions build vocabulary and storytelling"
+      },
+      {
+        "id": "l_threshold",
+        "from": "gain",
+        "to": "expected",
+        "text": "a bigger gain lifts more children over the line"
+      },
+      {
+        "id": "l_value",
+        "from": "expected",
+        "to": "value",
+        "text": "better start carries into school and work"
+      }
+    ]
+  },
+  "channel": {
+    "id": "children_behind_in_language",
+    "base": 105536,
+    "basis": "576,700 children assessed x (1 - 81.7% at the expected level in communication and language), 2025/26"
+  },
+  "parameters": [
+    {
+      "id": "cohort",
+      "label": "Children in a year group",
+      "value": 576700,
+      "low": 560000,
+      "high": 589500,
+      "unit": "children",
+      "kind": "scale",
+      "evidence": "sourced",
+      "source": {
+        "title": "Early years foundation stage profile results 2025/26 (Department for Education)",
+        "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+        "quote": "For context, 576,700 children were assessed under the EYFS profile in 2025/26, down from 589,500 in 2024/25 and continuing the gradual decrease from 622,600 in 2021/22."
+      },
+      "assumption": null,
+      "toc": {
+        "box": "eligible"
+      }
+    },
+    {
+      "id": "share_expected_language",
+      "label": "Share of children at the expected level in communication and language at age 5",
+      "value": 0.817,
+      "low": 0.793,
+      "high": 0.83,
+      "unit": "share",
+      "kind": "scale",
+      "evidence": "sourced",
+      "source": {
+        "title": "Early years foundation stage profile results 2025/26, Figure 3 (columns 2021/22 to 2025/26; the last is 2025/26)",
+        "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+        "quote": "Communication and language All early learning goals 79.5% 79.7% 79.3% 79.5% 81.7%"
+      },
+      "assumption": null,
+      "toc": {
+        "box": "eligible"
+      }
+    },
+    {
+      "id": "school_take_up",
+      "label": "Share of schools that take part",
+      "value": 0.6,
+      "low": 0.4,
+      "high": 0.8,
+      "unit": "share",
+      "kind": "delivery",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Illustrative number for the prototype, not checked",
+      "toc": {
+        "link": "l_signup"
+      }
+    },
+    {
+      "id": "fidelity",
+      "label": "Share of sessions delivered as designed",
+      "value": 0.8,
+      "low": 0.6,
+      "high": 0.95,
+      "unit": "share",
+      "kind": "delivery",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Illustrative number for the prototype, not checked",
+      "toc": {
+        "box": "reached"
+      }
+    },
+    {
+      "id": "effect_sd",
+      "label": "Language gain from the full programme",
+      "value": 0.25,
+      "low": 0.1,
+      "high": 0.35,
+      "unit": "SD",
+      "kind": "effect",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Illustrative number for the prototype, not checked",
+      "toc": {
+        "box": "gain"
+      }
+    },
+    {
+      "id": "sd_to_expected",
+      "label": "Extra share of children over the expected-level line per 1 SD of gain",
+      "value": 0.3,
+      "low": 0.2,
+      "high": 0.4,
+      "unit": "share per SD",
+      "kind": "effect",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Illustrative number for the prototype, not checked",
+      "toc": {
+        "link": "l_threshold"
+      }
+    },
+    {
+      "id": "deadweight",
+      "label": "Share who would have caught up anyway",
+      "value": 0.15,
+      "low": 0.05,
+      "high": 0.3,
+      "unit": "share",
+      "kind": "additionality",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Illustrative number for the prototype, not checked",
+      "toc": {
+        "box": "expected"
+      }
+    },
+    {
+      "id": "value_per_child",
+      "label": "Lifetime value of reaching the expected level at 5",
+      "value": 15000,
+      "low": 5000,
+      "high": 30000,
+      "unit": "£ per child",
+      "kind": "value",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Illustrative number for the prototype, not checked",
+      "toc": {
+        "link": "l_value"
+      }
+    },
+    {
+      "id": "setup_cost",
+      "label": "Set-up cost (training and materials)",
+      "value": 8000000,
+      "low": 5000000,
+      "high": 12000000,
+      "unit": "£",
+      "kind": "cost",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Illustrative number for the prototype, not checked",
+      "toc": {
+        "box": "funding"
+      }
+    },
+    {
+      "id": "cost_per_child",
+      "label": "Running cost per child in a taking-part school",
+      "value": 250,
+      "low": 150,
+      "high": 400,
+      "unit": "£ per child per year",
+      "kind": "cost",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Illustrative number for the prototype, not checked",
+      "toc": {
+        "box": "funding"
+      }
+    }
+  ],
+  "steps": [
+    {
+      "id": "children_behind",
+      "label": "Children behind in language",
+      "formula": "cohort * (1 - share_expected_language)",
+      "unit": "children",
+      "toc": {
+        "box": "eligible"
+      }
+    },
+    {
+      "id": "children_reached",
+      "label": "Children reached as designed",
+      "formula": "children_behind * school_take_up * fidelity",
+      "unit": "children per year",
+      "toc": {
+        "box": "reached"
+      }
+    },
+    {
+      "id": "extra_share",
+      "label": "Extra share over the line",
+      "formula": "effect_sd * sd_to_expected",
+      "unit": "share",
+      "toc": {
+        "box": "gain"
+      }
+    },
+    {
+      "id": "extra_children",
+      "label": "Extra children at the expected level",
+      "formula": "children_reached * extra_share * (1 - deadweight)",
+      "unit": "children per year",
+      "toc": {
+        "box": "expected"
+      }
+    },
+    {
+      "id": "lifetime_value",
+      "label": "Value of the extra children",
+      "formula": "extra_children * value_per_child",
+      "unit": "£ per year",
+      "toc": {
+        "box": "value"
+      }
+    },
+    {
+      "id": "setup",
+      "label": "Set-up cost",
+      "formula": "setup_cost",
+      "unit": "£",
+      "toc": {
+        "box": "funding"
+      }
+    },
+    {
+      "id": "running_cost",
+      "label": "Running cost",
+      "formula": "children_behind * school_take_up * cost_per_child",
+      "unit": "£ per year",
+      "toc": {
+        "box": "funding"
+      }
+    }
+  ],
+  "streams": [
+    {
+      "step": "setup",
+      "type": "cost",
+      "who": "public",
+      "profile": "one_off",
+      "start_year": 0,
+      "end_year": 0,
+      "health": false
+    },
+    {
+      "step": "running_cost",
+      "type": "cost",
+      "who": "public",
+      "profile": "annual",
+      "start_year": 1,
+      "end_year": 9,
+      "health": false
+    },
+    {
+      "step": "lifetime_value",
+      "type": "benefit",
+      "who": "individuals",
+      "profile": "annual",
+      "start_year": 1,
+      "end_year": 9,
+      "health": false
+    }
+  ],
+  "headline": "extra_children"
+}

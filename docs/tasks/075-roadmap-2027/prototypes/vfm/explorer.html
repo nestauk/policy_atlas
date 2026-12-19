@@ -1,0 +1,3248 @@
+<title>Value Model Explorer</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* Policy Atlas palette (frontend/src/index.css, Nesta brand layer) */
+:root {
+  --ground: #f4f4f5; --paper: #ffffff; --paper-2: #fafafa; --ink: #1c1c1e; --navy: #0f294a;
+  --muted: #646363; --line: #e4e4e7; --line-2: #d3d3d8;
+  --blue: #0000ff; --blue-pressed: #0000d6; --blue-tint: #ececff; --blue-tint-edge: #c7c7ff;
+  --green: #18a48c; --green-deep: #0c6b5a; --green-tint: #e7f5f2;
+  --red: #eb003b; --red-deep: #b8002e; --red-tint: #fde8ed;
+  --yellow: #fdb633; --yellow-deep: #8a5a00; --yellow-tint: #fff6e3; --yellow-edge: #f3d99a;
+  --violet: #a59bee; --orange: #ff6e47; --aqua: #b6e3e8;
+  --focus: #0000ff; --on-blue: #ffffff;
+  --font-sans: "Averta", "Manrope", "Mulish", system-ui, sans-serif;
+  --font-display: "Zosia Display", "Archivo", "Averta", system-ui, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ground: #0a1f38; --paper: #0f294a; --paper-2: #12304f; --ink: #e8edf2; --navy: #e8edf2;
+    --muted: #97a8bc; --line: #1a3a5c; --line-2: #2a4a6c;
+    --blue: #9d9dff; --blue-pressed: #b8b8ff; --blue-tint: #1c2a6b; --blue-tint-edge: #3a46a0;
+    --green: #4fd1b5; --green-deep: #7fe0c9; --green-tint: #0f3a3a;
+    --red: #ff6b8a; --red-deep: #ff9db1; --red-tint: #3d1a2a;
+    --yellow: #fdb633; --yellow-deep: #fdcf7a; --yellow-tint: #33290f; --yellow-edge: #6b5520;
+    --focus: #b8b8ff; --on-blue: #0a1f38; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --ground: #0a1f38; --paper: #0f294a; --paper-2: #12304f; --ink: #e8edf2; --navy: #e8edf2;
+  --muted: #97a8bc; --line: #1a3a5c; --line-2: #2a4a6c;
+  --blue: #9d9dff; --blue-pressed: #b8b8ff; --blue-tint: #1c2a6b; --blue-tint-edge: #3a46a0;
+  --green: #4fd1b5; --green-deep: #7fe0c9; --green-tint: #0f3a3a;
+  --red: #ff6b8a; --red-deep: #ff9db1; --red-tint: #3d1a2a;
+  --yellow: #fdb633; --yellow-deep: #fdcf7a; --yellow-tint: #33290f; --yellow-edge: #6b5520;
+  --focus: #b8b8ff; --on-blue: #0a1f38; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.55 var(--font-sans);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-bottom: 48px; overflow-x: hidden;
+}
+h1, h2, h3 { font-family: var(--font-display); color: var(--navy); line-height: 1.2; margin: 0 0 8px; }
+h1 { font-size: 30px; } h2 { font-size: 24px; } h3 { font-size: 19px; }
+a { color: var(--blue); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.num, td, .card .big, .bar-num, dd { font-variant-numeric: tabular-nums; }
+.small { font-size: 14px; color: var(--muted); }
+.wrap { max-width: 1200px; margin: 0 auto; transition: margin-right 200ms; }
+.banner {
+  margin: 0 calc(-1 * max(16px, env(safe-area-inset-left, 0px))) 16px;
+  padding: 8px max(16px, env(safe-area-inset-left, 0px)); background: var(--yellow-tint);
+  color: var(--yellow-deep); border-bottom: 1px solid var(--yellow-edge); font-weight: 700; font-size: 14px;
+}
+header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; justify-content: space-between; }
+header p { margin: 0 0 12px; max-width: 44em; }
+.badge { font-size: 12px; font-weight: 700; padding: 4px 8px; border: 1px solid var(--line-2); background: var(--paper); }
+.badge.ok { color: var(--green-deep); background: var(--green-tint); border-color: var(--green); }
+.badge.bad { color: var(--red-deep); background: var(--red-tint); border-color: var(--red); }
+nav.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 20px; }
+nav.tabs button, .btn {
+  font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; padding: 8px 14px; border: 1px solid var(--line-2);
+  background: var(--paper); color: var(--ink);
+}
+nav.tabs button[aria-pressed="true"], .btn.primary {
+  background: var(--blue); color: var(--on-blue); border-color: var(--blue);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+}
+section.block { background: var(--paper); border: 1px solid var(--line); padding: 16px; margin-bottom: 16px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.card { background: var(--paper); border: 1px solid var(--line); padding: 12px 14px; min-width: 0; }
+.card .label { font-size: 14px; font-weight: 700; color: var(--muted); }
+.card .big { font-family: var(--font-display); font-size: 28px; font-weight: 800; color: var(--navy); }
+.card .big.neg { color: var(--red-deep); }
+abbr { text-decoration: underline dotted; cursor: help; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; }
+
+/* model canvas */
+.scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.canvas { position: relative; display: grid; grid-template-columns: repeat(5, minmax(200px, 1fr)); gap: 40px; min-width: 1180px; padding: 4px; }
+.canvas svg.wires { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.canvas svg path { fill: none; stroke: var(--line-2); stroke-width: 2; }
+.col { display: flex; flex-direction: column; gap: 14px; position: relative; z-index: 1; }
+.col h3 { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-family: var(--font-sans); }
+.box { background: var(--paper-2); border: 1px solid var(--line-2); border-top: 4px solid var(--navy); padding: 10px; }
+.box[data-layer="impact"] { border-top-color: var(--green); }
+.box[data-layer="input"] { border-top-color: var(--violet); }
+.box .tag { font-size: 12px; font-weight: 700; color: var(--muted); }
+.box p.text { margin: 0 0 6px; font-weight: 700; color: var(--navy); line-height: 1.3; }
+.box dl { margin: 0 0 6px; font-size: 14px; }
+.box dl div { display: flex; justify-content: space-between; gap: 8px; border-top: 1px dashed var(--line-2); padding-top: 2px; }
+.box dt { color: var(--muted); } .box dd { margin: 0; font-weight: 700; text-align: right; }
+.via { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.chip {
+  font: inherit; font-size: 12px; line-height: 1.3; cursor: pointer; text-align: left; padding: 3px 6px;
+  border: 1px solid var(--blue-tint-edge); background: var(--blue-tint); color: var(--ink); max-width: 100%;
+}
+.chip.assumed { border-style: dashed; }
+.chip.edited { border-color: var(--blue); border-width: 2px; }
+.chip[aria-expanded="true"] { outline: 2px solid var(--blue); }
+.chip b { font-weight: 700; }
+
+/* charts */
+.bars { display: grid; gap: 10px; }
+.bar-row .bar-label { font-size: 14px; overflow-wrap: anywhere; }
+.bar-line { display: flex; align-items: center; gap: 8px; }
+.track { position: relative; flex: 1; height: 18px; background: var(--ground); min-width: 0; }
+.seg { position: absolute; top: 0; bottom: 0; }
+.seg.keep { background: var(--blue); } .seg.lost { background: var(--red-tint); border: 1px solid var(--red); }
+.seg.lowside { background: var(--violet); } .seg.highside { background: var(--green); }
+.mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); }
+.mark.zero { background: var(--red); }
+.bar-num { font-size: 14px; font-weight: 700; min-width: 76px; text-align: right; white-space: nowrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); margin: 6px 0 10px; }
+.legend i { display: inline-block; width: 12px; height: 12px; vertical-align: -2px; margin-right: 4px; }
+ul.switch { padding-left: 20px; margin: 0; } ul.switch li { margin-bottom: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+td.r, th.r { text-align: right; } td.r { white-space: nowrap; } tr.pkg td { font-weight: 700; background: var(--blue-tint); }
+
+/* side panel */
+.panel {
+  position: fixed; z-index: 10; right: 0; top: 0; bottom: 0; width: 400px; max-width: 100vw; overflow-y: auto;
+  background: var(--paper); border-left: 1px solid var(--line-2); box-shadow: -8px 0 24px rgb(0 0 0 / 0.12);
+  padding: 20px max(20px, env(safe-area-inset-right, 0px)) 24px 20px;
+}
+.panel[hidden] { display: none; }
+.panel .close { float: right; }
+.eyebrow { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 700; margin: 0 0 4px; }
+.evidence { padding: 10px 12px; margin: 12px 0; border-left: 4px solid var(--green); background: var(--green-tint); }
+.evidence.assumed { border-left-color: var(--yellow); background: var(--yellow-tint); color: var(--yellow-deep); }
+.evidence blockquote { margin: 6px 0; font-style: italic; }
+input[type="range"] { width: 100%; accent-color: var(--blue); }
+.slider-val { font-family: var(--font-display); font-size: 24px; font-weight: 800; color: var(--navy); }
+@media (min-width: 1100px) { body.panel-open .wrap { margin-right: 416px; } }
+@media (max-width: 1099px) {
+  .panel { top: auto; height: min(60vh, 520px); width: 100%; border-left: 0; border-top: 2px solid var(--blue); }
+  body.panel-open { padding-bottom: min(60vh, 520px); }
+}
+@media (prefers-reduced-motion: reduce) { .wrap { transition: none; } }
+</style>
+
+<div class="banner" role="note">Prototype. Numbers are illustrative, not checked.</div>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Value Model Explorer</h1>
+      <p>Problem: fewer children in England should start school behind in early language. Each option is a theory of change with numbers attached. Move any number and everything recalculates.</p>
+    </div>
+    <span id="badge" class="badge" role="status">Checking against the Python engine…</span>
+  </header>
+  <nav class="tabs" aria-label="Choose a view" id="tabs"></nav>
+  <main id="view"></main>
+</div>
+<aside id="panel" class="panel" hidden aria-labelledby="panel-title"></aside>
+
+<script>
+// Value model engine, JavaScript mirror of engine.py. Same grammar, same maths, same
+// random draws. Runs in the browser (inlined by build_explorer.py) and under node:
+//   node engine.js        -> re-runs golden.json and reports parity with Python
+"use strict";
+const VfM = (() => {
+  // ------------------------------------------------------------ formulas
+  const FUNCS = {
+    min: [2, Infinity, Math.min], max: [2, Infinity, Math.max], abs: [1, 1, Math.abs],
+    exp: [1, 1, Math.exp], log: [1, 1, (x) => (x > 0 ? Math.log(x) : NaN)],
+    sqrt: [1, 1, Math.sqrt], clip: [3, 3, (x, lo, hi) => Math.max(lo, Math.min(hi, x))],
+  };
+  class FormulaError extends Error {}
+  const TOKEN = /\s*(?:(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)|([A-Za-z_]\w*)|(\*\*|[-+*/(),]))/y;
+  const cache = new Map();
+
+  function parse(text) {
+    if (cache.has(text)) return cache.get(text);
+    const toks = [];
+    TOKEN.lastIndex = 0;
+    let m;
+    while (TOKEN.lastIndex < text.length) {
+      const at = TOKEN.lastIndex;
+      if (/^\s*$/.test(text.slice(at))) break;
+      if (!(m = TOKEN.exec(text))) throw new FormulaError(`"${text.slice(at).trim()[0]}" is not allowed in "${text}"`);
+      toks.push(m[1] !== undefined ? { num: parseFloat(m[1]) } : m[2] !== undefined ? { name: m[2] } : { op: m[3] });
+    }
+    let i = 0;
+    const peek = (op) => toks[i] && toks[i].op === op;
+    const eat = (op) => { if (!peek(op)) throw new FormulaError(`expected "${op}" in "${text}"`); i++; };
+    const expr = () => { let n = term(); while (peek("+") || peek("-")) { const op = toks[i++].op; n = { op, a: n, b: term() }; } return n; };
+    const term = () => { let n = unary(); while (peek("*") || peek("/")) { const op = toks[i++].op; n = { op, a: n, b: unary() }; } return n; };
+    const unary = () => { if (peek("-")) { i++; return { op: "neg", a: unary() }; } if (peek("+")) { i++; return unary(); } return power(); };
+    const power = () => { const n = atom(); if (peek("**")) { i++; return { op: "**", a: n, b: unary() }; } return n; };
+    const atom = () => {
+      const t = toks[i++];
+      if (!t) throw new FormulaError(`"${text}" ends too early`);
+      if (t.num !== undefined) return { num: t.num };
+      if (t.op === "(") { const n = expr(); eat(")"); return n; }
+      if (t.name !== undefined) {
+        if (!peek("(")) return { name: t.name };
+        const f = Object.hasOwn(FUNCS, t.name) ? FUNCS[t.name] : null;
+        if (!f) throw new FormulaError(`only ${Object.keys(FUNCS).sort().join(", ")} may be called in "${text}"`);
+        i++;
+        const args = [expr()];
+        while (peek(",")) { i++; args.push(expr()); }
+        eat(")");
+        if (args.length < f[0] || args.length > f[1]) throw new FormulaError(`${t.name} has the wrong number of arguments in "${text}"`);
+        return { fn: t.name, args };
+      }
+      throw new FormulaError(`unexpected "${t.op}" in "${text}"`);
+    };
+    const tree = expr();
+    if (i !== toks.length) throw new FormulaError(`cannot read "${text}"`);
+    cache.set(text, tree);
+    return tree;
+  }
+
+  function namesIn(text) {
+    const out = new Set();
+    const walk = (n) => { if (n.name) out.add(n.name); if (n.a) walk(n.a); if (n.b) walk(n.b); (n.args || []).forEach(walk); };
+    walk(parse(text));
+    return out;
+  }
+
+  function calc(text, env) {
+    const ev = (n) => {
+      let out;
+      if (n.num !== undefined) return n.num;
+      if (n.name !== undefined) {
+        if (!Object.hasOwn(env, n.name)) throw new FormulaError(`unknown name "${n.name}" in "${text}"`);
+        return env[n.name];
+      }
+      if (n.fn) out = FUNCS[n.fn][2](...n.args.map(ev));
+      else if (n.op === "neg") out = -ev(n.a);
+      else {
+        const a = ev(n.a), b = ev(n.b);
+        out = n.op === "+" ? a + b : n.op === "-" ? a - b : n.op === "*" ? a * b : n.op === "/" ? a / b : Math.pow(a, b);
+      }
+      if (!Number.isFinite(out)) throw new FormulaError(`result is not a finite number in "${text}"`);
+      return out;
+    };
+    return ev(parse(text));
+  }
+
+  // ------------------------------------------------------------ model
+  function evaluate(model, overrides = {}) {
+    const env = {};
+    for (const p of model.parameters) env[p.id] = p.id in overrides ? overrides[p.id] : p.value;
+    for (const s of model.steps) env[s.id] = calc(s.formula, env);
+    return env;
+  }
+
+  function discountFactors(settings) {
+    const sched = settings.discount.schedule;
+    const dfs = [1];
+    for (let t = 1; t < settings.appraisal_years; t++) {
+      const r = sched.find((x) => x.from_year <= t && t <= x.to_year);
+      dfs.push(dfs[t - 1] / (1 + (r ? r.rate : sched[sched.length - 1].rate)));
+    }
+    return dfs;
+  }
+
+  function appraise(model, values) {
+    const st = model.settings, years = st.appraisal_years, dfs = discountFactors(st);
+    const up = st.health_uprating.rate;
+    const rows = dfs.map((df, t) => ({ year: t, df, cost: 0, benefit: 0 }));
+    const pv = { cost: 0, benefit: 0 }, byWho = {};
+    for (const s of model.streams) {
+      const last = s.profile === "one_off" ? s.start_year : Math.min(s.end_year, years - 1);
+      for (let t = s.start_year; t <= Math.min(last, years - 1); t++) {
+        let amount = values[s.step];
+        if (s.health) amount *= Math.pow(1 + up, t);
+        rows[t][s.type] += amount;
+        pv[s.type] += amount * dfs[t];
+        const who = (byWho[s.who] ||= { cost: 0, benefit: 0 });
+        who[s.type] += amount * dfs[t];
+      }
+    }
+    return { years: rows, pv_costs: pv.cost, pv_benefits: pv.benefit, npsv: pv.benefit - pv.cost,
+      bcr: pv.cost ? pv.benefit / pv.cost : null, by_who: byWho };
+  }
+
+  function metric(model, overrides, name) {
+    const values = evaluate(model, overrides);
+    return name === "headline" ? values[model.headline] : appraise(model, values)[name];
+  }
+
+  const neutral = (p) => ("neutral" in p ? p.neutral : p.kind === "delivery" ? 1 : 0);
+
+  function waterfall(model) {
+    const factors = model.parameters.filter((p) => p.kind === "delivery" || p.kind === "additionality");
+    const over = Object.fromEntries(factors.map((p) => [p.id, neutral(p)]));
+    const out = [{ id: null, label: "In full", value: metric(model, over, "headline") }];
+    for (const p of factors) {
+      delete over[p.id];
+      out.push({ id: p.id, label: p.label, value: metric(model, over, "headline") });
+    }
+    return out;
+  }
+
+  function tornado(model, name = "npsv") {
+    const rows = model.parameters.map((p) => {
+      const low = metric(model, { [p.id]: p.low }, name), high = metric(model, { [p.id]: p.high }, name);
+      return { id: p.id, low, high, swing: Math.abs(high - low) };
+    });
+    return rows.sort((a, b) => b.swing - a.swing);
+  }
+
+  function mulberry32(seed) {
+    let a = seed | 0;
+    return () => {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), a | 1);
+      t = (t + Math.imul(t ^ (t >>> 7), t | 61)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function triangular(u, a, m, b) {
+    if (b === a) return a;
+    if (u < (m - a) / (b - a)) return a + Math.sqrt(u * (b - a) * (m - a));
+    return b - Math.sqrt((1 - u) * (b - a) * (b - m));
+  }
+
+  function pct(xs, p) {
+    xs = [...xs].sort((x, y) => x - y);
+    const k = (xs.length - 1) * p, f = Math.floor(k), c = Math.min(f + 1, xs.length - 1);
+    return xs[f] + (xs[c] - xs[f]) * (k - f);
+  }
+
+  function simulate(model, draws = 2000, seed = 20261219) {
+    const rnd = mulberry32(seed);
+    const uncertain = model.parameters.filter((p) => p.kind !== "choice");
+    const npsv = [], bcr = [], head = [];
+    for (let d = 0; d < draws; d++) {
+      const over = {};
+      for (const p of uncertain) over[p.id] = triangular(rnd(), p.low, p.value, p.high);
+      const values = evaluate(model, over), a = appraise(model, values);
+      npsv.push(a.npsv);
+      head.push(values[model.headline]);
+      if (a.bcr !== null) bcr.push(a.bcr);
+    }
+    const summ = {};
+    for (const [k, xs] of [["npsv", npsv], ["bcr", bcr], ["headline", head]])
+      if (xs.length) summ[k] = { p10: pct(xs, 0.1), p50: pct(xs, 0.5), p90: pct(xs, 0.9) };
+    summ.share_positive = npsv.filter((x) => x > 0).length / draws;
+    summ.draws = draws;
+    return summ;
+  }
+
+  function switching(model, paramId) {
+    const p = model.parameters.find((q) => q.id === paramId);
+    let lo = 0, hi = p.high > 0 ? 10 * p.high : 1;
+    const f = (x) => metric(model, { [paramId]: x }, "npsv");
+    let flo = f(lo);
+    const fhi = f(hi);
+    if (flo === 0) return { id: paramId, value: lo };
+    if (flo > 0 === fhi > 0) return { id: paramId, value: null };
+    for (let k = 0; k < 100; k++) {
+      const mid = (lo + hi) / 2, fm = f(mid);
+      if (fm > 0 === flo > 0) { lo = mid; flo = fm; } else hi = mid;
+    }
+    return { id: paramId, value: (lo + hi) / 2 };
+  }
+
+  // ------------------------------------------------------------ packages
+  function pyFloat(x) { return Number.isInteger(x) ? x.toFixed(1) : String(x); } // mirrors repr(float)
+
+  function pkg(models) {
+    // ponytail: multiplicative overlap only; add sourced interaction factors when needed
+    const params = [], steps = [], streams = [], boxes = [], links = [], channels = {};
+    for (const m of models) {
+      const pre = m.id + "__";
+      const ids = new Set([...m.parameters.map((p) => p.id), ...m.steps.map((s) => s.id)]);
+      const ren = (f) => f.replace(/\b[A-Za-z_]\w*/g, (g) => (ids.has(g) ? pre + g : g));
+      const retoc = (ref) => (ref ? Object.fromEntries(Object.entries(ref).map(([k, v]) => [k, pre + v])) : null);
+      m.parameters.forEach((p) => params.push({ ...p, id: pre + p.id, model: m.id, toc: retoc(p.toc) }));
+      m.steps.forEach((s) => steps.push({ ...s, id: pre + s.id, formula: ren(s.formula), toc: retoc(s.toc) }));
+      m.toc.boxes.forEach((b) => boxes.push({ ...b, id: pre + b.id, model: m.id }));
+      m.toc.links.forEach((k) => links.push({ ...k, id: pre + k.id, from: pre + k.from, to: pre + k.to }));
+      const ch = m.channel;
+      if (ch) (channels[ch.id] ||= { base: ch.base, heads: [], benefits: [] }).heads.push(pre + m.headline);
+      for (let s of m.streams) {
+        s = { ...s, step: pre + s.step };
+        if (ch && s.type === "benefit") channels[ch.id].benefits.push(s);
+        else streams.push(s);
+      }
+    }
+    const heads = models.filter((m) => !m.channel).map((m) => m.id + "__" + m.headline);
+    for (const [cid, c] of Object.entries(channels)) {
+      const b = pyFloat(c.base);
+      const pool = c.heads.map((h) => `(1 - clip(${h} / ${b}, 0, 1))`).join(" * ");
+      steps.push(
+        { id: `${cid}__combined`, label: "Combined effect, each child counted once", formula: `${b} * (1 - ${pool})`, unit: "children", toc: null },
+        { id: `${cid}__sum`, label: "Sum of the options' effects on their own", formula: c.heads.join(" + "), unit: "children", toc: null },
+        { id: `${cid}__overlap`, label: "Share of the summed effect left after overlap", formula: `${cid}__combined / max(${cid}__sum, 0.000000001)`, unit: "share", toc: null },
+      );
+      for (const s of c.benefits) {
+        steps.push({ id: s.step + "__in_package", label: "Benefit after overlap", formula: `${s.step} * ${cid}__overlap`, unit: "£", toc: null });
+        streams.push({ ...s, step: s.step + "__in_package" });
+      }
+      heads.push(`${cid}__combined`);
+    }
+    steps.push({ id: "package__headline", label: "Package outcome", formula: heads.join(" + "), unit: "children", toc: null });
+    return {
+      id: "package", title: "Package: " + models.map((m) => m.title).join(" + "),
+      plain: "All options run together, with overlap counted once.",
+      toc_ref: null, toc: { boxes, links }, channel: null, parameters: params, steps, streams,
+      headline: "package__headline", settings: models[0].settings, members: models.map((m) => m.id),
+    };
+  }
+
+  function report(model, draws = 2000, seed = 20261219) {
+    const values = evaluate(model), torn = tornado(model, "npsv");
+    return { evaluate: values, appraise: appraise(model, values), waterfall: waterfall(model), tornado: torn,
+      simulate: simulate(model, draws, seed), switching: torn.slice(0, 3).map((r) => switching(model, r.id)) };
+  }
+
+  // ------------------------------------------------------------ parity with Python
+  function compare(a, b, path, out) {
+    if (typeof a === "number" && typeof b === "number") {
+      out.checks++;
+      if (!(Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b), 1e-300))) out.failures.push(`${path}: python ${a}, js ${b}`);
+    } else if (Array.isArray(a) && Array.isArray(b) && a.length === b.length) {
+      // rows with ids match by id, so a near-tie in sort order is not a failure
+      const key = (x, i) => (x && typeof x === "object" && "id" in x ? x.id : i);
+      const bi = new Map(b.map((x, i) => [key(x, i), x]));
+      a.forEach((x, i) => compare(x, bi.get(key(x, i)), `${path}[${key(x, i)}]`, out));
+    } else if (a && b && typeof a === "object" && typeof b === "object") {
+      const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+      for (const k of keys) compare(a[k], b[k], `${path}.${k}`, out);
+    } else if (a !== b) {
+      out.checks++;
+      out.failures.push(`${path}: python ${JSON.stringify(a)}, js ${JSON.stringify(b)}`);
+    }
+    return out;
+  }
+
+  function selfCheck(golden) {
+    const out = { checks: 0, failures: [] };
+    const all = [...golden.models, pkg(golden.models)];
+    for (const m of all) compare(golden.results[m.id], report(m, golden.draws, golden.seed), m.id, out);
+    return out;
+  }
+
+  return { FormulaError, parse, namesIn, calc, evaluate, appraise, metric, waterfall, tornado, mulberry32,
+    triangular, pct, simulate, switching, package: pkg, report, selfCheck };
+})();
+
+if (typeof module !== "undefined") {
+  module.exports = VfM;
+  if (require.main === module) {
+    const golden = JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "golden.json"), "utf8"));
+    const r = VfM.selfCheck(golden);
+    console.log(`Matches Python engine: ${r.checks - r.failures.length}/${r.checks} checks`);
+    r.failures.slice(0, 20).forEach((f) => console.log("  " + f));
+    process.exit(r.failures.length ? 1 : 0);
+  }
+}
+
+</script>
+<script>
+const GOLDEN = {
+ "models": [
+  {
+   "id": "a_oral_language",
+   "title": "Oral language programme in reception",
+   "plain": "Reception staff run short small-group talk sessions (like NELI, the Nuffield Early Language Intervention) for 4 and 5 year olds who are behind in language.",
+   "toc_ref": {
+    "task_id": "demo",
+    "revision": 1
+   },
+   "toc": {
+    "boxes": [
+     {
+      "id": "funding",
+      "layer": "input",
+      "text": "Funding, materials and staff training"
+     },
+     {
+      "id": "eligible",
+      "layer": "input",
+      "text": "Children starting reception behind in language"
+     },
+     {
+      "id": "reached",
+      "layer": "output",
+      "text": "Children who get the programme as designed"
+     },
+     {
+      "id": "gain",
+      "layer": "outcome_short",
+      "text": "Language gain"
+     },
+     {
+      "id": "expected",
+      "layer": "outcome_long",
+      "text": "Extra children at the expected level at age 5"
+     },
+     {
+      "id": "value",
+      "layer": "impact",
+      "text": "Lifetime value of a better start"
+     }
+    ],
+    "links": [
+     {
+      "id": "l_signup",
+      "from": "funding",
+      "to": "reached",
+      "text": "schools sign up and train staff"
+     },
+     {
+      "id": "l_select",
+      "from": "eligible",
+      "to": "reached",
+      "text": "staff screen and pick children"
+     },
+     {
+      "id": "l_sessions",
+      "from": "reached",
+      "to": "gain",
+      "text": "sessions build vocabulary and storytelling"
+     },
+     {
+      "id": "l_threshold",
+      "from": "gain",
+      "to": "expected",
+      "text": "a bigger gain lifts more children over the line"
+     },
+     {
+      "id": "l_value",
+      "from": "expected",
+      "to": "value",
+      "text": "better start carries into school and work"
+     }
+    ]
+   },
+   "channel": {
+    "id": "children_behind_in_language",
+    "base": 105536,
+    "basis": "576,700 children assessed x (1 - 81.7% at the expected level in communication and language), 2025/26"
+   },
+   "parameters": [
+    {
+     "id": "cohort",
+     "label": "Children in a year group",
+     "value": 576700,
+     "low": 560000,
+     "high": 589500,
+     "unit": "children",
+     "kind": "scale",
+     "evidence": "sourced",
+     "source": {
+      "title": "Early years foundation stage profile results 2025/26 (Department for Education)",
+      "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+      "quote": "For context, 576,700 children were assessed under the EYFS profile in 2025/26, down from 589,500 in 2024/25 and continuing the gradual decrease from 622,600 in 2021/22."
+     },
+     "assumption": null,
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "share_expected_language",
+     "label": "Share of children at the expected level in communication and language at age 5",
+     "value": 0.817,
+     "low": 0.793,
+     "high": 0.83,
+     "unit": "share",
+     "kind": "scale",
+     "evidence": "sourced",
+     "source": {
+      "title": "Early years foundation stage profile results 2025/26, Figure 3 (columns 2021/22 to 2025/26; the last is 2025/26)",
+      "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+      "quote": "Communication and language All early learning goals 79.5% 79.7% 79.3% 79.5% 81.7%"
+     },
+     "assumption": null,
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "school_take_up",
+     "label": "Share of schools that take part",
+     "value": 0.6,
+     "low": 0.4,
+     "high": 0.8,
+     "unit": "share",
+     "kind": "delivery",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_signup"
+     }
+    },
+    {
+     "id": "fidelity",
+     "label": "Share of sessions delivered as designed",
+     "value": 0.8,
+     "low": 0.6,
+     "high": 0.95,
+     "unit": "share",
+     "kind": "delivery",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "reached"
+     }
+    },
+    {
+     "id": "effect_sd",
+     "label": "Language gain from the full programme",
+     "value": 0.25,
+     "low": 0.1,
+     "high": 0.35,
+     "unit": "SD",
+     "kind": "effect",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "gain"
+     }
+    },
+    {
+     "id": "sd_to_expected",
+     "label": "Extra share of children over the expected-level line per 1 SD of gain",
+     "value": 0.3,
+     "low": 0.2,
+     "high": 0.4,
+     "unit": "share per SD",
+     "kind": "effect",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_threshold"
+     }
+    },
+    {
+     "id": "deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 0.15,
+     "low": 0.05,
+     "high": 0.3,
+     "unit": "share",
+     "kind": "additionality",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "expected"
+     }
+    },
+    {
+     "id": "value_per_child",
+     "label": "Lifetime value of reaching the expected level at 5",
+     "value": 15000,
+     "low": 5000,
+     "high": 30000,
+     "unit": "£ per child",
+     "kind": "value",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_value"
+     }
+    },
+    {
+     "id": "setup_cost",
+     "label": "Set-up cost (training and materials)",
+     "value": 8000000,
+     "low": 5000000,
+     "high": 12000000,
+     "unit": "£",
+     "kind": "cost",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "funding"
+     }
+    },
+    {
+     "id": "cost_per_child",
+     "label": "Running cost per child in a taking-part school",
+     "value": 250,
+     "low": 150,
+     "high": 400,
+     "unit": "£ per child per year",
+     "kind": "cost",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "funding"
+     }
+    }
+   ],
+   "steps": [
+    {
+     "id": "children_behind",
+     "label": "Children behind in language",
+     "formula": "cohort * (1 - share_expected_language)",
+     "unit": "children",
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "children_reached",
+     "label": "Children reached as designed",
+     "formula": "children_behind * school_take_up * fidelity",
+     "unit": "children per year",
+     "toc": {
+      "box": "reached"
+     }
+    },
+    {
+     "id": "extra_share",
+     "label": "Extra share over the line",
+     "formula": "effect_sd * sd_to_expected",
+     "unit": "share",
+     "toc": {
+      "box": "gain"
+     }
+    },
+    {
+     "id": "extra_children",
+     "label": "Extra children at the expected level",
+     "formula": "children_reached * extra_share * (1 - deadweight)",
+     "unit": "children per year",
+     "toc": {
+      "box": "expected"
+     }
+    },
+    {
+     "id": "lifetime_value",
+     "label": "Value of the extra children",
+     "formula": "extra_children * value_per_child",
+     "unit": "£ per year",
+     "toc": {
+      "box": "value"
+     }
+    },
+    {
+     "id": "setup",
+     "label": "Set-up cost",
+     "formula": "setup_cost",
+     "unit": "£",
+     "toc": {
+      "box": "funding"
+     }
+    },
+    {
+     "id": "running_cost",
+     "label": "Running cost",
+     "formula": "children_behind * school_take_up * cost_per_child",
+     "unit": "£ per year",
+     "toc": {
+      "box": "funding"
+     }
+    }
+   ],
+   "streams": [
+    {
+     "step": "setup",
+     "type": "cost",
+     "who": "public",
+     "profile": "one_off",
+     "start_year": 0,
+     "end_year": 0,
+     "health": false
+    },
+    {
+     "step": "running_cost",
+     "type": "cost",
+     "who": "public",
+     "profile": "annual",
+     "start_year": 1,
+     "end_year": 9,
+     "health": false
+    },
+    {
+     "step": "lifetime_value",
+     "type": "benefit",
+     "who": "individuals",
+     "profile": "annual",
+     "start_year": 1,
+     "end_year": 9,
+     "health": false
+    }
+   ],
+   "headline": "extra_children",
+   "settings": {
+    "status": "Check before use: copied from the gov.uk page on 2026-12-19 for a prototype.",
+    "price_year": 2026,
+    "appraisal_years": 10,
+    "discount": {
+     "schedule": [
+      {
+       "from_year": 0,
+       "to_year": 30,
+       "rate": 0.03
+      },
+      {
+       "from_year": 31,
+       "to_year": 75,
+       "rate": 0.025
+      }
+     ],
+     "source": {
+      "title": "Green Book discount rate review 2026: HM Treasury response",
+      "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response",
+      "quote": "The discount rate for years 1 to 30 is reduced from 3.50% to 3.00%. The discount rate for years 31 to 75 is reduced from 3.00% to 2.50%."
+     },
+     "status": "check before use"
+    },
+    "health_uprating": {
+     "rate": 0.02,
+     "source": {
+      "title": "Green Book discount rate review 2026: HM Treasury response",
+      "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response",
+      "quote": "Instead, the value of future real health effects should be uprated by 2% per annum over time."
+     },
+     "status": "check before use"
+    }
+   }
+  },
+  {
+   "id": "b_home_learning",
+   "title": "Health-visitor home learning support",
+   "plain": "Health visitors spot 2 year olds who are behind at their check and coach parents in talking, reading and play at home.",
+   "toc_ref": {
+    "task_id": "demo",
+    "revision": 1
+   },
+   "toc": {
+    "boxes": [
+     {
+      "id": "funding",
+      "layer": "input",
+      "text": "Funding and health-visitor training"
+     },
+     {
+      "id": "eligible",
+      "layer": "input",
+      "text": "2 year olds behind in language"
+     },
+     {
+      "id": "families",
+      "layer": "output",
+      "text": "Families who get the full set of visits"
+     },
+     {
+      "id": "gain",
+      "layer": "outcome_short",
+      "text": "Language gain"
+     },
+     {
+      "id": "parents",
+      "layer": "outcome_short",
+      "text": "Parents feel more confident"
+     },
+     {
+      "id": "expected",
+      "layer": "outcome_long",
+      "text": "Extra children at the expected level at age 5"
+     },
+     {
+      "id": "value",
+      "layer": "impact",
+      "text": "Lifetime value of a better start"
+     },
+     {
+      "id": "wellbeing",
+      "layer": "impact",
+      "text": "Parent wellbeing"
+     }
+    ],
+    "links": [
+     {
+      "id": "l_identify",
+      "from": "eligible",
+      "to": "families",
+      "text": "spotted at the 2-year check"
+     },
+     {
+      "id": "l_offer",
+      "from": "funding",
+      "to": "families",
+      "text": "families accept the offer"
+     },
+     {
+      "id": "l_coach",
+      "from": "families",
+      "to": "gain",
+      "text": "more talk and reading at home"
+     },
+     {
+      "id": "l_confident",
+      "from": "families",
+      "to": "parents",
+      "text": "coaching builds confidence"
+     },
+     {
+      "id": "l_threshold",
+      "from": "gain",
+      "to": "expected",
+      "text": "a bigger gain lifts more children over the line"
+     },
+     {
+      "id": "l_value",
+      "from": "expected",
+      "to": "value",
+      "text": "better start carries into school and work"
+     },
+     {
+      "id": "l_wellbeing",
+      "from": "parents",
+      "to": "wellbeing",
+      "text": "less stress at home"
+     }
+    ]
+   },
+   "channel": {
+    "id": "children_behind_in_language",
+    "base": 105536,
+    "basis": "576,700 children assessed x (1 - 81.7% at the expected level in communication and language), 2025/26"
+   },
+   "parameters": [
+    {
+     "id": "cohort",
+     "label": "Children in a year group (age-5 count used for 2 year olds)",
+     "value": 576700,
+     "low": 560000,
+     "high": 589500,
+     "unit": "children",
+     "kind": "scale",
+     "evidence": "sourced",
+     "source": {
+      "title": "Early years foundation stage profile results 2025/26 (Department for Education)",
+      "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+      "quote": "For context, 576,700 children were assessed under the EYFS profile in 2025/26, down from 589,500 in 2024/25 and continuing the gradual decrease from 622,600 in 2021/22."
+     },
+     "assumption": null,
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "share_expected_language",
+     "label": "Share of children at the expected level in communication and language at age 5",
+     "value": 0.817,
+     "low": 0.793,
+     "high": 0.83,
+     "unit": "share",
+     "kind": "scale",
+     "evidence": "sourced",
+     "source": {
+      "title": "Early years foundation stage profile results 2025/26, Figure 3 (columns 2021/22 to 2025/26; the last is 2025/26)",
+      "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+      "quote": "Communication and language All early learning goals 79.5% 79.7% 79.3% 79.5% 81.7%"
+     },
+     "assumption": null,
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "identified",
+     "label": "Share of children behind whom the 2-year check spots",
+     "value": 0.5,
+     "low": 0.3,
+     "high": 0.7,
+     "unit": "share",
+     "kind": "delivery",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_identify"
+     }
+    },
+    {
+     "id": "family_take_up",
+     "label": "Share of offered families who take part",
+     "value": 0.55,
+     "low": 0.35,
+     "high": 0.75,
+     "unit": "share",
+     "kind": "delivery",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_offer"
+     }
+    },
+    {
+     "id": "visits_completed",
+     "label": "Share of planned visits that happen",
+     "value": 0.7,
+     "low": 0.5,
+     "high": 0.9,
+     "unit": "share",
+     "kind": "delivery",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "families"
+     }
+    },
+    {
+     "id": "effect_sd",
+     "label": "Language gain from the full set of visits",
+     "value": 0.2,
+     "low": 0.05,
+     "high": 0.3,
+     "unit": "SD",
+     "kind": "effect",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "gain"
+     }
+    },
+    {
+     "id": "sd_to_expected",
+     "label": "Extra share of children over the expected-level line per 1 SD of gain",
+     "value": 0.3,
+     "low": 0.2,
+     "high": 0.4,
+     "unit": "share per SD",
+     "kind": "effect",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_threshold"
+     }
+    },
+    {
+     "id": "deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 0.2,
+     "low": 0.1,
+     "high": 0.35,
+     "unit": "share",
+     "kind": "additionality",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "expected"
+     }
+    },
+    {
+     "id": "displacement",
+     "label": "Share of the gain lost because health visitors spend less time on other families",
+     "value": 0.1,
+     "low": 0.0,
+     "high": 0.25,
+     "unit": "share",
+     "kind": "additionality",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_offer"
+     }
+    },
+    {
+     "id": "value_per_child",
+     "label": "Lifetime value of reaching the expected level at 5",
+     "value": 15000,
+     "low": 5000,
+     "high": 30000,
+     "unit": "£ per child",
+     "kind": "value",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_value"
+     }
+    },
+    {
+     "id": "wellbeing_value",
+     "label": "Value of better parent wellbeing per family",
+     "value": 200,
+     "low": 0,
+     "high": 500,
+     "unit": "£ per family per year",
+     "kind": "value",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_wellbeing"
+     }
+    },
+    {
+     "id": "setup_cost",
+     "label": "Set-up cost (training)",
+     "value": 3000000,
+     "low": 2000000,
+     "high": 5000000,
+     "unit": "£",
+     "kind": "cost",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "funding"
+     }
+    },
+    {
+     "id": "cost_per_family",
+     "label": "Cost per family offered and taking part",
+     "value": 600,
+     "low": 400,
+     "high": 900,
+     "unit": "£ per family per year",
+     "kind": "cost",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "funding"
+     }
+    }
+   ],
+   "steps": [
+    {
+     "id": "children_behind",
+     "label": "Children behind in language",
+     "formula": "cohort * (1 - share_expected_language)",
+     "unit": "children",
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "families_enrolled",
+     "label": "Families taking part",
+     "formula": "children_behind * identified * family_take_up",
+     "unit": "families per year",
+     "toc": {
+      "box": "families"
+     }
+    },
+    {
+     "id": "families_full",
+     "label": "Families with the full set of visits",
+     "formula": "families_enrolled * visits_completed",
+     "unit": "families per year",
+     "toc": {
+      "box": "families"
+     }
+    },
+    {
+     "id": "extra_share",
+     "label": "Extra share over the line",
+     "formula": "effect_sd * sd_to_expected",
+     "unit": "share",
+     "toc": {
+      "box": "gain"
+     }
+    },
+    {
+     "id": "extra_children",
+     "label": "Extra children at the expected level",
+     "formula": "families_full * extra_share * (1 - deadweight) * (1 - displacement)",
+     "unit": "children per year",
+     "toc": {
+      "box": "expected"
+     }
+    },
+    {
+     "id": "lifetime_value",
+     "label": "Value of the extra children",
+     "formula": "extra_children * value_per_child",
+     "unit": "£ per year",
+     "toc": {
+      "box": "value"
+     }
+    },
+    {
+     "id": "wellbeing_benefit",
+     "label": "Value of parent wellbeing",
+     "formula": "families_full * wellbeing_value",
+     "unit": "£ per year",
+     "toc": {
+      "box": "wellbeing"
+     }
+    },
+    {
+     "id": "setup",
+     "label": "Set-up cost",
+     "formula": "setup_cost",
+     "unit": "£",
+     "toc": {
+      "box": "funding"
+     }
+    },
+    {
+     "id": "running_cost",
+     "label": "Running cost",
+     "formula": "families_enrolled * cost_per_family",
+     "unit": "£ per year",
+     "toc": {
+      "box": "funding"
+     }
+    }
+   ],
+   "streams": [
+    {
+     "step": "setup",
+     "type": "cost",
+     "who": "public",
+     "profile": "one_off",
+     "start_year": 0,
+     "end_year": 0,
+     "health": false
+    },
+    {
+     "step": "running_cost",
+     "type": "cost",
+     "who": "public",
+     "profile": "annual",
+     "start_year": 1,
+     "end_year": 9,
+     "health": false
+    },
+    {
+     "step": "lifetime_value",
+     "type": "benefit",
+     "who": "individuals",
+     "profile": "annual",
+     "start_year": 4,
+     "end_year": 9,
+     "health": false
+    },
+    {
+     "step": "wellbeing_benefit",
+     "type": "benefit",
+     "who": "individuals",
+     "profile": "annual",
+     "start_year": 1,
+     "end_year": 9,
+     "health": true
+    }
+   ],
+   "headline": "extra_children",
+   "settings": {
+    "status": "Check before use: copied from the gov.uk page on 2026-12-19 for a prototype.",
+    "price_year": 2026,
+    "appraisal_years": 10,
+    "discount": {
+     "schedule": [
+      {
+       "from_year": 0,
+       "to_year": 30,
+       "rate": 0.03
+      },
+      {
+       "from_year": 31,
+       "to_year": 75,
+       "rate": 0.025
+      }
+     ],
+     "source": {
+      "title": "Green Book discount rate review 2026: HM Treasury response",
+      "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response",
+      "quote": "The discount rate for years 1 to 30 is reduced from 3.50% to 3.00%. The discount rate for years 31 to 75 is reduced from 3.00% to 2.50%."
+     },
+     "status": "check before use"
+    },
+    "health_uprating": {
+     "rate": 0.02,
+     "source": {
+      "title": "Green Book discount rate review 2026: HM Treasury response",
+      "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response",
+      "quote": "Instead, the value of future real health effects should be uprated by 2% per annum over time."
+     },
+     "status": "check before use"
+    }
+   }
+  },
+  {
+   "id": "c_nursery_hours",
+   "title": "Extra funded nursery hours",
+   "plain": "Two year olds from low-income families get extra free nursery hours each week.",
+   "toc_ref": {
+    "task_id": "demo",
+    "revision": 1
+   },
+   "toc": {
+    "boxes": [
+     {
+      "id": "funding",
+      "layer": "input",
+      "text": "Funding for places and new capacity"
+     },
+     {
+      "id": "eligible",
+      "layer": "input",
+      "text": "Children behind in language from low-income families"
+     },
+     {
+      "id": "places",
+      "layer": "output",
+      "text": "Children using the extra hours in a good setting"
+     },
+     {
+      "id": "gain",
+      "layer": "outcome_short",
+      "text": "Language gain"
+     },
+     {
+      "id": "work",
+      "layer": "outcome_short",
+      "text": "Parents work more hours"
+     },
+     {
+      "id": "expected",
+      "layer": "outcome_long",
+      "text": "Extra children at the expected level at age 5"
+     },
+     {
+      "id": "value",
+      "layer": "impact",
+      "text": "Lifetime value of a better start"
+     },
+     {
+      "id": "earnings",
+      "layer": "impact",
+      "text": "Higher family earnings"
+     }
+    ],
+    "links": [
+     {
+      "id": "l_take_up",
+      "from": "eligible",
+      "to": "places",
+      "text": "families take up the hours"
+     },
+     {
+      "id": "l_capacity",
+      "from": "funding",
+      "to": "places",
+      "text": "settings open enough places"
+     },
+     {
+      "id": "l_quality",
+      "from": "places",
+      "to": "gain",
+      "text": "rich talk with trained staff"
+     },
+     {
+      "id": "l_childcare",
+      "from": "places",
+      "to": "work",
+      "text": "childcare frees parents' time"
+     },
+     {
+      "id": "l_threshold",
+      "from": "gain",
+      "to": "expected",
+      "text": "a bigger gain lifts more children over the line"
+     },
+     {
+      "id": "l_value",
+      "from": "expected",
+      "to": "value",
+      "text": "better start carries into school and work"
+     },
+     {
+      "id": "l_earn",
+      "from": "work",
+      "to": "earnings",
+      "text": "more paid hours"
+     }
+    ]
+   },
+   "channel": {
+    "id": "children_behind_in_language",
+    "base": 105536,
+    "basis": "576,700 children assessed x (1 - 81.7% at the expected level in communication and language), 2025/26"
+   },
+   "parameters": [
+    {
+     "id": "cohort",
+     "label": "Children in a year group (age-5 count used for 2 year olds)",
+     "value": 576700,
+     "low": 560000,
+     "high": 589500,
+     "unit": "children",
+     "kind": "scale",
+     "evidence": "sourced",
+     "source": {
+      "title": "Early years foundation stage profile results 2025/26 (Department for Education)",
+      "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+      "quote": "For context, 576,700 children were assessed under the EYFS profile in 2025/26, down from 589,500 in 2024/25 and continuing the gradual decrease from 622,600 in 2021/22."
+     },
+     "assumption": null,
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "share_expected_language",
+     "label": "Share of children at the expected level in communication and language at age 5",
+     "value": 0.817,
+     "low": 0.793,
+     "high": 0.83,
+     "unit": "share",
+     "kind": "scale",
+     "evidence": "sourced",
+     "source": {
+      "title": "Early years foundation stage profile results 2025/26, Figure 3 (columns 2021/22 to 2025/26; the last is 2025/26)",
+      "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+      "quote": "Communication and language All early learning goals 79.5% 79.7% 79.3% 79.5% 81.7%"
+     },
+     "assumption": null,
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "low_income_share",
+     "label": "Share of children behind who qualify (low income)",
+     "value": 0.4,
+     "low": 0.3,
+     "high": 0.5,
+     "unit": "share",
+     "kind": "scale",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "hours",
+     "label": "Extra hours a week",
+     "value": 15,
+     "low": 5,
+     "high": 15,
+     "unit": "hours per week",
+     "kind": "choice",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "funding"
+     }
+    },
+    {
+     "id": "take_up",
+     "label": "Share of qualifying families who use the hours",
+     "value": 0.7,
+     "low": 0.55,
+     "high": 0.85,
+     "unit": "share",
+     "kind": "delivery",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_take_up"
+     }
+    },
+    {
+     "id": "good_quality",
+     "label": "Share of places in good-quality settings",
+     "value": 0.8,
+     "low": 0.6,
+     "high": 0.95,
+     "unit": "share",
+     "kind": "delivery",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_quality"
+     }
+    },
+    {
+     "id": "effect_sd_15h",
+     "label": "Language gain from 15 extra hours a week",
+     "value": 0.1,
+     "low": 0.03,
+     "high": 0.2,
+     "unit": "SD",
+     "kind": "effect",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "gain"
+     }
+    },
+    {
+     "id": "sd_to_expected",
+     "label": "Extra share of children over the expected-level line per 1 SD of gain",
+     "value": 0.3,
+     "low": 0.2,
+     "high": 0.4,
+     "unit": "share per SD",
+     "kind": "effect",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_threshold"
+     }
+    },
+    {
+     "id": "deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 0.3,
+     "low": 0.15,
+     "high": 0.45,
+     "unit": "share",
+     "kind": "additionality",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "expected"
+     }
+    },
+    {
+     "id": "value_per_child",
+     "label": "Lifetime value of reaching the expected level at 5",
+     "value": 15000,
+     "low": 5000,
+     "high": 30000,
+     "unit": "£ per child",
+     "kind": "value",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_value"
+     }
+    },
+    {
+     "id": "earnings_value",
+     "label": "Extra family earnings per child using the hours",
+     "value": 500,
+     "low": 0,
+     "high": 1500,
+     "unit": "£ per family per year",
+     "kind": "value",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_earn"
+     }
+    },
+    {
+     "id": "capacity_cost",
+     "label": "One-off cost of new places",
+     "value": 20000000,
+     "low": 10000000,
+     "high": 40000000,
+     "unit": "£",
+     "kind": "cost",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_capacity"
+     }
+    },
+    {
+     "id": "cost_per_place_15h",
+     "label": "Cost of 15 extra hours a week for one child",
+     "value": 3500,
+     "low": 2800,
+     "high": 4500,
+     "unit": "£ per child per year",
+     "kind": "cost",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "funding"
+     }
+    }
+   ],
+   "steps": [
+    {
+     "id": "children_behind",
+     "label": "Children behind in language",
+     "formula": "cohort * (1 - share_expected_language)",
+     "unit": "children",
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "children_in_places",
+     "label": "Children using the hours",
+     "formula": "children_behind * low_income_share * take_up",
+     "unit": "children per year",
+     "toc": {
+      "box": "places"
+     }
+    },
+    {
+     "id": "children_good",
+     "label": "In a good-quality setting",
+     "formula": "children_in_places * good_quality",
+     "unit": "children per year",
+     "toc": {
+      "box": "places"
+     }
+    },
+    {
+     "id": "gain_sd",
+     "label": "Language gain",
+     "formula": "effect_sd_15h * hours / 15",
+     "unit": "SD",
+     "toc": {
+      "box": "gain"
+     }
+    },
+    {
+     "id": "extra_children",
+     "label": "Extra children at the expected level",
+     "formula": "children_good * gain_sd * sd_to_expected * (1 - deadweight)",
+     "unit": "children per year",
+     "toc": {
+      "box": "expected"
+     }
+    },
+    {
+     "id": "lifetime_value",
+     "label": "Value of the extra children",
+     "formula": "extra_children * value_per_child",
+     "unit": "£ per year",
+     "toc": {
+      "box": "value"
+     }
+    },
+    {
+     "id": "earnings_benefit",
+     "label": "Extra family earnings",
+     "formula": "children_in_places * earnings_value * hours / 15",
+     "unit": "£ per year",
+     "toc": {
+      "box": "earnings"
+     }
+    },
+    {
+     "id": "capacity",
+     "label": "New places",
+     "formula": "capacity_cost",
+     "unit": "£",
+     "toc": {
+      "box": "funding"
+     }
+    },
+    {
+     "id": "running_cost",
+     "label": "Running cost",
+     "formula": "children_in_places * cost_per_place_15h * hours / 15",
+     "unit": "£ per year",
+     "toc": {
+      "box": "funding"
+     }
+    }
+   ],
+   "streams": [
+    {
+     "step": "capacity",
+     "type": "cost",
+     "who": "public",
+     "profile": "one_off",
+     "start_year": 0,
+     "end_year": 0,
+     "health": false
+    },
+    {
+     "step": "running_cost",
+     "type": "cost",
+     "who": "public",
+     "profile": "annual",
+     "start_year": 1,
+     "end_year": 9,
+     "health": false
+    },
+    {
+     "step": "lifetime_value",
+     "type": "benefit",
+     "who": "individuals",
+     "profile": "annual",
+     "start_year": 4,
+     "end_year": 9,
+     "health": false
+    },
+    {
+     "step": "earnings_benefit",
+     "type": "benefit",
+     "who": "private",
+     "profile": "annual",
+     "start_year": 1,
+     "end_year": 9,
+     "health": false
+    }
+   ],
+   "headline": "extra_children",
+   "settings": {
+    "status": "Check before use: copied from the gov.uk page on 2026-12-19 for a prototype.",
+    "price_year": 2026,
+    "appraisal_years": 10,
+    "discount": {
+     "schedule": [
+      {
+       "from_year": 0,
+       "to_year": 30,
+       "rate": 0.03
+      },
+      {
+       "from_year": 31,
+       "to_year": 75,
+       "rate": 0.025
+      }
+     ],
+     "source": {
+      "title": "Green Book discount rate review 2026: HM Treasury response",
+      "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response",
+      "quote": "The discount rate for years 1 to 30 is reduced from 3.50% to 3.00%. The discount rate for years 31 to 75 is reduced from 3.00% to 2.50%."
+     },
+     "status": "check before use"
+    },
+    "health_uprating": {
+     "rate": 0.02,
+     "source": {
+      "title": "Green Book discount rate review 2026: HM Treasury response",
+      "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response",
+      "quote": "Instead, the value of future real health effects should be uprated by 2% per annum over time."
+     },
+     "status": "check before use"
+    }
+   }
+  }
+ ],
+ "seed": 20261219,
+ "draws": 2000,
+ "results": {
+  "a_oral_language": {
+   "evaluate": {
+    "cohort": 576700.0,
+    "share_expected_language": 0.817,
+    "school_take_up": 0.6,
+    "fidelity": 0.8,
+    "effect_sd": 0.25,
+    "sd_to_expected": 0.3,
+    "deadweight": 0.15,
+    "value_per_child": 15000.0,
+    "setup_cost": 8000000.0,
+    "cost_per_child": 250.0,
+    "children_behind": 105536.10000000003,
+    "children_reached": 50657.328000000016,
+    "extra_share": 0.075,
+    "extra_children": 3229.404660000001,
+    "lifetime_value": 48441069.90000001,
+    "setup": 8000000.0,
+    "running_cost": 15830415.000000004
+   },
+   "appraise": {
+    "years": [
+     {
+      "year": 0,
+      "df": 1.0,
+      "cost": 8000000.0,
+      "benefit": 0.0
+     },
+     {
+      "year": 1,
+      "df": 0.970873786407767,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     },
+     {
+      "year": 2,
+      "df": 0.9425959091337544,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     },
+     {
+      "year": 3,
+      "df": 0.9151416593531595,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     },
+     {
+      "year": 4,
+      "df": 0.8884870479156888,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     },
+     {
+      "year": 5,
+      "df": 0.8626087843841639,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     },
+     {
+      "year": 6,
+      "df": 0.8374842566836542,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     },
+     {
+      "year": 7,
+      "df": 0.8130915113433536,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     },
+     {
+      "year": 8,
+      "df": 0.7894092343139355,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     },
+     {
+      "year": 9,
+      "df": 0.7664167323436267,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     }
+    ],
+    "pv_costs": 131257335.46854883,
+    "pv_benefits": 377167446.53375936,
+    "npsv": 245910111.06521052,
+    "bcr": 2.873496137853066,
+    "by_who": {
+     "public": {
+      "cost": 131257335.46854883,
+      "benefit": 0.0
+     },
+     "individuals": {
+      "cost": 0.0,
+      "benefit": 377167446.53375936
+     }
+    }
+   },
+   "waterfall": [
+    {
+     "id": null,
+     "label": "In full",
+     "value": 7915.207500000002
+    },
+    {
+     "id": "school_take_up",
+     "label": "Share of schools that take part",
+     "value": 4749.124500000001
+    },
+    {
+     "id": "fidelity",
+     "label": "Share of sessions delivered as designed",
+     "value": 3799.299600000001
+    },
+    {
+     "id": "deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 3229.404660000001
+    }
+   ],
+   "tornado": [
+    {
+     "id": "value_per_child",
+     "low": -5534853.290629059,
+     "high": 623077557.5989699,
+     "swing": 628612410.889599
+    },
+    {
+     "id": "effect_sd",
+     "low": 19609643.14495492,
+     "high": 396777089.6787142,
+     "swing": 377167446.5337593
+    },
+    {
+     "id": "sd_to_expected",
+     "low": 120187628.88729072,
+     "high": 371632593.24313027,
+     "swing": 251444964.35583955
+    },
+    {
+     "id": "school_take_up",
+     "low": 161273407.3768071,
+     "high": 330546814.7536142,
+     "swing": 169273407.3768071
+    },
+    {
+     "id": "fidelity",
+     "low": 151618249.43177062,
+     "high": 316629007.29029036,
+     "swing": 165010757.85851973
+    },
+    {
+     "id": "cost_per_child",
+     "low": 295213045.25263005,
+     "high": 171955709.78408125,
+     "swing": 123257335.4685488
+    },
+    {
+     "id": "deadweight",
+     "low": 290282751.8338882,
+     "high": 179351149.9121942,
+     "swing": 110931601.92169398
+    },
+    {
+     "id": "share_expected_language",
+     "low": 279209797.7622872,
+     "high": 227872780.7709607,
+     "swing": 51337016.99132651
+    },
+    {
+     "id": "cohort",
+     "low": 238557416.6750788,
+     "high": 251545709.16064098,
+     "swing": 12988292.485562176
+    },
+    {
+     "id": "setup_cost",
+     "low": 248910111.06521052,
+     "high": 241910111.06521055,
+     "swing": 6999999.99999997
+    }
+   ],
+   "simulate": {
+    "npsv": {
+     "p10": 39295553.177762374,
+     "p50": 209593021.06488013,
+     "p90": 475122090.97054136
+    },
+    "bcr": {
+     "p10": 1.2747119029994394,
+     "p50": 2.54513469635891,
+     "p90": 4.516134938430975
+    },
+    "headline": {
+     "p10": 1782.8105066752623,
+     "p50": 2784.2956065930066,
+     "p90": 4191.918525374722
+    },
+    "share_positive": 0.965,
+    "draws": 2000
+   },
+   "switching": [
+    {
+     "id": "value_per_child",
+     "value": 5220.121858666305
+    },
+    {
+     "id": "effect_sd",
+     "value": 0.08700203097777176
+    },
+    {
+     "id": "sd_to_expected",
+     "value": 0.10440243717332609
+    }
+   ]
+  },
+  "b_home_learning": {
+   "evaluate": {
+    "cohort": 576700.0,
+    "share_expected_language": 0.817,
+    "identified": 0.5,
+    "family_take_up": 0.55,
+    "visits_completed": 0.7,
+    "effect_sd": 0.2,
+    "sd_to_expected": 0.3,
+    "deadweight": 0.2,
+    "displacement": 0.1,
+    "value_per_child": 15000.0,
+    "wellbeing_value": 200.0,
+    "setup_cost": 3000000.0,
+    "cost_per_family": 600.0,
+    "children_behind": 105536.10000000003,
+    "families_enrolled": 29022.427500000013,
+    "families_full": 20315.69925000001,
+    "extra_share": 0.06,
+    "extra_children": 877.6382076000004,
+    "lifetime_value": 13164573.114000008,
+    "wellbeing_benefit": 4063139.850000002,
+    "setup": 3000000.0,
+    "running_cost": 17413456.500000007
+   },
+   "appraise": {
+    "years": [
+     {
+      "year": 0,
+      "df": 1.0,
+      "cost": 3000000.0,
+      "benefit": 0.0
+     },
+     {
+      "year": 1,
+      "df": 0.970873786407767,
+      "cost": 17413456.500000007,
+      "benefit": 4144402.647000002
+     },
+     {
+      "year": 2,
+      "df": 0.9425959091337544,
+      "cost": 17413456.500000007,
+      "benefit": 4227290.699940002
+     },
+     {
+      "year": 3,
+      "df": 0.9151416593531595,
+      "cost": 17413456.500000007,
+      "benefit": 4311836.513938802
+     },
+     {
+      "year": 4,
+      "df": 0.8884870479156888,
+      "cost": 17413456.500000007,
+      "benefit": 17562646.358217586
+     },
+     {
+      "year": 5,
+      "df": 0.8626087843841639,
+      "cost": 17413456.500000007,
+      "benefit": 17650607.823101938
+     },
+     {
+      "year": 6,
+      "df": 0.8374842566836542,
+      "cost": 17413456.500000007,
+      "benefit": 17740328.517283976
+     },
+     {
+      "year": 7,
+      "df": 0.8130915113433536,
+      "cost": 17413456.500000007,
+      "benefit": 17831843.625349656
+     },
+     {
+      "year": 8,
+      "df": 0.7894092343139355,
+      "cost": 17413456.500000007,
+      "benefit": 17925189.03557665
+     },
+     {
+      "year": 9,
+      "df": 0.7664167323436267,
+      "cost": 17413456.500000007,
+      "benefit": 18020401.354008183
+     }
+    ],
+    "pv_costs": 138583069.01540372,
+    "pv_benefits": 100101626.60508895,
+    "npsv": -38481442.41031477,
+    "bcr": 0.7223221950291958,
+    "by_who": {
+     "public": {
+      "cost": 138583069.01540372,
+      "benefit": 0.0
+     },
+     "individuals": {
+      "cost": 0.0,
+      "benefit": 100101626.60508895
+     }
+    }
+   },
+   "waterfall": [
+    {
+     "id": null,
+     "label": "In full",
+     "value": 6332.166000000002
+    },
+    {
+     "id": "identified",
+     "label": "Share of children behind whom the 2-year check spots",
+     "value": 3166.083000000001
+    },
+    {
+     "id": "family_take_up",
+     "label": "Share of offered families who take part",
+     "value": 1741.3456500000007
+    },
+    {
+     "id": "visits_completed",
+     "label": "Share of planned visits that happen",
+     "value": 1218.9419550000005
+    },
+    {
+     "id": "deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 975.1535640000004
+    },
+    {
+     "id": "displacement",
+     "label": "Share of the gain lost because health visitors spend less time on other families",
+     "value": 877.6382076000004
+    }
+   ],
+   "tornado": [
+    {
+     "id": "cost_per_family",
+     "low": 6712913.928153127,
+     "high": -106272976.91801664,
+     "swing": 112985890.84616977
+    },
+    {
+     "id": "value_per_child",
+     "low": -81990335.19901049,
+     "high": 26781896.7727288,
+     "swing": 108772231.97173929
+    },
+    {
+     "id": "wellbeing_value",
+     "low": -73319729.83236013,
+     "high": 13775988.722753257,
+     "swing": 87095718.55511339
+    },
+    {
+     "id": "effect_sd",
+     "low": -87428946.79759747,
+     "high": -5849772.818792984,
+     "swing": 81579173.97880448
+    },
+    {
+     "id": "visits_completed",
+     "low": -67081907.15462591,
+     "high": -9880977.66600366,
+     "swing": 57200929.48862225
+    },
+    {
+     "id": "sd_to_expected",
+     "low": -60235888.804662615,
+     "high": -16726996.015966892,
+     "swing": 43508892.78869572
+    },
+    {
+     "id": "identified",
+     "low": -24288865.446188882,
+     "high": -52674019.3744407,
+     "swing": 28385153.928251818
+    },
+    {
+     "id": "family_take_up",
+     "low": -25579099.715654872,
+     "high": -51383785.10497472,
+     "swing": 25804685.389319845
+    },
+    {
+     "id": "deadweight",
+     "low": -30323525.012434334,
+     "high": -50718318.507135436,
+     "swing": 20394793.494701102
+    },
+    {
+     "id": "displacement",
+     "low": -31229960.278865486,
+     "high": -49358665.60748869,
+     "swing": 18128705.328623205
+    },
+    {
+     "id": "share_expected_language",
+     "low": -43134746.33297901,
+     "high": -35960902.78553833,
+     "swing": 7173843.547440678
+    },
+    {
+     "id": "setup_cost",
+     "low": -37481442.41031477,
+     "high": -40481442.41031477,
+     "swing": 3000000.0
+    },
+    {
+     "id": "cohort",
+     "low": -37453975.63685848,
+     "high": -39268961.85344297,
+     "swing": 1814986.2165844887
+    }
+   ],
+   "simulate": {
+    "npsv": {
+     "p10": -98343333.69309875,
+     "p50": -43715045.70135282,
+     "p90": 12539112.570605585
+    },
+    "bcr": {
+     "p10": 0.40908596107879347,
+     "p50": 0.6854246179893244,
+     "p90": 1.1002148348529925
+    },
+    "headline": {
+     "p10": 395.4072867340115,
+     "p50": 728.4199690624405,
+     "p90": 1203.9703932140983
+    },
+    "share_positive": 0.1565,
+    "draws": 2000
+   },
+   "switching": [
+    {
+     "id": "cost_per_family",
+     "value": 429.70686816680836
+    },
+    {
+     "id": "value_per_child",
+     "value": 23844.500501817616
+    },
+    {
+     "id": "wellbeing_value",
+     "value": 420.9146617578226
+    }
+   ]
+  },
+  "c_nursery_hours": {
+   "evaluate": {
+    "cohort": 576700.0,
+    "share_expected_language": 0.817,
+    "low_income_share": 0.4,
+    "hours": 15.0,
+    "take_up": 0.7,
+    "good_quality": 0.8,
+    "effect_sd_15h": 0.1,
+    "sd_to_expected": 0.3,
+    "deadweight": 0.3,
+    "value_per_child": 15000.0,
+    "earnings_value": 500.0,
+    "capacity_cost": 20000000.0,
+    "cost_per_place_15h": 3500.0,
+    "children_behind": 105536.10000000003,
+    "children_in_places": 29550.10800000001,
+    "children_good": 23640.08640000001,
+    "gain_sd": 0.1,
+    "extra_children": 496.4418144000003,
+    "lifetime_value": 7446627.216000005,
+    "earnings_benefit": 14775054.000000006,
+    "capacity": 20000000.0,
+    "running_cost": 103425378.00000004
+   },
+   "appraise": {
+    "years": [
+     {
+      "year": 0,
+      "df": 1.0,
+      "cost": 20000000.0,
+      "benefit": 0.0
+     },
+     {
+      "year": 1,
+      "df": 0.970873786407767,
+      "cost": 103425378.00000004,
+      "benefit": 14775054.000000006
+     },
+     {
+      "year": 2,
+      "df": 0.9425959091337544,
+      "cost": 103425378.00000004,
+      "benefit": 14775054.000000006
+     },
+     {
+      "year": 3,
+      "df": 0.9151416593531595,
+      "cost": 103425378.00000004,
+      "benefit": 14775054.000000006
+     },
+     {
+      "year": 4,
+      "df": 0.8884870479156888,
+      "cost": 103425378.00000004,
+      "benefit": 22221681.21600001
+     },
+     {
+      "year": 5,
+      "df": 0.8626087843841639,
+      "cost": 103425378.00000004,
+      "benefit": 22221681.21600001
+     },
+     {
+      "year": 6,
+      "df": 0.8374842566836542,
+      "cost": 103425378.00000004,
+      "benefit": 22221681.21600001
+     },
+     {
+      "year": 7,
+      "df": 0.8130915113433536,
+      "cost": 103425378.00000004,
+      "benefit": 22221681.21600001
+     },
+     {
+      "year": 8,
+      "df": 0.7894092343139355,
+      "cost": 103425378.00000004,
+      "benefit": 22221681.21600001
+     },
+     {
+      "year": 9,
+      "df": 0.7664167323436267,
+      "cost": 103425378.00000004,
+      "benefit": 22221681.21600001
+     }
+    ],
+    "pv_costs": 825281258.3945191,
+    "pv_benefits": 151956816.0762056,
+    "npsv": -673324442.3183135,
+    "bcr": 0.18412730754581594,
+    "by_who": {
+     "public": {
+      "cost": 825281258.3945191,
+      "benefit": 0.0
+     },
+     "individuals": {
+      "cost": 0.0,
+      "benefit": 36916636.30556001
+     },
+     "private": {
+      "cost": 0.0,
+      "benefit": 115040179.77064557
+     }
+    }
+   },
+   "waterfall": [
+    {
+     "id": null,
+     "label": "In full",
+     "value": 1266.4332000000006
+    },
+    {
+     "id": "take_up",
+     "label": "Share of qualifying families who use the hours",
+     "value": 886.5032400000003
+    },
+    {
+     "id": "good_quality",
+     "label": "Share of places in good-quality settings",
+     "value": 709.2025920000004
+    },
+    {
+     "id": "deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 496.4418144000003
+    }
+   ],
+   "tornado": [
+    {
+     "id": "hours",
+     "low": -237774814.10610452,
+     "high": -673324442.3183135,
+     "swing": 435549628.212209
+    },
+    {
+     "id": "cost_per_place_15h",
+     "low": -512268190.63940954,
+     "high": -903404801.8596045,
+     "swing": 391136611.22019494
+    },
+    {
+     "id": "earnings_value",
+     "low": -788364622.0889591,
+     "high": -443244082.77702236,
+     "swing": 345120539.31193674
+    },
+    {
+     "id": "low_income_share",
+     "low": -509993331.7387351,
+     "high": -836655552.8978918,
+     "swing": 326662221.1591567
+    },
+    {
+     "id": "take_up",
+     "low": -533326347.5358177,
+     "high": -813322537.1008092,
+     "swing": 279996189.56499153
+    },
+    {
+     "id": "share_expected_language",
+     "low": -759006336.3928459,
+     "high": -626913416.3612748,
+     "swing": 132092920.03157103
+    },
+    {
+     "id": "effect_sd_15h",
+     "low": -699166087.7322055,
+     "high": -636407806.0127535,
+     "swing": 62758281.71945202
+    },
+    {
+     "id": "value_per_child",
+     "low": -697935533.1886868,
+     "high": -636407806.0127535,
+     "swing": 61527727.17593336
+    },
+    {
+     "id": "cohort",
+     "low": -654405562.1610119,
+     "high": -687825140.8819937,
+     "swing": 33419578.720981717
+    },
+    {
+     "id": "capacity_cost",
+     "low": -663324442.3183135,
+     "high": -693324442.3183135,
+     "swing": 30000000.0
+    },
+    {
+     "id": "sd_to_expected",
+     "low": -685629987.7535002,
+     "high": -661018896.8831269,
+     "swing": 24611090.87037337
+    },
+    {
+     "id": "good_quality",
+     "low": -682553601.3947035,
+     "high": -666402573.011021,
+     "swing": 16151028.38368249
+    },
+    {
+     "id": "deadweight",
+     "low": -665413734.5385506,
+     "high": -681235150.0980763,
+     "swing": 15821415.559525728
+    }
+   ],
+   "simulate": {
+    "npsv": {
+     "p10": -852693488.6655713,
+     "p50": -656994681.7915542,
+     "p90": -500298611.2213497
+    },
+    "bcr": {
+     "p10": 0.11786074996006123,
+     "p50": 0.22619825141737493,
+     "p90": 0.3574761364080278
+    },
+    "headline": {
+     "p10": 290.27695348431286,
+     "p50": 523.3214064473034,
+     "p90": 845.1093290845457
+    },
+    "share_positive": 0.0,
+    "draws": 2000
+   },
+   "switching": [
+    {
+     "id": "hours",
+     "value": null
+    },
+    {
+     "id": "cost_per_place_15h",
+     "value": 573.52490381746
+    },
+    {
+     "id": "earnings_value",
+     "value": 3426.4750961825403
+    }
+   ]
+  },
+  "package": {
+   "evaluate": {
+    "a_oral_language__cohort": 576700.0,
+    "a_oral_language__share_expected_language": 0.817,
+    "a_oral_language__school_take_up": 0.6,
+    "a_oral_language__fidelity": 0.8,
+    "a_oral_language__effect_sd": 0.25,
+    "a_oral_language__sd_to_expected": 0.3,
+    "a_oral_language__deadweight": 0.15,
+    "a_oral_language__value_per_child": 15000.0,
+    "a_oral_language__setup_cost": 8000000.0,
+    "a_oral_language__cost_per_child": 250.0,
+    "b_home_learning__cohort": 576700.0,
+    "b_home_learning__share_expected_language": 0.817,
+    "b_home_learning__identified": 0.5,
+    "b_home_learning__family_take_up": 0.55,
+    "b_home_learning__visits_completed": 0.7,
+    "b_home_learning__effect_sd": 0.2,
+    "b_home_learning__sd_to_expected": 0.3,
+    "b_home_learning__deadweight": 0.2,
+    "b_home_learning__displacement": 0.1,
+    "b_home_learning__value_per_child": 15000.0,
+    "b_home_learning__wellbeing_value": 200.0,
+    "b_home_learning__setup_cost": 3000000.0,
+    "b_home_learning__cost_per_family": 600.0,
+    "c_nursery_hours__cohort": 576700.0,
+    "c_nursery_hours__share_expected_language": 0.817,
+    "c_nursery_hours__low_income_share": 0.4,
+    "c_nursery_hours__hours": 15.0,
+    "c_nursery_hours__take_up": 0.7,
+    "c_nursery_hours__good_quality": 0.8,
+    "c_nursery_hours__effect_sd_15h": 0.1,
+    "c_nursery_hours__sd_to_expected": 0.3,
+    "c_nursery_hours__deadweight": 0.3,
+    "c_nursery_hours__value_per_child": 15000.0,
+    "c_nursery_hours__earnings_value": 500.0,
+    "c_nursery_hours__capacity_cost": 20000000.0,
+    "c_nursery_hours__cost_per_place_15h": 3500.0,
+    "a_oral_language__children_behind": 105536.10000000003,
+    "a_oral_language__children_reached": 50657.328000000016,
+    "a_oral_language__extra_share": 0.075,
+    "a_oral_language__extra_children": 3229.404660000001,
+    "a_oral_language__lifetime_value": 48441069.90000001,
+    "a_oral_language__setup": 8000000.0,
+    "a_oral_language__running_cost": 15830415.000000004,
+    "b_home_learning__children_behind": 105536.10000000003,
+    "b_home_learning__families_enrolled": 29022.427500000013,
+    "b_home_learning__families_full": 20315.69925000001,
+    "b_home_learning__extra_share": 0.06,
+    "b_home_learning__extra_children": 877.6382076000004,
+    "b_home_learning__lifetime_value": 13164573.114000008,
+    "b_home_learning__wellbeing_benefit": 4063139.850000002,
+    "b_home_learning__setup": 3000000.0,
+    "b_home_learning__running_cost": 17413456.500000007,
+    "c_nursery_hours__children_behind": 105536.10000000003,
+    "c_nursery_hours__children_in_places": 29550.10800000001,
+    "c_nursery_hours__children_good": 23640.08640000001,
+    "c_nursery_hours__gain_sd": 0.1,
+    "c_nursery_hours__extra_children": 496.4418144000003,
+    "c_nursery_hours__lifetime_value": 7446627.216000005,
+    "c_nursery_hours__earnings_benefit": 14775054.000000006,
+    "c_nursery_hours__capacity": 20000000.0,
+    "c_nursery_hours__running_cost": 103425378.00000004,
+    "children_behind_in_language__combined": 4557.435709034504,
+    "children_behind_in_language__sum": 4603.484682000001,
+    "children_behind_in_language__overlap": 0.9899969314233731,
+    "a_oral_language__lifetime_value__in_package": 47956510.55586514,
+    "b_home_learning__lifetime_value__in_package": 13032886.986358646,
+    "b_home_learning__wellbeing_benefit__in_package": 4022495.983444026,
+    "c_nursery_hours__lifetime_value__in_package": 7372138.09329378,
+    "c_nursery_hours__earnings_benefit__in_package": 14627258.12161464,
+    "package__headline": 4557.435709034504
+   },
+   "appraise": {
+    "years": [
+     {
+      "year": 0,
+      "df": 1.0,
+      "cost": 31000000.0,
+      "benefit": 0.0
+     },
+     {
+      "year": 1,
+      "df": 0.970873786407767,
+      "cost": 136669249.50000006,
+      "benefit": 66686714.580592684
+     },
+     {
+      "year": 2,
+      "df": 0.9425959091337544,
+      "cost": 136669249.50000006,
+      "benefit": 66768773.49865495
+     },
+     {
+      "year": 3,
+      "df": 0.9151416593531595,
+      "cost": 136669249.50000006,
+      "benefit": 66852473.595078446
+     },
+     {
+      "year": 4,
+      "df": 0.8884870479156888,
+      "cost": 136669249.50000006,
+      "benefit": 87342872.77308284
+     },
+     {
+      "year": 5,
+      "df": 0.8626087843841639,
+      "cost": 136669249.50000006,
+      "benefit": 87429954.35340185
+     },
+     {
+      "year": 6,
+      "df": 0.8374842566836542,
+      "cost": 136669249.50000006,
+      "benefit": 87518777.56532724
+     },
+     {
+      "year": 7,
+      "df": 0.8130915113433536,
+      "cost": 136669249.50000006,
+      "benefit": 87609377.24149115
+     },
+     {
+      "year": 8,
+      "df": 0.7894092343139355,
+      "cost": 136669249.50000006,
+      "benefit": 87701788.91117832
+     },
+     {
+      "year": 9,
+      "df": 0.7664167323436267,
+      "cost": 136669249.50000006,
+      "benefit": 87796048.81425925
+     }
+    ],
+    "pv_costs": 1095121662.8784716,
+    "pv_benefits": 622931699.4950467,
+    "npsv": -472189963.3834249,
+    "bcr": 0.5688241960785457,
+    "by_who": {
+     "public": {
+      "cost": 1095121662.8784716,
+      "benefit": 0.0
+     },
+     "individuals": {
+      "cost": 0.0,
+      "benefit": 509042274.53171444
+     },
+     "private": {
+      "cost": 0.0,
+      "benefit": 113889424.96333233
+     }
+    }
+   },
+   "waterfall": [
+    {
+     "id": null,
+     "label": "In full",
+     "value": 14873.624116199435
+    },
+    {
+     "id": "a_oral_language__school_take_up",
+     "label": "Share of schools that take part",
+     "value": 11933.219724119632
+    },
+    {
+     "id": "a_oral_language__fidelity",
+     "label": "Share of sessions delivered as designed",
+     "value": 11051.098406495696
+    },
+    {
+     "id": "a_oral_language__deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 10521.82561592134
+    },
+    {
+     "id": "b_home_learning__identified",
+     "label": "Share of children behind whom the 2-year check spots",
+     "value": 7489.455291640646
+    },
+    {
+     "id": "b_home_learning__family_take_up",
+     "label": "Share of offered families who take part",
+     "value": 6124.888645714357
+    },
+    {
+     "id": "b_home_learning__visits_completed",
+     "label": "Share of planned visits that happen",
+     "value": 5624.547542208039
+    },
+    {
+     "id": "b_home_learning__deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 5391.055027238422
+    },
+    {
+     "id": "b_home_learning__displacement",
+     "label": "Share of the gain lost because health visitors spend less time on other families",
+     "value": 5297.658021250577
+    },
+    {
+     "id": "c_nursery_hours__take_up",
+     "label": "Share of qualifying families who use the hours",
+     "value": 4932.416748775542
+    },
+    {
+     "id": "c_nursery_hours__good_quality",
+     "label": "Share of places in good-quality settings",
+     "value": 4761.970821620524
+    },
+    {
+     "id": "c_nursery_hours__deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 4557.435709034504
+    }
+   ],
+   "tornado": [
+    {
+     "id": "a_oral_language__value_per_child",
+     "low": -721119706.5175656,
+     "high": -98795348.68221426,
+     "swing": 622324357.8353513
+    },
+    {
+     "id": "c_nursery_hours__hours",
+     "low": -34455012.12596315,
+     "high": -472189963.3834249,
+     "swing": 437734951.2574617
+    },
+    {
+     "id": "c_nursery_hours__cost_per_place_15h",
+     "low": -311133711.7045212,
+     "high": -702270322.9247161,
+     "swing": 391136611.22019494
+    },
+    {
+     "id": "a_oral_language__effect_sd",
+     "low": -695354638.3952196,
+     "high": -323341127.13170063,
+     "swing": 372013511.2635189
+    },
+    {
+     "id": "c_nursery_hours__earnings_value",
+     "low": -586079388.3467572,
+     "high": -244411113.45676017,
+     "swing": 341668274.889997
+    },
+    {
+     "id": "c_nursery_hours__low_income_share",
+     "low": -308009376.3826152,
+     "high": -636403063.6878915,
+     "swing": 328393687.3052763
+    },
+    {
+     "id": "c_nursery_hours__take_up",
+     "low": -331461653.3186408,
+     "high": -612942156.164521,
+     "swing": 281480502.84588015
+    },
+    {
+     "id": "a_oral_language__sd_to_expected",
+     "low": -596197225.1216894,
+     "high": -348151153.9471382,
+     "swing": 248046071.17455125
+    },
+    {
+     "id": "a_oral_language__school_take_up",
+     "low": -555111446.6321733,
+     "high": -389236932.4366542,
+     "swing": 165874514.1955191
+    },
+    {
+     "id": "a_oral_language__fidelity",
+     "low": -565199834.9819199,
+     "high": -402420761.47609663,
+     "swing": 162779073.50582325
+    },
+    {
+     "id": "c_nursery_hours__share_expected_language",
+     "low": -558330650.5811025,
+     "high": -425534134.01438844,
+     "swing": 132796516.56671405
+    },
+    {
+     "id": "a_oral_language__cost_per_child",
+     "low": -422887029.1960052,
+     "high": -546144364.664554,
+     "swing": 123257335.46854877
+    },
+    {
+     "id": "b_home_learning__cost_per_family",
+     "low": -426995607.04495704,
+     "high": -539981497.8911265,
+     "swing": 112985890.84616947
+    },
+    {
+     "id": "a_oral_language__deadweight",
+     "low": -428414109.6070889,
+     "high": -537846400.4806403,
+     "swing": 109432290.87355137
+    },
+    {
+     "id": "b_home_learning__value_per_child",
+     "low": -515263633.73386216,
+     "high": -407579457.85776925,
+     "swing": 107684175.87609291
+    },
+    {
+     "id": "b_home_learning__wellbeing_value",
+     "low": -506679761.02729523,
+     "high": -420455266.91761947,
+     "swing": 86224494.10967577
+    },
+    {
+     "id": "b_home_learning__effect_sd",
+     "low": -518212291.57330036,
+     "high": -441333750.3235003,
+     "swing": 76878541.24980009
+    },
+    {
+     "id": "c_nursery_hours__value_per_child",
+     "low": -496554867.8240764,
+     "high": -435642606.7224479,
+     "swing": 60912261.10162854
+    },
+    {
+     "id": "c_nursery_hours__effect_sd_15h",
+     "low": -496361178.1316004,
+     "high": -437500946.08092594,
+     "swing": 58860232.05067444
+    },
+    {
+     "id": "b_home_learning__visits_completed",
+     "low": -499633876.15007365,
+     "high": -444730454.741951,
+     "swing": 54903421.40812266
+    },
+    {
+     "id": "a_oral_language__share_expected_language",
+     "low": -439555346.4278661,
+     "high": -489865189.85213804,
+     "swing": 50309843.42427194
+    },
+    {
+     "id": "b_home_learning__sd_to_expected",
+     "low": -492689729.8557292,
+     "high": -451631665.16649234,
+     "swing": 41058064.68923688
+    },
+    {
+     "id": "c_nursery_hours__cohort",
+     "low": -453170971.9765661,
+     "high": -486767689.2391534,
+     "swing": 33596717.26258731
+    },
+    {
+     "id": "b_home_learning__identified",
+     "low": -456373228.804333,
+     "high": -487976042.4705595,
+     "swing": 31602813.666226506
+    },
+    {
+     "id": "c_nursery_hours__capacity_cost",
+     "low": -462189963.3834249,
+     "high": -492189963.3834249,
+     "swing": 30000000.0
+    },
+    {
+     "id": "b_home_learning__family_take_up",
+     "low": -457812578.6795492,
+     "high": -486542038.66368866,
+     "swing": 28729459.984139442
+    },
+    {
+     "id": "c_nursery_hours__sd_to_expected",
+     "low": -483713178.07459474,
+     "high": -460645472.42452455,
+     "swing": 23067705.65007019
+    },
+    {
+     "id": "b_home_learning__deadweight",
+     "low": -464486875.3380581,
+     "high": -483729025.8211597,
+     "swing": 19242150.483101606
+    },
+    {
+     "id": "b_home_learning__displacement",
+     "low": -465343161.21373284,
+     "high": -482447883.4047996,
+     "swing": 17104722.191066742
+    },
+    {
+     "id": "c_nursery_hours__good_quality",
+     "low": -480834498.0058137,
+     "high": -465698661.06789494,
+     "swing": 15135836.937918782
+    },
+    {
+     "id": "c_nursery_hours__deadweight",
+     "low": -464770806.357622,
+     "high": -479600334.3358227,
+     "swing": 14829527.978200674
+    },
+    {
+     "id": "a_oral_language__cohort",
+     "low": -479395226.310675,
+     "high": -466667213.50675344,
+     "swing": 12728012.80392158
+    },
+    {
+     "id": "b_home_learning__share_expected_language",
+     "low": -477368771.1109228,
+     "high": -469383422.9661666,
+     "swing": 7985348.144756198
+    },
+    {
+     "id": "a_oral_language__setup_cost",
+     "low": -469189963.3834249,
+     "high": -476189963.3834249,
+     "swing": 7000000.0
+    },
+    {
+     "id": "b_home_learning__setup_cost",
+     "low": -471189963.3834249,
+     "high": -474189963.3834249,
+     "swing": 3000000.0
+    },
+    {
+     "id": "b_home_learning__cohort",
+     "low": -471046030.2311908,
+     "high": -473066642.1952456,
+     "swing": 2020611.964054823
+    }
+   ],
+   "simulate": {
+    "npsv": {
+     "p10": -754466400.05692,
+     "p50": -481625393.7355865,
+     "p90": -192697645.61912355
+    },
+    "bcr": {
+     "p10": 0.39163906502600604,
+     "p50": 0.5722677395856188,
+     "p90": 0.825640021627293
+    },
+    "headline": {
+     "p10": 2967.4752843162005,
+     "p50": 4142.8536711493325,
+     "p90": 5641.905629618144
+    },
+    "share_positive": 0.027,
+    "draws": 2000
+   },
+   "switching": [
+    {
+     "id": "a_oral_language__value_per_child",
+     "value": 33968.80450838599
+    },
+    {
+     "id": "c_nursery_hours__hours",
+     "value": 4.212617752957996
+    },
+    {
+     "id": "c_nursery_hours__cost_per_place_15h",
+     "value": 1447.7172048721359
+    }
+   ]
+  }
+ }
+}
+;
+</script>
+<script>
+"use strict";
+const MODELS = GOLDEN.models;
+const LETTER = Object.fromEntries(MODELS.map((m, i) => [m.id, "ABCDEFG"[i]]));
+const LAYERS = [["input", "Inputs"], ["output", "Outputs"], ["outcome_short", "Short-term outcomes"], ["outcome_long", "Long-term outcomes"], ["impact", "Impact"]];
+const KIND = {
+  effect: "Effect: how much the programme changes things when it is delivered",
+  delivery: "Delivery: how well it is run in real life (take-up, fidelity)",
+  additionality: "Additionality: what would have happened anyway, or moved from elsewhere",
+  cost: "Cost", value: "Money value", scale: "Scale: how many people",
+  choice: "Design choice: a decision, not an uncertainty (held fixed in the ranges)",
+};
+const YEARS = MODELS[0].settings.appraisal_years;
+const state = { tab: MODELS[0].id, overrides: Object.fromEntries(MODELS.map((m) => [m.id, {}])), panel: null };
+
+// ---------------------------------------------------------------- formatting
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+function num(x) {
+  const a = Math.abs(x);
+  if (a >= 100) return Math.round(x).toLocaleString("en-GB");
+  if (a >= 1) return x.toLocaleString("en-GB", { maximumSignificantDigits: 3 });
+  return x.toLocaleString("en-GB", { maximumFractionDigits: 3 });
+}
+function money(x) {
+  const a = Math.abs(x), s = x < 0 ? "−" : "";
+  if (a >= 1e9) return `${s}£${(a / 1e9).toFixed(2)}bn`;
+  if (a >= 1e6) return `${s}£${(a / 1e6).toFixed(1)}m`;
+  return `${s}£${Math.round(a).toLocaleString("en-GB")}`;
+}
+function fmt(x, unit = "") {
+  if (x === null || x === undefined) return "–";
+  if (unit.startsWith("£")) return money(x) + unit.slice(1);
+  if (unit.startsWith("share")) return `${(x * 100).toLocaleString("en-GB", { maximumFractionDigits: x * 100 < 10 ? 1 : 0 })}%${unit.slice(5)}`;
+  if (unit === "SD") return `${x.toFixed(2)} SD`;
+  return `${num(x)} ${unit}`.trim();
+}
+const ratio = (x) => (x === null ? "–" : x.toFixed(2));
+const lc = (s) => s[0].toLowerCase() + s.slice(1);
+const optionOf = (model, pid) => { const p = model.parameters.find((q) => q.id === pid); return p.model ? `option ${LETTER[p.model]}'s ` : ""; };
+
+// ---------------------------------------------------------------- models with the reader's changes
+const base = (id) => MODELS.find((m) => m.id === id);
+function current(id) {
+  const m = base(id), o = state.overrides[id];
+  return { ...m, parameters: m.parameters.map((p) => (p.id in o ? { ...p, value: o[p.id] } : p)) };
+}
+const modelFor = (tab) => (tab === "package" ? VfM.package(MODELS.map((m) => current(m.id))) : current(tab));
+const memo = new Map();
+function results(tab) {
+  const key = tab + JSON.stringify(state.overrides);
+  if (!memo.has(key)) {
+    if (memo.size > 50) memo.clear();
+    const model = modelFor(tab);
+    memo.set(key, { model, r: VfM.report(model, GOLDEN.draws, GOLDEN.seed) });
+  }
+  return memo.get(key);
+}
+// the parameter a (possibly prefixed) id stands for, and its home model
+function owner(model, pid) {
+  const p = model.parameters.find((q) => q.id === pid);
+  return p.model ? { mid: p.model, pid: pid.slice(p.model.length + 2) } : { mid: model.id, pid };
+}
+
+// Extra children over the period (not discounted): headline x years its money stream runs.
+function childYears(m, values, prefix = "", scale = 1) {
+  const s = m.streams.find((st) => st.type === "benefit" && VfM.namesIn(m.steps.find((x) => x.id === st.step).formula).has(m.headline));
+  if (!s) return null;
+  const n = Math.max(0, Math.min(s.end_year, YEARS - 1) - s.start_year + 1);
+  return values[prefix + m.headline] * scale * n;
+}
+function costPerChild(model, r) {
+  let kids;
+  if (model.id !== "package") kids = childYears(model, r.evaluate);
+  else kids = MODELS.reduce((sum, m) => sum + childYears(current(m.id), r.evaluate, m.id + "__", r.evaluate[m.channel.id + "__overlap"]), 0);
+  return kids ? r.appraise.pv_costs / kids : null;
+}
+
+// ---------------------------------------------------------------- views
+function renderTabs() {
+  const tabs = [...MODELS.map((m) => [m.id, `${LETTER[m.id]}. ${m.title}`]), ["package", "Package"], ["compare", "Compare"]];
+  document.getElementById("tabs").innerHTML = tabs.map(([id, t]) => `<button type="button" data-tab="${id}" aria-pressed="${state.tab === id}">${esc(t)}</button>`).join("");
+}
+
+function cards(model, r) {
+  const a = r.appraise, s = r.simulate, head = model.steps.find((x) => x.id === model.headline);
+  const range = (k, f) => `8 in 10 runs: ${f(s[k].p10)} to ${f(s[k].p90)}`;
+  return `<div class="cards">
+    <div class="card"><div class="label">${esc(head.label)} a year</div><div class="big num">${num(r.evaluate[model.headline])}</div><div class="small">${range("headline", num)}</div></div>
+    <div class="card"><div class="label"><abbr title="Net present social value">NPSV</abbr></div><div class="big num ${a.npsv < 0 ? "neg" : ""}">${money(a.npsv)}</div>
+      <div class="small">${range("npsv", money)}</div><div class="small">Benefits minus costs over ${YEARS} years, in today's money (later years count for less).</div></div>
+    <div class="card"><div class="label"><abbr title="Benefit-cost ratio">BCR</abbr></div><div class="big num">${ratio(a.bcr)}</div>
+      <div class="small">${range("bcr", ratio)}</div><div class="small">Pounds of benefit for each £1 of cost.</div></div>
+    <div class="card"><div class="label">Costs and benefits (present value)</div><div class="num">Costs <b>${money(a.pv_costs)}</b></div><div class="num">Benefits <b>${money(a.pv_benefits)}</b></div>
+      <div class="small">${Object.entries(a.by_who).filter(([, v]) => v.benefit).map(([w, v]) => `${esc(w)}: ${money(v.benefit)} benefit`).join(" · ")}</div></div>
+    <div class="card"><div class="label">Benefits above costs</div><div class="big num">${Math.round(s.share_positive * 100)}%</div><div class="small">of ${s.draws.toLocaleString("en-GB")} runs where every uncertain number is drawn from its range</div></div>
+  </div>`;
+}
+
+function chip(model, p, values) {
+  const { mid, pid } = owner(model, p.id);
+  const edited = pid in state.overrides[mid];
+  const open = state.panel && state.panel.mid === mid && state.panel.pid === pid;
+  return `<button type="button" class="chip ${p.evidence === "assumed" ? "assumed" : ""} ${edited ? "edited" : ""}" data-mid="${mid}" data-pid="${pid}" aria-expanded="${!!open}"
+    aria-label="${esc(p.label)}: ${esc(fmt(values[p.id], p.unit))}${p.evidence === "assumed" ? ", assumed" : ", sourced"}. Open to change">${esc(p.label)} <b>${esc(fmt(values[p.id], p.unit))}</b></button>`;
+}
+
+function canvas(model, values) {
+  const at = (ref, kind, id) => ref && ref[kind] === id;
+  const col = ([layer, title]) => `<div class="col"><h3>${title}</h3>${model.toc.boxes.filter((b) => b.layer === layer).map((b) => {
+    const steps = model.steps.filter((s) => at(s.toc, "box", b.id));
+    const params = model.parameters.filter((p) => at(p.toc, "box", b.id));
+    const vias = model.toc.links.filter((k) => k.to === b.id).map((k) => {
+      const lp = model.parameters.filter((p) => at(p.toc, "link", k.id));
+      return `<div class="via">← ${esc(k.text)}${lp.length ? `<div class="chips">${lp.map((p) => chip(model, p, values)).join("")}</div>` : ""}</div>`;
+    }).join("");
+    return `<div class="box" id="box-${b.id}" data-layer="${b.layer}">${b.model ? `<div class="tag">Option ${LETTER[b.model]}</div>` : ""}<p class="text">${esc(b.text)}</p>
+      ${steps.length ? `<dl>${steps.map((s) => `<div><dt>${esc(s.label)}</dt><dd>${esc(fmt(values[s.id], s.unit))}</dd></div>`).join("")}</dl>` : ""}
+      ${params.length ? `<div class="chips">${params.map((p) => chip(model, p, values)).join("")}</div>` : ""}${vias}</div>`;
+  }).join("")}</div>`;
+  return `<section class="block"><h2>The model, laid out as a theory of change</h2>
+    <p class="small">Boxes show the computed numbers. Blue tags are the inputs: click one to see where it comes from and to change it. A dashed tag is an assumption, not a sourced figure.</p>
+    <div class="scroll" id="canvas-scroll"><div class="canvas" id="canvas"><svg class="wires" aria-hidden="true"></svg>${LAYERS.map(col).join("")}</div></div></section>`;
+}
+
+function drawWires(model) {
+  const c = document.getElementById("canvas");
+  if (!c) return;
+  const svg = c.querySelector("svg");
+  svg.setAttribute("width", c.scrollWidth); svg.setAttribute("height", c.scrollHeight);
+  svg.innerHTML = model.toc.links.map((k) => {
+    const a = document.getElementById("box-" + k.from), b = document.getElementById("box-" + k.to);
+    if (!a || !b) return "";
+    const pos = (el) => { let x = 0, y = 0; for (let e = el; e && e !== c; e = e.offsetParent) { x += e.offsetLeft; y += e.offsetTop; } return { x, y, w: el.offsetWidth, h: el.offsetHeight }; };
+    const p = pos(a), q = pos(b);
+    const x1 = p.x + p.w, y1 = p.y + Math.min(p.h / 2, 40), x2 = q.x, y2 = q.y + Math.min(q.h / 2, 40);
+    const back = x2 <= x1; // same-column link: loop round the right side
+    const d = back ? `M${x1},${y1} C${x1 + 30},${y1} ${q.x + q.w + 30},${y2} ${q.x + q.w},${y2}` : `M${x1},${y1} C${(x1 + x2) / 2},${y1} ${(x1 + x2) / 2},${y2} ${x2},${y2}`;
+    return `<path d="${d}"/>`;
+  }).join("");
+}
+
+function waterfallChart(model, r) {
+  const w = r.waterfall, max = Math.max(...w.map((x) => x.value), 1e-9);
+  const rows = w.map((x, i) => {
+    const prev = i ? w[i - 1].value : x.value, keep = (100 * x.value) / max, lost = (100 * (prev - x.value)) / max;
+    const label = i === 0 ? "In full: everyone reached, delivered as designed, nothing would have happened anyway" : `after ${optionOf(model, x.id)}${lc(model.parameters.find((p) => p.id === x.id).label)} (${fmt(r.evaluate[x.id], "share")})`;
+    return `<div class="bar-row"><div class="bar-label">${esc(label)}</div><div class="bar-line"><div class="track">
+      <div class="seg keep" style="left:0;width:${keep}%"></div>${lost > 0 ? `<div class="seg lost" style="left:${keep}%;width:${lost}%"></div>` : ""}</div>
+      <span class="bar-num">${num(x.value)}</span></div></div>`;
+  });
+  const head = model.steps.find((x) => x.id === model.headline);
+  return `<section class="block"><h2>From “in full” to “likely”</h2>
+    <p class="small">${esc(head.label)} a year, as each real-world factor is switched on in turn.</p>
+    <div class="legend"><span><i style="background:var(--blue)"></i>still counted</span><span><i style="background:var(--red-tint);border:1px solid var(--red)"></i>lost at this step</span></div>
+    <div class="bars">${rows.join("")}</div>
+    <p class="small">Likely: <b>${num(w[w.length - 1].value)}</b> a year, ${Math.round((100 * w[w.length - 1].value) / max)}% of the in-full figure.</p></section>`;
+}
+
+function tornadoChart(model, r) {
+  const rows = r.tornado.filter((t) => t.swing > 0).slice(0, 8), mid = r.appraise.npsv;
+  const lo = Math.min(mid, 0, ...rows.map((t) => Math.min(t.low, t.high))), hi = Math.max(mid, 0, ...rows.map((t) => Math.max(t.low, t.high)));
+  const x = (v) => (100 * (v - lo)) / (hi - lo || 1);
+  const seg = (a, b, cls) => `<div class="seg ${cls}" style="left:${Math.min(x(a), x(b))}%;width:${Math.abs(x(b) - x(a))}%"></div>`;
+  return `<section class="block"><h2>Which numbers matter most</h2>
+    <p class="small"><abbr title="Net present social value">NPSV</abbr> when one number moves to the low or high end of its range and the rest stay put. Longest bars first.</p>
+    <div class="legend"><span><i style="background:var(--violet)"></i>number at its low end</span><span><i style="background:var(--green)"></i>number at its high end</span><span><i style="background:var(--ink)"></i>now</span><span><i style="background:var(--red)"></i>benefits = costs</span></div>
+    <div class="bars">${rows.map((t) => {
+      const p = model.parameters.find((q) => q.id === t.id);
+      return `<div class="bar-row"><div class="bar-label">${p.model ? `${LETTER[p.model]}: ` : ""}${esc(p.label)} <span class="small">(${esc(fmt(p.low, p.unit))} to ${esc(fmt(p.high, p.unit))})</span></div>
+        <div class="bar-line"><div class="track">${seg(mid, t.low, "lowside")}${seg(mid, t.high, "highside")}<div class="mark zero" style="left:${x(0)}%"></div><div class="mark" style="left:${x(mid)}%"></div></div>
+        <span class="bar-num">${money(Math.min(t.low, t.high))} to ${money(Math.max(t.low, t.high))}</span></div></div>`;
+    }).join("")}</div></section>`;
+}
+
+function switchingText(model, r) {
+  const items = r.switching.map((sw) => {
+    const p = model.parameters.find((q) => q.id === sw.id), name = (p.model ? `option ${LETTER[p.model]}'s ` : "") + lc(p.label);
+    if (sw.value === null) return `<li>No value of ${esc(name)} on its own brings benefits and costs level (tried 0 to ten times its high end).</li>`;
+    const dir = sw.value < p.value ? "falls below" : "rises above";
+    const lead = r.appraise.npsv > 0 ? `Benefits stop exceeding costs if ${esc(name)} ${dir}` : `Benefits would only exceed costs if ${esc(name)} ${dir}`;
+    const outside = sw.value < p.low || sw.value > p.high ? " That is outside its plausible range." : "";
+    return `<li>${lead} <b>${esc(fmt(sw.value, p.unit))}</b>. <span class="small">Now ${esc(fmt(p.value, p.unit))}; plausible range ${esc(fmt(p.low, p.unit))} to ${esc(fmt(p.high, p.unit))}.${outside}</span></li>`;
+  });
+  return `<section class="block"><h2>Where the answer flips</h2><p class="small">For the three numbers that matter most, the value at which benefits equal costs.</p><ul class="switch">${items.join("")}</ul></section>`;
+}
+
+function overlapSentence(r) {
+  const ch = MODELS[0].channel, e = r.evaluate;
+  const sum = e[ch.id + "__sum"], comb = e[ch.id + "__combined"];
+  return `Run together, the options would lift about <b>${num(comb)}</b> extra children a year to the expected level, not the <b>${num(sum)}</b> you get by adding them up: some children would be helped by more than one option, and the package counts each child once. <span class="small">Each option is treated as reaching a share of the ${num(ch.base)} children still behind after the others; any extra boost from getting two kinds of help is not modelled.</span>`;
+}
+
+function optionView(tab) {
+  const { model, r } = results(tab);
+  const intro = tab === "package"
+    ? `<section class="block"><h2>${esc(model.title)}</h2><p>${overlapSentence(r)}</p><p class="small">Changes made in each option's tab apply here too, and tags here change that option.</p></section>`
+    : `<section class="block"><p class="eyebrow">Option ${LETTER[tab]}</p><h2>${esc(model.title)}</h2><p>${esc(model.plain)}</p>
+      ${Object.keys(state.overrides[tab]).length ? `<button type="button" class="btn" data-reset="${tab}">Put all numbers back</button>` : ""}</section>`;
+  return intro + cards(model, r) + canvas(model, r.evaluate) + `<div class="two">${waterfallChart(model, r)}${tornadoChart(model, r)}</div>` + switchingText(model, r);
+}
+
+function compareView() {
+  const rows = [...MODELS.map((m) => m.id), "package"].map((id) => {
+    const { model, r } = results(id), a = r.appraise, s = r.simulate;
+    return `<tr class="${id === "package" ? "pkg" : ""}"><td>${id === "package" ? "Package (all together)" : `${LETTER[id]}. ${esc(model.title)}`}</td>
+      <td class="r">${num(r.evaluate[model.headline])}</td><td class="r">${money(a.pv_costs)}</td><td class="r">${money(a.npsv)}</td><td class="r">${ratio(a.bcr)}</td>
+      <td class="r">${money(s.npsv.p10)} to ${money(s.npsv.p90)}</td><td class="r">${Math.round(100 * s.share_positive)}%</td><td class="r">${money(costPerChild(model, r))}</td></tr>`;
+  });
+  return `<section class="block"><h2>Options side by side</h2>
+    <div class="scroll"><table><thead><tr><th>Option</th><th class="r">Extra children at expected level a year</th><th class="r">Costs (present value)</th>
+      <th class="r"><abbr title="Net present social value: benefits minus costs in today's money">NPSV</abbr></th><th class="r"><abbr title="Benefit-cost ratio: pounds of benefit per £1 of cost">BCR</abbr></th>
+      <th class="r">NPSV, 8 in 10 runs</th><th class="r">Runs with benefits above costs</th><th class="r">Cost per extra child</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>
+    <p class="small">Cost per extra child = present value of costs ÷ extra children over the ${YEARS} years (not discounted). It ignores the other benefits some options have, such as parent wellbeing or earnings.</p></section>
+    <section class="block"><h2>Why the package is not the sum of its parts</h2><p>${overlapSentence(results("package").r)}</p></section>`;
+}
+
+// ---------------------------------------------------------------- side panel
+function panelHtml() {
+  const { mid, pid } = state.panel, p = current(mid).parameters.find((q) => q.id === pid), m = base(mid);
+  const where = p.toc ? (p.toc.box ? `Box: “${esc(m.toc.boxes.find((b) => b.id === p.toc.box).text)}”` : `Link: “${esc(m.toc.links.find((k) => k.id === p.toc.link).text)}”`) : "Not tied to a box";
+  const ev = p.evidence === "sourced"
+    ? `<div class="evidence"><b>Sourced</b><blockquote>“${esc(p.source.quote)}”</blockquote><a href="${esc(p.source.url)}" target="_blank" rel="noopener">${esc(p.source.title)} (opens in a new tab)</a></div>`
+    : `<div class="evidence assumed"><b>Assumed:</b> ${esc(p.assumption)}</div>`;
+  const step = (p.high - p.low) / 100 || 1;
+  return `<button type="button" class="btn close" data-close>Close</button>
+    <p class="eyebrow">Option ${LETTER[mid]} · ${esc(KIND[p.kind] || p.kind)}</p><h2 id="panel-title" tabindex="-1">${esc(p.label)}</h2>
+    <p class="small">Unit: ${esc(p.unit)}. Plausible range ${esc(fmt(p.low, p.unit))} to ${esc(fmt(p.high, p.unit))}; starting value ${esc(fmt(base(mid).parameters.find((q) => q.id === pid).value, p.unit))}.</p>
+    ${ev}
+    <label for="slider"><b>Try a value</b></label>
+    <div class="slider-val" id="slider-val" aria-live="polite">${esc(fmt(p.value, p.unit))}</div>
+    <input id="slider" type="range" min="${p.low}" max="${p.high}" step="${step}" value="${p.value}">
+    <p><button type="button" class="btn" data-reset-param>Put back</button></p>
+    <p class="small">${where}. Every chart and figure updates as you move the slider.</p>`;
+}
+function openPanel(mid, pid, from) {
+  state.panel = { mid, pid, from };
+  const el = document.getElementById("panel");
+  el.innerHTML = panelHtml(); el.hidden = false;
+  document.body.classList.add("panel-open");
+  render();
+  el.querySelector("#panel-title").focus();
+}
+function closePanel() {
+  const from = state.panel && state.panel.from;
+  state.panel = null;
+  document.getElementById("panel").hidden = true;
+  document.body.classList.remove("panel-open");
+  render();
+  const back = from && document.querySelector(`.chip[data-mid="${from.mid}"][data-pid="${from.pid}"]`);
+  if (back) back.focus();
+}
+
+// ---------------------------------------------------------------- wiring
+let queued = false;
+function render() {
+  renderTabs();
+  const sc = document.getElementById("canvas-scroll"), left = sc && state.drawn === state.tab ? sc.scrollLeft : 0;
+  state.drawn = state.tab;
+  const view = document.getElementById("view");
+  view.innerHTML = state.tab === "compare" ? compareView() : optionView(state.tab);
+  const sc2 = document.getElementById("canvas-scroll");
+  if (sc2) { sc2.scrollLeft = left; drawWires(results(state.tab).model); }
+}
+const later = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; render(); }); } };
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("button");
+  if (!t) return;
+  if (t.dataset.tab) { state.tab = t.dataset.tab; render(); }
+  else if (t.dataset.pid) openPanel(t.dataset.mid, t.dataset.pid, { mid: t.dataset.mid, pid: t.dataset.pid });
+  else if ("close" in t.dataset) closePanel();
+  else if (t.dataset.reset) { state.overrides[t.dataset.reset] = {}; if (state.panel) document.getElementById("panel").innerHTML = panelHtml(); render(); }
+  else if ("resetParam" in t.dataset) { delete state.overrides[state.panel.mid][state.panel.pid]; document.getElementById("panel").innerHTML = panelHtml(); render(); }
+});
+document.addEventListener("input", (e) => {
+  if (e.target.id !== "slider") return;
+  const { mid, pid } = state.panel, v = parseFloat(e.target.value);
+  state.overrides[mid][pid] = v;
+  const p = base(mid).parameters.find((q) => q.id === pid);
+  document.getElementById("slider-val").textContent = fmt(v, p.unit);
+  later();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && state.panel) closePanel(); });
+window.addEventListener("resize", () => { if (state.tab !== "compare") drawWires(results(state.tab).model); });
+
+render();
+// Self-check: re-run every model in JavaScript and compare with the Python engine's golden.json.
+setTimeout(() => {
+  const badge = document.getElementById("badge");
+  try {
+    const c = VfM.selfCheck(GOLDEN), ok = c.checks - c.failures.length;
+    badge.textContent = `Matches Python engine: ${ok}/${c.checks} checks`;
+    badge.className = "badge " + (c.failures.length ? "bad" : "ok");
+    if (c.failures.length) { badge.title = c.failures.slice(0, 10).join("\n"); console.warn(c.failures); }
+  } catch (err) {
+    badge.textContent = "Self-check failed to run: " + err.message; badge.className = "badge bad";
+  }
+}, 0);
+</script>
