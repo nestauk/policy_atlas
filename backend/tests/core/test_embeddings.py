@@ -144,8 +144,8 @@ def test_table_count(conn: Connection) -> None:
     # The ops and cohort tables, the three announcement tables, the five
     # options-scoping read and baseline tables, then the option assessment
     # and the scoping report, then the feature settings and defaults,
-    # then the two invite-link tables.
-    assert len(metadata.tables) == 70
+    # then the two invite-link tables, then `labs_object`.
+    assert len(metadata.tables) == 71
 
 
 def test_uq_chunk_embedding_unit_rejects_duplicate(conn: Connection) -> None:

@@ -101,7 +101,7 @@ def test_table_count(conn: Connection) -> None:
     # options-scoping read and baseline tables, then the option assessment
     # and the scoping report, then the feature settings and defaults,
     # then the two invite-link tables.
-    assert len(metadata.tables) == 70
+    assert len(metadata.tables) == 71
 
 
 # --- Rubric and labels (pure Python, no DB) ---

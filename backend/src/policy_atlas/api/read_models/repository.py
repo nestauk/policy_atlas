@@ -14,7 +14,7 @@ from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.contract import (
@@ -1888,6 +1888,21 @@ def _event_decision(
         summary = f"{actor.subject} approved the plan."
     elif event_type.startswith("component."):
         summary = history.step_sentence(event_type, payload)
+    elif event_type.startswith("labs."):
+        # labs.<kind>.<verb>, written by policy_atlas.labs.store.
+        raw_actor = payload.get("actor")
+        who: Mapping[str, Any] = raw_actor if isinstance(raw_actor, Mapping) else {}
+        actor, agent = people.actor(who.get("user_id")), who.get("agent")
+        decided_by = "agent" if agent else "user"
+        _, kind, verb = (event_type.split(".", 2) + ["", ""])[:3]
+        title = payload.get("title")
+        thing = f"Labs {kind.replace('_', ' ')}{f' “{title}”' if title else ''}"
+        happened = {"succeeded": "finished", "failed": "failed", "stale": "is out of date"}
+        if verb in happened:
+            summary = f"The {thing} {happened[verb]}."
+        else:
+            done = {"created": "made", "updated": "changed"}.get(verb, verb)
+            summary = f"{actor.subject}{f' (via {agent})' if agent else ''} {done} the {thing}."
     else:
         summary = history.run_sentence(event_type, payload)
     person = actor if actor is not None and actor is not history.SYSTEM else None
@@ -2007,7 +2022,8 @@ def decisions_page(
         kinds.add("component.started")
     rows = conn.execute(
         select(event_log).where(
-            event_log.c.task_id == task_id, event_log.c.event_type.in_(kinds)
+            event_log.c.task_id == task_id,
+            or_(event_log.c.event_type.in_(kinds), event_log.c.event_type.startswith("labs.")),
         )
     ).all()
     walks = walks_of_event_runs(conn, task_id, [row._mapping for row in rows])
@@ -2020,6 +2036,14 @@ def decisions_page(
             row.payload["actor"]
             for row in rows
             if isinstance(row.payload, Mapping) and isinstance(row.payload.get("actor"), str)
+        }
+        | {
+            row.payload["actor"]["user_id"]
+            for row in rows
+            if row.event_type.startswith("labs.")
+            and isinstance(row.payload, Mapping)
+            and isinstance(row.payload.get("actor"), Mapping)
+            and isinstance(row.payload["actor"].get("user_id"), str)
         },
     )
     if "component.started" in kinds:

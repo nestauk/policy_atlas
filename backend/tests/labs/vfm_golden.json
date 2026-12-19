@@ -1,0 +1,2480 @@
+{
+ "models": [
+  {
+   "id": "a_oral_language",
+   "title": "Oral language programme in reception",
+   "plain": "Reception staff run short small-group talk sessions (like NELI, the Nuffield Early Language Intervention) for 4 and 5 year olds who are behind in language.",
+   "toc_ref": {
+    "task_id": "demo",
+    "revision": 1
+   },
+   "toc": {
+    "boxes": [
+     {
+      "id": "funding",
+      "layer": "input",
+      "text": "Funding, materials and staff training"
+     },
+     {
+      "id": "eligible",
+      "layer": "input",
+      "text": "Children starting reception behind in language"
+     },
+     {
+      "id": "reached",
+      "layer": "output",
+      "text": "Children who get the programme as designed"
+     },
+     {
+      "id": "gain",
+      "layer": "outcome_short",
+      "text": "Language gain"
+     },
+     {
+      "id": "expected",
+      "layer": "outcome_long",
+      "text": "Extra children at the expected level at age 5"
+     },
+     {
+      "id": "value",
+      "layer": "impact",
+      "text": "Lifetime value of a better start"
+     }
+    ],
+    "links": [
+     {
+      "id": "l_signup",
+      "from": "funding",
+      "to": "reached",
+      "text": "schools sign up and train staff"
+     },
+     {
+      "id": "l_select",
+      "from": "eligible",
+      "to": "reached",
+      "text": "staff screen and pick children"
+     },
+     {
+      "id": "l_sessions",
+      "from": "reached",
+      "to": "gain",
+      "text": "sessions build vocabulary and storytelling"
+     },
+     {
+      "id": "l_threshold",
+      "from": "gain",
+      "to": "expected",
+      "text": "a bigger gain lifts more children over the line"
+     },
+     {
+      "id": "l_value",
+      "from": "expected",
+      "to": "value",
+      "text": "better start carries into school and work"
+     }
+    ]
+   },
+   "channel": {
+    "id": "children_behind_in_language",
+    "base": 105536,
+    "basis": "576,700 children assessed x (1 - 81.7% at the expected level in communication and language), 2025/26"
+   },
+   "parameters": [
+    {
+     "id": "cohort",
+     "label": "Children in a year group",
+     "value": 576700,
+     "low": 560000,
+     "high": 589500,
+     "unit": "children",
+     "kind": "scale",
+     "evidence": "sourced",
+     "source": {
+      "title": "Early years foundation stage profile results 2025/26 (Department for Education)",
+      "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+      "quote": "For context, 576,700 children were assessed under the EYFS profile in 2025/26, down from 589,500 in 2024/25 and continuing the gradual decrease from 622,600 in 2021/22."
+     },
+     "assumption": null,
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "share_expected_language",
+     "label": "Share of children at the expected level in communication and language at age 5",
+     "value": 0.817,
+     "low": 0.793,
+     "high": 0.83,
+     "unit": "share",
+     "kind": "scale",
+     "evidence": "sourced",
+     "source": {
+      "title": "Early years foundation stage profile results 2025/26, Figure 3 (columns 2021/22 to 2025/26; the last is 2025/26)",
+      "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+      "quote": "Communication and language All early learning goals 79.5% 79.7% 79.3% 79.5% 81.7%"
+     },
+     "assumption": null,
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "school_take_up",
+     "label": "Share of schools that take part",
+     "value": 0.6,
+     "low": 0.4,
+     "high": 0.8,
+     "unit": "share",
+     "kind": "delivery",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_signup"
+     }
+    },
+    {
+     "id": "fidelity",
+     "label": "Share of sessions delivered as designed",
+     "value": 0.8,
+     "low": 0.6,
+     "high": 0.95,
+     "unit": "share",
+     "kind": "delivery",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "reached"
+     }
+    },
+    {
+     "id": "effect_sd",
+     "label": "Language gain from the full programme",
+     "value": 0.25,
+     "low": 0.1,
+     "high": 0.35,
+     "unit": "SD",
+     "kind": "effect",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "gain"
+     }
+    },
+    {
+     "id": "sd_to_expected",
+     "label": "Extra share of children over the expected-level line per 1 SD of gain",
+     "value": 0.3,
+     "low": 0.2,
+     "high": 0.4,
+     "unit": "share per SD",
+     "kind": "effect",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_threshold"
+     }
+    },
+    {
+     "id": "deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 0.15,
+     "low": 0.05,
+     "high": 0.3,
+     "unit": "share",
+     "kind": "additionality",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "expected"
+     }
+    },
+    {
+     "id": "value_per_child",
+     "label": "Lifetime value of reaching the expected level at 5",
+     "value": 15000,
+     "low": 5000,
+     "high": 30000,
+     "unit": "£ per child",
+     "kind": "value",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_value"
+     }
+    },
+    {
+     "id": "setup_cost",
+     "label": "Set-up cost (training and materials)",
+     "value": 8000000,
+     "low": 5000000,
+     "high": 12000000,
+     "unit": "£",
+     "kind": "cost",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "funding"
+     }
+    },
+    {
+     "id": "cost_per_child",
+     "label": "Running cost per child in a taking-part school",
+     "value": 250,
+     "low": 150,
+     "high": 400,
+     "unit": "£ per child per year",
+     "kind": "cost",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "funding"
+     }
+    }
+   ],
+   "steps": [
+    {
+     "id": "children_behind",
+     "label": "Children behind in language",
+     "formula": "cohort * (1 - share_expected_language)",
+     "unit": "children",
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "children_reached",
+     "label": "Children reached as designed",
+     "formula": "children_behind * school_take_up * fidelity",
+     "unit": "children per year",
+     "toc": {
+      "box": "reached"
+     }
+    },
+    {
+     "id": "extra_share",
+     "label": "Extra share over the line",
+     "formula": "effect_sd * sd_to_expected",
+     "unit": "share",
+     "toc": {
+      "box": "gain"
+     }
+    },
+    {
+     "id": "extra_children",
+     "label": "Extra children at the expected level",
+     "formula": "children_reached * extra_share * (1 - deadweight)",
+     "unit": "children per year",
+     "toc": {
+      "box": "expected"
+     }
+    },
+    {
+     "id": "lifetime_value",
+     "label": "Value of the extra children",
+     "formula": "extra_children * value_per_child",
+     "unit": "£ per year",
+     "toc": {
+      "box": "value"
+     }
+    },
+    {
+     "id": "setup",
+     "label": "Set-up cost",
+     "formula": "setup_cost",
+     "unit": "£",
+     "toc": {
+      "box": "funding"
+     }
+    },
+    {
+     "id": "running_cost",
+     "label": "Running cost",
+     "formula": "children_behind * school_take_up * cost_per_child",
+     "unit": "£ per year",
+     "toc": {
+      "box": "funding"
+     }
+    }
+   ],
+   "streams": [
+    {
+     "step": "setup",
+     "type": "cost",
+     "who": "public",
+     "profile": "one_off",
+     "start_year": 0,
+     "end_year": 0,
+     "health": false
+    },
+    {
+     "step": "running_cost",
+     "type": "cost",
+     "who": "public",
+     "profile": "annual",
+     "start_year": 1,
+     "end_year": 9,
+     "health": false
+    },
+    {
+     "step": "lifetime_value",
+     "type": "benefit",
+     "who": "individuals",
+     "profile": "annual",
+     "start_year": 1,
+     "end_year": 9,
+     "health": false
+    }
+   ],
+   "headline": "extra_children",
+   "settings": {
+    "status": "Check before use: copied from the gov.uk page on 2026-12-19 for a prototype.",
+    "price_year": 2026,
+    "appraisal_years": 10,
+    "discount": {
+     "schedule": [
+      {
+       "from_year": 0,
+       "to_year": 30,
+       "rate": 0.03
+      },
+      {
+       "from_year": 31,
+       "to_year": 75,
+       "rate": 0.025
+      }
+     ],
+     "source": {
+      "title": "Green Book discount rate review 2026: HM Treasury response",
+      "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response",
+      "quote": "The discount rate for years 1 to 30 is reduced from 3.50% to 3.00%. The discount rate for years 31 to 75 is reduced from 3.00% to 2.50%."
+     },
+     "status": "check before use"
+    },
+    "health_uprating": {
+     "rate": 0.02,
+     "source": {
+      "title": "Green Book discount rate review 2026: HM Treasury response",
+      "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response",
+      "quote": "Instead, the value of future real health effects should be uprated by 2% per annum over time."
+     },
+     "status": "check before use"
+    }
+   }
+  },
+  {
+   "id": "b_home_learning",
+   "title": "Health-visitor home learning support",
+   "plain": "Health visitors spot 2 year olds who are behind at their check and coach parents in talking, reading and play at home.",
+   "toc_ref": {
+    "task_id": "demo",
+    "revision": 1
+   },
+   "toc": {
+    "boxes": [
+     {
+      "id": "funding",
+      "layer": "input",
+      "text": "Funding and health-visitor training"
+     },
+     {
+      "id": "eligible",
+      "layer": "input",
+      "text": "2 year olds behind in language"
+     },
+     {
+      "id": "families",
+      "layer": "output",
+      "text": "Families who get the full set of visits"
+     },
+     {
+      "id": "gain",
+      "layer": "outcome_short",
+      "text": "Language gain"
+     },
+     {
+      "id": "parents",
+      "layer": "outcome_short",
+      "text": "Parents feel more confident"
+     },
+     {
+      "id": "expected",
+      "layer": "outcome_long",
+      "text": "Extra children at the expected level at age 5"
+     },
+     {
+      "id": "value",
+      "layer": "impact",
+      "text": "Lifetime value of a better start"
+     },
+     {
+      "id": "wellbeing",
+      "layer": "impact",
+      "text": "Parent wellbeing"
+     }
+    ],
+    "links": [
+     {
+      "id": "l_identify",
+      "from": "eligible",
+      "to": "families",
+      "text": "spotted at the 2-year check"
+     },
+     {
+      "id": "l_offer",
+      "from": "funding",
+      "to": "families",
+      "text": "families accept the offer"
+     },
+     {
+      "id": "l_coach",
+      "from": "families",
+      "to": "gain",
+      "text": "more talk and reading at home"
+     },
+     {
+      "id": "l_confident",
+      "from": "families",
+      "to": "parents",
+      "text": "coaching builds confidence"
+     },
+     {
+      "id": "l_threshold",
+      "from": "gain",
+      "to": "expected",
+      "text": "a bigger gain lifts more children over the line"
+     },
+     {
+      "id": "l_value",
+      "from": "expected",
+      "to": "value",
+      "text": "better start carries into school and work"
+     },
+     {
+      "id": "l_wellbeing",
+      "from": "parents",
+      "to": "wellbeing",
+      "text": "less stress at home"
+     }
+    ]
+   },
+   "channel": {
+    "id": "children_behind_in_language",
+    "base": 105536,
+    "basis": "576,700 children assessed x (1 - 81.7% at the expected level in communication and language), 2025/26"
+   },
+   "parameters": [
+    {
+     "id": "cohort",
+     "label": "Children in a year group (age-5 count used for 2 year olds)",
+     "value": 576700,
+     "low": 560000,
+     "high": 589500,
+     "unit": "children",
+     "kind": "scale",
+     "evidence": "sourced",
+     "source": {
+      "title": "Early years foundation stage profile results 2025/26 (Department for Education)",
+      "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+      "quote": "For context, 576,700 children were assessed under the EYFS profile in 2025/26, down from 589,500 in 2024/25 and continuing the gradual decrease from 622,600 in 2021/22."
+     },
+     "assumption": null,
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "share_expected_language",
+     "label": "Share of children at the expected level in communication and language at age 5",
+     "value": 0.817,
+     "low": 0.793,
+     "high": 0.83,
+     "unit": "share",
+     "kind": "scale",
+     "evidence": "sourced",
+     "source": {
+      "title": "Early years foundation stage profile results 2025/26, Figure 3 (columns 2021/22 to 2025/26; the last is 2025/26)",
+      "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+      "quote": "Communication and language All early learning goals 79.5% 79.7% 79.3% 79.5% 81.7%"
+     },
+     "assumption": null,
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "identified",
+     "label": "Share of children behind whom the 2-year check spots",
+     "value": 0.5,
+     "low": 0.3,
+     "high": 0.7,
+     "unit": "share",
+     "kind": "delivery",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_identify"
+     }
+    },
+    {
+     "id": "family_take_up",
+     "label": "Share of offered families who take part",
+     "value": 0.55,
+     "low": 0.35,
+     "high": 0.75,
+     "unit": "share",
+     "kind": "delivery",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_offer"
+     }
+    },
+    {
+     "id": "visits_completed",
+     "label": "Share of planned visits that happen",
+     "value": 0.7,
+     "low": 0.5,
+     "high": 0.9,
+     "unit": "share",
+     "kind": "delivery",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "families"
+     }
+    },
+    {
+     "id": "effect_sd",
+     "label": "Language gain from the full set of visits",
+     "value": 0.2,
+     "low": 0.05,
+     "high": 0.3,
+     "unit": "SD",
+     "kind": "effect",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "gain"
+     }
+    },
+    {
+     "id": "sd_to_expected",
+     "label": "Extra share of children over the expected-level line per 1 SD of gain",
+     "value": 0.3,
+     "low": 0.2,
+     "high": 0.4,
+     "unit": "share per SD",
+     "kind": "effect",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_threshold"
+     }
+    },
+    {
+     "id": "deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 0.2,
+     "low": 0.1,
+     "high": 0.35,
+     "unit": "share",
+     "kind": "additionality",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "expected"
+     }
+    },
+    {
+     "id": "displacement",
+     "label": "Share of the gain lost because health visitors spend less time on other families",
+     "value": 0.1,
+     "low": 0.0,
+     "high": 0.25,
+     "unit": "share",
+     "kind": "additionality",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_offer"
+     }
+    },
+    {
+     "id": "value_per_child",
+     "label": "Lifetime value of reaching the expected level at 5",
+     "value": 15000,
+     "low": 5000,
+     "high": 30000,
+     "unit": "£ per child",
+     "kind": "value",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_value"
+     }
+    },
+    {
+     "id": "wellbeing_value",
+     "label": "Value of better parent wellbeing per family",
+     "value": 200,
+     "low": 0,
+     "high": 500,
+     "unit": "£ per family per year",
+     "kind": "value",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_wellbeing"
+     }
+    },
+    {
+     "id": "setup_cost",
+     "label": "Set-up cost (training)",
+     "value": 3000000,
+     "low": 2000000,
+     "high": 5000000,
+     "unit": "£",
+     "kind": "cost",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "funding"
+     }
+    },
+    {
+     "id": "cost_per_family",
+     "label": "Cost per family offered and taking part",
+     "value": 600,
+     "low": 400,
+     "high": 900,
+     "unit": "£ per family per year",
+     "kind": "cost",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "funding"
+     }
+    }
+   ],
+   "steps": [
+    {
+     "id": "children_behind",
+     "label": "Children behind in language",
+     "formula": "cohort * (1 - share_expected_language)",
+     "unit": "children",
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "families_enrolled",
+     "label": "Families taking part",
+     "formula": "children_behind * identified * family_take_up",
+     "unit": "families per year",
+     "toc": {
+      "box": "families"
+     }
+    },
+    {
+     "id": "families_full",
+     "label": "Families with the full set of visits",
+     "formula": "families_enrolled * visits_completed",
+     "unit": "families per year",
+     "toc": {
+      "box": "families"
+     }
+    },
+    {
+     "id": "extra_share",
+     "label": "Extra share over the line",
+     "formula": "effect_sd * sd_to_expected",
+     "unit": "share",
+     "toc": {
+      "box": "gain"
+     }
+    },
+    {
+     "id": "extra_children",
+     "label": "Extra children at the expected level",
+     "formula": "families_full * extra_share * (1 - deadweight) * (1 - displacement)",
+     "unit": "children per year",
+     "toc": {
+      "box": "expected"
+     }
+    },
+    {
+     "id": "lifetime_value",
+     "label": "Value of the extra children",
+     "formula": "extra_children * value_per_child",
+     "unit": "£ per year",
+     "toc": {
+      "box": "value"
+     }
+    },
+    {
+     "id": "wellbeing_benefit",
+     "label": "Value of parent wellbeing",
+     "formula": "families_full * wellbeing_value",
+     "unit": "£ per year",
+     "toc": {
+      "box": "wellbeing"
+     }
+    },
+    {
+     "id": "setup",
+     "label": "Set-up cost",
+     "formula": "setup_cost",
+     "unit": "£",
+     "toc": {
+      "box": "funding"
+     }
+    },
+    {
+     "id": "running_cost",
+     "label": "Running cost",
+     "formula": "families_enrolled * cost_per_family",
+     "unit": "£ per year",
+     "toc": {
+      "box": "funding"
+     }
+    }
+   ],
+   "streams": [
+    {
+     "step": "setup",
+     "type": "cost",
+     "who": "public",
+     "profile": "one_off",
+     "start_year": 0,
+     "end_year": 0,
+     "health": false
+    },
+    {
+     "step": "running_cost",
+     "type": "cost",
+     "who": "public",
+     "profile": "annual",
+     "start_year": 1,
+     "end_year": 9,
+     "health": false
+    },
+    {
+     "step": "lifetime_value",
+     "type": "benefit",
+     "who": "individuals",
+     "profile": "annual",
+     "start_year": 4,
+     "end_year": 9,
+     "health": false
+    },
+    {
+     "step": "wellbeing_benefit",
+     "type": "benefit",
+     "who": "individuals",
+     "profile": "annual",
+     "start_year": 1,
+     "end_year": 9,
+     "health": true
+    }
+   ],
+   "headline": "extra_children",
+   "settings": {
+    "status": "Check before use: copied from the gov.uk page on 2026-12-19 for a prototype.",
+    "price_year": 2026,
+    "appraisal_years": 10,
+    "discount": {
+     "schedule": [
+      {
+       "from_year": 0,
+       "to_year": 30,
+       "rate": 0.03
+      },
+      {
+       "from_year": 31,
+       "to_year": 75,
+       "rate": 0.025
+      }
+     ],
+     "source": {
+      "title": "Green Book discount rate review 2026: HM Treasury response",
+      "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response",
+      "quote": "The discount rate for years 1 to 30 is reduced from 3.50% to 3.00%. The discount rate for years 31 to 75 is reduced from 3.00% to 2.50%."
+     },
+     "status": "check before use"
+    },
+    "health_uprating": {
+     "rate": 0.02,
+     "source": {
+      "title": "Green Book discount rate review 2026: HM Treasury response",
+      "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response",
+      "quote": "Instead, the value of future real health effects should be uprated by 2% per annum over time."
+     },
+     "status": "check before use"
+    }
+   }
+  },
+  {
+   "id": "c_nursery_hours",
+   "title": "Extra funded nursery hours",
+   "plain": "Two year olds from low-income families get extra free nursery hours each week.",
+   "toc_ref": {
+    "task_id": "demo",
+    "revision": 1
+   },
+   "toc": {
+    "boxes": [
+     {
+      "id": "funding",
+      "layer": "input",
+      "text": "Funding for places and new capacity"
+     },
+     {
+      "id": "eligible",
+      "layer": "input",
+      "text": "Children behind in language from low-income families"
+     },
+     {
+      "id": "places",
+      "layer": "output",
+      "text": "Children using the extra hours in a good setting"
+     },
+     {
+      "id": "gain",
+      "layer": "outcome_short",
+      "text": "Language gain"
+     },
+     {
+      "id": "work",
+      "layer": "outcome_short",
+      "text": "Parents work more hours"
+     },
+     {
+      "id": "expected",
+      "layer": "outcome_long",
+      "text": "Extra children at the expected level at age 5"
+     },
+     {
+      "id": "value",
+      "layer": "impact",
+      "text": "Lifetime value of a better start"
+     },
+     {
+      "id": "earnings",
+      "layer": "impact",
+      "text": "Higher family earnings"
+     }
+    ],
+    "links": [
+     {
+      "id": "l_take_up",
+      "from": "eligible",
+      "to": "places",
+      "text": "families take up the hours"
+     },
+     {
+      "id": "l_capacity",
+      "from": "funding",
+      "to": "places",
+      "text": "settings open enough places"
+     },
+     {
+      "id": "l_quality",
+      "from": "places",
+      "to": "gain",
+      "text": "rich talk with trained staff"
+     },
+     {
+      "id": "l_childcare",
+      "from": "places",
+      "to": "work",
+      "text": "childcare frees parents' time"
+     },
+     {
+      "id": "l_threshold",
+      "from": "gain",
+      "to": "expected",
+      "text": "a bigger gain lifts more children over the line"
+     },
+     {
+      "id": "l_value",
+      "from": "expected",
+      "to": "value",
+      "text": "better start carries into school and work"
+     },
+     {
+      "id": "l_earn",
+      "from": "work",
+      "to": "earnings",
+      "text": "more paid hours"
+     }
+    ]
+   },
+   "channel": {
+    "id": "children_behind_in_language",
+    "base": 105536,
+    "basis": "576,700 children assessed x (1 - 81.7% at the expected level in communication and language), 2025/26"
+   },
+   "parameters": [
+    {
+     "id": "cohort",
+     "label": "Children in a year group (age-5 count used for 2 year olds)",
+     "value": 576700,
+     "low": 560000,
+     "high": 589500,
+     "unit": "children",
+     "kind": "scale",
+     "evidence": "sourced",
+     "source": {
+      "title": "Early years foundation stage profile results 2025/26 (Department for Education)",
+      "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+      "quote": "For context, 576,700 children were assessed under the EYFS profile in 2025/26, down from 589,500 in 2024/25 and continuing the gradual decrease from 622,600 in 2021/22."
+     },
+     "assumption": null,
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "share_expected_language",
+     "label": "Share of children at the expected level in communication and language at age 5",
+     "value": 0.817,
+     "low": 0.793,
+     "high": 0.83,
+     "unit": "share",
+     "kind": "scale",
+     "evidence": "sourced",
+     "source": {
+      "title": "Early years foundation stage profile results 2025/26, Figure 3 (columns 2021/22 to 2025/26; the last is 2025/26)",
+      "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+      "quote": "Communication and language All early learning goals 79.5% 79.7% 79.3% 79.5% 81.7%"
+     },
+     "assumption": null,
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "low_income_share",
+     "label": "Share of children behind who qualify (low income)",
+     "value": 0.4,
+     "low": 0.3,
+     "high": 0.5,
+     "unit": "share",
+     "kind": "scale",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "hours",
+     "label": "Extra hours a week",
+     "value": 15,
+     "low": 5,
+     "high": 15,
+     "unit": "hours per week",
+     "kind": "choice",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "funding"
+     }
+    },
+    {
+     "id": "take_up",
+     "label": "Share of qualifying families who use the hours",
+     "value": 0.7,
+     "low": 0.55,
+     "high": 0.85,
+     "unit": "share",
+     "kind": "delivery",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_take_up"
+     }
+    },
+    {
+     "id": "good_quality",
+     "label": "Share of places in good-quality settings",
+     "value": 0.8,
+     "low": 0.6,
+     "high": 0.95,
+     "unit": "share",
+     "kind": "delivery",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_quality"
+     }
+    },
+    {
+     "id": "effect_sd_15h",
+     "label": "Language gain from 15 extra hours a week",
+     "value": 0.1,
+     "low": 0.03,
+     "high": 0.2,
+     "unit": "SD",
+     "kind": "effect",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "gain"
+     }
+    },
+    {
+     "id": "sd_to_expected",
+     "label": "Extra share of children over the expected-level line per 1 SD of gain",
+     "value": 0.3,
+     "low": 0.2,
+     "high": 0.4,
+     "unit": "share per SD",
+     "kind": "effect",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_threshold"
+     }
+    },
+    {
+     "id": "deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 0.3,
+     "low": 0.15,
+     "high": 0.45,
+     "unit": "share",
+     "kind": "additionality",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "expected"
+     }
+    },
+    {
+     "id": "value_per_child",
+     "label": "Lifetime value of reaching the expected level at 5",
+     "value": 15000,
+     "low": 5000,
+     "high": 30000,
+     "unit": "£ per child",
+     "kind": "value",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_value"
+     }
+    },
+    {
+     "id": "earnings_value",
+     "label": "Extra family earnings per child using the hours",
+     "value": 500,
+     "low": 0,
+     "high": 1500,
+     "unit": "£ per family per year",
+     "kind": "value",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_earn"
+     }
+    },
+    {
+     "id": "capacity_cost",
+     "label": "One-off cost of new places",
+     "value": 20000000,
+     "low": 10000000,
+     "high": 40000000,
+     "unit": "£",
+     "kind": "cost",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "link": "l_capacity"
+     }
+    },
+    {
+     "id": "cost_per_place_15h",
+     "label": "Cost of 15 extra hours a week for one child",
+     "value": 3500,
+     "low": 2800,
+     "high": 4500,
+     "unit": "£ per child per year",
+     "kind": "cost",
+     "evidence": "assumed",
+     "source": null,
+     "assumption": "Illustrative number for the prototype, not checked",
+     "toc": {
+      "box": "funding"
+     }
+    }
+   ],
+   "steps": [
+    {
+     "id": "children_behind",
+     "label": "Children behind in language",
+     "formula": "cohort * (1 - share_expected_language)",
+     "unit": "children",
+     "toc": {
+      "box": "eligible"
+     }
+    },
+    {
+     "id": "children_in_places",
+     "label": "Children using the hours",
+     "formula": "children_behind * low_income_share * take_up",
+     "unit": "children per year",
+     "toc": {
+      "box": "places"
+     }
+    },
+    {
+     "id": "children_good",
+     "label": "In a good-quality setting",
+     "formula": "children_in_places * good_quality",
+     "unit": "children per year",
+     "toc": {
+      "box": "places"
+     }
+    },
+    {
+     "id": "gain_sd",
+     "label": "Language gain",
+     "formula": "effect_sd_15h * hours / 15",
+     "unit": "SD",
+     "toc": {
+      "box": "gain"
+     }
+    },
+    {
+     "id": "extra_children",
+     "label": "Extra children at the expected level",
+     "formula": "children_good * gain_sd * sd_to_expected * (1 - deadweight)",
+     "unit": "children per year",
+     "toc": {
+      "box": "expected"
+     }
+    },
+    {
+     "id": "lifetime_value",
+     "label": "Value of the extra children",
+     "formula": "extra_children * value_per_child",
+     "unit": "£ per year",
+     "toc": {
+      "box": "value"
+     }
+    },
+    {
+     "id": "earnings_benefit",
+     "label": "Extra family earnings",
+     "formula": "children_in_places * earnings_value * hours / 15",
+     "unit": "£ per year",
+     "toc": {
+      "box": "earnings"
+     }
+    },
+    {
+     "id": "capacity",
+     "label": "New places",
+     "formula": "capacity_cost",
+     "unit": "£",
+     "toc": {
+      "box": "funding"
+     }
+    },
+    {
+     "id": "running_cost",
+     "label": "Running cost",
+     "formula": "children_in_places * cost_per_place_15h * hours / 15",
+     "unit": "£ per year",
+     "toc": {
+      "box": "funding"
+     }
+    }
+   ],
+   "streams": [
+    {
+     "step": "capacity",
+     "type": "cost",
+     "who": "public",
+     "profile": "one_off",
+     "start_year": 0,
+     "end_year": 0,
+     "health": false
+    },
+    {
+     "step": "running_cost",
+     "type": "cost",
+     "who": "public",
+     "profile": "annual",
+     "start_year": 1,
+     "end_year": 9,
+     "health": false
+    },
+    {
+     "step": "lifetime_value",
+     "type": "benefit",
+     "who": "individuals",
+     "profile": "annual",
+     "start_year": 4,
+     "end_year": 9,
+     "health": false
+    },
+    {
+     "step": "earnings_benefit",
+     "type": "benefit",
+     "who": "private",
+     "profile": "annual",
+     "start_year": 1,
+     "end_year": 9,
+     "health": false
+    }
+   ],
+   "headline": "extra_children",
+   "settings": {
+    "status": "Check before use: copied from the gov.uk page on 2026-12-19 for a prototype.",
+    "price_year": 2026,
+    "appraisal_years": 10,
+    "discount": {
+     "schedule": [
+      {
+       "from_year": 0,
+       "to_year": 30,
+       "rate": 0.03
+      },
+      {
+       "from_year": 31,
+       "to_year": 75,
+       "rate": 0.025
+      }
+     ],
+     "source": {
+      "title": "Green Book discount rate review 2026: HM Treasury response",
+      "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response",
+      "quote": "The discount rate for years 1 to 30 is reduced from 3.50% to 3.00%. The discount rate for years 31 to 75 is reduced from 3.00% to 2.50%."
+     },
+     "status": "check before use"
+    },
+    "health_uprating": {
+     "rate": 0.02,
+     "source": {
+      "title": "Green Book discount rate review 2026: HM Treasury response",
+      "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response",
+      "quote": "Instead, the value of future real health effects should be uprated by 2% per annum over time."
+     },
+     "status": "check before use"
+    }
+   }
+  }
+ ],
+ "seed": 20261219,
+ "draws": 2000,
+ "results": {
+  "a_oral_language": {
+   "evaluate": {
+    "cohort": 576700.0,
+    "share_expected_language": 0.817,
+    "school_take_up": 0.6,
+    "fidelity": 0.8,
+    "effect_sd": 0.25,
+    "sd_to_expected": 0.3,
+    "deadweight": 0.15,
+    "value_per_child": 15000.0,
+    "setup_cost": 8000000.0,
+    "cost_per_child": 250.0,
+    "children_behind": 105536.10000000003,
+    "children_reached": 50657.328000000016,
+    "extra_share": 0.075,
+    "extra_children": 3229.404660000001,
+    "lifetime_value": 48441069.90000001,
+    "setup": 8000000.0,
+    "running_cost": 15830415.000000004
+   },
+   "appraise": {
+    "years": [
+     {
+      "year": 0,
+      "df": 1.0,
+      "cost": 8000000.0,
+      "benefit": 0.0
+     },
+     {
+      "year": 1,
+      "df": 0.970873786407767,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     },
+     {
+      "year": 2,
+      "df": 0.9425959091337544,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     },
+     {
+      "year": 3,
+      "df": 0.9151416593531595,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     },
+     {
+      "year": 4,
+      "df": 0.8884870479156888,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     },
+     {
+      "year": 5,
+      "df": 0.8626087843841639,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     },
+     {
+      "year": 6,
+      "df": 0.8374842566836542,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     },
+     {
+      "year": 7,
+      "df": 0.8130915113433536,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     },
+     {
+      "year": 8,
+      "df": 0.7894092343139355,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     },
+     {
+      "year": 9,
+      "df": 0.7664167323436267,
+      "cost": 15830415.000000004,
+      "benefit": 48441069.90000001
+     }
+    ],
+    "pv_costs": 131257335.46854883,
+    "pv_benefits": 377167446.53375936,
+    "npsv": 245910111.06521052,
+    "bcr": 2.873496137853066,
+    "by_who": {
+     "public": {
+      "cost": 131257335.46854883,
+      "benefit": 0.0
+     },
+     "individuals": {
+      "cost": 0.0,
+      "benefit": 377167446.53375936
+     }
+    }
+   },
+   "waterfall": [
+    {
+     "id": null,
+     "label": "In full",
+     "value": 7915.207500000002
+    },
+    {
+     "id": "school_take_up",
+     "label": "Share of schools that take part",
+     "value": 4749.124500000001
+    },
+    {
+     "id": "fidelity",
+     "label": "Share of sessions delivered as designed",
+     "value": 3799.299600000001
+    },
+    {
+     "id": "deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 3229.404660000001
+    }
+   ],
+   "tornado": [
+    {
+     "id": "value_per_child",
+     "low": -5534853.290629059,
+     "high": 623077557.5989699,
+     "swing": 628612410.889599
+    },
+    {
+     "id": "effect_sd",
+     "low": 19609643.14495492,
+     "high": 396777089.6787142,
+     "swing": 377167446.5337593
+    },
+    {
+     "id": "sd_to_expected",
+     "low": 120187628.88729072,
+     "high": 371632593.24313027,
+     "swing": 251444964.35583955
+    },
+    {
+     "id": "school_take_up",
+     "low": 161273407.3768071,
+     "high": 330546814.7536142,
+     "swing": 169273407.3768071
+    },
+    {
+     "id": "fidelity",
+     "low": 151618249.43177062,
+     "high": 316629007.29029036,
+     "swing": 165010757.85851973
+    },
+    {
+     "id": "cost_per_child",
+     "low": 295213045.25263005,
+     "high": 171955709.78408125,
+     "swing": 123257335.4685488
+    },
+    {
+     "id": "deadweight",
+     "low": 290282751.8338882,
+     "high": 179351149.9121942,
+     "swing": 110931601.92169398
+    },
+    {
+     "id": "share_expected_language",
+     "low": 279209797.7622872,
+     "high": 227872780.7709607,
+     "swing": 51337016.99132651
+    },
+    {
+     "id": "cohort",
+     "low": 238557416.6750788,
+     "high": 251545709.16064098,
+     "swing": 12988292.485562176
+    },
+    {
+     "id": "setup_cost",
+     "low": 248910111.06521052,
+     "high": 241910111.06521055,
+     "swing": 6999999.99999997
+    }
+   ],
+   "simulate": {
+    "npsv": {
+     "p10": 39295553.177762374,
+     "p50": 209593021.06488013,
+     "p90": 475122090.97054136
+    },
+    "bcr": {
+     "p10": 1.2747119029994394,
+     "p50": 2.54513469635891,
+     "p90": 4.516134938430975
+    },
+    "headline": {
+     "p10": 1782.8105066752623,
+     "p50": 2784.2956065930066,
+     "p90": 4191.918525374722
+    },
+    "share_positive": 0.965,
+    "draws": 2000
+   },
+   "switching": [
+    {
+     "id": "value_per_child",
+     "value": 5220.121858666305
+    },
+    {
+     "id": "effect_sd",
+     "value": 0.08700203097777176
+    },
+    {
+     "id": "sd_to_expected",
+     "value": 0.10440243717332609
+    }
+   ]
+  },
+  "b_home_learning": {
+   "evaluate": {
+    "cohort": 576700.0,
+    "share_expected_language": 0.817,
+    "identified": 0.5,
+    "family_take_up": 0.55,
+    "visits_completed": 0.7,
+    "effect_sd": 0.2,
+    "sd_to_expected": 0.3,
+    "deadweight": 0.2,
+    "displacement": 0.1,
+    "value_per_child": 15000.0,
+    "wellbeing_value": 200.0,
+    "setup_cost": 3000000.0,
+    "cost_per_family": 600.0,
+    "children_behind": 105536.10000000003,
+    "families_enrolled": 29022.427500000013,
+    "families_full": 20315.69925000001,
+    "extra_share": 0.06,
+    "extra_children": 877.6382076000004,
+    "lifetime_value": 13164573.114000008,
+    "wellbeing_benefit": 4063139.850000002,
+    "setup": 3000000.0,
+    "running_cost": 17413456.500000007
+   },
+   "appraise": {
+    "years": [
+     {
+      "year": 0,
+      "df": 1.0,
+      "cost": 3000000.0,
+      "benefit": 0.0
+     },
+     {
+      "year": 1,
+      "df": 0.970873786407767,
+      "cost": 17413456.500000007,
+      "benefit": 4144402.647000002
+     },
+     {
+      "year": 2,
+      "df": 0.9425959091337544,
+      "cost": 17413456.500000007,
+      "benefit": 4227290.699940002
+     },
+     {
+      "year": 3,
+      "df": 0.9151416593531595,
+      "cost": 17413456.500000007,
+      "benefit": 4311836.513938802
+     },
+     {
+      "year": 4,
+      "df": 0.8884870479156888,
+      "cost": 17413456.500000007,
+      "benefit": 17562646.358217586
+     },
+     {
+      "year": 5,
+      "df": 0.8626087843841639,
+      "cost": 17413456.500000007,
+      "benefit": 17650607.823101938
+     },
+     {
+      "year": 6,
+      "df": 0.8374842566836542,
+      "cost": 17413456.500000007,
+      "benefit": 17740328.517283976
+     },
+     {
+      "year": 7,
+      "df": 0.8130915113433536,
+      "cost": 17413456.500000007,
+      "benefit": 17831843.625349656
+     },
+     {
+      "year": 8,
+      "df": 0.7894092343139355,
+      "cost": 17413456.500000007,
+      "benefit": 17925189.03557665
+     },
+     {
+      "year": 9,
+      "df": 0.7664167323436267,
+      "cost": 17413456.500000007,
+      "benefit": 18020401.354008183
+     }
+    ],
+    "pv_costs": 138583069.01540372,
+    "pv_benefits": 100101626.60508895,
+    "npsv": -38481442.41031477,
+    "bcr": 0.7223221950291958,
+    "by_who": {
+     "public": {
+      "cost": 138583069.01540372,
+      "benefit": 0.0
+     },
+     "individuals": {
+      "cost": 0.0,
+      "benefit": 100101626.60508895
+     }
+    }
+   },
+   "waterfall": [
+    {
+     "id": null,
+     "label": "In full",
+     "value": 6332.166000000002
+    },
+    {
+     "id": "identified",
+     "label": "Share of children behind whom the 2-year check spots",
+     "value": 3166.083000000001
+    },
+    {
+     "id": "family_take_up",
+     "label": "Share of offered families who take part",
+     "value": 1741.3456500000007
+    },
+    {
+     "id": "visits_completed",
+     "label": "Share of planned visits that happen",
+     "value": 1218.9419550000005
+    },
+    {
+     "id": "deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 975.1535640000004
+    },
+    {
+     "id": "displacement",
+     "label": "Share of the gain lost because health visitors spend less time on other families",
+     "value": 877.6382076000004
+    }
+   ],
+   "tornado": [
+    {
+     "id": "cost_per_family",
+     "low": 6712913.928153127,
+     "high": -106272976.91801664,
+     "swing": 112985890.84616977
+    },
+    {
+     "id": "value_per_child",
+     "low": -81990335.19901049,
+     "high": 26781896.7727288,
+     "swing": 108772231.97173929
+    },
+    {
+     "id": "wellbeing_value",
+     "low": -73319729.83236013,
+     "high": 13775988.722753257,
+     "swing": 87095718.55511339
+    },
+    {
+     "id": "effect_sd",
+     "low": -87428946.79759747,
+     "high": -5849772.818792984,
+     "swing": 81579173.97880448
+    },
+    {
+     "id": "visits_completed",
+     "low": -67081907.15462591,
+     "high": -9880977.66600366,
+     "swing": 57200929.48862225
+    },
+    {
+     "id": "sd_to_expected",
+     "low": -60235888.804662615,
+     "high": -16726996.015966892,
+     "swing": 43508892.78869572
+    },
+    {
+     "id": "identified",
+     "low": -24288865.446188882,
+     "high": -52674019.3744407,
+     "swing": 28385153.928251818
+    },
+    {
+     "id": "family_take_up",
+     "low": -25579099.715654872,
+     "high": -51383785.10497472,
+     "swing": 25804685.389319845
+    },
+    {
+     "id": "deadweight",
+     "low": -30323525.012434334,
+     "high": -50718318.507135436,
+     "swing": 20394793.494701102
+    },
+    {
+     "id": "displacement",
+     "low": -31229960.278865486,
+     "high": -49358665.60748869,
+     "swing": 18128705.328623205
+    },
+    {
+     "id": "share_expected_language",
+     "low": -43134746.33297901,
+     "high": -35960902.78553833,
+     "swing": 7173843.547440678
+    },
+    {
+     "id": "setup_cost",
+     "low": -37481442.41031477,
+     "high": -40481442.41031477,
+     "swing": 3000000.0
+    },
+    {
+     "id": "cohort",
+     "low": -37453975.63685848,
+     "high": -39268961.85344297,
+     "swing": 1814986.2165844887
+    }
+   ],
+   "simulate": {
+    "npsv": {
+     "p10": -98343333.69309875,
+     "p50": -43715045.70135282,
+     "p90": 12539112.570605585
+    },
+    "bcr": {
+     "p10": 0.40908596107879347,
+     "p50": 0.6854246179893244,
+     "p90": 1.1002148348529925
+    },
+    "headline": {
+     "p10": 395.4072867340115,
+     "p50": 728.4199690624405,
+     "p90": 1203.9703932140983
+    },
+    "share_positive": 0.1565,
+    "draws": 2000
+   },
+   "switching": [
+    {
+     "id": "cost_per_family",
+     "value": 429.70686816680836
+    },
+    {
+     "id": "value_per_child",
+     "value": 23844.500501817616
+    },
+    {
+     "id": "wellbeing_value",
+     "value": 420.9146617578226
+    }
+   ]
+  },
+  "c_nursery_hours": {
+   "evaluate": {
+    "cohort": 576700.0,
+    "share_expected_language": 0.817,
+    "low_income_share": 0.4,
+    "hours": 15.0,
+    "take_up": 0.7,
+    "good_quality": 0.8,
+    "effect_sd_15h": 0.1,
+    "sd_to_expected": 0.3,
+    "deadweight": 0.3,
+    "value_per_child": 15000.0,
+    "earnings_value": 500.0,
+    "capacity_cost": 20000000.0,
+    "cost_per_place_15h": 3500.0,
+    "children_behind": 105536.10000000003,
+    "children_in_places": 29550.10800000001,
+    "children_good": 23640.08640000001,
+    "gain_sd": 0.1,
+    "extra_children": 496.4418144000003,
+    "lifetime_value": 7446627.216000005,
+    "earnings_benefit": 14775054.000000006,
+    "capacity": 20000000.0,
+    "running_cost": 103425378.00000004
+   },
+   "appraise": {
+    "years": [
+     {
+      "year": 0,
+      "df": 1.0,
+      "cost": 20000000.0,
+      "benefit": 0.0
+     },
+     {
+      "year": 1,
+      "df": 0.970873786407767,
+      "cost": 103425378.00000004,
+      "benefit": 14775054.000000006
+     },
+     {
+      "year": 2,
+      "df": 0.9425959091337544,
+      "cost": 103425378.00000004,
+      "benefit": 14775054.000000006
+     },
+     {
+      "year": 3,
+      "df": 0.9151416593531595,
+      "cost": 103425378.00000004,
+      "benefit": 14775054.000000006
+     },
+     {
+      "year": 4,
+      "df": 0.8884870479156888,
+      "cost": 103425378.00000004,
+      "benefit": 22221681.21600001
+     },
+     {
+      "year": 5,
+      "df": 0.8626087843841639,
+      "cost": 103425378.00000004,
+      "benefit": 22221681.21600001
+     },
+     {
+      "year": 6,
+      "df": 0.8374842566836542,
+      "cost": 103425378.00000004,
+      "benefit": 22221681.21600001
+     },
+     {
+      "year": 7,
+      "df": 0.8130915113433536,
+      "cost": 103425378.00000004,
+      "benefit": 22221681.21600001
+     },
+     {
+      "year": 8,
+      "df": 0.7894092343139355,
+      "cost": 103425378.00000004,
+      "benefit": 22221681.21600001
+     },
+     {
+      "year": 9,
+      "df": 0.7664167323436267,
+      "cost": 103425378.00000004,
+      "benefit": 22221681.21600001
+     }
+    ],
+    "pv_costs": 825281258.3945191,
+    "pv_benefits": 151956816.0762056,
+    "npsv": -673324442.3183135,
+    "bcr": 0.18412730754581594,
+    "by_who": {
+     "public": {
+      "cost": 825281258.3945191,
+      "benefit": 0.0
+     },
+     "individuals": {
+      "cost": 0.0,
+      "benefit": 36916636.30556001
+     },
+     "private": {
+      "cost": 0.0,
+      "benefit": 115040179.77064557
+     }
+    }
+   },
+   "waterfall": [
+    {
+     "id": null,
+     "label": "In full",
+     "value": 1266.4332000000006
+    },
+    {
+     "id": "take_up",
+     "label": "Share of qualifying families who use the hours",
+     "value": 886.5032400000003
+    },
+    {
+     "id": "good_quality",
+     "label": "Share of places in good-quality settings",
+     "value": 709.2025920000004
+    },
+    {
+     "id": "deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 496.4418144000003
+    }
+   ],
+   "tornado": [
+    {
+     "id": "hours",
+     "low": -237774814.10610452,
+     "high": -673324442.3183135,
+     "swing": 435549628.212209
+    },
+    {
+     "id": "cost_per_place_15h",
+     "low": -512268190.63940954,
+     "high": -903404801.8596045,
+     "swing": 391136611.22019494
+    },
+    {
+     "id": "earnings_value",
+     "low": -788364622.0889591,
+     "high": -443244082.77702236,
+     "swing": 345120539.31193674
+    },
+    {
+     "id": "low_income_share",
+     "low": -509993331.7387351,
+     "high": -836655552.8978918,
+     "swing": 326662221.1591567
+    },
+    {
+     "id": "take_up",
+     "low": -533326347.5358177,
+     "high": -813322537.1008092,
+     "swing": 279996189.56499153
+    },
+    {
+     "id": "share_expected_language",
+     "low": -759006336.3928459,
+     "high": -626913416.3612748,
+     "swing": 132092920.03157103
+    },
+    {
+     "id": "effect_sd_15h",
+     "low": -699166087.7322055,
+     "high": -636407806.0127535,
+     "swing": 62758281.71945202
+    },
+    {
+     "id": "value_per_child",
+     "low": -697935533.1886868,
+     "high": -636407806.0127535,
+     "swing": 61527727.17593336
+    },
+    {
+     "id": "cohort",
+     "low": -654405562.1610119,
+     "high": -687825140.8819937,
+     "swing": 33419578.720981717
+    },
+    {
+     "id": "capacity_cost",
+     "low": -663324442.3183135,
+     "high": -693324442.3183135,
+     "swing": 30000000.0
+    },
+    {
+     "id": "sd_to_expected",
+     "low": -685629987.7535002,
+     "high": -661018896.8831269,
+     "swing": 24611090.87037337
+    },
+    {
+     "id": "good_quality",
+     "low": -682553601.3947035,
+     "high": -666402573.011021,
+     "swing": 16151028.38368249
+    },
+    {
+     "id": "deadweight",
+     "low": -665413734.5385506,
+     "high": -681235150.0980763,
+     "swing": 15821415.559525728
+    }
+   ],
+   "simulate": {
+    "npsv": {
+     "p10": -852693488.6655713,
+     "p50": -656994681.7915542,
+     "p90": -500298611.2213497
+    },
+    "bcr": {
+     "p10": 0.11786074996006123,
+     "p50": 0.22619825141737493,
+     "p90": 0.3574761364080278
+    },
+    "headline": {
+     "p10": 290.27695348431286,
+     "p50": 523.3214064473034,
+     "p90": 845.1093290845457
+    },
+    "share_positive": 0.0,
+    "draws": 2000
+   },
+   "switching": [
+    {
+     "id": "hours",
+     "value": null
+    },
+    {
+     "id": "cost_per_place_15h",
+     "value": 573.52490381746
+    },
+    {
+     "id": "earnings_value",
+     "value": 3426.4750961825403
+    }
+   ]
+  },
+  "package": {
+   "evaluate": {
+    "a_oral_language__cohort": 576700.0,
+    "a_oral_language__share_expected_language": 0.817,
+    "a_oral_language__school_take_up": 0.6,
+    "a_oral_language__fidelity": 0.8,
+    "a_oral_language__effect_sd": 0.25,
+    "a_oral_language__sd_to_expected": 0.3,
+    "a_oral_language__deadweight": 0.15,
+    "a_oral_language__value_per_child": 15000.0,
+    "a_oral_language__setup_cost": 8000000.0,
+    "a_oral_language__cost_per_child": 250.0,
+    "b_home_learning__cohort": 576700.0,
+    "b_home_learning__share_expected_language": 0.817,
+    "b_home_learning__identified": 0.5,
+    "b_home_learning__family_take_up": 0.55,
+    "b_home_learning__visits_completed": 0.7,
+    "b_home_learning__effect_sd": 0.2,
+    "b_home_learning__sd_to_expected": 0.3,
+    "b_home_learning__deadweight": 0.2,
+    "b_home_learning__displacement": 0.1,
+    "b_home_learning__value_per_child": 15000.0,
+    "b_home_learning__wellbeing_value": 200.0,
+    "b_home_learning__setup_cost": 3000000.0,
+    "b_home_learning__cost_per_family": 600.0,
+    "c_nursery_hours__cohort": 576700.0,
+    "c_nursery_hours__share_expected_language": 0.817,
+    "c_nursery_hours__low_income_share": 0.4,
+    "c_nursery_hours__hours": 15.0,
+    "c_nursery_hours__take_up": 0.7,
+    "c_nursery_hours__good_quality": 0.8,
+    "c_nursery_hours__effect_sd_15h": 0.1,
+    "c_nursery_hours__sd_to_expected": 0.3,
+    "c_nursery_hours__deadweight": 0.3,
+    "c_nursery_hours__value_per_child": 15000.0,
+    "c_nursery_hours__earnings_value": 500.0,
+    "c_nursery_hours__capacity_cost": 20000000.0,
+    "c_nursery_hours__cost_per_place_15h": 3500.0,
+    "a_oral_language__children_behind": 105536.10000000003,
+    "a_oral_language__children_reached": 50657.328000000016,
+    "a_oral_language__extra_share": 0.075,
+    "a_oral_language__extra_children": 3229.404660000001,
+    "a_oral_language__lifetime_value": 48441069.90000001,
+    "a_oral_language__setup": 8000000.0,
+    "a_oral_language__running_cost": 15830415.000000004,
+    "b_home_learning__children_behind": 105536.10000000003,
+    "b_home_learning__families_enrolled": 29022.427500000013,
+    "b_home_learning__families_full": 20315.69925000001,
+    "b_home_learning__extra_share": 0.06,
+    "b_home_learning__extra_children": 877.6382076000004,
+    "b_home_learning__lifetime_value": 13164573.114000008,
+    "b_home_learning__wellbeing_benefit": 4063139.850000002,
+    "b_home_learning__setup": 3000000.0,
+    "b_home_learning__running_cost": 17413456.500000007,
+    "c_nursery_hours__children_behind": 105536.10000000003,
+    "c_nursery_hours__children_in_places": 29550.10800000001,
+    "c_nursery_hours__children_good": 23640.08640000001,
+    "c_nursery_hours__gain_sd": 0.1,
+    "c_nursery_hours__extra_children": 496.4418144000003,
+    "c_nursery_hours__lifetime_value": 7446627.216000005,
+    "c_nursery_hours__earnings_benefit": 14775054.000000006,
+    "c_nursery_hours__capacity": 20000000.0,
+    "c_nursery_hours__running_cost": 103425378.00000004,
+    "children_behind_in_language__combined": 4557.435709034504,
+    "children_behind_in_language__sum": 4603.484682000001,
+    "children_behind_in_language__overlap": 0.9899969314233731,
+    "a_oral_language__lifetime_value__in_package": 47956510.55586514,
+    "b_home_learning__lifetime_value__in_package": 13032886.986358646,
+    "b_home_learning__wellbeing_benefit__in_package": 4022495.983444026,
+    "c_nursery_hours__lifetime_value__in_package": 7372138.09329378,
+    "c_nursery_hours__earnings_benefit__in_package": 14627258.12161464,
+    "package__headline": 4557.435709034504
+   },
+   "appraise": {
+    "years": [
+     {
+      "year": 0,
+      "df": 1.0,
+      "cost": 31000000.0,
+      "benefit": 0.0
+     },
+     {
+      "year": 1,
+      "df": 0.970873786407767,
+      "cost": 136669249.50000006,
+      "benefit": 66686714.580592684
+     },
+     {
+      "year": 2,
+      "df": 0.9425959091337544,
+      "cost": 136669249.50000006,
+      "benefit": 66768773.49865495
+     },
+     {
+      "year": 3,
+      "df": 0.9151416593531595,
+      "cost": 136669249.50000006,
+      "benefit": 66852473.595078446
+     },
+     {
+      "year": 4,
+      "df": 0.8884870479156888,
+      "cost": 136669249.50000006,
+      "benefit": 87342872.77308284
+     },
+     {
+      "year": 5,
+      "df": 0.8626087843841639,
+      "cost": 136669249.50000006,
+      "benefit": 87429954.35340185
+     },
+     {
+      "year": 6,
+      "df": 0.8374842566836542,
+      "cost": 136669249.50000006,
+      "benefit": 87518777.56532724
+     },
+     {
+      "year": 7,
+      "df": 0.8130915113433536,
+      "cost": 136669249.50000006,
+      "benefit": 87609377.24149115
+     },
+     {
+      "year": 8,
+      "df": 0.7894092343139355,
+      "cost": 136669249.50000006,
+      "benefit": 87701788.91117832
+     },
+     {
+      "year": 9,
+      "df": 0.7664167323436267,
+      "cost": 136669249.50000006,
+      "benefit": 87796048.81425925
+     }
+    ],
+    "pv_costs": 1095121662.8784716,
+    "pv_benefits": 622931699.4950467,
+    "npsv": -472189963.3834249,
+    "bcr": 0.5688241960785457,
+    "by_who": {
+     "public": {
+      "cost": 1095121662.8784716,
+      "benefit": 0.0
+     },
+     "individuals": {
+      "cost": 0.0,
+      "benefit": 509042274.53171444
+     },
+     "private": {
+      "cost": 0.0,
+      "benefit": 113889424.96333233
+     }
+    }
+   },
+   "waterfall": [
+    {
+     "id": null,
+     "label": "In full",
+     "value": 14873.624116199435
+    },
+    {
+     "id": "a_oral_language__school_take_up",
+     "label": "Share of schools that take part",
+     "value": 11933.219724119632
+    },
+    {
+     "id": "a_oral_language__fidelity",
+     "label": "Share of sessions delivered as designed",
+     "value": 11051.098406495696
+    },
+    {
+     "id": "a_oral_language__deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 10521.82561592134
+    },
+    {
+     "id": "b_home_learning__identified",
+     "label": "Share of children behind whom the 2-year check spots",
+     "value": 7489.455291640646
+    },
+    {
+     "id": "b_home_learning__family_take_up",
+     "label": "Share of offered families who take part",
+     "value": 6124.888645714357
+    },
+    {
+     "id": "b_home_learning__visits_completed",
+     "label": "Share of planned visits that happen",
+     "value": 5624.547542208039
+    },
+    {
+     "id": "b_home_learning__deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 5391.055027238422
+    },
+    {
+     "id": "b_home_learning__displacement",
+     "label": "Share of the gain lost because health visitors spend less time on other families",
+     "value": 5297.658021250577
+    },
+    {
+     "id": "c_nursery_hours__take_up",
+     "label": "Share of qualifying families who use the hours",
+     "value": 4932.416748775542
+    },
+    {
+     "id": "c_nursery_hours__good_quality",
+     "label": "Share of places in good-quality settings",
+     "value": 4761.970821620524
+    },
+    {
+     "id": "c_nursery_hours__deadweight",
+     "label": "Share who would have caught up anyway",
+     "value": 4557.435709034504
+    }
+   ],
+   "tornado": [
+    {
+     "id": "a_oral_language__value_per_child",
+     "low": -721119706.5175656,
+     "high": -98795348.68221426,
+     "swing": 622324357.8353513
+    },
+    {
+     "id": "c_nursery_hours__hours",
+     "low": -34455012.12596315,
+     "high": -472189963.3834249,
+     "swing": 437734951.2574617
+    },
+    {
+     "id": "c_nursery_hours__cost_per_place_15h",
+     "low": -311133711.7045212,
+     "high": -702270322.9247161,
+     "swing": 391136611.22019494
+    },
+    {
+     "id": "a_oral_language__effect_sd",
+     "low": -695354638.3952196,
+     "high": -323341127.13170063,
+     "swing": 372013511.2635189
+    },
+    {
+     "id": "c_nursery_hours__earnings_value",
+     "low": -586079388.3467572,
+     "high": -244411113.45676017,
+     "swing": 341668274.889997
+    },
+    {
+     "id": "c_nursery_hours__low_income_share",
+     "low": -308009376.3826152,
+     "high": -636403063.6878915,
+     "swing": 328393687.3052763
+    },
+    {
+     "id": "c_nursery_hours__take_up",
+     "low": -331461653.3186408,
+     "high": -612942156.164521,
+     "swing": 281480502.84588015
+    },
+    {
+     "id": "a_oral_language__sd_to_expected",
+     "low": -596197225.1216894,
+     "high": -348151153.9471382,
+     "swing": 248046071.17455125
+    },
+    {
+     "id": "a_oral_language__school_take_up",
+     "low": -555111446.6321733,
+     "high": -389236932.4366542,
+     "swing": 165874514.1955191
+    },
+    {
+     "id": "a_oral_language__fidelity",
+     "low": -565199834.9819199,
+     "high": -402420761.47609663,
+     "swing": 162779073.50582325
+    },
+    {
+     "id": "c_nursery_hours__share_expected_language",
+     "low": -558330650.5811025,
+     "high": -425534134.01438844,
+     "swing": 132796516.56671405
+    },
+    {
+     "id": "a_oral_language__cost_per_child",
+     "low": -422887029.1960052,
+     "high": -546144364.664554,
+     "swing": 123257335.46854877
+    },
+    {
+     "id": "b_home_learning__cost_per_family",
+     "low": -426995607.04495704,
+     "high": -539981497.8911265,
+     "swing": 112985890.84616947
+    },
+    {
+     "id": "a_oral_language__deadweight",
+     "low": -428414109.6070889,
+     "high": -537846400.4806403,
+     "swing": 109432290.87355137
+    },
+    {
+     "id": "b_home_learning__value_per_child",
+     "low": -515263633.73386216,
+     "high": -407579457.85776925,
+     "swing": 107684175.87609291
+    },
+    {
+     "id": "b_home_learning__wellbeing_value",
+     "low": -506679761.02729523,
+     "high": -420455266.91761947,
+     "swing": 86224494.10967577
+    },
+    {
+     "id": "b_home_learning__effect_sd",
+     "low": -518212291.57330036,
+     "high": -441333750.3235003,
+     "swing": 76878541.24980009
+    },
+    {
+     "id": "c_nursery_hours__value_per_child",
+     "low": -496554867.8240764,
+     "high": -435642606.7224479,
+     "swing": 60912261.10162854
+    },
+    {
+     "id": "c_nursery_hours__effect_sd_15h",
+     "low": -496361178.1316004,
+     "high": -437500946.08092594,
+     "swing": 58860232.05067444
+    },
+    {
+     "id": "b_home_learning__visits_completed",
+     "low": -499633876.15007365,
+     "high": -444730454.741951,
+     "swing": 54903421.40812266
+    },
+    {
+     "id": "a_oral_language__share_expected_language",
+     "low": -439555346.4278661,
+     "high": -489865189.85213804,
+     "swing": 50309843.42427194
+    },
+    {
+     "id": "b_home_learning__sd_to_expected",
+     "low": -492689729.8557292,
+     "high": -451631665.16649234,
+     "swing": 41058064.68923688
+    },
+    {
+     "id": "c_nursery_hours__cohort",
+     "low": -453170971.9765661,
+     "high": -486767689.2391534,
+     "swing": 33596717.26258731
+    },
+    {
+     "id": "b_home_learning__identified",
+     "low": -456373228.804333,
+     "high": -487976042.4705595,
+     "swing": 31602813.666226506
+    },
+    {
+     "id": "c_nursery_hours__capacity_cost",
+     "low": -462189963.3834249,
+     "high": -492189963.3834249,
+     "swing": 30000000.0
+    },
+    {
+     "id": "b_home_learning__family_take_up",
+     "low": -457812578.6795492,
+     "high": -486542038.66368866,
+     "swing": 28729459.984139442
+    },
+    {
+     "id": "c_nursery_hours__sd_to_expected",
+     "low": -483713178.07459474,
+     "high": -460645472.42452455,
+     "swing": 23067705.65007019
+    },
+    {
+     "id": "b_home_learning__deadweight",
+     "low": -464486875.3380581,
+     "high": -483729025.8211597,
+     "swing": 19242150.483101606
+    },
+    {
+     "id": "b_home_learning__displacement",
+     "low": -465343161.21373284,
+     "high": -482447883.4047996,
+     "swing": 17104722.191066742
+    },
+    {
+     "id": "c_nursery_hours__good_quality",
+     "low": -480834498.0058137,
+     "high": -465698661.06789494,
+     "swing": 15135836.937918782
+    },
+    {
+     "id": "c_nursery_hours__deadweight",
+     "low": -464770806.357622,
+     "high": -479600334.3358227,
+     "swing": 14829527.978200674
+    },
+    {
+     "id": "a_oral_language__cohort",
+     "low": -479395226.310675,
+     "high": -466667213.50675344,
+     "swing": 12728012.80392158
+    },
+    {
+     "id": "b_home_learning__share_expected_language",
+     "low": -477368771.1109228,
+     "high": -469383422.9661666,
+     "swing": 7985348.144756198
+    },
+    {
+     "id": "a_oral_language__setup_cost",
+     "low": -469189963.3834249,
+     "high": -476189963.3834249,
+     "swing": 7000000.0
+    },
+    {
+     "id": "b_home_learning__setup_cost",
+     "low": -471189963.3834249,
+     "high": -474189963.3834249,
+     "swing": 3000000.0
+    },
+    {
+     "id": "b_home_learning__cohort",
+     "low": -471046030.2311908,
+     "high": -473066642.1952456,
+     "swing": 2020611.964054823
+    }
+   ],
+   "simulate": {
+    "npsv": {
+     "p10": -754466400.05692,
+     "p50": -481625393.7355865,
+     "p90": -192697645.61912355
+    },
+    "bcr": {
+     "p10": 0.39163906502600604,
+     "p50": 0.5722677395856188,
+     "p90": 0.825640021627293
+    },
+    "headline": {
+     "p10": 2967.4752843162005,
+     "p50": 4142.8536711493325,
+     "p90": 5641.905629618144
+    },
+    "share_positive": 0.027,
+    "draws": 2000
+   },
+   "switching": [
+    {
+     "id": "a_oral_language__value_per_child",
+     "value": 33968.80450838599
+    },
+    {
+     "id": "c_nursery_hours__hours",
+     "value": 4.212617752957996
+    },
+    {
+     "id": "c_nursery_hours__cost_per_place_15h",
+     "value": 1447.7172048721359
+    }
+   ]
+  }
+ }
+}

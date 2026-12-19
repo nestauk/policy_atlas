@@ -945,6 +945,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks/{task_id}/labs/objects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Objects
+         * @description List this task's Labs objects, newest first, optionally of one kind.
+         */
+        get: operations["list_objects_api_v1_tasks__task_id__labs_objects_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{task_id}/labs/objects/{object_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Object
+         * @description Read one Labs object.
+         */
+        get: operations["get_object_api_v1_tasks__task_id__labs_objects__object_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{task_id}/labs/operations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Operations
+         * @description List every Labs operation with its input schema.
+         */
+        get: operations["list_operations_api_v1_tasks__task_id__labs_operations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{task_id}/labs/operations/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Call Operation
+         * @description Run one operation as the signed-in person and return its result.
+         */
+        post: operations["call_operation_api_v1_tasks__task_id__labs_operations__name__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks/{task_id}/landscape": {
         parameters: {
             query?: never;
@@ -4438,6 +4518,98 @@ export interface components {
             verdict: "passes" | "breaks" | "cannot_check";
         };
         /**
+         * LabsObjectOut
+         * @description One Labs object (a value model, run, proposal, comment…).
+         *
+         *     Args:
+         *         id: Short id prefixed by the kind's initials.
+         *         task_id: The task it belongs to.
+         *         kind: What it is.
+         *         parent_id: The object it hangs off, if any.
+         *         status: E.g. ``running``, ``succeeded``, ``pending``, ``accepted``.
+         *         title: A short label.
+         *         payload: The content; its shape depends on ``kind``.
+         *         created_by_user_id: The person, or the person an agent acted for.
+         *         created_by_agent: The agent that made it, or ``None`` for a person.
+         *         depends_on: What it was built from (``kind``, ``id``, ``revision``).
+         *         stale: Whether something it depends on has changed since.
+         *         revision: Edit counter; send it back to change the object.
+         *         created_at: When it was made.
+         *         updated_at: When it last changed.
+         */
+        LabsObjectOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By Agent */
+            created_by_agent?: string | null;
+            /** Created By User Id */
+            created_by_user_id: string;
+            /** Depends On */
+            depends_on: {
+                [key: string]: unknown;
+            }[];
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Parent Id */
+            parent_id?: string | null;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Revision */
+            revision: number;
+            /** Stale */
+            stale: boolean;
+            /** Status */
+            status?: string | null;
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+            /** Title */
+            title?: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * LabsOperationOut
+         * @description One Labs operation.
+         *
+         *     Args:
+         *         name: Dotted name, e.g. ``vfm.update``.
+         *         summary: What it does, in one line.
+         *         effect: ``read`` and ``comment`` need read access to the task; ``write``
+         *             and ``start`` need the owner. An agent's ``write`` becomes a proposal.
+         *         person_only: Whether an agent is refused.
+         *         input_schema: The input, as a JSON Schema.
+         */
+        LabsOperationOut: {
+            /**
+             * Effect
+             * @enum {string}
+             */
+            effect: "read" | "comment" | "write" | "start";
+            /** Input Schema */
+            input_schema: {
+                [key: string]: unknown;
+            };
+            /** Name */
+            name: string;
+            /** Person Only */
+            person_only: boolean;
+            /** Summary */
+            summary: string;
+        };
+        /**
          * LandscapeOut
          * @description Distributions over the screened-in set only (never the found count).
          *
@@ -4757,6 +4929,7 @@ export interface components {
          *         features: Each feature with whether it is on for the caller, in the
          *             order the New page shows them (ADR 0052). Empty when the server
          *             does not report them.
+         *         labs: Whether this server has Labs switched on (the Labs tab shows).
          */
         MeOut: {
             /** Display Name */
@@ -4767,6 +4940,11 @@ export interface components {
             features?: components["schemas"]["FeatureOut"][];
             /** Is Admin */
             is_admin: boolean;
+            /**
+             * Labs
+             * @default false
+             */
+            labs: boolean;
             organisation?: components["schemas"]["OrganisationRef"] | null;
             task_quota?: components["schemas"]["TaskQuotaOut"] | null;
             /** User Id */
@@ -11101,6 +11279,142 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GroupsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_objects_api_v1_tasks__task_id__labs_objects_get: {
+        parameters: {
+            query?: {
+                kind?: string | null;
+            };
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabsObjectOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_object_api_v1_tasks__task_id__labs_objects__object_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+                object_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabsObjectOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_operations_api_v1_tasks__task_id__labs_operations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabsOperationOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    call_operation_api_v1_tasks__task_id__labs_operations__name__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

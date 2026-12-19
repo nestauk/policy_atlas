@@ -34,6 +34,7 @@ from policy_atlas.api.settings import IngestMode, Settings, load_settings
 from policy_atlas.core import tracing
 from policy_atlas.core.logging import configure_logging
 from policy_atlas.core.uploads import DIR_ENV, LocalUploadStore, S3UploadStore, UploadStore
+from policy_atlas.labs.store import LabsError
 from policy_atlas.ops.mail import MailSettings
 from policy_atlas.theory_of_change.edits import EditRefused
 
@@ -358,6 +359,7 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
     from policy_atlas.api.routers.email_preferences import (
         router as email_preferences_router,
     )
+    from policy_atlas.api.routers.labs import router as labs_router
     from policy_atlas.api.routers.longlist import router as longlist_router
     from policy_atlas.api.routers.me import router as me_router
     from policy_atlas.api.routers.projects import router as projects_router
@@ -389,6 +391,7 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         toc_router,
         waitlist_router,
         email_preferences_router,
+        labs_router,
         *routers,
     ):
         app.include_router(router)
@@ -730,6 +733,11 @@ def _install_exception_handlers(app: FastAPI) -> None:
         if exc.status == 422:
             return _error_response(422, "toc_invalid", exc.message)
         return _error_response(409, exc.code, exc.message)
+
+    @app.exception_handler(LabsError)
+    async def labs_error_handler(_: Request, exc: LabsError) -> JSONResponse:
+        # A Labs refusal raised after the task's access check passed.
+        return _error_response(exc.status, exc.code, exc.message)
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(_: Request, exc: RequestValidationError) -> JSONResponse:

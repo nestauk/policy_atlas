@@ -44,6 +44,7 @@ def test_me_provisions_an_unenrolled_caller_with_the_sub_rendering(
                 {"key": "options_scoping", "enabled": True},
                 {"key": "theory_of_change", "enabled": True},
             ],
+            "labs": False,
         }
 
 

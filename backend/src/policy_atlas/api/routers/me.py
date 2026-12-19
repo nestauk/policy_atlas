@@ -129,4 +129,5 @@ def get_me(
         features=[
             FeatureOut(key=key, enabled=access[key].enabled) for key in feature_order(conn)
         ],
+        labs=settings.labs_enabled,
     )

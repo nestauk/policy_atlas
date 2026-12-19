@@ -5,6 +5,7 @@ import { AppShell } from "./views/AppShell";
 import { ArtefactView } from "./views/ArtefactView";
 import { FindingsView } from "./views/FindingsView";
 import { HistoryView } from "./views/HistoryView";
+import { LabsView } from "./views/labs/LabsView";
 import { LandscapeSkeleton } from "./views/LandscapeViewSkeleton";
 import { LifecycleRoute, RedirectToPath } from "./views/LifecycleRoute";
 import { OptionCard } from "./views/longlist/OptionCard";
@@ -155,6 +156,13 @@ export const authenticatedRouter = createBrowserRouter([
                 <HistoryView />
               </LifecycleRoute>
             ),
+          },
+
+          {
+            // Labs: prototypes behind the server's Labs switch. The tab shows only
+            // when `/me` says Labs is on; the routes 404 otherwise.
+            path: "/tasks/:taskId/labs/:panel?",
+            element: <LabsView />,
           },
 
           { path: "*", element: <NotFoundView /> },

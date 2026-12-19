@@ -36,6 +36,7 @@ const meState = vi.hoisted(() => ({
     email: null as string | null,
     organisation: null as { org_id: string; name: string } | null,
     is_admin: false,
+    labs: false,
   },
 }));
 const taskState = vi.hoisted(() => ({
@@ -200,6 +201,23 @@ describe("AppShell — pending check-in nav badge (027 strand 14)", () => {
   it("hides the badge while already on the Agent tab", () => {
     renderShell(`/tasks/${TASK_ID}`);
     expect(screen.queryByText("Check-in pending")).not.toBeInTheDocument();
+  });
+});
+
+describe("AppShell — the Labs tab", () => {
+  afterEach(() => {
+    meState.data.labs = false;
+  });
+
+  it("hides the Labs tab when the server has Labs off", () => {
+    renderShell(`/tasks/${TASK_ID}/sources`);
+    expect(within(screen.getByRole("navigation", { name: "Task stages" })).queryByText("Labs")).not.toBeInTheDocument();
+  });
+
+  it("shows the Labs tab when the server has Labs on", () => {
+    meState.data.labs = true;
+    renderShell(`/tasks/${TASK_ID}/sources`);
+    expect(within(screen.getByRole("navigation", { name: "Task stages" })).getByText("Labs")).toBeInTheDocument();
   });
 });
 
@@ -726,6 +744,7 @@ describe("AppShell — the account menu (task 033 phase 10b, contract § 11 / ru
       email: null,
       organisation: null,
       is_admin: false,
+      labs: false,
     };
   });
 
@@ -750,6 +769,7 @@ describe("AppShell — the account menu (task 033 phase 10b, contract § 11 / ru
       email: "ada.lovelace@example.gov.uk",
       organisation: { org_id: "org-1", name: "Department for Local Growth" },
       is_admin: false,
+      labs: false,
     };
     await openAccountMenu();
     expect(screen.getByText("ada.lovelace@example.gov.uk")).toBeInTheDocument();
@@ -764,6 +784,7 @@ describe("AppShell — the account menu (task 033 phase 10b, contract § 11 / ru
       email: "grace.hopper@example.gov.uk",
       organisation: { org_id: "org-1", name: "Department for Local Growth" },
       is_admin: true,
+      labs: false,
     };
     await openAccountMenu();
     expect(screen.getByText("Administrator")).toBeInTheDocument();

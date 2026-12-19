@@ -357,6 +357,7 @@ export function AppShell() {
   // A scoping task's Result tab unlocks on its baseline, not
   // on the walk's ending (`ArtefactView` shares the read's cache entry).
   const tabOptions = useTabOptions(taskId ?? "");
+  const me = useMe();
   const pendingCheckIns = useCheckIns(taskId ?? "", "pending", {
     enabled: base !== null && !inWorkspace && isOwner,
     refetchInterval: 15_000,
@@ -393,10 +394,11 @@ export function AppShell() {
 
   // One tab list, two placements: in the task NavBar from `md` up,
   // in a bottom bar below it — computed once so the marker logic stays single.
-  const lifecycleItems =
+  const lifecycleItems: LifecycleItems | null =
     base === null
       ? null
-      : withChat(
+      : [
+        ...withChat(
           publicAccess
             ? publicLifecycleTabs(base)
             : lifecycleTabs(base, tabRunStatus(task.data), tabOptions.options),
@@ -413,7 +415,12 @@ export function AppShell() {
                 ),
               }
             : item,
-        );
+        ),
+        // Labs: prototypes, shown only when this server has Labs switched on.
+        ...(me.data?.labs === true && !publicAccess
+          ? [{ tab: "labs", label: "Labs", to: `${base}/labs`, locked: false, activePrefix: `${base}/labs` }]
+          : []),
+      ];
 
   const shellChrome = (
     <div

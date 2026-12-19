@@ -4323,6 +4323,158 @@
         "title": "JudgementOut",
         "type": "object"
       },
+      "LabsObjectOut": {
+        "description": "One Labs object (a value model, run, proposal, comment\u2026).\n\nArgs:\n    id: Short id prefixed by the kind's initials.\n    task_id: The task it belongs to.\n    kind: What it is.\n    parent_id: The object it hangs off, if any.\n    status: E.g. ``running``, ``succeeded``, ``pending``, ``accepted``.\n    title: A short label.\n    payload: The content; its shape depends on ``kind``.\n    created_by_user_id: The person, or the person an agent acted for.\n    created_by_agent: The agent that made it, or ``None`` for a person.\n    depends_on: What it was built from (``kind``, ``id``, ``revision``).\n    stale: Whether something it depends on has changed since.\n    revision: Edit counter; send it back to change the object.\n    created_at: When it was made.\n    updated_at: When it last changed.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Agent"
+          },
+          "created_by_user_id": {
+            "title": "Created By User Id",
+            "type": "string"
+          },
+          "depends_on": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Depends On",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "task_id",
+          "kind",
+          "payload",
+          "created_by_user_id",
+          "depends_on",
+          "stale",
+          "revision",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "LabsObjectOut",
+        "type": "object"
+      },
+      "LabsOperationOut": {
+        "description": "One Labs operation.\n\nArgs:\n    name: Dotted name, e.g. ``vfm.update``.\n    summary: What it does, in one line.\n    effect: ``read`` and ``comment`` need read access to the task; ``write``\n        and ``start`` need the owner. An agent's ``write`` becomes a proposal.\n    person_only: Whether an agent is refused.\n    input_schema: The input, as a JSON Schema.",
+        "properties": {
+          "effect": {
+            "enum": [
+              "read",
+              "comment",
+              "write",
+              "start"
+            ],
+            "title": "Effect",
+            "type": "string"
+          },
+          "input_schema": {
+            "additionalProperties": true,
+            "title": "Input Schema",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "person_only": {
+            "title": "Person Only",
+            "type": "boolean"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "summary",
+          "effect",
+          "person_only",
+          "input_schema"
+        ],
+        "title": "LabsOperationOut",
+        "type": "object"
+      },
       "LandscapeOut": {
         "description": "Distributions over the screened-in set only (never the found count).\n\nArgs:\n    evidence_types: Counts by evidence type label.\n    years: Counts by publication year.\n    themes: Landscape themes.\n    geographies: Optional counts by geography label.",
         "properties": {
@@ -4845,7 +4997,7 @@
         "type": "object"
       },
       "MeOut": {
-        "description": "The authenticated caller's own identity row.\n\nReturned by `GET /api/v1/me`, which also provisions the row on first call\n(contract \u00a7 2). The frontend keys the whole tenancy UI off this shape: a\n`null` organisation hides the scope switcher entirely, which is what makes\nthe slice a dark launch for anyone not yet enrolled.\n\nArgs:\n    user_id: The caller's token subject \u2014 the identity the API keys on.\n    display_name: How the caller is named on screen. Never an address:\n        the ops-set name, or a rendering derived from `user_id` for a\n        caller provisioned by their first `/me` call.\n    email: The caller's own address once ops has resolved it, else\n        `None`. Ops- and admin-facing; never another person's.\n    organisation: The caller's organisation, or `None` when unenrolled.\n    is_admin: Whether the caller holds the read-across-organisations\n        support role. Read-only in every sense: no route and no request\n        body can set it. The one write path that consults it is task\n        creation, whose quota it exempts (ADR 0045).\n    task_quota: The caller's task quota, or `None` when the caller is\n        exempt (an administrator).\n    features: Each feature with whether it is on for the caller, in the\n        order the New page shows them (ADR 0052). Empty when the server\n        does not report them.",
+        "description": "The authenticated caller's own identity row.\n\nReturned by `GET /api/v1/me`, which also provisions the row on first call\n(contract \u00a7 2). The frontend keys the whole tenancy UI off this shape: a\n`null` organisation hides the scope switcher entirely, which is what makes\nthe slice a dark launch for anyone not yet enrolled.\n\nArgs:\n    user_id: The caller's token subject \u2014 the identity the API keys on.\n    display_name: How the caller is named on screen. Never an address:\n        the ops-set name, or a rendering derived from `user_id` for a\n        caller provisioned by their first `/me` call.\n    email: The caller's own address once ops has resolved it, else\n        `None`. Ops- and admin-facing; never another person's.\n    organisation: The caller's organisation, or `None` when unenrolled.\n    is_admin: Whether the caller holds the read-across-organisations\n        support role. Read-only in every sense: no route and no request\n        body can set it. The one write path that consults it is task\n        creation, whose quota it exempts (ADR 0045).\n    task_quota: The caller's task quota, or `None` when the caller is\n        exempt (an administrator).\n    features: Each feature with whether it is on for the caller, in the\n        order the New page shows them (ADR 0052). Empty when the server\n        does not report them.\n    labs: Whether this server has Labs switched on (the Labs tab shows).",
         "properties": {
           "display_name": {
             "title": "Display Name",
@@ -4871,6 +5023,11 @@
           },
           "is_admin": {
             "title": "Is Admin",
+            "type": "boolean"
+          },
+          "labs": {
+            "default": false,
+            "title": "Labs",
             "type": "boolean"
           },
           "organisation": {
@@ -18652,6 +18809,258 @@
         "summary": "Groups",
         "tags": [
           "read-models"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/labs/objects": {
+      "get": {
+        "description": "List this task's Labs objects, newest first, optionally of one kind.",
+        "operationId": "list_objects_api_v1_tasks__task_id__labs_objects_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LabsObjectOut"
+                  },
+                  "title": "Response List Objects Api V1 Tasks  Task Id  Labs Objects Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Objects",
+        "tags": [
+          "labs"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/labs/objects/{object_id}": {
+      "get": {
+        "description": "Read one Labs object.",
+        "operationId": "get_object_api_v1_tasks__task_id__labs_objects__object_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "object_id",
+            "required": true,
+            "schema": {
+              "title": "Object Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabsObjectOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Object",
+        "tags": [
+          "labs"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/labs/operations": {
+      "get": {
+        "description": "List every Labs operation with its input schema.",
+        "operationId": "list_operations_api_v1_tasks__task_id__labs_operations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LabsOperationOut"
+                  },
+                  "title": "Response List Operations Api V1 Tasks  Task Id  Labs Operations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Operations",
+        "tags": [
+          "labs"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/labs/operations/{name}": {
+      "post": {
+        "description": "Run one operation as the signed-in person and return its result.",
+        "operationId": "call_operation_api_v1_tasks__task_id__labs_operations__name__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Args",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Call Operation Api V1 Tasks  Task Id  Labs Operations  Name  Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Call Operation",
+        "tags": [
+          "labs"
         ]
       }
     },

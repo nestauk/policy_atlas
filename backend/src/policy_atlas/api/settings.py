@@ -76,6 +76,9 @@ class Settings:
             (``PUBLIC_API_URL``); the one-click unsubscribe header points there.
         announcement_image_bucket: The storage bucket (Amazon S3) that holds
             announcement pictures (``ANNOUNCEMENT_IMAGE_BUCKET``).
+        labs_enabled: Whether the Labs tab and its routes are on
+            (``POLICY_ATLAS_LABS=1``; off by default). Off, every Labs route
+            answers 404.
     """
 
     oidc_issuer: str
@@ -106,6 +109,7 @@ class Settings:
     public_site_url: str | None = None
     public_api_url: str | None = None
     announcement_image_bucket: str | None = None
+    labs_enabled: bool = False
 
 
 def load_settings() -> Settings:
@@ -174,6 +178,7 @@ def load_settings() -> Settings:
         public_site_url=public_site_url_from_env(required=service_role == "ops"),
         public_api_url=_url("PUBLIC_API_URL"),
         announcement_image_bucket=_optional("ANNOUNCEMENT_IMAGE_BUCKET"),
+        labs_enabled=_optional("POLICY_ATLAS_LABS") == "1",
     )
 
 
