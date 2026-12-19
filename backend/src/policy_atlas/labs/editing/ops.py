@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from policy_atlas.core.schema import source_snapshot, task_source_snapshot
 from policy_atlas.evidence_search.assess.screen import effective_screen_rows
@@ -71,10 +71,12 @@ def _append(ctx: OpContext, entry: dict[str, Any]) -> dict[str, Any]:
         "agent": ctx.agent,
         "at": datetime.now(UTC).isoformat(),
     }
+    # One edit at a time per task, so two first edits cannot make two objects.
+    ctx.conn.execute(
+        select(func.pg_advisory_xact_lock(func.hashtext(f"labs_source_edit:{ctx.task_id}")))
+    )
     row = _edit_row(ctx)
     if row is None:
-        # ponytail: two first edits at the same moment can make two objects; the
-        # newest wins on read. A unique (task, kind) index closes it if it matters.
         return store.create(
             ctx.conn,
             task_id=ctx.task_id,

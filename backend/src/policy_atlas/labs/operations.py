@@ -234,6 +234,8 @@ def start_run(
         LabsError: 409 ``user_capacity`` when the person already has
             ``RUNS_PER_USER`` Labs runs running.
     """
+    # One start at a time per person, so two starts cannot both pass the cap.
+    ctx.conn.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"labs_run:{ctx.user_id}"))))
     running = ctx.conn.execute(
         select(func.count()).where(
             labs_object.c.kind == "run",
@@ -244,8 +246,6 @@ def start_run(
             labs_object.c.updated_at > func.now() - timedelta(hours=1),
         )
     ).scalar_one()
-    # ponytail: count-then-insert can race two starts past the cap; a lock on
-    # the person's row closes it if it matters.
     if running >= RUNS_PER_USER:
         raise LabsError(
             409,

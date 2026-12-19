@@ -237,5 +237,5 @@ def test_an_edit_to_the_theory_makes_the_drafted_model_out_of_date(
     [checked] = _call(engine, settings, task_id, owner, "vfm.check_stale")["models"]
 
     assert checked["stale"] is True
-    with engine.connect() as conn:
-        assert store.get(conn, task_id, model["id"])["stale"] is True
+    with engine.connect() as conn:  # the check reports only; it writes nothing
+        assert store.get(conn, task_id, model["id"])["stale"] is False

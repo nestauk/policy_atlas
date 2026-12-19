@@ -215,8 +215,8 @@ def draft_from_toc(ctx: OpContext, data: DraftIn) -> dict[str, Any]:
 
 @operation(
     "vfm.check_stale",
-    "Say which value models were drafted from an older version of the theory of change, "
-    "and mark them out of date.",
+    "Say which value models were drafted from an older version of the theory of change. "
+    "Changes nothing.",
     _NoInput,
     "read",
 )
@@ -226,10 +226,6 @@ def check_stale(ctx: OpContext, data: _NoInput) -> dict[str, Any]:
     for row in store.list_objects(ctx.conn, ctx.task_id, KIND):
         drafted = next((d["revision"] for d in row["depends_on"] if d.get("kind") == "toc"), None)
         stale = drafted is not None and drafted != fingerprint
-        if stale and not row["stale"]:
-            store.update_object(
-                ctx.conn, ctx.task_id, row["id"], user_id=ctx.user_id, verb="stale", stale=True
-            )
         out.append({"id": row["id"], "stale": stale or bool(row["stale"]), "drafted_from": drafted})
     return {"fingerprint": fingerprint, "models": out}
 

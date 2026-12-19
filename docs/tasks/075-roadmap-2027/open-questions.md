@@ -120,3 +120,16 @@ short "yes" or "no" is enough. The source note is in brackets.
 40. **One driver.** The architecture reference says one person "drives" (starts runs) at a time
     and others comment. Keep that rule once editors exist? *Recommendation: keep it for runs, not
     for edits.*
+
+## From the Labs prototypes
+
+41. **Agents starting work.** In Labs, the Policy Agent and MCP clients can start a run (a review,
+    an expert map, a value-model draft) without a person accepting it first. Only changes to
+    existing results become proposals. Starts are capped at 3 running per person, and only the
+    task owner can start them. The Codex review flagged this as a gap. Keep it, or make every
+    start an agent asks for wait for a click? *Recommendation: keep it in Labs. For the pilot,
+    show a cost estimate and ask for a click when a start would cost more than a set amount.*
+42. **Another round over edited sources.** "Run another round" needs about 110–160 lines of
+    product code in the synthesis step and the runner (`labs-editing-seam.md`). Wire it in Labs
+    now, or leave it for the iterative-editing slice? *Recommendation: wire it now if you want to
+    try editing for real; it changes no existing behaviour when no edits exist.*

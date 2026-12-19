@@ -85,7 +85,8 @@ export function ValueModelsPanel() {
   const models = useLabsObjects(taskId, "value_model");
   const draft = useLabsOp(taskId, "vfm.draft_from_toc");
   const create = useLabsOp(taskId, "vfm.create");
-  const checkStale = useLabsOp(taskId, "vfm.check_stale").mutate;
+  const staleCheck = useLabsOp(taskId, "vfm.check_stale");
+  const checkStale = staleCheck.mutate;
   const [openId, setOpenId] = useState<string | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
   const [example, setExample] = useState<string>(EXAMPLES[0][0]);
@@ -95,7 +96,13 @@ export function ValueModelsPanel() {
     if (isToc) checkStale({});
   }, [isToc, checkStale]);
 
-  const rows = models.data ?? [];
+  // The check only reports; a model drafted from an older theory shows as out of date.
+  const staleIds = new Set(
+    ((staleCheck.data?.models ?? []) as { id: string; stale: boolean }[])
+      .filter((model) => model.stale)
+      .map((model) => model.id),
+  );
+  const rows = (models.data ?? []).map((row) => (staleIds.has(row.id) ? { ...row, stale: true } : row));
   const open = rows.find((row) => row.id === openId);
   const failed = draft.error ?? create.error;
 
