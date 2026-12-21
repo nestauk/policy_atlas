@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import json
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 
 from policy_atlas.core.model_routes import route
 from policy_atlas.evidence_search.extract.interventions_records import (
@@ -574,7 +574,7 @@ def build_interventions_messages(
     abstract: str | None,
     primary_evidence_type: str | None,
     context: TaggingContext | None = None,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the two-message prompt for one document's intervention profile.
 
     The profile reads the title and abstract only (never the full text), so a
@@ -588,7 +588,7 @@ def build_interventions_messages(
         context: The run's tagging context, or ``None``.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": INTERVENTIONS_SYSTEM_PROMPT},
@@ -613,7 +613,7 @@ def _preflight_validate_example() -> None:
         RuntimeError: If any example quote is not verbatim (after qv_v1
             normalisation) in the example title or abstract.
     """
-    from policy_atlas.evidence_search.extract.quote_verify import QuoteMatcher, build_basis
+    from policy_atlas.core.quote_match import QuoteMatcher, build_basis
 
     for title, abstract, response in (
         (EXAMPLE_TITLE, EXAMPLE_ABSTRACT, EXAMPLE_RESPONSE),

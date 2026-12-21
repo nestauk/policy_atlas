@@ -23,11 +23,13 @@ from infra.components.nesta_ssm_endpoints import (
     SsmConnectivityMode,
     SsmVpcEndpoints,
 )
+from infra.app_tags import REQUIRED_TAGS, tag_app
 from infra.database_stack import DatabaseStack
 from infra.cert_stack import PaV3CertStack
 import infra.cognito_auth as cognito_auth
 from infra.cognito_auth import CognitoAuth
 from infra.analytics_stack import PaV3AnalyticsStack
+from infra.migrate_stack import PaV3MigrateStack
 from infra.network_stack import NetworkStack
 from infra.policy_atlas_stack import PolicyAtlasStack
 
@@ -76,6 +78,24 @@ def _resources(template: dict, resource_type: str) -> list[tuple[str, dict]]:
     ]
 
 
+def _service(template: dict, service_name: str) -> dict:
+    """The ECS service named ``service_name``."""
+    return next(
+        resource
+        for _, resource in _resources(template, "AWS::ECS::Service")
+        if resource["Properties"]["ServiceName"] == service_name
+    )
+
+
+def _task_definition_by_family(template: dict, family: str) -> dict:
+    """The ECS task definition of ``family``."""
+    return next(
+        resource
+        for _, resource in _resources(template, "AWS::ECS::TaskDefinition")
+        if resource["Properties"]["Family"] == family
+    )
+
+
 def _port_5432_ingress(template: dict) -> list[dict]:
     return [
         resource["Properties"]
@@ -85,12 +105,21 @@ def _port_5432_ingress(template: dict) -> list[dict]:
     ]
 
 
+# Values for the optional run-queue settings (backend.limits), set only in the
+# worker-service test config; the committed config sets none of them.
+RUN_QUEUE_SETTINGS = {
+    "lease_seconds": 61, "heartbeat_seconds": 11, "claim_scan_seconds": 16,
+    "claim_streak_seconds": 91, "run_ceiling": 30, "step_end_write_wait_seconds": 901,
+}
+
+
 # Keep this setup at module scope: CDK synth is expensive and all tests below
 # reuse the same immutable template dictionaries.
 os.environ["CDK_DEFAULT_ACCOUNT"] = DUMMY_ACCOUNT
 os.environ["JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION"] = "1"
 NETWORK_CONFIG = _load_config("network_config.json")
 DB_CONFIG = _load_config("db_config.json")
+WRITER_MAX_CONNECTIONS = DB_CONFIG["writer_max_connections"]
 PA_CONFIG = _load_config("pa_config.json")
 METABASE_CONFIG = _load_config("metabase_config.json")
 # Five CIDRs exercise the split: one full rule of four and a second rule of one.
@@ -102,6 +131,8 @@ OPS_ALLOWLIST_SIZE = 5
 SIGN_IN_ALIAS_FLAG = "@aws-cdk/aws-route53-targets:userPoolDomainNameMethodWithoutCustomResource"
 CDK_CONTEXT = {SIGN_IN_ALIAS_FLAG: _load_environments("cdk.json")["context"][SIGN_IN_ALIAS_FLAG]}
 APP = cdk.App(context={**CDK_CONTEXT, "aws:cdk:bundling-stacks": []})
+# As infra/app.py tags its app root.
+tag_app(APP, PA_CONFIG["tags"])
 ENV = Environment(account=DUMMY_ACCOUNT, region=NETWORK_CONFIG["aws_region"])
 CERT_ENV = Environment(account=DUMMY_ACCOUNT, region="us-east-1")
 NETWORK_STACK = NetworkStack(
@@ -165,7 +196,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         certificate=CERT_STACK.certificate,
         auth_certificate=AUTH_CERT_STACK.auth_certificate,
         env=ENV,
-        env_name=ENV_NAME,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         # As infra/app.py passes it where the analytics stack is deployed.
         metabase_host=(
@@ -173,6 +204,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         ),
         cross_region_references=True,
     )
+    MIGRATE_STACK = PaV3MigrateStack(APP, "PaV3MigrateStack", env=ENV)
     # The same app stack pinned to each model route, to show the Bedrock key is
     # wired only on a Bedrock route, whatever route the shipped
     # config has. Not part of TEMPLATES: the namespacing and rendering checks
@@ -181,6 +213,8 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
     for route, stack_id in (("bedrock", "PaV3AppStackBedrock"), ("openai-direct", "PaV3AppStackOpenAI")):
         route_config = json.loads(json.dumps(PA_CONFIG))
         route_config["policy_atlas_config"]["backend"]["model_route"] = route
+        # The stored key: staging's own key source is checked on TEMPLATES["app"].
+        route_config["policy_atlas_config"]["backend"].pop("bedrock_key_source", None)
         ROUTE_APP_STACKS[route] = PolicyAtlasStack(
             APP,
             stack_id,
@@ -188,7 +222,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
             certificate=CERT_STACK.certificate,
             auth_certificate=AUTH_CERT_STACK.auth_certificate,
             env=ENV,
-            env_name=ENV_NAME,
+            env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
             ops_allowlist_size=OPS_ALLOWLIST_SIZE,
             cross_region_references=True,
         )
@@ -203,7 +237,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         certificate=CERT_STACK.certificate,
         auth_certificate=AUTH_CERT_STACK.auth_certificate,
         env=ENV,
-        env_name=ENV_NAME,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         cross_region_references=True,
     )
@@ -216,7 +250,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         certificate=CERT_STACK.certificate,
         auth_certificate=AUTH_CERT_STACK.auth_certificate,
         env=ENV,
-        env_name=ENV_NAME,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         cross_region_references=True,
     )
@@ -231,7 +265,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         certificate=CERT_STACK.certificate,
         auth_certificate=AUTH_CERT_STACK.auth_certificate,
         env=ENV,
-        env_name=ENV_NAME,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         cross_region_references=True,
     )
@@ -249,6 +283,8 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         switch_config = json.loads(json.dumps(PA_CONFIG))
         switch_config["policy_atlas_config"]["email"]["announcements"] = announcements
         switch_config["policy_atlas_config"]["email"]["pictures"] = pictures
+        # Problem report email from the API follows the sending switch here.
+        switch_config["policy_atlas_config"]["email"]["problem_reports"] = announcements
         EMAIL_SWITCH_APP_STACKS[(announcements, pictures)] = PolicyAtlasStack(
             APP,
             stack_id,
@@ -256,7 +292,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
             certificate=AUTH_CERT_STACK.certificate,
             auth_certificate=AUTH_CERT_STACK.auth_certificate,
             env=ENV,
-            env_name=ENV_NAME,
+            env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
             ops_allowlist_size=OPS_ALLOWLIST_SIZE,
             cross_region_references=True,
         )
@@ -269,7 +305,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         certificate=CERT_STACK.certificate,
         auth_certificate=AUTH_CERT_STACK.auth_certificate,
         env=ENV,
-        env_name=ENV_NAME,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         cross_region_references=True,
     )
@@ -282,7 +318,44 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         certificate=CERT_STACK.certificate,
         auth_certificate=AUTH_CERT_STACK.auth_certificate,
         env=ENV,
-        env_name=ENV_NAME,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
+        ops_allowlist_size=OPS_ALLOWLIST_SIZE,
+        cross_region_references=True,
+    )
+    # The same app stack with the worker service on and automatic rollback on,
+    # the shape production reaches at the end of its rollout.
+    service_mode_config = json.loads(json.dumps(PA_CONFIG))
+    service_mode_config["policy_atlas_config"]["worker_mode"] = "service"
+    service_mode_config["policy_atlas_config"]["auto_rollback"] = True
+    # The optional run-queue settings, which the committed config leaves unset.
+    service_mode_config["policy_atlas_config"]["backend"]["limits"].update(RUN_QUEUE_SETTINGS)
+    SERVICE_MODE_APP_STACK = PolicyAtlasStack(
+        APP,
+        "PaV3AppStackServiceMode",
+        pa_config=service_mode_config,
+        # Not CERT_STACK: one more reader would add an export the sign-in baseline holds.
+        certificate=AUTH_CERT_STACK.certificate,
+        auth_certificate=AUTH_CERT_STACK.auth_certificate,
+        env=ENV,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
+        ops_allowlist_size=OPS_ALLOWLIST_SIZE,
+        cross_region_references=True,
+    )
+    # The shape the first deploy of the run queue needs (deploy.sh refuses it
+    # otherwise), and the way back: runs inside the API, resume, notices and
+    # automatic rollback off.
+    first_deploy_config = json.loads(json.dumps(PA_CONFIG))
+    first_deploy_config["policy_atlas_config"].update(
+        worker_mode="in_process", run_resume=False, events_notify=False, auto_rollback=False,
+    )
+    FIRST_DEPLOY_APP_STACK = PolicyAtlasStack(
+        APP,
+        "PaV3AppStackFirstDeploy",
+        pa_config=first_deploy_config,
+        certificate=AUTH_CERT_STACK.certificate,
+        auth_certificate=AUTH_CERT_STACK.auth_certificate,
+        env=ENV,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         cross_region_references=True,
     )
@@ -291,6 +364,9 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         APP,
         "PaV3AppStackProdCsp",
         pa_config=prod_config,
+        # As infra/app.py passes them for production.
+        notify_all_alarms=True,
+        writer_max_connections=_load_environments("db_config.json")["prod"]["writer_max_connections"],
         certificate=CERT_STACK.certificate,
         auth_certificate=AUTH_CERT_STACK.auth_certificate,
         env=ENV,
@@ -305,6 +381,8 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
     no_sign_in_config = json.loads(json.dumps(prod_config))
     del no_sign_in_config["policy_atlas_config"]["sign_in"]
     no_sign_in_config["policy_atlas_config"]["csp_mode"] = "report-only"
+    # No analytics either: the baseline is the stack with each optional part off.
+    no_sign_in_config["policy_atlas_config"].pop("posthog_host", None)
     no_sign_in_config["policy_atlas_config"]["email"]["enabled"] = False
     no_sign_in_config["policy_atlas_config"]["backend"]["waf"]["captcha"] = False
     NO_SIGN_IN_APP_STACK = PolicyAtlasStack(
@@ -313,7 +391,7 @@ with patch("aws_cdk.aws_ecs.ContainerImage.from_asset", return_value=DUMMY_IMAGE
         pa_config=no_sign_in_config,
         certificate=AUTH_CERT_STACK.certificate,
         env=ENV,
-        env_name=ENV_NAME,
+        env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
         ops_allowlist_size=OPS_ALLOWLIST_SIZE,
         cross_region_references=True,
     )
@@ -333,10 +411,13 @@ TEMPLATES = {
     "cert": Template.from_stack(CERT_STACK).to_json(),
     "app": Template.from_stack(APP_STACK).to_json(),
     "analytics": Template.from_stack(ANALYTICS_STACK).to_json(),
+    "migrate": Template.from_stack(MIGRATE_STACK).to_json(),
 }
 BEDROCK_APP_TEMPLATE = Template.from_stack(ROUTE_APP_STACKS["bedrock"]).to_json()
 OPENAI_APP_TEMPLATE = Template.from_stack(ROUTE_APP_STACKS["openai-direct"]).to_json()
 IN_PROCESS_APP_TEMPLATE = Template.from_stack(IN_PROCESS_APP_STACK).to_json()
+SERVICE_MODE_APP_TEMPLATE = Template.from_stack(SERVICE_MODE_APP_STACK).to_json()
+FIRST_DEPLOY_APP_TEMPLATE = Template.from_stack(FIRST_DEPLOY_APP_STACK).to_json()
 EMAIL_APP_TEMPLATE = Template.from_stack(EMAIL_APP_STACK).to_json()
 NO_EMAIL_APP_TEMPLATE = Template.from_stack(NO_EMAIL_APP_STACK).to_json()
 ANNOUNCEMENTS_APP_TEMPLATE = Template.from_stack(EMAIL_SWITCH_APP_STACKS[(True, True)]).to_json()
@@ -355,6 +436,28 @@ ALL_RENDERED_TEMPLATES = "\n".join(RENDERED_TEMPLATES.values())
 
 def test_all_stacks_synth_without_aws_calls():
     assert all(template["Resources"] for template in TEMPLATES.values())
+
+
+def test_every_taggable_resource_carries_the_team_and_project_tags():
+    for environment in _load_environments("pa_config.json").values():
+        assert all(environment["tags"].get(name) for name in REQUIRED_TAGS)
+    taggable = [
+        construct
+        for construct in APP.node.find_all()
+        if isinstance(construct, cdk.CfnResource) and cdk.TagManager.is_taggable(construct)
+    ]
+    assert taggable
+    for resource in taggable:
+        tag_values = resource.tags.tag_values()
+        assert tag_values.get("Team") == PA_CONFIG["tags"]["Team"], resource.node.path
+        assert tag_values.get("Project") == PA_CONFIG["tags"]["Project"], resource.node.path
+    # And the tags reach the rendered templates.
+    for stack_name, template in TEMPLATES.items():
+        for logical_id, resource in template["Resources"].items():
+            tags = resource.get("Properties", {}).get("Tags")
+            if isinstance(tags, list):
+                keys = {tag.get("Key") for tag in tags}
+                assert set(REQUIRED_TAGS) <= keys, f"{stack_name}/{logical_id}"
 
 
 def test_analytics_is_enabled_in_every_environment_with_its_own_config():
@@ -392,14 +495,72 @@ def test_no_template_contains_a_v2_ssm_prefix_or_backend_task_family():
     assert '"Family": "policy-atlas-backend"' not in ALL_RENDERED_TEMPLATES
 
 
-def test_removed_service_discovery_and_autoscaling_resources_are_absent():
+def test_removed_service_discovery_resources_are_absent():
     resource_types = [
         resource["Type"]
         for template in TEMPLATES.values()
         for resource in template["Resources"].values()
     ]
     assert not [name for name in resource_types if name.startswith("AWS::ServiceDiscovery::")]
-    assert not [name for name in resource_types if name.startswith("AWS::ApplicationAutoScaling::")]
+
+
+def _scaling(template: dict) -> dict[str, tuple[int, int, dict]]:
+    """Each scaled service's (smallest, largest, target tracking rule), by service name."""
+    targets = dict(_resources(template, "AWS::ApplicationAutoScaling::ScalableTarget"))
+    policies = _resources(template, "AWS::ApplicationAutoScaling::ScalingPolicy")
+    scaling = {}
+    for target_id, target in targets.items():
+        properties = target["Properties"]
+        service_id = properties["ResourceId"]["Fn::Join"][1][-1]["Fn::GetAtt"][0]
+        service_name = template["Resources"][service_id]["Properties"]["ServiceName"]
+        (rule,) = [
+            policy["Properties"]["TargetTrackingScalingPolicyConfiguration"]
+            for _, policy in policies
+            if policy["Properties"]["ScalingTargetId"] == {"Ref": target_id}
+        ]
+        scaling[service_name] = (properties["MinCapacity"], properties["MaxCapacity"], rule)
+    return scaling
+
+
+def test_autoscaling_pins_the_api_and_holds_the_workers_at_zero_in_process():
+    """Worker mode "in_process": the API walks the runs, one process, no scale-in below it."""
+    # Only the app stack scales anything; it scales the API and the workers, never ops.
+    for stack_name, template in TEMPLATES.items():
+        if stack_name != "app":
+            assert not _resources(template, "AWS::ApplicationAutoScaling::ScalableTarget"), stack_name
+    assert set(_scaling(TEMPLATES["app"])) == {"policy-atlas-v3-api-service", "policy-atlas-v3-worker-service"}
+    scaling = _scaling(FIRST_DEPLOY_APP_TEMPLATE)
+    assert scaling["policy-atlas-v3-api-service"][:2] == (1, 1)
+    assert scaling["policy-atlas-v3-worker-service"][:2] == (0, 0)
+
+
+def test_autoscaling_rules_and_ranges_with_the_worker_service_on():
+    scaling = _scaling(SERVICE_MODE_APP_TEMPLATE)
+    backend = PA_CONFIG["policy_atlas_config"]["backend"]
+    worker = PA_CONFIG["policy_atlas_config"]["worker"]
+
+    api_min, api_max, api_rule = scaling["policy-atlas-v3-api-service"]
+    assert (api_min, api_max) == (backend["min_count"], backend["max_count"])
+    assert api_rule["PredefinedMetricSpecification"] == {
+        "PredefinedMetricType": "ECSServiceAverageCPUUtilization"
+    }
+    assert api_rule["TargetValue"] == 60
+    assert api_rule["ScaleInCooldown"] == 600
+
+    worker_min, worker_max, worker_rule = scaling["policy-atlas-v3-worker-service"]
+    assert (worker_min, worker_max) == (worker["min_count"], worker["max_count"])
+    metric = worker_rule["CustomizedMetricSpecification"]
+    assert (metric["Namespace"], metric["MetricName"]) == ("PolicyAtlas", "RunsPerLiveWorker")
+    assert metric["Dimensions"] == [{"Name": "Environment", "Value": "staging"}]
+    assert metric["Statistic"] == "Average"
+    assert worker_rule["TargetValue"] == backend["run_executor_max"] * 0.8
+
+
+def test_each_environment_sets_a_smallest_and_largest_count_for_both_services():
+    for env_name, environment in _load_environments("pa_config.json").items():
+        app_config = environment["policy_atlas_config"]
+        for block in (app_config["backend"], app_config["worker"]):
+            assert 1 <= block["min_count"] <= block["max_count"], env_name
 
 
 def test_database_stack_only_contains_load_secret_lambda_and_no_ecs_resources():
@@ -427,20 +588,165 @@ def test_no_rendered_container_or_environment_mentions_removed_products():
 
 
 def test_app_stack_deploy_invariant_values_are_template_pinned():
-    _, service = _resources(TEMPLATES["app"], "AWS::ECS::Service")[0]
-    service_properties = service["Properties"]
-    assert service_properties["DesiredCount"] == 0
-    deployment = service_properties["DeploymentConfiguration"]
+    # Autoscaling owns the API's count, so the template names none.
+    api = _service(FIRST_DEPLOY_APP_TEMPLATE, "policy-atlas-v3-api-service")["Properties"]
+    assert "DesiredCount" not in api
+    # Worker mode "in_process": the API walks the runs, so a deploy stops the
+    # old process before it starts the new one, as before.
+    deployment = api["DeploymentConfiguration"]
     assert deployment["MinimumHealthyPercent"] == 0
     assert deployment["MaximumPercent"] == 100
+    # Rollback is off for the first deploy of the run queue (auto_rollback false).
+    assert deployment["DeploymentCircuitBreaker"] == {"Enable": True, "Rollback": False}
 
-    _, task_definition = _resources(TEMPLATES["app"], "AWS::ECS::TaskDefinition")[0]
-    assert task_definition["Properties"]["ContainerDefinitions"][0]["StopTimeout"] == 10
+    # The worker service is held at zero while the API walks the runs.
+    worker = _service(FIRST_DEPLOY_APP_TEMPLATE, "policy-atlas-v3-worker-service")["Properties"]
+    assert worker["DesiredCount"] == 0
+    assert "LoadBalancers" not in worker
+    assert worker["AvailabilityZoneRebalancing"] == "DISABLED"
+    worker_deployment = worker["DeploymentConfiguration"]
+    assert worker_deployment["MinimumHealthyPercent"] == 100
+    assert worker_deployment["MaximumPercent"] == 200
+    assert worker_deployment["DeploymentCircuitBreaker"] == {"Enable": True, "Rollback": False}
+    assert worker_deployment["EarlySuccessCriteria"] == {
+        "Enable": True, "HealthyPercent": 100, "SourceServiceRevisionCleanup": "DEFERRED",
+    }
 
-    _, target_group = _resources(
-        TEMPLATES["app"], "AWS::ElasticLoadBalancingV2::TargetGroup"
-    )[0]
+    for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
+        task_definition = _task_definition_by_family(TEMPLATES["app"], family)
+        assert task_definition["Properties"]["ContainerDefinitions"][0]["StopTimeout"] == 120
+    api_task = _task_definition_by_family(FIRST_DEPLOY_APP_TEMPLATE, "policy-atlas-v3-api")["Properties"]
+    assert (api_task["Cpu"], api_task["Memory"]) == ("2048", "8192")
+
+    _, target_group = next(
+        resource
+        for resource in _resources(TEMPLATES["app"], "AWS::ElasticLoadBalancingV2::TargetGroup")
+        if resource[1]["Properties"].get("Name") == "pa-v3-api-tg"
+    )
     assert target_group["Properties"]["HealthCheckPath"] == "/healthz"
+    attributes = {
+        item["Key"]: item["Value"] for item in target_group["Properties"]["TargetGroupAttributes"]
+    }
+    assert attributes["deregistration_delay.timeout_seconds"] == "60"
+
+
+def test_worker_mode_service_shrinks_the_api_and_rolls_both_services():
+    api = _service(SERVICE_MODE_APP_TEMPLATE, "policy-atlas-v3-api-service")["Properties"]
+    assert "DesiredCount" not in api
+    assert api["DeploymentConfiguration"]["MinimumHealthyPercent"] == 100
+    assert api["DeploymentConfiguration"]["MaximumPercent"] == 200
+    assert api["DeploymentConfiguration"]["DeploymentCircuitBreaker"] == {"Enable": True, "Rollback": True}
+    api_task = _task_definition_by_family(SERVICE_MODE_APP_TEMPLATE, "policy-atlas-v3-api")["Properties"]
+    assert (api_task["Cpu"], api_task["Memory"]) == ("1024", "2048")
+    worker = _service(SERVICE_MODE_APP_TEMPLATE, "policy-atlas-v3-worker-service")["Properties"]
+    assert "DesiredCount" not in worker
+    assert worker["DeploymentConfiguration"]["DeploymentCircuitBreaker"] == {"Enable": True, "Rollback": True}
+
+
+@pytest.mark.parametrize("env_name,template,workers,ceiling", [
+    ("staging", TEMPLATES["app"], (1, 3), "15"),
+    ("prod", PROD_APP_TEMPLATE, (1, 6), "30"),
+])
+def test_each_environment_walks_runs_in_the_worker_service(env_name, template, workers, ceiling):
+    app_config = _load_environments("pa_config.json")[env_name]["policy_atlas_config"]
+    # The settings the first deploy needed off are on after it.
+    assert (app_config["worker_mode"], app_config["run_resume"], app_config["events_notify"],
+            app_config["auto_rollback"]) == ("service", True, True, True)
+    scaling = _scaling(template)
+    assert scaling["policy-atlas-v3-api-service"][:2] == (1, 2)
+    assert scaling["policy-atlas-v3-worker-service"][:2] == workers
+    # The workers add one when they average 80% of the cap of 5.
+    assert scaling["policy-atlas-v3-worker-service"][2]["TargetValue"] == 4
+    api_task = _task_definition_by_family(template, "policy-atlas-v3-api")["Properties"]
+    assert (api_task["Cpu"], api_task["Memory"]) == ("1024", "2048")
+    for family in ("policy-atlas-v3-api", "policy-atlas-v3-worker"):
+        container = _task_definition_by_family(template, family)["Properties"]["ContainerDefinitions"][0]
+        environment = {item["Name"]: item["Value"] for item in container["Environment"]}
+        assert (environment["RUN_EXECUTOR_MAX"], environment["RUN_CEILING"]) == ("5", ceiling), family
+        assert (environment["WORKER_MODE"], environment["RUN_RESUME"], environment["EVENTS_NOTIFY"]) == (
+            "service", "1", "1"), family
+
+
+@pytest.mark.parametrize("env_name", ["staging", "prod"])
+def test_database_connections_at_the_largest_counts_stay_under_the_alarm_line(env_name):
+    app_config = _load_environments("pa_config.json")[env_name]["policy_atlas_config"]
+    writer_limit = _load_environments("db_config.json")[env_name]["writer_max_connections"]
+    backend, worker, ops = app_config["backend"], app_config["worker"], app_config["ops"]
+
+    def pools(block: dict, count: int) -> int:
+        return count * (block["db_pool_size"] + block["db_max_overflow"])
+
+    steady = pools(worker, worker["max_count"]) + pools(backend, backend["max_count"])
+    # A rolling deploy runs the old and new tasks side by side; ops stays at one.
+    deploy_peak = 2 * steady + pools(ops, ops["desired_count"])
+    assert deploy_peak <= writer_limit * app_config["alarms"]["db_connections_percent"] / 100
+    # Each run fits the ceiling: the workers' caps add up to it.
+    assert worker["max_count"] * backend["run_executor_max"] == backend["limits"]["run_ceiling"]
+
+
+def test_an_unknown_limit_setting_is_rejected_at_synth():
+    config = json.loads(json.dumps(PA_CONFIG))
+    config["policy_atlas_config"]["backend"]["limits"]["read_slot"] = 3
+    with pytest.raises(ValueError, match="read_slot"):
+        with patch("aws_cdk.aws_ecr_assets.DockerImageAsset", side_effect=_stub_backend_image_asset):
+            PolicyAtlasStack(
+                cdk.App(context=CDK_CONTEXT), "PaV3AppStackBadLimit", pa_config=config,
+                certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
+                ops_allowlist_size=OPS_ALLOWLIST_SIZE,
+            )
+
+
+def test_the_migration_task_gets_the_lease_setting_only_when_config_sets_it():
+    def environment(template: dict) -> dict:
+        task = _task_definition_by_family(template, "policy-atlas-v3-migrate")["Properties"]
+        (container,) = task["ContainerDefinitions"]
+        return {item["Name"]: item["Value"] for item in container["Environment"]}
+
+    assert "LEASE_SECONDS" not in environment(TEMPLATES["migrate"])
+    with patch("aws_cdk.aws_ecr_assets.DockerImageAsset", side_effect=_stub_backend_image_asset):
+        stack = PaV3MigrateStack(
+            cdk.App(context=CDK_CONTEXT), "PaV3MigrateStackLease", lease_seconds=61, env=ENV,
+        )
+    assert environment(Template.from_stack(stack).to_json())["LEASE_SECONDS"] == "61"
+
+
+@pytest.mark.parametrize("ceiling", [None, 0, -1], ids=["absent", "zero", "negative"])
+def test_more_than_one_worker_without_a_run_ceiling_is_rejected_at_synth(ceiling):
+    config = json.loads(json.dumps(PA_CONFIG))
+    config["policy_atlas_config"]["worker_mode"] = "service"
+    assert config["policy_atlas_config"]["worker"]["max_count"] > 1
+    limits = config["policy_atlas_config"]["backend"]["limits"]
+    limits.pop("run_ceiling")
+    if ceiling is not None:
+        limits["run_ceiling"] = ceiling
+    with pytest.raises(ValueError, match="backend.limits.run_ceiling"):
+        with patch("aws_cdk.aws_ecr_assets.DockerImageAsset", side_effect=_stub_backend_image_asset):
+            PolicyAtlasStack(
+                cdk.App(context=CDK_CONTEXT), f"PaV3AppStackNoCeiling{ceiling}".replace("-", "m"),
+                pa_config=config,
+                certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
+                ops_allowlist_size=OPS_ALLOWLIST_SIZE,
+            )
+
+
+def test_more_than_one_worker_with_a_run_ceiling_synthesises():
+    # The worker-service test stack sets run_ceiling with worker.max_count above 1.
+    worker = _service(SERVICE_MODE_APP_TEMPLATE, "policy-atlas-v3-worker-service")
+    assert worker["Properties"]["ServiceName"] == "policy-atlas-v3-worker-service"
+    assert PA_CONFIG["policy_atlas_config"]["worker"]["max_count"] > 1
+    assert "run_ceiling" in RUN_QUEUE_SETTINGS
+
+
+def test_an_unknown_worker_mode_is_rejected_at_synth():
+    config = json.loads(json.dumps(PA_CONFIG))
+    config["policy_atlas_config"]["worker_mode"] = "threads"
+    with pytest.raises(ValueError, match="worker_mode"):
+        with patch("aws_cdk.aws_ecr_assets.DockerImageAsset", side_effect=_stub_backend_image_asset):
+            PolicyAtlasStack(
+                cdk.App(context=CDK_CONTEXT), "PaV3AppStackBadWorkerMode", pa_config=config,
+                certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
+                ops_allowlist_size=OPS_ALLOWLIST_SIZE,
+            )
 
 
 def test_metabase_database_is_separate_encrypted_and_guarded():
@@ -648,8 +954,9 @@ def test_aurora_security_group_has_only_expected_5432_ingress():
         "network": 0,
         "database": 2,
         "cert": 0,
-        "app": 2,
+        "app": 3,
         "analytics": 2,
+        "migrate": 0,
     }
     database_rules = rules_by_stack["database"]
     app_rules = rules_by_stack["app"]
@@ -681,6 +988,8 @@ def test_aurora_security_group_has_only_expected_5432_ingress():
     assert all(aurora_reference in json.dumps(rule["GroupId"]) for rule in app_rules)
     api_rule = next(rule for rule in app_rules if "BackendSG" in json.dumps(rule))
     ingest_rule = next(rule for rule in app_rules if "IngestSecurityGroup" in json.dumps(rule))
+    scheduled_rule = next(rule for rule in app_rules if "ScheduledSecurityGroup" in json.dumps(rule))
+    assert "ScheduledSecurityGroup" in json.dumps(scheduled_rule["SourceSecurityGroupId"])
     assert "BackendSG" in json.dumps(api_rule["SourceSecurityGroupId"])
     assert "IngestSecurityGroup" in json.dumps(ingest_rule["SourceSecurityGroupId"])
 
@@ -741,7 +1050,7 @@ def test_backend_to_aurora_route_is_vpc_local_and_nat_independent():
     _, db_subnet_group = _resources(
         TEMPLATES["database"], "AWS::RDS::DBSubnetGroup"
     )[0]
-    _, backend_service = _resources(TEMPLATES["app"], "AWS::ECS::Service")[0]
+    backend_service = _service(TEMPLATES["app"], "policy-atlas-v3-api-service")
     backend_networking = backend_service["Properties"]["NetworkConfiguration"][
         "AwsvpcConfiguration"
     ]
@@ -879,7 +1188,15 @@ def test_jumpbox_networking_is_deny_by_default_and_database_scoped():
 
 def test_staging_uses_nat_without_interface_endpoints():
     assert NETWORK_STACK.ssm_connectivity.mode is SsmConnectivityMode.NAT
-    assert not _resources(TEMPLATES["network"], "AWS::EC2::VPCEndpoint")
+    endpoints = [
+        resource["Properties"]
+        for _, resource in _resources(TEMPLATES["network"], "AWS::EC2::VPCEndpoint")
+    ]
+    # Only the free S3 gateway endpoint, routed from the private subnets.
+    assert len(endpoints) == 1
+    assert endpoints[0]["VpcEndpointType"] == "Gateway"
+    assert "s3" in json.dumps(endpoints[0]["ServiceName"])
+    assert len(endpoints[0]["RouteTableIds"]) == NETWORK_CONFIG["azs"]
     assert not _resources(TEMPLATES["database"], "AWS::EC2::VPCEndpoint")
 
 
@@ -898,7 +1215,12 @@ def test_network_stack_owns_endpoints_when_configured():
     template = Template.from_stack(stack).to_json()
     assert stack.ssm_connectivity.mode is SsmConnectivityMode.INTERFACE_ENDPOINTS
     assert stack.ssm_endpoints is not None
-    assert len(_resources(template, "AWS::EC2::VPCEndpoint")) == 2
+    interface_endpoints = [
+        resource
+        for _, resource in _resources(template, "AWS::EC2::VPCEndpoint")
+        if resource["Properties"].get("VpcEndpointType") == "Interface"
+    ]
+    assert len(interface_endpoints) == 2
 
 
 def test_production_database_imports_only_the_network_managed_node_group():
@@ -924,7 +1246,12 @@ def test_production_database_imports_only_the_network_managed_node_group():
     app.synth()
     network_template = Template.from_stack(network_stack).to_json()
     database_template = Template.from_stack(database_stack).to_json()
-    assert len(_resources(network_template, "AWS::EC2::VPCEndpoint")) == 2
+    interface_endpoints = [
+        resource
+        for _, resource in _resources(network_template, "AWS::EC2::VPCEndpoint")
+        if resource["Properties"].get("VpcEndpointType") == "Interface"
+    ]
+    assert len(interface_endpoints) == 2
     assert not _resources(database_template, "AWS::EC2::VPCEndpoint")
 
     _, instance = next(
@@ -1141,6 +1468,55 @@ def test_aurora_cluster_is_encrypted_guarded_and_backed_up():
     assert properties["StorageEncrypted"] is True
     assert properties["DeletionProtection"] is True
     assert properties["BackupRetentionPeriod"] == 7
+
+
+def test_writer_logs_lock_waits_through_its_own_parameter_group():
+    (_, writer), = [
+        resource
+        for resource in _resources(TEMPLATES["database"], "AWS::RDS::DBInstance")
+        if resource[1]["Properties"].get("DBInstanceIdentifier") == "policy-atlas-v3-db-writer"
+    ]
+    group_ref = writer["Properties"]["DBParameterGroupName"]["Ref"]
+    group = TEMPLATES["database"]["Resources"][group_ref]
+    assert group["Type"] == "AWS::RDS::DBParameterGroup"
+    assert group["Properties"]["Parameters"] == {"log_lock_waits": "1", "deadlock_timeout": "1000"}
+
+
+def test_postgres_log_goes_to_a_log_group_with_a_retention_period():
+    database = TEMPLATES["database"]
+    (cluster_id, cluster), = _resources(database, "AWS::RDS::DBCluster")
+    assert cluster["Properties"]["EnableCloudwatchLogsExports"] == ["postgresql"]
+    (log_group_id, log_group), = _resources(database, "AWS::Logs::LogGroup")
+    assert log_group["Properties"]["LogGroupName"] == (
+        "/aws/rds/cluster/policy-atlas-v3-db-cluster/postgresql"
+    )
+    assert log_group["Properties"]["RetentionInDays"] == 30
+    # The group exists before the cluster starts sending to it.
+    assert log_group_id in cluster["DependsOn"]
+
+
+def test_every_log_group_the_stacks_make_has_a_retention_period():
+    for stack_name, template in TEMPLATES.items():
+        for logical_id, log_group in _resources(template, "AWS::Logs::LogGroup"):
+            assert log_group["Properties"].get("RetentionInDays"), f"{stack_name}/{logical_id}"
+
+
+def test_writer_class_is_per_environment():
+    environments = _load_environments("db_config.json")
+    assert environments["prod"]["writer_instance_size"] == "t4g.large"
+    assert environments["staging"]["writer_instance_size"] == "t3.medium"
+    (_, writer), = [
+        resource
+        for resource in _resources(TEMPLATES["database"], "AWS::RDS::DBInstance")
+        if resource[1]["Properties"].get("DBInstanceIdentifier") == "policy-atlas-v3-db-writer"
+    ]
+    assert writer["Properties"]["DBInstanceClass"] == "db.t3.medium"
+
+
+def test_aurora_engine_pin_matches_the_live_version():
+    # Read from both accounts with `aws rds describe-db-clusters`.
+    _, cluster = _resources(TEMPLATES["database"], "AWS::RDS::DBCluster")[0]
+    assert cluster["Properties"]["EngineVersion"] == "17.9"
 
 
 def test_production_aurora_cluster_keeps_35_days_of_backups():
@@ -1368,7 +1744,7 @@ def test_ops_rejects_an_allowlist_size_outside_the_cap(allowlist_size):
     with pytest.raises(ValueError, match="ops_allowlist_size"):
         PolicyAtlasStack(
             cdk.App(), "InvalidOpsAllowlist", pa_config=PA_CONFIG,
-            certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME,
+            certificate=CERT_STACK.certificate, env=ENV, env_name=ENV_NAME, writer_max_connections=WRITER_MAX_CONNECTIONS,
             ops_allowlist_size=allowlist_size,
         )
 
@@ -1603,3 +1979,22 @@ def test_firewall_covers_the_api_and_ops_hosts_and_metabase_where_it_is_deployed
     assert _firewall_hosts(ENFORCE_APP_TEMPLATE) == [
         "api.v3.policyatlas.uk", "ops.v3.policyatlas.uk",
     ]
+
+
+def test_the_stacks_that_read_the_alarm_topic_deploy_after_the_network_stack(tmp_path):
+    # The real app (infra/app.py) for production: the database and app stacks
+    # read the alarm topic's Parameter Store value, which the network stack writes.
+    import os
+    import subprocess
+    import sys
+
+    out = tmp_path / "cdk.out"
+    env = {**os.environ, "CDK_DEFAULT_ACCOUNT": "111111111111", "CDK_OUTDIR": str(out),
+           "JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION": "1"}
+    context = {"env_name": "prod", "stage": "all", "ops_allowlist_size": "1", "metabase_allowlist_size": "1"}
+    env["CDK_CONTEXT_JSON"] = json.dumps(context)
+    subprocess.run([sys.executable, "app.py"], cwd=Path(__file__).resolve().parents[2], env=env, check=True,
+                   capture_output=True)
+    artifacts = json.loads((out / "manifest.json").read_text())["artifacts"]
+    for stack in ("PaV3DatabaseStack", "PaV3AppStack"):
+        assert "PaV3NetworkStack" in artifacts[stack].get("dependencies", []), stack

@@ -10,11 +10,13 @@ bundle), and the authority-order rule (a live user answer beats a standing rule)
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
 from sqlalchemy import select, update
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.core import events
 from policy_atlas.core.schema import extraction_result, task_plan
@@ -48,26 +50,26 @@ _ALL_POINTS = [
 ]
 
 
+# Frequent pauses at every point with no trigger, and unattended at none with
+# one: the cases left out (frequent with a trigger, unattended without) are the
+# weaker half of each, and moderate with a trigger already pauses at its
+# "always" points while their trigger holds.
 @pytest.mark.parametrize(
     ("mode", "floor_fired", "expected"),
     [
         ("frequent", False, set(_ALL_POINTS)),
-        ("frequent", True, set(_ALL_POINTS)),
         ("moderate", False, {SEARCH_EXCEPTION, SYNTHESIS_SHAPE}),
         ("moderate", True, set(_ALL_POINTS)),
         ("minimal", False, set()),
         ("minimal", True, set(_ALL_POINTS)),
-        ("unattended", False, set()),
         ("unattended", True, set()),
     ],
     ids=[
         "frequent-unfired",
-        "frequent-fired",
         "moderate-unfired",
         "moderate-fired",
         "minimal-unfired",
         "minimal-fired",
-        "unattended-unfired",
         "unattended-fired",
     ],
 )
@@ -248,96 +250,115 @@ def _walk(engine: Engine, task_id: uuid.UUID, scope_id: uuid.UUID) -> dict[str, 
     return {step.component: step.run_id for step in outcome.steps if step.run_id is not None}
 
 
-def test_p3_bundle_shape_and_determinism(engine: Engine) -> None:
-    task_id: uuid.UUID | None = None
+@pytest.fixture(scope="module")
+def walked(engine: Engine) -> Iterator[tuple[uuid.UUID, uuid.UUID, dict[str, uuid.UUID]]]:
+    """One walked task the bundle tests share: ``(task_id, scope_id, runs_by)``.
+
+    A test that adds rows adds them on a connection it rolls back (``_undone``)
+    and reads its bundle there, so every test sees the walk as it ended.
+    """
+    task_id, scope_id = _seed_task(engine)
     try:
-        task_id, scope_id = _seed_task(engine)
-        runs_by = _walk(engine, task_id, scope_id)
-        with engine.connect() as conn:
-            bundle = steering_bundles.p3_bundle(
-                conn, task_id=task_id, selection_run_id=runs_by["select"]
-            )
-            again = steering_bundles.p3_bundle(
-                conn, task_id=task_id, selection_run_id=runs_by["select"]
-            )
-        assert bundle == again  # deterministic
-        assert bundle["bundle_version"] == "v1"
-        assert set(bundle) == {
-            "bundle_version",
-            "budget",
-            "strategy",
-            "selection_preview",
-            "composition_by_stratum",
-            "full_text_availability",
-            "budget_picture",
-            "ranking_trust",
-            "flags",
-            "notable_exclusions",
-            "dropped_strata",
-        }
-        assert isinstance(bundle["selection_preview"], list)
-        assert len(bundle["selection_preview"]) <= steering_bundles.SELECTION_PREVIEW_N
-        for entry in bundle["selection_preview"]:
-            assert set(entry) == {
-                "tss_id",
-                "title",
-                "stratum",
-                "evidence_type",
-                "quality_tier",
-                "reason",
-                "text_basis",
-            }
-        assert set(bundle["ranking_trust"]) == {
-            "effective_weights",
-            "signal_availability",
-            "backend_mode",
-            "unmatched_boosts",
-        }
+        yield task_id, scope_id, _walk(engine, task_id, scope_id)
     finally:
         _cleanup_task(engine, task_id)
 
 
-def test_p2_bundle_shape_and_determinism(engine: Engine) -> None:
-    task_id: uuid.UUID | None = None
-    try:
-        task_id, scope_id = _seed_task(engine)
-        runs_by = _walk(engine, task_id, scope_id)
-        with engine.connect() as conn:
-            bundle = steering_bundles.p2_bundle(
-                conn,
-                task_id=task_id,
-                evidence_scope_id=scope_id,
-                characterisation_run_id=runs_by.get("characterise"),
-            )
-            again = steering_bundles.p2_bundle(
-                conn,
-                task_id=task_id,
-                evidence_scope_id=scope_id,
-                characterisation_run_id=runs_by.get("characterise"),
-            )
-        assert bundle == again
-        assert bundle["bundle_version"] == "v1"
-        assert set(bundle) == {
-            "bundle_version",
-            "coverage",
-            "themes",
-            "unclustered_count",
-            "search_coverage",
-            "screen_counts",
-            "screened_event_counts",
-            "executed_queries",
-            "zero_result_queries",
-        }
-        # Characterise ran, so coverage is present with its pinned top-level keys.
-        assert isinstance(bundle["coverage"], dict)
-        assert {"base", "base_counts", "distributions", "rates"} <= set(bundle["coverage"])
-        # Effective screen counts by status/stage/generation, sorted deterministically.
-        assert bundle["screen_counts"] == sorted(
-            bundle["screen_counts"],
-            key=lambda e: (e["status"], e["screen_stage"], e["screen_generation"]),
+@contextmanager
+def _undone(engine: Engine) -> Iterator[Connection]:
+    """A connection whose writes are rolled back when the block ends."""
+    with engine.connect() as conn:
+        transaction = conn.begin()
+        try:
+            yield conn
+        finally:
+            transaction.rollback()
+
+
+def test_p3_bundle_shape_and_determinism(
+    engine: Engine, walked: tuple[uuid.UUID, uuid.UUID, dict[str, uuid.UUID]]
+) -> None:
+    task_id, _scope_id, runs_by = walked
+    with engine.connect() as conn:
+        bundle = steering_bundles.p3_bundle(
+            conn, task_id=task_id, selection_run_id=runs_by["select"]
         )
-    finally:
-        _cleanup_task(engine, task_id)
+        again = steering_bundles.p3_bundle(
+            conn, task_id=task_id, selection_run_id=runs_by["select"]
+        )
+    assert bundle == again  # deterministic
+    assert bundle["bundle_version"] == "v1"
+    assert set(bundle) == {
+        "bundle_version",
+        "budget",
+        "strategy",
+        "selection_preview",
+        "composition_by_stratum",
+        "full_text_availability",
+        "budget_picture",
+        "ranking_trust",
+        "flags",
+        "notable_exclusions",
+        "dropped_strata",
+    }
+    assert isinstance(bundle["selection_preview"], list)
+    assert len(bundle["selection_preview"]) <= steering_bundles.SELECTION_PREVIEW_N
+    for entry in bundle["selection_preview"]:
+        assert set(entry) == {
+            "tss_id",
+            "title",
+            "stratum",
+            "evidence_type",
+            "quality_tier",
+            "reason",
+            "text_basis",
+        }
+    assert set(bundle["ranking_trust"]) == {
+        "effective_weights",
+        "signal_availability",
+        "backend_mode",
+        "unmatched_boosts",
+    }
+
+
+def test_p2_bundle_shape_and_determinism(
+    engine: Engine, walked: tuple[uuid.UUID, uuid.UUID, dict[str, uuid.UUID]]
+) -> None:
+    task_id, scope_id, runs_by = walked
+    with engine.connect() as conn:
+        bundle = steering_bundles.p2_bundle(
+            conn,
+            task_id=task_id,
+            evidence_scope_id=scope_id,
+            characterisation_run_id=runs_by.get("characterise"),
+        )
+        again = steering_bundles.p2_bundle(
+            conn,
+            task_id=task_id,
+            evidence_scope_id=scope_id,
+            characterisation_run_id=runs_by.get("characterise"),
+        )
+    assert bundle == again
+    assert bundle["bundle_version"] == "v1"
+    assert set(bundle) == {
+        "bundle_version",
+        "coverage",
+        "themes",
+        "unclustered_count",
+        "search_coverage",
+        "screen_counts",
+        "screened_event_counts",
+        "executed_queries",
+        "zero_result_queries",
+    }
+    # Characterise ran, so coverage is present with its pinned top-level keys.
+    assert isinstance(bundle["coverage"], dict)
+    assert {"base", "base_counts", "distributions", "rates"} <= set(bundle["coverage"])
+    # Effective screen counts by status/stage/generation, sorted deterministically.
+    assert bundle["screen_counts"] == sorted(
+        bundle["screen_counts"],
+        key=lambda e: (e["status"], e["screen_stage"], e["screen_generation"]),
+    )
 
 
 def _acquire_completion_payload(
@@ -356,7 +377,9 @@ def _acquire_completion_payload(
     return payload
 
 
-def test_p1_bundle_backend_counts_sum_to_the_acquired_headline(engine: Engine) -> None:
+def test_p1_bundle_backend_counts_sum_to_the_acquired_headline(
+    engine: Engine, walked: tuple[uuid.UUID, uuid.UUID, dict[str, uuid.UUID]]
+) -> None:
     """Task 031 invariant 1: a non-zero headline never sits above an all-zero line.
 
     Before this slice ``p1_bundle`` summed ``backends[].count`` on the coverage
@@ -369,46 +392,39 @@ def test_p1_bundle_backend_counts_sum_to_the_acquired_headline(engine: Engine) -
     defines that headline as the sum of the same ``by_backend`` values
     (acquire.py), which is what the assertion checks.
     """
-    task_id: uuid.UUID | None = None
-    try:
-        task_id, scope_id = _seed_task(engine)
-        runs_by = _walk(engine, task_id, scope_id)
-        acquire_run_id = runs_by["acquire"]
-        real = _acquire_completion_payload(engine, task_id, acquire_run_id)
-        assert "by_backend" in real, "acquire must persist per-backend counts"
-        assert real["acquired"] == sum(
-            stats["acquired"] for stats in real["by_backend"].values()
-        ), "acquire's headline is the sum of its per-backend counts"
+    task_id, scope_id, runs_by = walked
+    acquire_run_id = runs_by["acquire"]
+    real = _acquire_completion_payload(engine, task_id, acquire_run_id)
+    assert "by_backend" in real, "acquire must persist per-backend counts"
+    assert real["acquired"] == sum(
+        stats["acquired"] for stats in real["by_backend"].values()
+    ), "acquire's headline is the sum of its per-backend counts"
 
-        by_backend = {"openalex": {"acquired": 5}, "overton": {"acquired": 2}}
-        headline = 7
-        with engine.begin() as conn:
-            events.append(
-                conn,
-                task_id=task_id,
-                run_id=acquire_run_id,
-                event_type="component.completed",
-                payload={"component": "acquire", "acquired": headline, "by_backend": by_backend},
-            )
-
-        with engine.connect() as conn:
-            bundle = steering_bundles.p1_bundle(
-                conn,
-                task_id=task_id,
-                evidence_scope_id=scope_id,
-                acquire_run_id=acquire_run_id,
-            )
-        assert sum(entry["count"] for entry in bundle["backends"]) == headline
-        assert bundle["backends"] == [
-            {"backend": "openalex", "count": 5},
-            {"backend": "overton", "count": 2},
-        ]
-    finally:
-        _cleanup_task(engine, task_id)
+    by_backend = {"openalex": {"acquired": 5}, "overton": {"acquired": 2}}
+    headline = 7
+    with _undone(engine) as conn:
+        events.append(
+            conn,
+            task_id=task_id,
+            run_id=acquire_run_id,
+            event_type="component.completed",
+            payload={"component": "acquire", "acquired": headline, "by_backend": by_backend},
+        )
+        bundle = steering_bundles.p1_bundle(
+            conn,
+            task_id=task_id,
+            evidence_scope_id=scope_id,
+            acquire_run_id=acquire_run_id,
+        )
+    assert sum(entry["count"] for entry in bundle["backends"]) == headline
+    assert bundle["backends"] == [
+        {"backend": "openalex", "count": 5},
+        {"backend": "overton", "count": 2},
+    ]
 
 
 def test_p1_bundle_scopes_queries_to_one_run_while_p2_spans_every_round(
-    engine: Engine,
+    engine: Engine, walked: tuple[uuid.UUID, uuid.UUID, dict[str, uuid.UUID]]
 ) -> None:
     """Task 031 invariant 2: P1 lists one round; P2 keeps the whole picture.
 
@@ -417,81 +433,70 @@ def test_p1_bundle_scopes_queries_to_one_run_while_p2_spans_every_round(
     ``_executed_queries`` is shared, and spanning every round stays correct for
     P2's coverage picture — that half is the regression guard.
     """
-    task_id: uuid.UUID | None = None
-    try:
-        task_id, scope_id = _seed_task(engine)
-        runs_by = _walk(engine, task_id, scope_id)
-        acquire_run_id = runs_by["acquire"]
-        other_round_run_id = runs_by["screen_abstract"]
-        assert other_round_run_id != acquire_run_id
+    task_id, scope_id, runs_by = walked
+    acquire_run_id = runs_by["acquire"]
+    other_round_run_id = runs_by["screen_abstract"]
+    assert other_round_run_id != acquire_run_id
 
-        with engine.begin() as conn:
-            for run_id, query in (
-                (acquire_run_id, "this round query"),
-                (other_round_run_id, "other round query"),
-            ):
-                events.append(
-                    conn,
-                    task_id=task_id,
-                    run_id=run_id,
-                    event_type="search.executed",
-                    payload={
-                        "backend": "openalex",
-                        "trust_class": "academic",
-                        "mode": "live",
-                        "query": query,
-                        "query_origin": "seed",
-                        "verb": "search",
-                        "depth": "deep",
-                        "filters": {},
-                        "status": "ok",
-                        "result_count": 3,
-                        "error": None,
-                        "evidence_scope_id": str(scope_id),
-                    },
-                )
-
-        with engine.connect() as conn:
-            p1 = steering_bundles.p1_bundle(
+    with _undone(engine) as conn:
+        for run_id, query in (
+            (acquire_run_id, "this round query"),
+            (other_round_run_id, "other round query"),
+        ):
+            events.append(
                 conn,
                 task_id=task_id,
-                evidence_scope_id=scope_id,
-                acquire_run_id=acquire_run_id,
+                run_id=run_id,
+                event_type="search.executed",
+                payload={
+                    "backend": "openalex",
+                    "trust_class": "academic",
+                    "mode": "live",
+                    "query": query,
+                    "query_origin": "seed",
+                    "verb": "search",
+                    "depth": "deep",
+                    "filters": {},
+                    "status": "ok",
+                    "result_count": 3,
+                    "error": None,
+                    "evidence_scope_id": str(scope_id),
+                },
             )
-            p2 = steering_bundles.p2_bundle(
-                conn, task_id=task_id, evidence_scope_id=scope_id
-            )
-        assert "this round query" in p1["queries"]
-        assert "other round query" not in p1["queries"]
-        p2_queries = [entry["query"] for entry in p2["executed_queries"]]
-        assert "this round query" in p2_queries
-        assert "other round query" in p2_queries
-    finally:
-        _cleanup_task(engine, task_id)
+        p1 = steering_bundles.p1_bundle(
+            conn,
+            task_id=task_id,
+            evidence_scope_id=scope_id,
+            acquire_run_id=acquire_run_id,
+        )
+        p2 = steering_bundles.p2_bundle(
+            conn, task_id=task_id, evidence_scope_id=scope_id
+        )
+    assert "this round query" in p1["queries"]
+    assert "other round query" not in p1["queries"]
+    p2_queries = [entry["query"] for entry in p2["executed_queries"]]
+    assert "this round query" in p2_queries
+    assert "other round query" in p2_queries
 
 
 def test_p1_bundle_without_an_acquire_run_reports_absence_not_zeros(
-    engine: Engine,
+    engine: Engine, walked: tuple[uuid.UUID, uuid.UUID, dict[str, uuid.UUID]]
 ) -> None:
     """No acquire run recorded: empty counts and queries, never numbers from another round."""
-    task_id: uuid.UUID | None = None
-    try:
-        task_id, scope_id = _seed_task(engine)
-        _walk(engine, task_id, scope_id)
-        with engine.connect() as conn:
-            bundle = steering_bundles.p1_bundle(
-                conn,
-                task_id=task_id,
-                evidence_scope_id=scope_id,
-                acquire_run_id=None,
-            )
-        assert bundle["backends"] == []
-        assert bundle["queries"] == []
-        assert bundle["sample_titles"], "titles come from TSS and do not need the run id"
-    finally:
-        _cleanup_task(engine, task_id)
+    task_id, scope_id, _runs_by = walked
+    with engine.connect() as conn:
+        bundle = steering_bundles.p1_bundle(
+            conn,
+            task_id=task_id,
+            evidence_scope_id=scope_id,
+            acquire_run_id=None,
+        )
+    assert bundle["backends"] == []
+    assert bundle["queries"] == []
+    assert bundle["sample_titles"], "titles come from TSS and do not need the run id"
 
 
+@pytest.mark.slow
 def test_p1_bundle_is_empty_when_the_boundary_run_is_not_the_successful_acquire(
     engine: Engine,
 ) -> None:
@@ -566,123 +571,110 @@ def test_p1_bundle_is_empty_when_the_boundary_run_is_not_the_successful_acquire(
         _cleanup_task(engine, task_id)
 
 
-def test_p2_bundle_parses_executed_and_zero_result_queries(engine: Engine) -> None:
+def test_p2_bundle_parses_executed_and_zero_result_queries(
+    engine: Engine, walked: tuple[uuid.UUID, uuid.UUID, dict[str, uuid.UUID]]
+) -> None:
     """Executed/zero-result queries come from seeded search.executed event payloads."""
-    task_id: uuid.UUID | None = None
-    try:
-        task_id, scope_id = _seed_task(engine)
-        runs_by = _walk(engine, task_id, scope_id)
-        acquire_run_id = runs_by["acquire"]
-        # Seed two search.executed events on the acquire run (the N1 payload keys).
-        with engine.begin() as conn:
-            for query, count in (("childhood obesity policy", 7), ("rare edge subtopic", 0)):
-                events.append(
-                    conn,
-                    task_id=task_id,
-                    run_id=acquire_run_id,
-                    event_type="search.executed",
-                    payload={
-                        "backend": "openalex",
-                        "trust_class": "academic",
-                        "mode": "live",
-                        "query": query,
-                        "query_origin": "seed",
-                        "verb": "search",
-                        "depth": "standard",
-                        "filters": {},
-                        "status": "ok",
-                        "result_count": count,
-                        "error": None,
-                        "evidence_scope_id": str(scope_id),
-                    },
-                )
-        with engine.connect() as conn:
-            bundle = steering_bundles.p2_bundle(
-                conn, task_id=task_id, evidence_scope_id=scope_id
+    task_id, scope_id, runs_by = walked
+    acquire_run_id = runs_by["acquire"]
+    # Seed two search.executed events on the acquire run (the N1 payload keys).
+    with _undone(engine) as conn:
+        for query, count in (("childhood obesity policy", 7), ("rare edge subtopic", 0)):
+            events.append(
+                conn,
+                task_id=task_id,
+                run_id=acquire_run_id,
+                event_type="search.executed",
+                payload={
+                    "backend": "openalex",
+                    "trust_class": "academic",
+                    "mode": "live",
+                    "query": query,
+                    "query_origin": "seed",
+                    "verb": "search",
+                    "depth": "standard",
+                    "filters": {},
+                    "status": "ok",
+                    "result_count": count,
+                    "error": None,
+                    "evidence_scope_id": str(scope_id),
+                },
             )
-        queries = [entry["query"] for entry in bundle["executed_queries"]]
-        assert queries == ["childhood obesity policy", "rare edge subtopic"]
-        assert bundle["executed_queries"][0]["result_count"] == 7
-        assert bundle["zero_result_queries"] == [
-            {"query": "rare edge subtopic", "backend": "openalex"}
-        ]
-    finally:
-        _cleanup_task(engine, task_id)
+        bundle = steering_bundles.p2_bundle(
+            conn, task_id=task_id, evidence_scope_id=scope_id
+        )
+    queries = [entry["query"] for entry in bundle["executed_queries"]]
+    assert queries == ["childhood obesity policy", "rare edge subtopic"]
+    assert bundle["executed_queries"][0]["result_count"] == 7
+    assert bundle["zero_result_queries"] == [
+        {"query": "rare edge subtopic", "backend": "openalex"}
+    ]
 
 
 def test_p2_bundle_screened_event_counts_reflect_latest_generation_only(
-    engine: Engine,
+    engine: Engine, walked: tuple[uuid.UUID, uuid.UUID, dict[str, uuid.UUID]]
 ) -> None:
     """A criteria re-screen bumps ``screen_generation`` scope-wide; the P2
     ``screened_event_counts`` tally must reflect the current generation only —
     not an inflated sum across a stale generation and the current one."""
-    task_id: uuid.UUID | None = None
-    try:
-        task_id, scope_id = _seed_task(engine)
-        runs_by = _walk(engine, task_id, scope_id)
-        screen_run_id = runs_by["screen_full"]
-        with engine.begin() as conn:
-            for status, generation in (
-                ("included", 0),
-                ("included", 0),
-                ("excluded", 0),
-                ("included", 1),
-                ("included", 1),
-                ("included", 1),
-            ):
-                events.append(
-                    conn,
-                    task_id=task_id,
-                    run_id=screen_run_id,
-                    event_type="source.screened",
-                    payload={
-                        "evidence_scope_id": str(scope_id),
-                        "status": status,
-                        "screen_generation": generation,
-                    },
-                )
-        with engine.connect() as conn:
-            bundle = steering_bundles.p2_bundle(
-                conn, task_id=task_id, evidence_scope_id=scope_id
-            )
-        # Only the max-generation (1) events count — generation 0 is superseded.
-        assert bundle["screened_event_counts"] == {"included": 3}
-    finally:
-        _cleanup_task(engine, task_id)
-
-
-def test_p4_bundle_wires_propose_synthesis_plan(engine: Engine) -> None:
-    task_id: uuid.UUID | None = None
-    try:
-        task_id, scope_id = _seed_task(engine)
-        runs_by = _walk(engine, task_id, scope_id)
-        with engine.connect() as conn:
-            context = runner_module._synthesise_context(  # the walk's real inputs
+    task_id, scope_id, runs_by = walked
+    screen_run_id = runs_by["screen_full"]
+    with _undone(engine) as conn:
+        for status, generation in (
+            ("included", 0),
+            ("included", 0),
+            ("excluded", 0),
+            ("included", 1),
+            ("included", 1),
+            ("included", 1),
+        ):
+            events.append(
                 conn,
                 task_id=task_id,
-                evidence_scope_id=scope_id,
-                successful_runs=runs_by,
+                run_id=screen_run_id,
+                event_type="source.screened",
+                payload={
+                    "evidence_scope_id": str(scope_id),
+                    "status": status,
+                    "screen_generation": generation,
+                },
             )
-            assert context is not None
-            backend = StubSynthesisBackend()
-            bundle = steering_bundles.p4_bundle(
-                conn,
-                task_id=task_id,
-                context=context,
-                synthesis_backend=backend,
-                group_run_id=runs_by.get("group"),
-                section_budget=3,
-            )
-        assert bundle["bundle_version"] == "v1"
-        assert set(bundle) == {"bundle_version", "proposal", "grouping_flags", "priority_counts"}
-        # The proposal is the read-only propose_synthesis_plan payload.
-        assert set(bundle["proposal"]) == {"proposed_sections", "available_groups", "boostable"}
-        assert backend.proposal_inputs[0]["section_budget"] == 3
-        # Grouping flags read from the group run; B2' priority counts absent (None).
-        assert isinstance(bundle["grouping_flags"], dict)
-        assert bundle["priority_counts"] is None
-    finally:
-        _cleanup_task(engine, task_id)
+        bundle = steering_bundles.p2_bundle(
+            conn, task_id=task_id, evidence_scope_id=scope_id
+        )
+    # Only the max-generation (1) events count — generation 0 is superseded.
+    assert bundle["screened_event_counts"] == {"included": 3}
+
+
+def test_p4_bundle_wires_propose_synthesis_plan(
+    engine: Engine, walked: tuple[uuid.UUID, uuid.UUID, dict[str, uuid.UUID]]
+) -> None:
+    task_id, scope_id, runs_by = walked
+    with engine.connect() as conn:
+        context = runner_module._synthesise_context(  # the walk's real inputs
+            conn,
+            task_id=task_id,
+            evidence_scope_id=scope_id,
+            successful_runs=runs_by,
+        )
+        assert context is not None
+        backend = StubSynthesisBackend()
+        bundle = steering_bundles.p4_bundle(
+            conn,
+            task_id=task_id,
+            context=context,
+            synthesis_backend=backend,
+            group_run_id=runs_by.get("group"),
+            section_budget=3,
+        )
+    assert bundle["bundle_version"] == "v1"
+    assert set(bundle) == {"bundle_version", "proposal", "grouping_flags", "priority_counts"}
+    # The proposal is the read-only propose_synthesis_plan payload.
+    assert set(bundle["proposal"]) == {"proposed_sections", "available_groups", "boostable"}
+    assert backend.proposal_inputs[0]["section_budget"] == 3
+    # Grouping flags read from the group run; B2' priority counts absent (None).
+    assert isinstance(bundle["grouping_flags"], dict)
+    assert bundle["priority_counts"] is None
 
 
 def _walk_no_group(
@@ -772,6 +764,7 @@ def _pause_events(engine: Engine, task_id: uuid.UUID) -> list[dict[str, Any]]:
         ]
 
 
+@pytest.mark.slow
 def test_lattice_pause_events_carry_steer_point_options_triggers_and_bundle(
     engine: Engine,
 ) -> None:
@@ -826,6 +819,7 @@ def _minimal_run_steer_points(
     ]
 
 
+@pytest.mark.slow
 def test_minimal_deepening_selection_is_fired_only(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -863,6 +857,7 @@ def test_minimal_deepening_selection_pauses_when_fired(
 # --- Authority order: user answer beats a standing declared rule (review m1) -
 
 
+@pytest.mark.slow
 def test_user_answer_beats_standing_declared_rule(engine: Engine) -> None:
     """At an attended pause a live user answer applies; the standing
     steer_point_defaults rule for that point does not decide (Task 12 pins

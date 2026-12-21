@@ -41,6 +41,7 @@ from policy_atlas.evidence_search.synthesis.synthesise import (
     SynthesiseContext,
     synthesise_scope,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.evidence_search.synthesis.test_synthesise_skeleton import (
     _RecordingEmitter,
 )
@@ -121,7 +122,7 @@ def _run(conn: Connection, backend: Any) -> tuple[uuid.UUID, _RecordingEmitter]:
     _seed_baseline_corpus(conn, task_id=task_id, run_id=run_id, scope_id=scope_id)
     emitter = _RecordingEmitter()
     synthesise_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=SynthesiseContext(
@@ -352,9 +353,9 @@ def test_each_card_is_published_as_it_closes_and_the_parse_is_unchanged(
     [sent] = client.calls
     assert sent["stream"] is True
     [call] = calls
-    assert call["response_format"]["type"] == "json_schema"
-    assert call["response_format"]["json_schema"]["name"] == "CaseStudyWire"
-    assert call["response_format"]["json_schema"]["strict"] is True
+    assert call["text"]["format"]["type"] == "json_schema"
+    assert call["text"]["format"]["name"] == "CaseStudyWire"
+    assert call["text"]["format"]["strict"] is True
 
 
 def test_a_card_without_a_title_or_text_is_not_published(

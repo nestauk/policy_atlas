@@ -5,10 +5,10 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import pytest
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.routers import runs as runs_router
 from policy_atlas.core.embeddings import NO_EMBEDDING_KEY
 from policy_atlas.core.schema import (
     chunk,
@@ -25,7 +25,7 @@ from policy_atlas.runtime.agent import persist_approved_plan
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING
 from policy_atlas.runtime.runner import RunnerBackends
 from policy_atlas.runtime.task_plan import ComponentStep
-from tests.helpers import now, oa_record
+from tests.helpers import now, oa_record, start_and_run
 from tests.runtime.test_option_search import _await_children_ended, _longlist_plan
 from tests.runtime.test_runner import _base_plan, _cleanup, _seed_task
 
@@ -100,10 +100,9 @@ def _scoping_task_through_its_walks(engine: Engine) -> uuid.UUID:
             .mappings()
             .one()
         )
-    runs_router._dispatch_run(
+    start_and_run(
         engine,
         task_id=task_id,
-        capability=OPTIONS_SCOPING,
         plan_row=plan_row,
         backends=RunnerBackends(search_backends=[_SameRecords()]),
         user_id="user-1",
@@ -134,6 +133,11 @@ def _vectors(engine: Engine, chunk_ids: set[uuid.UUID]) -> int:
         )
 
 
+# Slow by nature: a whole scoping task's walks. Its everyday faults are caught fast by
+# the test below (an ingest honours the scope's flag),
+# test_option_assessment.py::test_an_option_assessment_writes_no_embedding (the
+# assessment's scopes) and tests/api/test_longlist_start.py (the longlist scope's flag).
+@pytest.mark.slow
 def test_the_baseline_and_longlist_walks_write_no_vector(engine: Engine) -> None:
     task_id: uuid.UUID | None = None
     try:
@@ -167,34 +171,56 @@ def _full_text_chunk_ids(engine: Engine, task_id: uuid.UUID) -> set[uuid.UUID]:
         )
 
 
+def _store_full_text(
+    engine: Engine, *, context: dict[str, Any] | None = None
+) -> tuple[uuid.UUID, uuid.UUID]:
+    """Seed a task and run its acquire, screen and full-text steps on :class:`_SameRecords`.
+
+    Returns:
+        The task and its scope.
+    """
+    task_id, scope_id = _seed_task(engine, context=context)
+    walk_id = _es_walk(engine, task_id, scope_id)
+    for component in ("acquire", "screen_abstract", "ingest_full_text"):
+        outcome = runner_module._run_step_attempt(
+            engine,
+            task_id=task_id,
+            evidence_scope_id=scope_id,
+            plan=_base_plan(),
+            plan_id=uuid.uuid4(),
+            plan_version=1,
+            step=ComponentStep(component=component),
+            directive_delta={},
+            reference_kwargs={},
+            backends=RunnerBackends(search_backends=[_SameRecords()]),
+            session_id=None,
+            capability_run_id=walk_id,
+        )
+        assert outcome.status == "succeeded", component
+    return task_id, scope_id
+
+
 def test_an_evidence_search_embeds_a_full_text_a_scoping_task_stored_first(
     engine: Engine,
 ) -> None:
+    """The scoping side is one scoping task's scope (every scoping scope carries the
+    flag, see the test above) storing the full text through the same steps."""
     scoping_task: uuid.UUID | None = None
     search_task: uuid.UUID | None = None
     try:
-        scoping_task = _scoping_task_through_its_walks(engine)
+        scoping_task, _ = _store_full_text(
+            engine, context={"theme": "housing", NO_EMBEDDING_KEY: True}
+        )
+        with engine.begin() as conn:
+            conn.execute(
+                task.update().where(task.c.task_id == scoping_task).values(
+                    capability=OPTIONS_SCOPING
+                )
+            )
         stored = _full_text_chunk_ids(engine, scoping_task)
         assert stored and _vectors(engine, stored) == 0
 
-        search_task, scope_id = _seed_task(engine)
-        walk_id = _es_walk(engine, search_task, scope_id)
-        for component in ("acquire", "screen_abstract", "ingest_full_text"):
-            outcome = runner_module._run_step_attempt(
-                engine,
-                task_id=search_task,
-                evidence_scope_id=scope_id,
-                plan=_base_plan(),
-                plan_id=uuid.uuid4(),
-                plan_version=1,
-                step=ComponentStep(component=component),
-                directive_delta={},
-                reference_kwargs={},
-                backends=RunnerBackends(search_backends=[_SameRecords()]),
-                session_id=None,
-                capability_run_id=walk_id,
-            )
-            assert outcome.status == "succeeded", component
+        search_task, _ = _store_full_text(engine)
 
         # The same stored full text, now with a vector for each of its chunks.
         assert _full_text_chunk_ids(engine, search_task) >= stored

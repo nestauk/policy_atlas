@@ -92,7 +92,7 @@ class _ContextExtractionBackend:
     def extract(self, payload: ExtractionWindowPayload) -> UsageResult[Any]:
         del payload
         self.seen.append(_WORKER_CONTEXT.get())
-        return SimpleNamespace(findings=[]), TokenUsage(prompt=1, completion=2, total=3)
+        return SimpleNamespace(findings=[]), TokenUsage(input=1, output=2, total=3)
 
 
 def test_extract_window_fanout_propagates_context() -> None:

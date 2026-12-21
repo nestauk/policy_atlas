@@ -12,9 +12,10 @@ text. Baseline, pages and papers enter as values, never as template text.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.reads.written_prompt import WRITING_RULES, Section
@@ -210,6 +211,11 @@ papers):
 {options}
 
 SHORTLISTED OPTIONS THAT COULD NOT BE ASSESSED (data): {failed_json}
+
+SENTENCES THAT FAILED A SOURCE CHECK (data; sentences of the texts above whose
+cited lines did not support them). Do not restate one, or its figure, unless a
+passage you cite yourself supports it:
+{flagged}
 """
 
 
@@ -222,7 +228,8 @@ def build_scoping_report_messages(
     baseline_full: str,
     options: str,
     failed_json: str,
-) -> list[ChatCompletionMessageParam]:
+    flagged: Sequence[str],
+) -> list[EasyInputMessageParam]:
     """Assemble the report writer's prompt.
 
     Args:
@@ -234,9 +241,12 @@ def build_scoping_report_messages(
         options: For each assessed option in shortlist order: its id, its
             page and its six papers.
         failed_json: The shortlisted options whose assessment failed, as JSON text.
+        flagged: The sentences of the earlier texts that failed a source
+            check, as clean text; each becomes one "- " line, or the word
+            ``none``.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": SCOPING_REPORT_SYSTEM_PROMPT},
@@ -250,6 +260,7 @@ def build_scoping_report_messages(
                 baseline_full=baseline_full,
                 options=options,
                 failed_json=failed_json,
+                flagged="\n".join(f"- {text}" for text in flagged) or "none",
             ),
         },
     ]

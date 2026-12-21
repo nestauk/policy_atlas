@@ -32,7 +32,7 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.evidence_search.sourcing.search_loop import SEARCH_PLAN_KEY
 from policy_atlas.options_scoping.baseline.measures import check_in_open
-from policy_atlas.options_scoping.baseline.short_form import stored_baseline
+from policy_atlas.options_scoping.baseline.text import stored_baseline
 from policy_atlas.options_scoping.reads.first_read import chosen_documents
 from policy_atlas.options_scoping.reads.limits import BASELINE_READ_LIMIT
 

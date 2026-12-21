@@ -15,6 +15,10 @@ sources:
     title: "[063 contract \u00a7 What the feasibility checks showed and \u00a7 Stalls](../tasks/063-responses-api/contract.md) (probes, audit-log and trace joins, 2026-11-20)"
   - resource: "../tasks/063-responses-api/verification.md"
     title: "[063 verification](../tasks/063-responses-api/verification.md) (live checks on the Responses endpoint, 2026-11-20)"
+  - resource: "../tasks/073-scoping-cost-latency-quality/verification.md"
+    title: "073 verification § A3 (the cache check), § A4 (the check on the built requests), § X7 (the Sol probe)"
+  - resource: backend/src/policy_atlas/options_scoping/reads/analyst_prompt.py
+    title: "the analyst's opening message: text parts with cache breakpoints"
   - resource: "backend/src/policy_atlas/model_routes.toml"
     title: "`backend/src/policy_atlas/model_routes.toml`; `core/embeddings.py` `CohereEmbeddingBackend`; `evidence_search/sourcing/search_generation.py` `ClaudeSearchGenerationBackend`; `backend/.env.example`"
 ---
@@ -90,6 +94,19 @@ sources:
   section turns on Terra; Sol produced a reasoning item on the first tool turn only. The
   exception is a loop that forces tool turns: chat at `low` spent about 5,000 reasoning
   tokens on each late turn.
+- **What the cached prompt start holds, and how siblings share it.** The cache key covers the
+  response format, the tool list and the whole system prompt: a different value in any of the
+  three makes a follower read 0 cached tokens. Sibling calls share a start only when the shared
+  text part carries an explicit `prompt_cache_breakpoint`; two breakpoints in one user message
+  both work (the Options scoping analysts send the shared part, then the colleagues' papers, each
+  with its own). A follower can start with no wait once the leader's first turn has returned,
+  and it then reads the whole shared start. A stored entry lives at least four minutes.
+- **The text parts of one message are read back to back, with nothing between them.** Each part
+  must carry its own line break at its edge, or the last line of one part runs into the first
+  line of the next.
+- **A reasoning probe needs a real problem.** GPT-6.2 Sol (the strong tier) spends no reasoning
+  tokens on a trivial prompt at `medium` effort, and does reason on a real puzzle at `medium` and
+  `low`. A probe on a tiny prompt says nothing about whether the model reasons.
 - **Parallel first calls each write the same prompt start to the cache.** A burst of
   calls that start together cannot read one another's write, so the cached share of a
   small step differs between two runs for no other reason; compare the calls in order.

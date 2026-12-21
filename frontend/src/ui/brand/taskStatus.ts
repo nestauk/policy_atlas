@@ -1,13 +1,14 @@
 /*
- * A task's status words (consolidation batch B): the one place a
+ * A task's status words: the one place a
  * task row or a run says what state it is in. The task list's row, the run
  * trace, the run status bar and the browser title all come here, and the
  * caller adds only what is live (the step in progress, its timer).
  *
  * One separator, " · ", across the words. A paused run names who
  * it waits on: the reader ("waiting on you"), or the owner by first name, or
- * no one when it has no owner. An archived task
- * reads "Archived", whatever its last run.
+ * no one when it has no owner. A shortlist that waits for its owner's review
+ * reads as a paused task does. An archived task reads "Archived", whatever
+ * its last run.
  */
 
 import type { components } from "../../api/gen/types";
@@ -36,9 +37,30 @@ export type StatusContext = {
 /** A live run, before the caller adds its step. */
 export const RUNNING_WORD = "Running";
 
+/** A run that waits for its turn to start. */
+export const WAITING_WORD = "Waiting to start";
+
+/** A run status this build does not know (a newer server's). */
+export const UNKNOWN_STATUS_WORD = "In progress";
+
 /** The first word of a display name ("Grace Hopper" → "Grace"). */
 function firstName(name: string | null | undefined): string {
   return name?.trim().split(/\s+/)[0] ?? "";
+}
+
+/**
+ * The status a task shows: a shortlist that waits for its owner's review
+ * (`TaskOut.awaiting_shortlist_review`) shows as paused.
+ *
+ * Args:
+ *   status: The latest run's status, or none.
+ *   awaitingShortlistReview: Whether the shortlist waits for the owner.
+ *
+ * Returns:
+ *   The status to pass to `taskStatusWord` and `taskStatusTone`.
+ */
+export function shownStatus(status: RunStatusLike, awaitingShortlistReview: boolean): RunStatusLike {
+  return awaitingShortlistReview ? "paused" : status;
 }
 
 /**
@@ -49,13 +71,17 @@ function firstName(name: string | null | undefined): string {
  *   context: Whose task it is, whether it is archived, whether it is stale.
  *
  * Returns:
- *   "Running", "Paused · waiting on you", "Paused · waiting on <first
+ *   "Waiting to start", "Running", "Paused · waiting on you", "Paused · waiting on <first
  *   name>", "Paused", "Complete", "Complete · with gaps", "Stale", "Failed",
- *   "Stopped", "Archived" or "Not started".
+ *   "Stopped", "Archived", "Not started", or "In progress" for a status this
+ *   build does not know.
  */
 export function taskStatusWord(status: RunStatusLike, context: StatusContext = {}): string {
   if (context.archived === true) return "Archived";
+  if (status === null || status === undefined) return "Not started";
   switch (status) {
+    case "queued":
+      return WAITING_WORD;
     case "running":
       return RUNNING_WORD;
     case "paused": {
@@ -73,8 +99,105 @@ export function taskStatusWord(status: RunStatusLike, context: StatusContext = {
     case "aborted":
       return "Stopped";
     default:
-      return "Not started";
+      return UNKNOWN_STATUS_WORD;
   }
+}
+
+type RunStatus = components["schemas"]["LatestRun"]["status"];
+
+/** Whether each status the contract names has ended: a new status is a type error here. */
+const ENDED: Record<RunStatus, boolean> = {
+  queued: false,
+  running: false,
+  paused: false,
+  succeeded: true,
+  degraded: true,
+  failed: true,
+  aborted: true,
+  interrupted: true,
+};
+
+/**
+ * Whether a run has ended: succeeded, degraded, failed, aborted or
+ * interrupted. A status this build does not know has not.
+ *
+ * Args:
+ *   status: The run's status, or none.
+ *
+ * Returns:
+ *   Whether the run has ended.
+ */
+export function isEnded(status: RunStatusLike): boolean {
+  return status != null && Object.hasOwn(ENDED, status) && ENDED[status as RunStatus];
+}
+
+/** Whether each status the contract names ended with something to read: a new status is a type error here. */
+const HAS_RESULT: Record<RunStatus, boolean> = {
+  queued: false,
+  running: false,
+  paused: false,
+  succeeded: true,
+  degraded: true,
+  failed: false,
+  aborted: false,
+  interrupted: false,
+};
+
+/**
+ * Whether a run ended with something to read: succeeded, or degraded (which
+ * opens its result like succeeded). A status this build does not know has not.
+ *
+ * Args:
+ *   status: The run's status, or none.
+ *
+ * Returns:
+ *   Whether the run has a result.
+ */
+export function hasResult(status: RunStatusLike): boolean {
+  return status != null && Object.hasOwn(HAS_RESULT, status) && HAS_RESULT[status as RunStatus];
+}
+
+/**
+ * Whether a run ended with nothing to read: failed, aborted or interrupted.
+ * A status this build does not know has not.
+ *
+ * Args:
+ *   status: The run's status, or none.
+ *
+ * Returns:
+ *   Whether the run ended without a result.
+ */
+export function endedWithoutResult(status: RunStatusLike): boolean {
+  return isEnded(status) && !hasResult(status);
+}
+
+/**
+ * Whether a run is in progress: it waits to start, runs or waits on a
+ * person. A status this build does not know counts as in progress.
+ *
+ * Args:
+ *   status: The run's status, or none.
+ *
+ * Returns:
+ *   Whether the run has not ended.
+ */
+export function runInProgress(status: RunStatusLike): boolean {
+  return status != null && !isEnded(status);
+}
+
+/**
+ * Whether a run is one the server counts as active (`TaskOut.active_run`):
+ * queued, running or paused. Unlike `runInProgress`, a status this build does
+ * not know is not.
+ *
+ * Args:
+ *   status: The run's status, or none.
+ *
+ * Returns:
+ *   Whether the status is a known one that has not ended.
+ */
+export function isActiveStatus(status: RunStatusLike): boolean {
+  return status != null && Object.hasOwn(ENDED, status) && !ENDED[status as RunStatus];
 }
 
 /**
@@ -89,7 +212,9 @@ export function taskStatusWord(status: RunStatusLike, context: StatusContext = {
  */
 export function taskStatusTone(status: RunStatusLike, archived = false): StatusTone {
   if (archived) return "idle";
+  if (status === null || status === undefined) return "idle";
   switch (status) {
+    case "queued":
     case "running":
       return "running";
     case "paused":
@@ -100,8 +225,10 @@ export function taskStatusTone(status: RunStatusLike, archived = false): StatusT
     case "failed":
     case "interrupted":
       return "failed";
-    default:
+    case "aborted":
       return "idle";
+    default:
+      return "running";
   }
 }
 
@@ -168,3 +295,7 @@ export const READY_WORDS: Record<WalkKind, string> = {
   toc_check: "Evidence checked",
   toc_report_update: "Report ready",
 };
+
+/** The run trace's second line while a finished longlist or shortlist waits
+ *  for the owner's review (`TaskOut.awaiting_shortlist_review`). */
+export const SHORTLIST_REVIEW_GUIDANCE = "Check the shortlist and change it if you need to. Then click Assess.";

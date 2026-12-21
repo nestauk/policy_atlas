@@ -23,8 +23,8 @@ from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.read_models.card_text import CardText
 from policy_atlas.core import events
-from policy_atlas.core.schema import evidence_scope, longlist_result, option
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.core.schema import capability_run, evidence_scope, longlist_result, option
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.scoping_backend import StubLonglistBackend
 from policy_atlas.options_scoping.shortlist import shortlist as shortlist_module
@@ -43,6 +43,7 @@ from policy_atlas.options_scoping.shortlist.shortlist_prompt import (
     ShortlistWire,
 )
 from policy_atlas.runtime import harness
+from policy_atlas.runtime.agent_backend import StubAgentBackend
 from policy_atlas.runtime.runner import NullIO, run_plan
 from policy_atlas.runtime.scoping_plan import (
     LONGLIST_CHAIN,
@@ -50,6 +51,7 @@ from policy_atlas.runtime.scoping_plan import (
     SHORTLIST_PURPOSE,
     compose_scoping,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import now
 from tests.options_scoping.test_constrain import (
     SCREEN_IDS,
@@ -59,6 +61,8 @@ from tests.options_scoping.test_constrain import (
     _response,
 )
 from tests.options_scoping.test_longlist import _Scripted, _Walk
+from tests.options_scoping.test_suggest import _plan as suggest_plan
+from tests.options_scoping.test_suggest import _Walk as SuggestWalk
 from tests.runtime.test_baseline_gate import (
     insert_scoping_plan_row,
     scoping_plan,
@@ -83,14 +87,24 @@ def _shortlist(
     """Run ``shortlist`` under its own shortlist-purpose intent record."""
     context: dict[str, Any] = {"suggest": True} if suggest else {}
     scope_id = walk._scope(SHORTLIST_PURPOSE, context)
+    # A task holds one active parentless walk: the walks before this one have ended.
+    walk.conn.execute(
+        update(capability_run)
+        .where(capability_run.c.task_id == walk.task_id)
+        .where(capability_run.c.parent_capability_run_id.is_(None))
+        .where(capability_run.c.status.in_(("running", "paused")))
+        .values(status="succeeded", ended_at=now())
+    )
     run_id = walk.run(walk._walk(scope_id))
     summary = shortlist_scope(
-        walk.conn,
+        StepIO.over_connection(walk.conn, task_id=walk.task_id, run_id=run_id),
         task_id=walk.task_id,
         run_id=run_id,
         context=ScopeContext(scope_id=scope_id, intent="shortlist", context=context),
         backend=backend,
     )
+    # Written, as the walk's commit writes it: the next shortlist reads it.
+    events.flush(walk.conn)
     return run_id, summary
 
 
@@ -216,7 +230,7 @@ def test_a_previous_pick_not_reproposed_is_cleared_not_set_aside(conn: Connectio
     )
     scope_id = walk._scope(SHORTLIST_PURPOSE)
     shortlist_scope(
-        walk.conn,
+        StepIO.over_connection(walk.conn, task_id=walk.task_id, run_id=run_id),
         task_id=walk.task_id,
         run_id=run_id,
         context=ScopeContext(scope_id=scope_id, intent="shortlist", context={}),
@@ -327,6 +341,78 @@ def test_suggest_more_fills_up_to_five_or_one_more(
         assert states[name] == expected
     text = _user_text(backend)
     assert {_name_of(text, sid) for sid in _ids_in_user_order(text)} == set(names[places:])
+
+
+# --- options named at planning ----------------------------------------------------------
+
+
+def _named(walk: _Walk, name: str, **values: Any) -> uuid.UUID:
+    """An option as ``suggest`` mints one the user named at planning."""
+    return walk.option(
+        name,
+        origin="added_by_you",
+        created_by_run_id=walk.run(),
+        shortlist_state="added_by_you",
+        **values,
+    )
+
+
+def test_an_option_named_at_planning_holds_an_added_by_you_place(conn: Connection) -> None:
+    walk = SuggestWalk(conn, suggest_plan())
+    walk.suggest(StubAgentBackend())
+    walk.build(_Scripted())
+    _, summary = _shortlist(walk, StubLonglistBackend())
+    named = walk.conn.execute(
+        select(option.c.shortlist_state)
+        .where(option.c.task_id == walk.task_id)
+        .where(option.c.origin == "added_by_you")
+    ).scalars().all()
+    assert named == ["added_by_you", "added_by_you"]
+    assert summary["kept"] == 2
+
+
+def test_a_named_option_that_constrain_excluded_holds_no_place(conn: Connection) -> None:
+    walk = _Walk(conn)
+    _named(walk, "Mine", state="excluded",
+           exclusion={"constraint": "No sanctions", "reason": "r", "by": "constrain"})
+    _listed(walk, ["A", "B"])
+    _shortlist(walk, StubLonglistBackend())
+    assert _states(walk)["Mine"] == (None, None)
+
+
+def test_a_named_option_whose_search_failed_still_holds_its_place(conn: Connection) -> None:
+    walk = _Walk(conn)
+    _listed(walk, ["A", "B"])
+    # Minted after the build: no search found it any document.
+    _named(walk, "Mine")
+    _shortlist(walk, StubLonglistBackend())
+    assert _states(walk)["Mine"] == ("added_by_you", None)
+
+
+def test_more_than_five_named_options_all_hold_places_and_none_is_proposed(
+    conn: Connection,
+) -> None:
+    walk = _Walk(conn)
+    named = [f"Named {i}" for i in range(6)]
+    for name in named:
+        _named(walk, name)
+    _listed(walk, ["A", "B"])
+    _, summary = _shortlist(walk, StubLonglistBackend())
+    states = _states(walk)
+    assert all(states[name] == ("added_by_you", None) for name in named)
+    assert summary["filled"] == 0
+    assert not any(state == "proposed" for state, _ in states.values())
+
+
+def test_two_named_places_count_towards_five_so_three_are_proposed(conn: Connection) -> None:
+    walk = _Walk(conn)
+    _named(walk, "Named 1")
+    _named(walk, "Named 2")
+    _listed(walk, ["A", "B", "C", "D", "E"])
+    _, summary = _shortlist(walk, StubLonglistBackend())
+    states = _states(walk)
+    assert summary["filled"] == 3
+    assert sum(state == "proposed" for state, _ in states.values()) == 3
 
 
 # --- the checks -------------------------------------------------------------------------
@@ -677,6 +763,7 @@ def _longlist_walk(engine: Engine) -> tuple[uuid.UUID, uuid.UUID, Any]:
     return task_id, plan_id, outcome
 
 
+@pytest.mark.slow
 def test_the_longlist_walk_ends_with_the_proposal(engine: Engine) -> None:
     task_id: uuid.UUID | None = None
     try:
@@ -698,6 +785,7 @@ def test_the_longlist_walk_ends_with_the_proposal(engine: Engine) -> None:
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_a_failed_shortlist_degrades_the_walk_and_keeps_themes_and_places(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -772,6 +860,7 @@ def _shortlist_walk(
     )
 
 
+@pytest.mark.slow
 def test_the_shortlist_walk_runs_the_one_component(engine: Engine) -> None:
     task_id: uuid.UUID | None = None
     try:

@@ -26,14 +26,15 @@ from dataclasses import replace
 from typing import Any, Literal, NotRequired, Protocol, TypedDict, get_args, get_origin
 
 from langfuse import Langfuse
-from openai.lib._parsing._completions import type_to_response_format_param
-from openai.types.chat import ChatCompletionMessageParam
+from openai.lib._parsing._responses import type_to_text_format_param
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ValidationError
 
 from policy_atlas.core import tracing
 from policy_atlas.core.model_routes import route
 from policy_atlas.core.openai_client import (
     AnswerCutOff,
+    chat_style,
     openai_kwargs,
     resolve_openai_client,
     send_turn,
@@ -42,7 +43,7 @@ from policy_atlas.core.openai_client import (
 )
 from policy_atlas.core.usage import UsageResult, usage_details, usage_metadata
 from policy_atlas.evidence_search.synthesis.cache_modes import cache_mode_for
-from policy_atlas.evidence_search.synthesis.section_prompt import tool_history_messages
+from policy_atlas.evidence_search.synthesis.section_prompt import tool_history_items
 from policy_atlas.evidence_search.synthesis.synthesis_tools import (
     CarriedCall,
     MalformedEmissionError,
@@ -93,11 +94,10 @@ _TOOL_PARAMETERS: dict[str, dict[str, Any]] = {
 ANALYST_TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
-        "function": {
-            "name": name,
-            "description": ANALYST_TOOL_DESCRIPTIONS[name],
-            "parameters": parameters,
-        },
+        "name": name,
+        "description": ANALYST_TOOL_DESCRIPTIONS[name],
+        "parameters": parameters,
+        "strict": False,
     }
     for name, parameters in _TOOL_PARAMETERS.items()
 ]
@@ -118,7 +118,7 @@ class AnalystTurn(TypedDict):
 
 
 def analyst_request_messages(
-    messages: Sequence[ChatCompletionMessageParam],
+    messages: Sequence[EasyInputMessageParam],
     transcript: Sequence[ToolExchange],
     *,
     final_message: str | None,
@@ -136,7 +136,7 @@ def analyst_request_messages(
         The request messages.
     """
     rendered: list[Any] = [dict(message) for message in messages]
-    rendered.extend(tool_history_messages(transcript, carried))
+    rendered.extend(tool_history_items(transcript, carried))
     if final_message is not None:
         rendered.append({"role": "user", "content": final_message})
     return rendered
@@ -157,7 +157,7 @@ class ReadsBackend(Protocol):
         self,
         *,
         step: str,
-        messages: list[ChatCompletionMessageParam],
+        messages: list[EasyInputMessageParam],
         wire: type[T],
         max_output_tokens: int,
         prompt_version: str,
@@ -180,7 +180,7 @@ class ReadsBackend(Protocol):
         self,
         *,
         step: str,
-        opening: list[ChatCompletionMessageParam],
+        opening: list[EasyInputMessageParam],
         transcript: list[ToolExchange],
         wire: type[AnalystPaperWire],
         final_message: str | None,
@@ -216,7 +216,7 @@ class ReadsBackend(Protocol):
         ...
 
     def first_read(
-        self, messages: list[ChatCompletionMessageParam]
+        self, messages: list[EasyInputMessageParam]
     ) -> UsageResult[FirstReadWire]:
         """Make one document's first-read call.
 
@@ -256,17 +256,17 @@ class OpenAIReadsBackend:
         self._session_id = session_id
 
     def first_read(
-        self, messages: list[ChatCompletionMessageParam]
+        self, messages: list[EasyInputMessageParam]
     ) -> UsageResult[FirstReadWire]:
         """One first-read call on its route step (see :class:`ReadsBackend`)."""
         return traced_parse(
             self._client,
             self._langfuse_client,
-            messages=messages,
-            response_format=FirstReadWire,
+            input=messages,
+            text_format=FirstReadWire,
             model=route().model_for(FIRST_READ_STEP),
             step=FIRST_READ_STEP,
-            reasoning_effort=route().effort_for(FIRST_READ_STEP),
+            effort=route().effort_for(FIRST_READ_STEP),
             timeout_s=route().timeout_for(FIRST_READ_STEP),
             prompt_cache=cache_mode_for(FIRST_READ_STEP),
             max_output_tokens=FIRST_READ_MAX_OUTPUT_TOKENS,
@@ -281,7 +281,7 @@ class OpenAIReadsBackend:
         self,
         *,
         step: str,
-        messages: list[ChatCompletionMessageParam],
+        messages: list[EasyInputMessageParam],
         wire: type[T],
         max_output_tokens: int,
         prompt_version: str,
@@ -290,11 +290,11 @@ class OpenAIReadsBackend:
         return traced_parse(
             self._client,
             self._langfuse_client,
-            messages=messages,
-            response_format=wire,
+            input=messages,
+            text_format=wire,
             model=route().model_for(step),
             step=step,
-            reasoning_effort=route().effort_for(step),
+            effort=route().effort_for(step),
             timeout_s=route().timeout_for(step),
             prompt_cache=cache_mode_for(step),
             stream=route().streams(step),
@@ -310,7 +310,7 @@ class OpenAIReadsBackend:
         self,
         *,
         step: str,
-        opening: list[ChatCompletionMessageParam],
+        opening: list[EasyInputMessageParam],
         transcript: list[ToolExchange],
         wire: type[AnalystPaperWire],
         final_message: str | None,
@@ -335,7 +335,7 @@ class OpenAIReadsBackend:
         )
         request = openai_kwargs(
             route().model_for(step),
-            reasoning_effort=route().effort_for(step),
+            effort=route().effort_for(step),
             prompt_cache=cache_mode_for(step),
             timeout_s=route().timeout_for(step),
         )
@@ -354,9 +354,9 @@ class OpenAIReadsBackend:
                     self._client,
                     label=step,
                     **request,
-                    messages=sent,
-                    response_format=type_to_response_format_param(wire),
-                    max_completion_tokens=ANALYST_MAX_OUTPUT_TOKENS,
+                    input=sent,
+                    text={"format": type_to_text_format_param(wire)},
+                    max_output_tokens=ANALYST_MAX_OUTPUT_TOKENS,
                     **tools,
                 )
             except AnswerCutOff as exc:
@@ -388,7 +388,7 @@ class OpenAIReadsBackend:
             turn, usage = result
             span.update(
                 usage_details=usage_details(usage),
-                input={"messages": traced},
+                input={"messages": chat_style(traced)},
                 output=(
                     turn["paper"].model_dump()
                     if turn["paper"] is not None
@@ -410,8 +410,8 @@ class OpenAIReadsBackend:
 _FIRST_LINE = re.compile(r"^(\d+)\| (.+)$", re.MULTILINE)
 
 
-def _stub_first_read(messages: list[ChatCompletionMessageParam]) -> FirstReadWire:
-    """A first read whose one note quotes the first numbered line it was sent."""
+def _stub_first_read(messages: list[EasyInputMessageParam]) -> FirstReadWire:
+    """A first read whose one note points to the first numbered line it was sent."""
     content = str(messages[-1].get("content", ""))
     first = _FIRST_LINE.search(content.split("THE TEXT, with line numbers (data):", 1)[-1])
     notes = (
@@ -420,7 +420,6 @@ def _stub_first_read(messages: list[ChatCompletionMessageParam]) -> FirstReadWir
                 topic="problem",
                 note="Stub note.",
                 basis="measured",
-                quote=" ".join(first.group(2).split()[:40]),
                 line_from=int(first.group(1)),
                 line_to=int(first.group(1)),
             )
@@ -434,10 +433,8 @@ def _stub_first_read(messages: list[ChatCompletionMessageParam]) -> FirstReadWir
         kind="other",
         publisher_kind="other",
         schemes=[],
-        data_years=None,
         notes=notes,
         outline=[OutlinePart(line_from=1, line_to=last, holds="Stub outline.")],
-        not_covered="Stub.",
     )
 
 
@@ -447,9 +444,6 @@ def _stub_paper[P: AnalystPaperWire](wire: type[P]) -> P:
         "paper_markdown": "Stub paper.",
         "how_sure": "Stub.",
         "looked_for_not_found": [],
-        "read_closely": [],
-        "used_from_notes": [],
-        "reading_cut_short": "no",
     }
     for name, field in wire.model_fields.items():
         origin = get_origin(field.annotation)
@@ -462,12 +456,12 @@ def _stub_paper[P: AnalystPaperWire](wire: type[P]) -> P:
     return wire.model_validate(values)
 
 
-def _data_after(messages: list[ChatCompletionMessageParam], marker: str) -> Any:
+def _data_after(messages: list[EasyInputMessageParam], marker: str) -> Any:
     content = str(messages[-1].get("content", ""))
     return json.loads(content.split(marker, 1)[1].strip())
 
 
-def _stub_structured(step: str, messages: list[ChatCompletionMessageParam]) -> BaseModel:
+def _stub_structured(step: str, messages: list[EasyInputMessageParam]) -> BaseModel:
     """The stub's answer for each structured step of the baseline chain and the status."""
     # Imported here: the baseline package builds on this one.
     from policy_atlas.options_scoping.baseline.ledger_prompt import (
@@ -585,7 +579,7 @@ def _stub_structured(step: str, messages: list[ChatCompletionMessageParam]) -> B
     return _stub_option_step(step, messages)
 
 
-def _stub_option_step(step: str, messages: list[ChatCompletionMessageParam]) -> BaseModel:
+def _stub_option_step(step: str, messages: list[EasyInputMessageParam]) -> BaseModel:
     """The stub's answer for each structured step of an option's assessment."""
     from policy_atlas.options_scoping.assess.map_prompt import OptionMapWire
     from policy_atlas.options_scoping.assess.placement_prompt import OptionPlacementWire
@@ -705,7 +699,7 @@ def _stub_chain_repair() -> BaseModel:
 
 
 def stub_option_page(
-    messages: list[ChatCompletionMessageParam], *, skip_step: str | None = None
+    messages: list[EasyInputMessageParam], *, skip_step: str | None = None
 ) -> BaseModel:
     """A page with one own sentence in each section and one evidence paragraph for each step.
 
@@ -766,7 +760,7 @@ def stub_option_page(
 
 
 def stub_scoping_report(
-    messages: list[ChatCompletionMessageParam], *, rows: list[str] | None = None
+    messages: list[EasyInputMessageParam], *, rows: list[str] | None = None
 ) -> BaseModel:
     """A report with one own sentence in each section, a row and a next step for each option.
 
@@ -820,7 +814,7 @@ def stub_scoping_report(
 
 
 #: A stub answer for one structured call: given the messages, the parsed answer.
-StructuredResponder = Callable[[list[ChatCompletionMessageParam]], BaseModel]
+StructuredResponder = Callable[[list[EasyInputMessageParam]], BaseModel]
 #: A stub analyst: given the step, the wire, the tool exchanges so far and the
 #: final message (``None`` on an open turn), the turn.
 AnalystResponder = Callable[
@@ -853,7 +847,7 @@ class StubReadsBackend:
 
     def __init__(
         self,
-        responder: Callable[[list[ChatCompletionMessageParam]], FirstReadWire] | None = None,
+        responder: Callable[[list[EasyInputMessageParam]], FirstReadWire] | None = None,
         *,
         answers: Mapping[str, StructuredResponder] | None = None,
         analyst: AnalystResponder | None = None,
@@ -867,7 +861,7 @@ class StubReadsBackend:
         self.analyst_calls: list[tuple[str, list[Any], str | None]] = []
 
     def first_read(
-        self, messages: list[ChatCompletionMessageParam]
+        self, messages: list[EasyInputMessageParam]
     ) -> UsageResult[FirstReadWire]:
         """Answer one first read (see the class docstring)."""
         with self._lock:
@@ -878,7 +872,7 @@ class StubReadsBackend:
         self,
         *,
         step: str,
-        messages: list[ChatCompletionMessageParam],
+        messages: list[EasyInputMessageParam],
         wire: type[T],
         max_output_tokens: int,
         prompt_version: str,
@@ -895,7 +889,7 @@ class StubReadsBackend:
         self,
         *,
         step: str,
-        opening: list[ChatCompletionMessageParam],
+        opening: list[EasyInputMessageParam],
         transcript: list[ToolExchange],
         wire: type[AnalystPaperWire],
         final_message: str | None,

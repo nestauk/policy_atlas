@@ -1,7 +1,18 @@
 import type { PlanDraft, RunStatus, StageEntry, StageLiveness, TaskAgentThreadRun } from "../../store";
 import { isScoping } from "../scopingActivity";
 import { formatCount } from "../../lib/format";
-import { READY_WORDS, taskStatusWord, type WalkKind } from "../../ui/brand/taskStatus";
+import {
+  endedWithoutResult,
+  hasResult,
+  READY_WORDS,
+  runInProgress,
+  SHORTLIST_REVIEW_GUIDANCE,
+  type StatusContext,
+  taskStatusWord,
+  WAITING_WORD,
+  type WalkKind,
+} from "../../ui/brand/taskStatus";
+import type { components } from "../../api/gen/types";
 
 /** How a step row reads: done, in progress, still to come, or ended badly. */
 export type RowState = "done" | "progress" | "upcoming" | "failed" | "skipped";
@@ -88,12 +99,6 @@ export function resultHref(taskId: string, kind: WalkKind): string {
   if (kind === "baseline") return `/tasks/${taskId}/result?view=baseline`;
   if (kind === "assessment") return `/tasks/${taskId}/result?view=report`;
   return `/tasks/${taskId}/result`;
-}
-
-/** Whether a run has finished with something to read (`degraded` opens the
- *  report like `succeeded`). */
-export function isFinished(status: RunStatus | undefined): boolean {
-  return status === "succeeded" || status === "degraded";
 }
 
 /**
@@ -183,7 +188,7 @@ export function cardRows(
     row.entries.push(entry);
   }
 
-  const live = status === "running" || status === "paused";
+  const live = runInProgress(status);
   const lastActive = rows.reduce((last, row, index) => (row.entries.length > 0 ? index : last), -1);
   return rows.map((row, index) => ({ ...row, state: rowState(row, index, lastActive, planned, live) }));
 }
@@ -439,6 +444,78 @@ export function traceWords(
   return [row?.label, detailWords].filter((part): part is string => Boolean(part)).join(" · ");
 }
 
+/** Why a waiting run has not started, as the server says (`waiting_reason`). */
+export type WaitingReason = "no_worker" | "ceiling" | "token_limit" | "deploy" | null | undefined;
+
+/** A waiting run's line shows only once it has waited this long, so a run
+ *  that starts at once never flashes it. */
+export const WAITING_LINE_AFTER_MS = 5_000;
+
+/**
+ * Why a waiting run has not started, in one sentence: the run status bar's
+ * line after its state word, and the run trace's line under it.
+ *
+ * Args:
+ *   reason: The server's reason, or none.
+ *
+ * Returns:
+ *   The sentence: the day's limit, an update and the deployment's limit on
+ *   runs each say so. With no reason, or no worker free, `null`: the state
+ *   word stands alone.
+ */
+export function waitingReasonSentence(reason: WaitingReason): string | null {
+  if (reason === "token_limit") {
+    return "Policy Atlas has reached today's usage limit; the run starts when capacity returns.";
+  }
+  if (reason === "deploy") return "Policy Atlas is being updated.";
+  if (reason === "ceiling") return "Other runs are in progress.";
+  return null;
+}
+
+/**
+ * The run status bar's line while a run waits to start.
+ *
+ * Args:
+ *   reason: The server's reason, or none.
+ *
+ * Returns:
+ *   The state word, then why the run waits; the state word alone when there
+ *   is no sentence for the reason.
+ */
+export function waitingLine(reason: WaitingReason): string {
+  const sentence = waitingReasonSentence(reason);
+  return sentence === null ? WAITING_WORD : `${WAITING_WORD}. ${sentence}`;
+}
+
+/** Why a run ended `interrupted` when it ran out of resumes, and how to carry on. */
+export const RESUMES_EXHAUSTED_LINE =
+  "This run was interrupted several times and could not continue. Start it again to carry on from the plan.";
+
+/** The line while a stop asked of a running run waits for its step to end. */
+export const STOPPING_LINE = "Stopping after this step.";
+
+type RunRead = components["schemas"]["LatestRun"];
+
+/**
+ * The task read's view of one run: its active run, else its latest run,
+ * when that is the run asked about.
+ *
+ * Args:
+ *   task: The task's read, or none while it loads.
+ *   runId: The run.
+ *
+ * Returns:
+ *   The read of that run, or null when the task read does not carry it.
+ */
+export function runRead(
+  task: { active_run?: RunRead | null; latest_run?: RunRead | null } | undefined,
+  runId: string | undefined,
+): RunRead | null {
+  if (task === undefined || runId === undefined) return null;
+  if (task.active_run?.capability_run_id === runId) return task.active_run;
+  return task.latest_run?.capability_run_id === runId ? task.latest_run : null;
+}
+
 /** A degraded shortlist walk's ended words: it proposed nothing. */
 export const NO_SHORTLIST = "Policy Atlas could not propose a shortlist. Your places are unchanged.";
 
@@ -451,17 +528,35 @@ export function stepCount(count: number): string {
  * How a run that has ended reads, folded to one line:
  * the finish words per walk kind with the Result tab as its one link, or
  * the status word ("Stopped", "Failed") with no link. A degraded shortlist walk ended with
- * no shortlist, so it says so in the existing sentence.
+ * no shortlist, so it says so in the existing sentence. A finished longlist
+ * or shortlist walk whose shortlist waits for the owner's review reads as a
+ * paused task does, with the guidance under it.
  * Null while the run has not ended.
+ *
+ * Args:
+ *   status: The run's status.
+ *   kind: The walk kind.
+ *   review: Who the task belongs to while its shortlist waits for review
+ *     (`TaskOut.awaiting_shortlist_review`), or null when it does not.
  */
 export function endedLine(
   status: RunStatus | undefined,
   kind: WalkKind,
-): { words: string; tone: "complete" | "failed"; link: boolean } | null {
+  review: StatusContext | null = null,
+): { words: string; tone: "complete" | "failed" | "paused" | "idle"; link: boolean; guidance?: string } | null {
   if (kind === "shortlist" && status === "degraded") return { words: NO_SHORTLIST, tone: "failed", link: false };
-  if (isFinished(status)) return { words: READY_WORDS[kind], tone: "complete", link: true };
-  if (status === "failed" || status === "aborted" || status === "interrupted") {
-    return { words: taskStatusWord(status), tone: "failed", link: false };
+  if (hasResult(status) && review !== null && (kind === "longlist" || kind === "shortlist")) {
+    return {
+      words: taskStatusWord("paused", review),
+      tone: "paused",
+      link: true,
+      guidance: SHORTLIST_REVIEW_GUIDANCE,
+    };
+  }
+  if (hasResult(status)) return { words: READY_WORDS[kind], tone: "complete", link: true };
+  if (endedWithoutResult(status)) {
+    // A stopped run takes the idle tone, as the task list shows it.
+    return { words: taskStatusWord(status), tone: status === "aborted" ? "idle" : "failed", link: false };
   }
   return null;
 }

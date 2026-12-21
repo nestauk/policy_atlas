@@ -12,11 +12,12 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, NamedTuple
 
 import structlog
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy import case, func, select, update
 from sqlalchemy.engine import Connection, RowMapping
 from sqlalchemy.sql.elements import ColumnElement
 
+from policy_atlas.api.analytics import capture_event
 from policy_atlas.api.auth import AuthenticatedUser
 from policy_atlas.api.contract import (
     LIST_PAGE_SIZE_DEFAULT,
@@ -43,6 +44,7 @@ from policy_atlas.api.routers.access import (
     trace_admin_listing,
 )
 from policy_atlas.api.routers.common import resolve_owner_display
+from policy_atlas.core import run_status
 from policy_atlas.core.schema import (
     app_user,
     capability_run,
@@ -554,8 +556,7 @@ def archive_project(
 def _run_active(conn: Connection, task_id: uuid.UUID) -> bool:
     """Whether the task's latest run is active, as the single-task archive checks it.
 
-    Running or paused, or admitted and not yet inserted (the in-process
-    dispatch reservation): ``POST /tasks/{id}/archive`` refuses all three.
+    Queued, running or paused: ``POST /tasks/{id}/archive`` refuses all three.
     """
     latest = conn.execute(
         select(capability_run.c.status)
@@ -563,11 +564,7 @@ def _run_active(conn: Connection, task_id: uuid.UUID) -> bool:
         .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())
         .limit(1)
     ).scalar_one_or_none()
-    if latest in {"running", "paused"}:
-        return True
-    from policy_atlas.api.routers.runs import dispatch_reserved
-
-    return dispatch_reserved(task_id)
+    return latest in run_status.ACTIVE
 
 
 def _tasks_only_here(
@@ -590,6 +587,7 @@ def _tasks_only_here(
 def update_project(
     project_id: uuid.UUID,
     payload: ProjectUpdate,
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> ProjectOut:
@@ -655,6 +653,14 @@ def update_project(
     row = conn.execute(
         select(project).where(project.c.project_id == project_id)
     ).mappings().one()
+    # Product analytics for "Share with organisation" on a project; only for
+    # a real change of value.
+    if row["visibility"] != access.row["visibility"]:
+        capture_event(
+            request,
+            "project_shared" if row["visibility"] == "org" else "project_unshared",
+            properties={"audience": "organisation"},
+        )
     # The i.4 outcome number. Defined through the **caller's readable set**
     # (`_task_counts` is per-caller: read grade minus admin, active only), not
     # through "how many rows the cascade touched" — the outcome copy must

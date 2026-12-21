@@ -15,6 +15,9 @@ import { cn } from "./cn";
 
 /** Glyph size for chrome icon buttons. */
 export const ICON_CHROME = 16;
+/** Glyph size for the two buttons of the global bar (report a problem, account):
+ *  larger than chrome, because they sit beside the logo and the navigation. */
+export const ICON_HEADER = 20;
 /** Glyph size for row icon buttons. */
 export const ICON_ROW = 13;
 
@@ -193,6 +196,16 @@ export function DownloadIcon(props: IconProps) {
   );
 }
 
+/** A paper to add: a document with a plus (the sources' missing-paper prompt). */
+export function DocumentPlusIcon(props: IconProps) {
+  return (
+    <Glyph {...props}>
+      <path d="M9 2H4v12h8V5L9 2z" />
+      <path d="M8 7.5v4M6 9.5h4" />
+    </Glyph>
+  );
+}
+
 /** Shortlist: a circled check, an outline circle when the
  *  option holds no place, a filled circle with a white check when it does;
  *  the fill eases over 150 ms (none under reduced motion). */
@@ -331,6 +344,28 @@ export function LinkIcon(props: IconProps) {
     <Glyph {...props}>
       <path d="M6.67 8.67a3.33 3.33 0 0 0 5.03.36l2-2a3.33 3.33 0 0 0-4.71-4.71l-1.15 1.14" />
       <path d="M9.33 7.33a3.33 3.33 0 0 0-5.03-.36l-2 2a3.33 3.33 0 0 0 4.71 4.71l1.14-1.14" />
+    </Glyph>
+  );
+}
+
+/** Account: a head above shoulders (the global bar's account menu). */
+export function UserIcon(props: IconProps) {
+  return (
+    <Glyph {...props}>
+      <circle cx="8" cy="5.25" r="2.75" />
+      <path d="M2.75 13.5v-.5a3.25 3.25 0 0 1 3.25-3.25h4a3.25 3.25 0 0 1 3.25 3.25v.5" />
+    </Glyph>
+  );
+}
+
+/** Report a problem: a warning sign. It fills the same height of the grid as
+ *  `UserIcon`, so the two sit level in the global bar. */
+export function WarningIcon(props: IconProps) {
+  return (
+    <Glyph {...props}>
+      <path d="M8 2.5 14.5 13.5h-13Z" />
+      <path d="M8 6.75v3" />
+      <path d="M8 11.5v.1" />
     </Glyph>
   );
 }

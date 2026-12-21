@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
@@ -15,6 +16,8 @@ from policy_atlas.theory_of_change.seminal import SEMINAL_ORIGIN
 from tests.helpers import oa_record
 from tests.theory_of_change.test_check_steps import _summary
 from tests.theory_of_change.test_walks import ABSTRACT, Records, _start, _walks, seed_toc
+
+pytestmark = pytest.mark.slow
 
 POOL_WORK = "https://openalex.org/WPOOL1"
 CITED = ["https://openalex.org/WSEM1", "https://openalex.org/WSEM2"]

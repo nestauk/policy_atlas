@@ -29,17 +29,22 @@ from datetime import UTC, datetime
 from typing import Any, NamedTuple, cast
 
 import structlog
-from sqlalchemy import func
 from sqlalchemy import select as sa_select
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 
 from policy_atlas.api.stage_vocabulary import activity
-from policy_atlas.core import liveness, tracing
+from policy_atlas.core import advisory_locks, liveness, tracing
 from policy_atlas.core.done_callbacks import add_done_callback_in_context
 from policy_atlas.core.model_routes import route
 from policy_atlas.core.openai_client import CallBudget
 from policy_atlas.core.prompt_fields import parse_guidance_channel
+from policy_atlas.core.quote_match import (
+    QUOTE_VERIFIER_VERSION,
+    QuoteMatch,
+    QuoteMatcher,
+    build_basis,
+)
 from policy_atlas.core.schema import (
     DIRECTIVE_STRING_MAX,
     MEMO_STATUSES,
@@ -124,10 +129,6 @@ from policy_atlas.evidence_search.extract.iof_records import (
 from policy_atlas.evidence_search.extract.quote_verify import (
     FIELD_RULES_VERSION,
     ICF_FIELD_RULES_VERSION,
-    QUOTE_VERIFIER_VERSION,
-    QuoteMatch,
-    QuoteMatcher,
-    build_basis,
     claim_key,
     dedup_icf_records,
     dedup_records,
@@ -143,6 +144,7 @@ from policy_atlas.evidence_search.extract.relevance_annotator import (
 from policy_atlas.evidence_search.extract.relevance_prompt import (
     FINDING_RELEVANCE_PROMPT_VERSION,
 )
+from policy_atlas.runtime.step_io import ItemWrite, StepIO
 
 log = structlog.get_logger()
 
@@ -846,6 +848,7 @@ def _run_windows(
     docs: list[_Doc],
     *,
     profile: ExtractionProfileBundle,
+    max_concurrent: int = MAX_CONCURRENT_EXTRACT,
 ) -> tuple[
     dict[int, dict[int, list[Any]]],
     dict[int, Exception],
@@ -906,7 +909,7 @@ def _run_windows(
     if baseline:
         publish_done(None)
 
-    with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_EXTRACT) as executor:
+    with ThreadPoolExecutor(max_workers=max_concurrent) as executor:
         submitted: list[tuple[tuple[int, int], Future[Any]]] = []
         for key in tasks:
             if not budget.reserve():  # unreachable by construction; fail closed
@@ -935,6 +938,9 @@ def _run_windows(
 
     retry_count = 0
     for key in list(errors):
+        if tracing.is_transport_failure(errors[key]):
+            # A transport failure was already retried by the one retry layer.
+            continue
         if not budget.reserve():
             continue
         retry_count += 1
@@ -1187,13 +1193,14 @@ def _apply_finding_vetter_verdicts(
 
 
 def _run_finding_vetters(
-    docs: list[_Doc], profile: ExtractionProfileBundle
+    docs: list[_Doc], profile: ExtractionProfileBundle, max_concurrent: int
 ) -> dict[str, int]:
     """Run finding-vetter calls in parallel and apply verdicts deterministically.
 
     Args:
         docs: Documents after extraction post-processing.
         profile: The extraction profile bundle carrying the judge seam.
+        max_concurrent: Vetter calls in flight at once.
 
     Returns:
         Aggregated vetter token usage. Usage accumulation stays on the
@@ -1211,7 +1218,7 @@ def _run_finding_vetters(
 
     judgments: dict[int, _FindingVetterJudgment] = {}
     errors: dict[int, Exception] = {}
-    with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_EXTRACT) as executor:
+    with ThreadPoolExecutor(max_workers=max_concurrent) as executor:
         submitted: list[tuple[int, Future[Any]]] = [
             (
                 doc_index,
@@ -1325,7 +1332,7 @@ def _write_icf_finding(
 
 
 def _write_docs(
-    conn: Connection,
+    write_item: ItemWrite,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -1338,7 +1345,7 @@ def _write_docs(
     """Write each non-reused document's record + findings in selected-set order.
 
     Args:
-        conn: Open database connection.
+        write_item: Runs one write in a short transaction (the step's ``io.write_item``).
         task_id: Owning task.
         run_id: Run writing the records.
         fingerprint: Base (non-refresh) extraction fingerprint.
@@ -1352,47 +1359,62 @@ def _write_docs(
             collide with ``uq_ser_memo`` (task_id, source_snapshot_id,
             extraction_fingerprint).
 
-    Each document's writes run in a savepoint. When a concurrent walk on the
-    same task wrote the same memo key first (two option-search child walks
-    profiling one document), the insert violates ``uq_ser_memo``:
-    only that document's savepoint rolls back, and the document becomes
-    ``reused`` of the sibling's row — never ``failed``, and never an aborted
-    component transaction.
-
-    Before the first write, one transaction-scoped advisory lock per memo key
-    is taken in sorted key order, so two sibling walks writing overlapping
-    documents serialise on their first shared key instead of deadlocking on
-    the unique index in opposite orders; the write order itself is unchanged.
+    Each document is written in a short transaction of its own, committed
+    before the next: its memo lock, its record and findings, its commit. A
+    stop part way leaves whole documents, which the memo finds on a rerun.
+    When a concurrent walk on the same task wrote the same memo key first
+    (two option-search child walks profiling one document), the insert
+    violates ``uq_ser_memo``: only that document's savepoint rolls back, and
+    the document becomes ``reused`` of the sibling's row — never ``failed``.
+    The transaction-scoped advisory lock on the memo key makes the second
+    writer wait for the first's commit; one lock per transaction cannot
+    deadlock.
     """
-    written = [doc for doc in docs if not doc.reused]
-    _lock_memo_keys(
-        conn,
-        [
-            _memo_lock_key(
-                task_id,
-                doc.record_snapshot_id,
-                _doc_fingerprint(doc, fingerprint, refresh_fingerprint),
-            )
-            for doc in written
-        ],
-    )
-    for doc in written:
+    for doc in docs:
+        if doc.reused:
+            continue
         doc_fingerprint = _doc_fingerprint(doc, fingerprint, refresh_fingerprint)
-        try:
-            with conn.begin_nested():
-                _write_doc(
-                    conn,
-                    task_id=task_id,
-                    run_id=run_id,
-                    fingerprint=doc_fingerprint,
-                    doc=doc,
-                    created_at=created_at,
-                    profile=profile,
-                )
-        except IntegrityError as exc:
-            if not _is_memo_conflict(exc):
-                raise
-            _reuse_sibling_row(conn, task_id=task_id, fingerprint=doc_fingerprint, doc=doc)
+
+        write_item(
+            functools.partial(
+                _write_doc_once,
+                task_id=task_id,
+                run_id=run_id,
+                fingerprint=doc_fingerprint,
+                doc=doc,
+                created_at=created_at,
+                profile=profile,
+            )
+        )
+
+
+def _write_doc_once(
+    conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    run_id: uuid.UUID,
+    fingerprint: str,
+    doc: _Doc,
+    created_at: datetime,
+    profile: ExtractionProfileBundle,
+) -> None:
+    """Write one document under its memo lock, or reuse a sibling walk's row for it."""
+    _lock_memo_keys(conn, [advisory_locks.memo(task_id, doc.record_snapshot_id, fingerprint)])
+    try:
+        with conn.begin_nested():
+            _write_doc(
+                conn,
+                task_id=task_id,
+                run_id=run_id,
+                fingerprint=fingerprint,
+                doc=doc,
+                created_at=created_at,
+                profile=profile,
+            )
+    except IntegrityError as exc:
+        if not _is_memo_conflict(exc):
+            raise
+        _reuse_sibling_row(conn, task_id=task_id, fingerprint=fingerprint, doc=doc)
 
 
 def _doc_fingerprint(doc: _Doc, fingerprint: str, refresh_fingerprint: str | None) -> str:
@@ -1402,16 +1424,10 @@ def _doc_fingerprint(doc: _Doc, fingerprint: str, refresh_fingerprint: str | Non
     return fingerprint
 
 
-def _memo_lock_key(task_id: uuid.UUID, snapshot_id: uuid.UUID | None, fingerprint: str) -> int:
-    """A signed 64-bit advisory-lock key for one ``uq_ser_memo`` key."""
-    digest = hashlib.sha256(f"ser_memo:{task_id}:{snapshot_id}:{fingerprint}".encode()).digest()
-    return int.from_bytes(digest[:8], "big", signed=True)
-
-
 def _lock_memo_keys(conn: Connection, keys: list[int]) -> None:
     """Take each key's transaction-scoped advisory lock, in sorted order."""
     for key in sorted(set(keys)):
-        conn.execute(sa_select(func.pg_advisory_xact_lock(key)))
+        advisory_locks.take(conn, key)
 
 
 def _is_memo_conflict(exc: IntegrityError) -> bool:
@@ -2010,7 +2026,7 @@ def _clone_doc_for_profile(doc: _Doc) -> _Doc:
 
 
 def _run_profile(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -2018,6 +2034,7 @@ def _run_profile(
     selected_count: int,
     profile: ExtractionProfileBundle,
     created_at: datetime,
+    max_concurrent: int,
     refresh: str | None = None,
 ) -> _ProfileRun:
     finding_vetter_active = profile.vetter_backend is not None
@@ -2036,12 +2053,13 @@ def _run_profile(
     if profile.resolve_basis is not None:
         for doc in docs:
             profile.resolve_basis(doc)
-    _apply_memo(
-        conn, task_id=task_id, fingerprint=fingerprint, docs=docs, refresh=refresh
-    )
+    with io.read() as conn:
+        _apply_memo(
+            conn, task_id=task_id, fingerprint=fingerprint, docs=docs, refresh=refresh
+        )
 
     per_doc, doc_errors, baseline, budget, retry_count, window_usage_totals = _run_windows(
-        docs, profile=profile
+        docs, profile=profile, max_concurrent=max_concurrent
     )
     usage_accumulator = UsageAccumulator()
     usage_accumulator.add_payload(window_usage_totals)
@@ -2062,12 +2080,12 @@ def _run_profile(
             continue
         _process_doc(doc, per_doc.get(doc_index, {}), profile=profile)
     if profile.vetter_backend is not None:
-        usage_accumulator.add_payload(_run_finding_vetters(docs, profile))
+        usage_accumulator.add_payload(_run_finding_vetters(docs, profile, max_concurrent))
     usage_totals = usage_accumulator.payload()
 
     _assert_invariants(docs, selected_count=selected_count)
     _write_docs(
-        conn,
+        io.write_item,
         task_id=task_id,
         run_id=run_id,
         fingerprint=fingerprint,
@@ -2183,7 +2201,7 @@ def _load_relevance_digests(
 
 
 def _run_relevance_annotator(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     summary: dict[str, Any],
@@ -2213,9 +2231,10 @@ def _run_relevance_annotator(
     summary["provenance"]["relevance"] = relevance
     try:
         iof_ids, icf_ids = _relevance_record_ids(summary)
-        digests = _load_relevance_digests(
-            conn, task_id=task_id, iof_record_ids=iof_ids, icf_record_ids=icf_ids
-        )
+        with io.read() as conn:
+            digests = _load_relevance_digests(
+                conn, task_id=task_id, iof_record_ids=iof_ids, icf_record_ids=icf_ids
+            )
         response, usage = backend.annotate({"emphasis": emphasis_list, "findings": digests})
         validate_annotation_coverage(digests, response.annotations)
         annotations = {
@@ -2243,7 +2262,7 @@ def _run_relevance_annotator(
 
 
 def extract_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -2258,6 +2277,7 @@ def extract_scope(
     refresh: str | None = None,
     interventions_backend: InterventionsBackend | None = None,
     interventions_context: TaggingContext | None = None,
+    max_concurrent: int | None = None,
 ) -> dict[str, Any]:
     """Extract findings for one evidence scope's selection.
 
@@ -2268,8 +2288,14 @@ def extract_scope(
     calls, validates / verifies / dedups emitted records, writes durable
     profile records + findings and finally the run-scoped roll-up.
 
+    Reads are short; the model calls hold no connection; each document's
+    record and findings commit in a short transaction of their own; the
+    relevance annotator runs after them; the roll-up is written in the step's
+    end transaction. A rerun after a stop reuses every document already
+    written (the memo) and calls only for the rest.
+
     Args:
-        conn: Open database connection; all writes use its active transaction.
+        io: The step's database access.
         task_id: Owning task.
         run_id: Run writing the extraction result.
         context: Scope-level extract input (carries the explicit selection run).
@@ -2298,6 +2324,9 @@ def extract_scope(
             fingerprint (``context_hash``) and reaches its backend; the IOF
             and ICF profiles never receive it. ``None`` leaves the fingerprint
             and the backend call as they were before tagging contexts existed.
+        max_concurrent: Extraction and vetter calls in flight at once, or
+            ``None`` for :data:`MAX_CONCURRENT_EXTRACT`. Options scoping's
+            intervention profile runs wider; Evidence search passes nothing.
 
     Returns:
         The extraction summary payload for ``component.completed``.
@@ -2329,32 +2358,32 @@ def extract_scope(
         interventions_context=interventions_context,
     )
     selection_free = context.selection_run_id is None
-    if selection_free:
-        # No select run. Only the abstract-basis intervention profile
-        # runs here — IOF/ICF depend on select's full-text basis decision.
-        if tuple(profiles) != (INTERVENTIONS_PROFILE_ID,):
-            raise ExtractError(
-                "the selection-free path runs the intervention profile only "
-                f"({INTERVENTIONS_PROFILE_ID!r})"
+    # No select run. Only the abstract-basis intervention profile runs on the
+    # selection-free path — IOF/ICF depend on select's full-text basis decision.
+    if selection_free and tuple(profiles) != (INTERVENTIONS_PROFILE_ID,):
+        raise ExtractError(
+            "the selection-free path runs the intervention profile only "
+            f"({INTERVENTIONS_PROFILE_ID!r})"
+        )
+    with io.read() as conn:
+        if selection_free:
+            selected = _screened_in_docs(conn, task_id=task_id, scope_id=context.scope_id)
+        else:
+            assert context.selection_run_id is not None  # narrowed by selection_free
+            selected = _load_selection(
+                conn,
+                task_id=task_id,
+                scope_id=context.scope_id,
+                selection_run_id=context.selection_run_id,
             )
-        selected = _screened_in_docs(conn, task_id=task_id, scope_id=context.scope_id)
-    else:
-        assert context.selection_run_id is not None  # narrowed by selection_free
-        selected = _load_selection(
+        docs = _load_docs(
             conn,
             task_id=task_id,
             scope_id=context.scope_id,
-            selection_run_id=context.selection_run_id,
+            selected=selected,
+            with_chunks=not selection_free,
         )
     created_at = datetime.now(UTC)
-
-    docs = _load_docs(
-        conn,
-        task_id=task_id,
-        scope_id=context.scope_id,
-        selected=selected,
-        with_chunks=not selection_free,
-    )
     title_only = 0
     if selection_free:
         # A title with no abstract is too thin to profile.
@@ -2368,13 +2397,14 @@ def extract_scope(
 
     profile_runs = [
         _run_profile(
-            conn,
+            io,
             task_id=task_id,
             run_id=run_id,
             base_docs=docs,
             selected_count=len(selected) - title_only,
             profile=profile,
             created_at=created_at,
+            max_concurrent=max_concurrent or MAX_CONCURRENT_EXTRACT,
             refresh=refresh,
         )
         for profile in profile_bundles
@@ -2401,22 +2431,24 @@ def extract_scope(
     # sits after the roll-up insert.
     if relevance_emphasis and relevance_annotator_backend is not None:
         _run_relevance_annotator(
-            conn,
+            io,
             task_id=task_id,
             summary=summary,
             emphasis=relevance_emphasis,
             backend=relevance_annotator_backend,
         )
-    # The roll-up is the LAST fallible statement (the 010 pattern): the harness
-    # catches without rollback, so nothing may fail after this insert.
-    _write_rollup(
-        conn,
-        task_id=task_id,
-        run_id=run_id,
-        scope_id=context.scope_id,
-        selection_run_id=context.selection_run_id,
-        summary=summary,
-        created_at=created_at,
+    # The roll-up is the step's final block: written in its end transaction,
+    # with the attempt's status, so a reader never sees a half-finished run.
+    io.at_end(
+        functools.partial(
+            _write_rollup,
+            task_id=task_id,
+            run_id=run_id,
+            scope_id=context.scope_id,
+            selection_run_id=context.selection_run_id,
+            summary=summary,
+            created_at=created_at,
+        )
     )
     log.info(
         "extract.completed",

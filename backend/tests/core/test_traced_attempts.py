@@ -25,7 +25,7 @@ from policy_atlas.core import liveness, tracing
 from policy_atlas.core.openai_client import send_turn, stream_turn
 from tests.helpers import text_response, text_stream_events
 
-_REQUEST = httpx.Request("POST", "https://provider.test/v1/chat/completions")
+_REQUEST = httpx.Request("POST", "https://provider.test/v1/responses")
 
 
 class _FakeSpan:
@@ -152,7 +152,8 @@ def test_a_timeout_then_success_makes_two_traced_attempts() -> None:
 
     assert result == "ok"
     assert call.calls == 2
-    assert waits == [tracing.DEFAULT_RETRY_WAIT_S]
+    [wait] = waits
+    assert 0 <= wait <= tracing.TRANSIENT_WAIT_S
     first, second = langfuse.spans
     assert [span.name for span in langfuse.spans] == ["select:rerank", "select:rerank"]
     assert {span.as_type for span in langfuse.spans} == {"generation"}
@@ -188,7 +189,7 @@ def test_a_timeout_then_success_makes_two_traced_attempts() -> None:
     assert retry["step"] == "select_rerank"
     assert retry["attempt"] == 1
     assert retry["error"] == "APITimeoutError"
-    assert retry["wait_s"] == tracing.DEFAULT_RETRY_WAIT_S
+    assert retry["wait_s"] == wait
 
 
 @pytest.mark.parametrize(
@@ -218,12 +219,14 @@ def test_a_timeout_then_success_makes_two_traced_attempts() -> None:
         "bedrock-connect-timeout", "bedrock-endpoint",
     ],
 )
-def test_passing_failures_are_retried_once(error: BaseException) -> None:
+def test_passing_failures_are_retried(error: BaseException) -> None:
     langfuse = _FakeLangfuse()
     result, waits = _run(_Script(error), langfuse)
     assert result == "ok"
     assert len(langfuse.spans) == 2
-    assert waits == [tracing.DEFAULT_RETRY_WAIT_S]
+    [wait] = waits
+    # A throttle's first wait has the larger ceiling.
+    assert 0 <= wait <= max(tracing.TRANSIENT_WAIT_S, tracing.THROTTLE_WAIT_S)
 
 
 @pytest.mark.parametrize(
@@ -264,17 +267,26 @@ def test_every_attempt_cut_raises_after_one_observation_each() -> None:
     assert [span.metadata()["attempt"] for span in langfuse.spans] == attempts
     assert [span.field("level") for span in langfuse.spans] == ["ERROR"] * len(attempts)
     assert len({span.metadata()["logical_call_id"] for span in langfuse.spans}) == 1
-    assert waits == [tracing.DEFAULT_RETRY_WAIT_S] * (tracing.MODEL_CALL_ATTEMPTS - 1)
+    assert len(waits) == tracing.MODEL_CALL_ATTEMPTS - 1
 
 
-@pytest.mark.parametrize(
-    ("retry_after", "expected"),
-    [("7", 7.0), ("90", tracing.RETRY_AFTER_CAP_S), ("0.5", 0.5), ("soon", 1.0)],
-)
-def test_rate_limit_waits_for_retry_after_up_to_the_cap(retry_after: str, expected: float) -> None:
+@pytest.mark.parametrize(("retry_after", "expected"), [("7", 7.0), ("90", 30.0)])
+def test_rate_limit_waits_for_retry_after_up_to_30_seconds(
+    retry_after: str, expected: float
+) -> None:
     result, waits = _run(_Script(_rate_limited(retry_after)), _FakeLangfuse())
     assert result == "ok"
     assert waits == [expected]
+
+
+@pytest.mark.parametrize("retry_after", ["0.5", "soon"])
+def test_a_retry_after_that_is_not_whole_seconds_or_a_date_takes_the_random_wait(
+    retry_after: str,
+) -> None:
+    result, waits = _run(_Script(_rate_limited(retry_after)), _FakeLangfuse())
+    assert result == "ok"
+    [wait] = waits
+    assert 0 <= wait <= tracing.THROTTLE_WAIT_S
 
 
 def test_without_langfuse_the_same_attempts_run_untraced() -> None:
@@ -282,7 +294,7 @@ def test_without_langfuse_the_same_attempts_run_untraced() -> None:
     result, waits = _run(call, None)
     assert result == "ok"
     assert call.calls == 2
-    assert waits == [tracing.DEFAULT_RETRY_WAIT_S]
+    assert len(waits) == 1
     with pytest.raises(ValueError):
         _run(_Script(ValueError("bad")), None)
 
@@ -332,7 +344,7 @@ def test_liveness_hooks_bracket_every_retry_without_counts(
         )
 
     assert result == "ok"
-    assert waits == [tracing.DEFAULT_RETRY_WAIT_S]
+    assert len(waits) == 1
     assert [event for event, _payload in hub.events] == [
         "verb",
         "opened",
@@ -420,7 +432,7 @@ def test_each_attempt_records_its_own_request_id_or_its_start_time() -> None:
     )
 
     def _call() -> str:
-        return send_turn(client, label="test turn", model="gpt-test", messages=[]).text
+        return send_turn(client, label="test turn", model="gpt-test", input=[]).text
 
     result, _waits = _run(_call, langfuse)  # type: ignore[arg-type]
 
@@ -447,7 +459,7 @@ def test_a_streamed_call_records_the_request_id_of_its_response_headers() -> Non
     )
 
     with tracing.request_id_scope() as holder:
-        assert list(stream_turn(client, label="test stream", model="gpt-test", messages=[])) == [
+        assert list(stream_turn(client, label="test stream", model="gpt-test", input=[])) == [
             "hi"
         ]
 

@@ -29,6 +29,11 @@ make dev-seed                          # optional: adds "Dev Org" and two more u
 `make setup` is safe to run again. `make verify` stops with a clear error if Postgres is not
 running. `make verify` needs `frontend/node_modules`, so run `make frontend-install` first.
 
+`make test-fast` (and so `make verify-fast`) leaves out the backend tests marked `slow`
+(`@pytest.mark.slow`, declared in `backend/pyproject.toml`): tests that are slow by nature, such
+as older migration round-trips, steps run again and some full-text ingest tests. `make test` and
+`make verify` run every test.
+
 After you pull a change:
 
 - If it adds a database migration, run `uv run alembic upgrade head` in `backend/`. This updates
@@ -45,8 +50,9 @@ After you pull a change:
 - User and password are `policy_atlas`. These are local values, not secrets.
 - Databases on the one container:
   - `policy_atlas`: the dev database (`make dev`, `make dev-seed`).
-    Run one API server on it at a time: a server's start-up marks every running run as
-    interrupted, so a second server (or a restart) ends the live runs of the first.
+    Stopping the API server (Ctrl-C, or a code reload under `make dev`) stops each of its runs
+    at the end of the step it is in. With `RUN_RESUME` off (the default) the run then ends
+    interrupted; with `RUN_RESUME=1` the next server goes on from the last finished step.
   - `policy_atlas_test`: the test base. `make test` and `make test-fast` drop and recreate it at
     the start of each run, then each test worker makes its own copy (`backend/tests/conftest.py`).
   - `policy_atlas_smoke`: a disposable database for `make fe-api-smoke`.
@@ -78,7 +84,34 @@ groups:
 - **Web API.** `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_JWKS_PATH` (or `OIDC_JWKS_URL`) and
   `APP_ORIGIN`.
 - **Backend mode.** `PA_BACKEND_MODE=live|stub|auto`. `auto` goes live when the route's key is
-  set. `live` fails at start if the route's key is missing.
+  set. `live` fails at start if the route's key is missing. `stub` uses fake model and search
+  backends that answer at once. For a load test, `STUB_PROFILE` (a path) makes each stub call
+  wait and report tokens as a real call of its step does; `scripts/load/README.md` lists it and
+  the other `STUB_*` switches.
+- **Runs and workers.** A run is stored as a `queued` row in the `capability_run` table (the run
+  queue). A worker claims it and walks it. Each worker writes a heartbeat to the `worker` table
+  every `HEARTBEAT_SECONDS` (10); its runs stay its own while that heartbeat is younger than the
+  lease, `LEASE_SECONDS` (60).
+  - `WORKER_MODE`: `in_process` (the default; `make dev` runs this way) makes the API process
+    the worker. `service` makes the API walk no run; separate worker processes do. Start one
+    from `backend/` with `uv run --env-file .env python -m policy_atlas.worker`.
+  - `RUN_RESUME`: what happens to a run whose worker stopped or died. `0` (the default) ends it
+    interrupted. `1` lets another worker go on from its last finished step. A worker takes a
+    dead worker's run only after its own heartbeats have run unbroken for
+    `CLAIM_STREAK_SECONDS` (90).
+  - `RUN_EXECUTOR_MAX` (default 2) is how many runs one worker process walks at once.
+    `RUN_CEILING` (default: the same number) is the most runs the whole deployment holds at once.
+  - The cloud sets these from `infra/pa_config.json` (`worker_mode`, `run_resume`). Both
+    environments use `in_process` with resume off. The other worker settings, with their
+    defaults, are in `worker_settings_from_env` in `backend/src/policy_atlas/api/settings.py`.
+- **Event streams.** The web app gets live updates over two event streams (Server-Sent Events,
+  SSE: one long HTTP response the server keeps writing to): one for each task
+  (`GET /api/v1/tasks/{task_id}/events`) and one for each user, with the status of the runs of
+  every task they own (`GET /api/v1/me/events`). `EVENTS_NOTIFY=1` makes each new event also
+  send a Postgres notice (`NOTIFY`); a stream then reads the database when a notice arrives, and
+  at least every `STREAM_SLOW_SECONDS` (60). Off (the default, and in both cloud environments,
+  `events_notify` in `infra/pa_config.json`), a stream reads the database every
+  `SSE_POLL_INTERVAL_SECONDS` (0.4).
 - **Model route.** `POLICY_ATLAS_MODEL_ROUTE` picks the route; unset means `openai-direct`. The
   deployed environments use `bedrock` (`infra/pa_config.json`). Each route names its key:
   `OPENAI_API_KEY` for `openai-direct`, `AWS_BEARER_TOKEN_BEDROCK` for the Bedrock routes. Models,
@@ -88,7 +121,12 @@ groups:
 - **Evaluation only.** `SEMANTIC_SCHOLAR_API_KEY` (free) and `CONSENSUS_API_KEY` (paid per call).
   Only `scripts/evals/search/` reads them, never the product.
 - **Tracing.** `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST` (all three)
-  send traces to Langfuse.
+  send traces to Langfuse. Separately, `OTEL_EXPORTER_OTLP_ENDPOINT` turns on OpenTelemetry
+  traces (an open standard for timed records of work): one trace for each run, with a span (one
+  timed box) for each step and each model call, and one trace for each API request. Unset, as it
+  is locally, nothing is recorded. In the cloud the deploy sets it, and a CloudWatch agent beside
+  each container sends the spans to CloudWatch. `TRACE_MODEL_IO=1` also puts the prompt and the
+  answer on each model-call span. The code is `backend/src/policy_atlas/core/otel.py`.
 - **Features.** A feature is a Capability a person may start (Evidence search, Options scoping,
   Theory of change). An operator turns features on or off on the ops pages, for everyone or for
   one person, cohort or organisation. `POLICY_ATLAS_FEATURES_ON` gives the starting defaults
@@ -99,7 +137,11 @@ groups:
 - **Limits.** `RUNS_PER_USER` (default 3) is the number of runs one user can have at the same
   time. `TASK_QUOTA_PER_YEAR` (default 50) is the number of tasks one user can create in 365
   days; administrators are exempt. `make dev` sets the quota to 100000, so the local user is
-  never refused.
+  never refused. The limits that runs share are one variable each, listed with their defaults in
+  `limits_from_env` in `settings.py`: pool widths and waits, the model calls in flight for each
+  model tier across the deployment (`MODEL_CALLS_*`, no limit when unset), and a daily token
+  guard (`TOKEN_DAY_CAP`, none when unset) above whose share (`TOKEN_DAY_SHARE`, 0.85) new runs
+  wait.
 - **Uploads.** Uploaded files go to `POLICY_ATLAS_UPLOAD_BUCKET` in the cloud, or to
   `POLICY_ATLAS_UPLOAD_DIR` locally (default `backend/.uploads`, gitignored).
 - **Ingest.** `POLICY_ATLAS_INGEST_MODE` is `in_process` (the default) or `queued`. `queued` also
@@ -137,11 +179,17 @@ Where the variables are read:
   - the model provider of the selected route (OpenAI or Amazon Bedrock). Uploaded files are sent
     to it for reading;
   - the search services (OpenAlex and Overton) when their keys are set;
-  - document hosts, to fetch full text (Europe PMC at `www.ebi.ac.uk` receives only a PubMed
-    Central id);
+  - document hosts, to fetch full text, including the open copies of a work that OpenAlex lists
+    (Europe PMC at `www.ebi.ac.uk` receives only a PubMed Central id);
   - Langfuse, when its keys are set;
+  - Amazon CloudWatch, through the agent beside each container, when
+    `OTEL_EXPORTER_OTLP_ENDPOINT` is set: the OpenTelemetry spans, with the prompt and the answer
+    of each model call when `TRACE_MODEL_IO=1`;
   - Amazon SES, from the ops server only, when `email.announcements` is on: each recipient's
     address and the operator's message.
+- Each search request writes a log line (`search.http_request`: host, status, time) and each
+  refusal by a document host writes one (`fetch_live.refused`: status, host, header names). Neither
+  holds query text, a header value or a key.
 - A slice that adds runtime egress needs approval (the hard gates in the `task-cycle` skill).
 - The tests make no network calls. `pytest-socket` blocks every socket except loopback.
 - Agent and developer network use is not gated: package installs, image pulls, documentation
@@ -162,13 +210,27 @@ Where the variables are read:
   `cd frontend && VITE_MOCK=1 pnpm exec vite --config vite.ops.config.ts --port 5288 --strictPort`,
   then open `http://localhost:5288/announcements`.
 
+## Load tests
+
+`scripts/load/` holds the load-test kit: a stub profile and the scripts that make test documents
+and test users, seed a database, run the load, and remove the copy. They run against a temporary
+copy of the cloud stack whose resource names carry a prefix, never against staging or
+production; every script that writes or deletes refuses a name without the prefix. There is no
+make target. `scripts/load/README.md` gives the steps and the commands.
+
 ## CI parity
 
 CI ([.github/workflows/verify.yml](../../.github/workflows/verify.yml)) runs the same Makefile
 targets as a local run, so the two stay the same. Jobs on every PR and every push to `dev`:
 
-- `verify`: `make setup`, `make frontend-install`, `make verify`. This job is a required check
-  for a merge to `dev`.
+- `backend`, `frontend` and `checks` run the parts of `make verify` side by side: the backend
+  suite, split over four machines (`TEST_PART`; each test runs on exactly one), with type
+  check and lint; the frontend gate; the small checks with the infrastructure
+  tests. On a PR, `backend` or `frontend` is skipped when the change touches nothing that
+  suite reads (`scripts/test_areas.tsv`; a path it does not list runs both). A push to `dev`
+  runs everything.
+- `verify` passes when those jobs passed or were skipped on purpose. This job is a required
+  check for a merge to `dev`.
 - `fe-api-smoke`: `make fe-api-smoke` and `make deploy-build-guard-test`.
 - `mock-journey`: `pnpm e2e`.
 - `audit`: `make audit` (known vulnerabilities in the locked Python packages).
@@ -189,11 +251,25 @@ workflow, not the Makefile.
 - **One test run per test database name.** `make test` drops its base database with
   `dropdb --force` at the start, so a second run on the same Postgres breaks the first. Give the
   second run its own `TEST_DATABASE_URL`, with a name that ends in `_test`.
-- **The backend runs as one worker process.** The start and add reservations are held in the API
-  process ([ADR 0039](../adr/0039-options-scoping-longlist-option-searches-and-option-records.md)).
+- **The test targets read `TEST_DATABASE_URL`, not `DATABASE_URL`.** This holds for `make test`,
+  `make test-fast`, `make verify`, `make verify-fast` and `make -C backend reset-test-db`. With
+  only `DATABASE_URL` set they drop and use the default `policy_atlas_test`. A gate in a worktree
+  therefore names its own test database, for example
+  `COMPOSE_PROJECT_NAME=policy_atlas make verify TEST_DATABASE_URL=postgresql+psycopg://policy_atlas:policy_atlas@localhost:5432/policy_atlas_<name>_test`.
+- **The frontend unit tests fail on a local Node whose built-in web storage is inert.** Tests that
+  store browser settings then fail. Run them with `NODE_OPTIONS=--no-experimental-webstorage`
+  (for example `NODE_OPTIONS=--no-experimental-webstorage make verify`). CI (Node 24) does not
+  need it, and nothing in the repository sets it.
 - **A script that runs the live chain needs an `if __name__ == "__main__":` guard.** The
   full-text parse workers are child processes that import the entry module again. Without the
-  guard, each worker runs the whole live chain again and spends money.
+  guard, each worker runs the whole live chain again and spends money. A script that starts the
+  app needs the guard too: without it each parse worker boots a second app.
+- **A laptop that sleeps breaks long live runs.** Model calls fail and an option walk can pass its
+  time limit. `caffeinate` tied to a server process did not keep the laptop awake. Timings,
+  retries and load results from a laptop do not show how staging behaves; label them as laptop
+  figures.
+- **Restore database copies one at a time.** Several `pg_restore -j` jobs side by side restarted
+  the shared Postgres server and broke every run on it.
 - **Git worktrees do not find the shared dev Postgres.** `docker compose` takes its project name
   from the directory. In a worktree, set `COMPOSE_PROJECT_NAME=policy_atlas` (for example
   `COMPOSE_PROJECT_NAME=policy_atlas make verify`).

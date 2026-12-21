@@ -17,8 +17,7 @@ import type { TocGraph } from "./types";
 
 /*
  * The theory of change's report while it is written, the swap to the
- * committed report, and the report written before the reader's changes
- * (task 054's 058 alignment: A13, A17, A22).
+ * committed report, and the report written before the reader's changes.
  */
 
 /** What the mocked reads return, kept outside React and read through
@@ -70,7 +69,7 @@ function skeleton(overrides: Record<number, Partial<LiveSection>> = {}): Record<
   return Object.fromEntries(titles.map((title, index) => [index, part(index, title, overrides[index])]));
 }
 
-function stream(liveSections: Record<number, LiveSection>, status: "running" | "succeeded" = "running", stages: StageEntry[] = []): RunStreamState {
+function stream(liveSections: Record<number, LiveSection>, status: "queued" | "running" | "succeeded" = "running", stages: StageEntry[] = []): RunStreamState {
   return {
     ...createInitialRunStreamState(),
     connectionStatus: "connected",
@@ -137,7 +136,7 @@ describe("the report's parts", () => {
     expect(tocParts(noVerdict).get("question")?.index).toBe(2);
   });
 
-  it("turns the writer's numbers into pending chips on the word before them (S5)", () => {
+  it("turns the writer's numbers into pending chips on the word before them", () => {
     const names = new Map([["3", "Lee 2023"]]);
     const marked = pendingCitations("Exposure fell [3]. Spend moved [3, 5].", names);
     expect(marked.text).toBe("Exposure fell. Spend moved.");
@@ -148,7 +147,7 @@ describe("the report's parts", () => {
   });
 });
 
-describe("the live report (A13)", () => {
+describe("the live report", () => {
   it("fills each part in its page place, with placeholder lines until its words arrive and [·] chips", () => {
     live(
       stream(
@@ -214,6 +213,19 @@ describe("the live report (A13)", () => {
     expect(within(document.getElementById("toc-tests") as HTMLElement).getByTestId("placeholder-lines")).toBeInTheDocument();
   });
 
+  it("keeps the parts written so far when the run waits to start again", () => {
+    const written = skeleton({ 4: { state: "filled", prose: "Chile restricted adverts [1].", sources } });
+    live(stream(written, "running"));
+    const { unmount } = render(page(graph({ report: null })));
+    const running = screen.getByLabelText("Detailed information").textContent;
+    unmount();
+    live(stream(written, "queued"));
+    render(page(graph({ report: null })));
+    const info = screen.getByLabelText("Detailed information");
+    expect(info.textContent).toBe(running);
+    expect(within(info).getByText(/Chile restricted adverts/)).toBeInTheDocument();
+  });
+
   it("marks the part being written with ◆ Writing", () => {
     const first = stream(skeleton({ 6: { state: "writing", draft: "Brands" } }));
     live(first);
@@ -258,12 +270,21 @@ describe("a report written before the reader's changes", () => {
     const fixture = graph({ check_status: "checking", can_edit: true });
     const report = fixture.report as NonNullable<TocGraph["report"]>;
     const steps: StageEntry[] = [{ stage: "toc_summarise", label: "Titles", status: "completed", startedAt: T0 }];
-    // Even a stray skeleton never takes the page from a report (S7b).
+    // Even a stray skeleton never takes the page from a report.
     live(stream(skeleton({ 4: { state: "writing", draft: "New words" } }), "running", steps));
     render(page({ ...fixture, report: { ...report, stale: true } }));
     expect(screen.getByRole("status")).toHaveTextContent("Updating the report");
     expect(screen.queryByText(/New words/)).toBeNull();
     expect(screen.queryByTestId("placeholder-lines")).toBeNull();
+  });
+
+  it("still shows the update under way when its run waits to start again", () => {
+    const fixture = graph({ check_status: "checking", can_edit: true });
+    const report = fixture.report as NonNullable<TocGraph["report"]>;
+    const steps: StageEntry[] = [{ stage: "toc_summarise", label: "Titles", status: "completed", startedAt: T0 }];
+    live(stream({}, "queued", steps));
+    render(page({ ...fixture, report: { ...report, stale: true } }));
+    expect(screen.getByRole("status")).toHaveTextContent("Updating the report");
   });
 
   it("offers no update to a reader who cannot edit", () => {

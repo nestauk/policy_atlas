@@ -22,7 +22,7 @@ what every phase respects: the tier, the conversation map, the hard gates, the e
 | Build | [`task-cycle-build`](../task-cycle-build/SKILL.md) | 5–6: implement · simplify · verify | B |
 | Review | [`task-cycle-review`](../task-cycle-review/SKILL.md) | 7–10: review stack · PR · merge · close-out | C |
 
-Boundaries: [AGENTS.md](../../../AGENTS.md). Rationale:
+Boundaries: [CLAUDE.md](../../../CLAUDE.md). Rationale:
 [advanced-agentic-engineering-manual.md](../../../docs/agentic-ops/references/advanced-agentic-engineering-manual.md).
 Recurring lessons: [failure-log.md](../../../docs/agentic-ops/failure-log.md); when in
 doubt, the failure log wins over convenience.
@@ -62,15 +62,15 @@ State lives in **files, not chat history**. **One phase = one conversation = (at
   detail. **Review requires a fresh conversation**, not only fresh lanes: the
   *adjudicator* must not be the chat that wrote the code.
 - **Within a long phase: `/compact`.** Verify stays with implement.
-- A build conversation runs `make verify` first: never build on a red base.
+- A build conversation confirms a green base first: never build on a red base.
 
 ## Commits
 
 Each phase boundary and each plan sub-phase ends with a commit on `task/NNN-slug`: never on
-the default branch, never on a red check. The check is **tiered**: `make verify-fast` for
-intermediate build commits; `make frontend-verify-fast` with it for frontend polish
-commits; full `make verify` at the build-open baseline, at any phase that touches schema
-or ingest code, and at the step-6 exit (rule: task-cycle-build § Step 5). **commit ≠
+the default branch, never on a red check. The check is **tiered**: an intermediate commit gates what
+it changed (`make test-changed`, `make frontend-verify-fast`, the infra tests); full
+`make verify` runs at each join of parallel lanes and at the step-6 exit, one full suite
+at a time on a machine (rule: task-cycle-build § Step 5). **commit ≠
 push**: pushing and merging stay human. The agent opens the PR on the human's go (step 8);
 the human reviews and merges (step 9).
 

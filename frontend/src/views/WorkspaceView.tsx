@@ -7,7 +7,6 @@ import { LIFECYCLE_LABELS } from "../lib/vocabulary";
 import { useRunStream } from "../store";
 import { usePlanEdits } from "../store/planEdits";
 import { cn } from "../ui/brand/cn";
-import { NotFoundView } from "../ui/feedback/NotFoundView";
 import { AppFooter } from "./AppFooter";
 import { usePlanPanel } from "./planPanel";
 import { isScoping } from "./scopingActivity";
@@ -18,6 +17,8 @@ import { ConversationSidebar } from "./workspace/chat/ConversationSidebar";
 import { DRAFT_CHAT_ID, isTaskAgentConversation, taskAgentConversationId, useActiveConversation } from "./workspace/chat/conversationState";
 import { PlanDocument } from "./workspace/PlanDocument";
 import { TaskAgentPane } from "./workspace/TaskAgentPane";
+import { runInProgress } from "../ui/brand/taskStatus";
+import { TrackEvent } from "./feedback/TrackEvent";
 
 /**
  * The Agent tab: the Task's conversations in a sidebar, the selected one in
@@ -71,7 +72,7 @@ export function WorkspaceView() {
   const openChatTitle = rows.find((row) => row.id === chatId)?.title ?? "";
   useDocumentTitle(task.data?.name, openChatTitle !== "" && chatId !== null && chatId !== DRAFT_CHAT_ID ? openChatTitle : LIFECYCLE_LABELS.agent);
 
-  const runActive = stream.run?.status === "running" || stream.run?.status === "paused";
+  const runActive = runInProgress(stream.run?.status);
   // The Plan route (this
   // view) hosts every owner-only mutation surface and is never gated by
   // `LifecycleRoute` (it's open at every run state), so `is_owner` is the
@@ -112,19 +113,13 @@ export function WorkspaceView() {
     />
   );
 
-  // useTask now throws a plain Error carrying
-  // `status`, not the API's `{error:{code}}` envelope — read the status
-  // directly rather than a `code` field that no longer exists.
-  const taskErrorStatus = (task.error as { status?: number } | null)?.status;
-  if (task.isError && taskErrorStatus === 404) {
-    return <NotFoundView />;
-  }
-
   // The rail belongs to the plan; a chat in the main column never carries it.
   const railOpen = chatId === null && planOpen;
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-paper">
+      {/* In-app feedback analytics: `planner_opened` (the Agent tab is the planner). */}
+      <TrackEvent event="planner_opened" taskId={taskId} />
       {/* Sidebar and conversation share the row; the site footer runs under
           both, so neither column ever appears to overhang it. */}
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">

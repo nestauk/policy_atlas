@@ -88,7 +88,7 @@ def test_cache_write_and_reasoning_buckets() -> None:
     assert cpr.bucket_cost("gpt-6.1-terra", only_reasoning) == pytest.approx(5.00)
     assert cpr.bucket_cost("gpt-6-luna", only_write) == pytest.approx(0.125)
     assert cpr.bucket_cost("mystery-model-1", only_write) is None
-    assert cpr.normalise_model("global.openai.gpt-6.1-sol") == "gpt-6.1-sol"
+    assert cpr.normalise_model("global.openai.gpt-6.2-sol") == "gpt-6.2-sol"
     buckets = cpr.usage_buckets(
         "gpt-6.1-terra",
         {
@@ -164,3 +164,31 @@ def test_text_output_and_saved_fixture_are_public_safe(
     for data in committed.values():
         assert all(set(t) == set(cpr.TRACE_FIELDS) for t in data["traces"])
         assert all(set(o) == set(cpr.OBSERVATION_FIELDS) for o in data["observations"])
+
+
+def test_a_run_traced_as_one_tree_groups_its_calls_by_their_component_span() -> None:
+    rows = [
+        {"id": "run", "name": "run:evidence_search", "type": "SPAN"},
+        {"id": "s1", "name": "component:screen_full", "type": "SPAN", "parentObservationId": "run"},
+        {"id": "g1", "name": "screen:full", "type": "GENERATION", "parentObservationId": "s1",
+         "model": "gpt-6-luna", "usageDetails": {"input": 1_000_000}},
+        {"id": "t1", "name": "tool:search", "type": "SPAN", "parentObservationId": "s1"},
+        {"id": "g2", "name": "synthesise:intro", "type": "GENERATION",
+         "parentObservationId": "t1", "model": "gpt-6-luna", "usageDetails": {"output": 1}},
+    ]
+    staged = {row["id"]: row["stage"] for row in cpr.with_stage(rows)}
+    assert staged == {"run": None, "s1": None, "g1": "screen_full", "t1": "screen_full",
+                      "g2": "screen_full"}
+
+    observations = [
+        {**row, "traceId": "trace-run"}
+        for row in cpr.with_stage(rows)
+        if row["type"] == "GENERATION"
+    ]
+    report = cpr.session_report(
+        "s", {"traces": [{"id": "trace-run", "name": "run:evidence_search"}],
+              "observations": observations},
+    )
+    assert [row["stage"] for row in report["by_stage"]] == ["screen_full"]
+    assert report["run_total_usd"] == report["session_total_usd"] > 0
+    assert report["run_type"] == "ES standard"

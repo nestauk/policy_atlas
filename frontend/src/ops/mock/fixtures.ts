@@ -4,6 +4,7 @@ import {
   type Cohort,
   type FeatureKey,
   type InviteLink,
+  type SelfSignup,
   type Organisation,
   type Person,
   type Requests,
@@ -153,6 +154,29 @@ const DAY = 24 * 60 * MINUTE;
 const dhsc = { org_id: DHSC, name: "DHSC" };
 
 /** One link in each state; the first is the design's example, "DHSC pilot". */
+/** The Self-signup page: the sweep is on; one Westbury domain is off with requests waiting. */
+export function selfSignupFixtures(): SelfSignup {
+  return {
+    enabled: true,
+    max_per_hour: 100,
+    domains: [
+      { domain: "nesta.org.uk", organisation: { org_id: NESTA, name: "Nesta" }, enabled: true, waiting: 1 },
+      {
+        domain: "westbury.example",
+        organisation: { org_id: EMPTY_ORG, name: "Westbury Council" },
+        enabled: false,
+        waiting: 2,
+      },
+      {
+        domain: "westbury.gov.uk",
+        organisation: { org_id: EMPTY_ORG, name: "Westbury Council" },
+        enabled: true,
+        waiting: 0,
+      },
+    ],
+  };
+}
+
 export function inviteLinkFixtures(): InviteLink[] {
   const link = (
     id: string,

@@ -35,11 +35,17 @@ import {
   type OutlineSection,
 } from "../ArtefactOutline";
 import { downloadFilename, sectionNavLabel, triggerTextDownload } from "../artefactPresentation";
-import { AnnotatedProse, ClaimPanel, orderSections, ReferencesSection, SourceDossier } from "../ArtefactView";
+import { AnnotatedProse, ClaimPanel, orderSections, ReferencesSection, sectionCopyText, SourceDossier } from "../ArtefactView";
+import { OutputRating } from "../feedback/OutputRating";
 import { DownloadMenu } from "../DownloadMenu";
+import { OutputQuestion } from "../feedback/OutputQuestion";
+import { ReferencesMissingPaper } from "../feedback/MissingPaper";
+import { SCOPING_QUESTIONS } from "../feedback/questions";
 import { LIFECYCLE_PAGE_CLASS } from "../listPageChrome";
+import { usePublicView } from "../publicView";
 import { REPORT_TITLE_CLASS, ReportPage } from "../reportPage";
 import { isRunActive } from "../scopingActivity";
+import { resultHref } from "../workspace/runProgress";
 import { comparisonName, comparisonRows, reportMarkdown, sectionKey } from "./assessmentPresentation";
 import { cardPath } from "./assessmentParts";
 import { CARD_FROM_REPORT } from "./OptionCard";
@@ -75,16 +81,22 @@ function ComparisonTable({ taskId, report }: { taskId: string; report: ScopingRe
       <tbody className="divide-y divide-line border-b border-line max-md:block max-md:border-t">
         {comparisonRows(report).map((row, index) => {
           const name = scrub(comparisonName(row));
+          // Current policy opens the baseline; an option its own assessment.
+          const target = row.current_policy
+            ? { to: resultHref(taskId, "baseline"), state: undefined, words: READ_BASELINE }
+            : row.option_id != null
+              ? { to: cardPath(taskId, row.option_id), state: CARD_FROM_REPORT, words: READ_ASSESSMENT }
+              : null;
           return (
             <tr key={row.option_id ?? `row-${index}`} className={cn("break-inside-avoid align-top max-md:block max-md:py-3", row.current_policy && "bg-paper-2")}>
               <th scope="row" className="py-3 pr-3 text-left text-body font-semibold text-navy max-md:block max-md:p-0 max-md:pb-1.5">
-                {row.option_id != null && !row.current_policy ? (
-                  // The name opens the option's assessment; the words under it say
+                {target !== null ? (
+                  // The name opens what the row stands for; the words under it say
                   // so, and stay out of its accessible name and out of print.
-                  <Link to={cardPath(taskId, row.option_id)} state={CARD_FROM_REPORT} className="group block">
+                  <Link to={target.to} state={target.state} className="group block">
                     <span className={SOURCE_TITLE_LINK_CLASS}>{name}</span>
                     <span aria-hidden="true" className={cn(LINK_CLASS, "print-hide mt-0.5 block text-meta group-hover:underline")}>
-                      {READ_ASSESSMENT}
+                      {target.words}
                     </span>
                   </Link>
                 ) : (
@@ -119,6 +131,7 @@ function ComparisonTable({ taskId, report }: { taskId: string; report: ScopingRe
 export function ReportView({ taskId }: { taskId: string }) {
   const read = useTaskReport(taskId);
   const task = useTask(taskId);
+  const isPublicView = usePublicView();
   const longlist = useLonglist(taskId);
   const assess = useStartAssessments(taskId);
   const rewrite = useRewriteReport(taskId);
@@ -207,6 +220,10 @@ export function ReportView({ taskId }: { taskId: string }) {
   const firstFolding = sections.findIndex((section) => section.role !== "key_findings");
   const assessed = comparisonRows(report).filter((row) => row.option_id != null && !row.current_policy);
   const entries = sections.map((section, index) => ({ id: sectionAnchor(section.title, index), title: sectionNavLabel(section, Infinity) }));
+  // The use-intent question opens at the conclusions, as on an Evidence search
+  // report. This report has no such section now, so it is the last section.
+  const conclusionsAt = sections.findIndex((section) => section.role === "conclusions");
+  const useIntentTriggerAt = conclusionsAt === -1 ? sections.length - 1 : conclusionsAt;
 
   return (
     <ReportPage entries={entries}>
@@ -249,6 +266,8 @@ export function ReportView({ taskId }: { taskId: string }) {
                 </div>
               )}
               <SectionDisclosure id={id} section={section as OutlineSection} collapsible={section.role !== "key_findings"} defaultOpen={OPEN_AT_FIRST.has(key ?? "")}>
+                {/* `group`: the section's action row shows on hover or focus of the section. */}
+                <div className="group">
                 {(section.blocks ?? []).map((block) => (
                   <AnnotatedProse key={block.block_id} block={block} onOpenClaim={setClaim} />
                 ))}
@@ -270,13 +289,41 @@ export function ReportView({ taskId }: { taskId: string }) {
                   </ul>
                 )}
                 {key === "comparison" && <ComparisonTable taskId={taskId} report={report} />}
+                <OutputRating
+                  taskId={taskId}
+                  type="section"
+                  id={section.blocks?.[0]?.block_id}
+                  copyText={sectionCopyText(section.blocks ?? [], page?.references ?? [])}
+                  className="mt-2"
+                />
+                </div>
               </SectionDisclosure>
             </Fragment>
           );
         })}
 
-        {(page?.references ?? []).length > 0 && <ReferencesSection references={page?.references ?? []} onOpenReference={setSource} />}
+        {(page?.references ?? []).length > 0 && (
+          <ReferencesSection
+            references={page?.references ?? []}
+            onOpenReference={setSource}
+            // In-app feedback, element B: under the open reference list.
+            foot={<ReferencesMissingPaper taskId={taskId} artefactId={page?.artefact_id} />}
+          />
+        )}
       </FullReportExpandProvider>
+
+      {/* In-app feedback, element C. The answer is about this report's
+          artefact, so a rewritten report is asked about again. While a
+          follow-up is due, the same trigger asks it. The component checks
+          the flags. */}
+      {!isPublicView && page != null && sections.length > 0 && (
+        <OutputQuestion
+          taskId={taskId}
+          artefactId={page.artefact_id}
+          questions={SCOPING_QUESTIONS}
+          triggerId={sectionAnchor(sections[useIntentTriggerAt].title, useIntentTriggerAt)}
+        />
+      )}
 
       <ClaimPanel
         taskId={taskId}

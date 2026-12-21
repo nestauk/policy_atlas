@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 
 from policy_atlas.core.model_routes import route
 from policy_atlas.evidence_search.extract.icf_records import (
@@ -39,7 +39,7 @@ ICF_PROMPT_VERSION = "extract_icf_v2"
 ICF_EXTRACTION_MODEL = route().model_for("extract_icf_findings")
 ICF_EXTRACTION_EFFORT = route().effort_for("extract_icf_findings")
 # Reasoning + output together (the IOF 32K lesson: gpt-5.4-mini is a reasoning
-# model and max_completion_tokens covers both). A fingerprint component.
+# model and max_output_tokens covers both). A fingerprint component.
 ICF_EXTRACT_MAX_OUTPUT_TOKENS = 32_768
 
 # --- The few-shot example (compact, in-schema, pre-flight validated) ---
@@ -298,7 +298,7 @@ segment_id:
 
 def build_icf_extract_messages(
     payload: ExtractionWindowPayload,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the two-message prompt for one ICF extraction window.
 
     Every call carries the document's envelope as one fenced JSON data object
@@ -311,7 +311,7 @@ def build_icf_extract_messages(
         payload: The window's basis segments plus envelope context.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": ICF_EXTRACT_SYSTEM_PROMPT},
@@ -332,7 +332,7 @@ def _preflight_validate_example() -> None:
         RuntimeError: If any example anchor quote is not verbatim (after qv_v1
             normalisation) in the example segment text.
     """
-    from policy_atlas.evidence_search.extract.quote_verify import QuoteMatcher, build_basis
+    from policy_atlas.core.quote_match import QuoteMatcher, build_basis
 
     matcher = QuoteMatcher(
         build_basis([(ICF_EXAMPLE_SEGMENT_ID, ICF_EXAMPLE_SEGMENT_TEXT)])

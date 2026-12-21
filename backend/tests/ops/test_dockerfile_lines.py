@@ -44,6 +44,12 @@ def test_dockerfile_cmd_has_keepalive_proxy_and_server_header_flags() -> None:
     assert '"--no-server-header"' in cmd
 
 
+def test_dockerfile_cmd_stops_waiting_for_requests_inside_the_stop_time() -> None:
+    # The container is killed 120 s after the stop signal; the shutdown code needs the rest.
+    cmd = next(line for line in _lines() if line.startswith("CMD"))
+    assert '"--timeout-graceful-shutdown", "100"' in cmd
+
+
 def test_dockerfile_copies_the_optional_ops_bundle_into_the_runtime_image() -> None:
     dockerfile = _DOCKERFILE.read_text(encoding="utf-8")
     assert "RUN mkdir -p /app/ops-ui" in dockerfile

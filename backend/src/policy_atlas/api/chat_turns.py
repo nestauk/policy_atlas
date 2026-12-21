@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import structlog
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, update
 from sqlalchemy.engine import Connection, Engine, RowMapping
 
 from policy_atlas.api.answer_core import (
@@ -20,6 +20,7 @@ from policy_atlas.api.answer_core import (
 from policy_atlas.api.app import ApiCapacity, ApiConflict
 from policy_atlas.api.chat_scope import resolve_terminal_run_components
 from policy_atlas.api.routers.access import own_chat_leg
+from policy_atlas.core import advisory_locks, run_status
 from policy_atlas.core.embeddings import EmbeddingBackend
 from policy_atlas.core.schema import capability_run, chat_turn, conversation, task
 from policy_atlas.runtime.chat_backend import ChatBackend
@@ -31,6 +32,11 @@ _PENDING_TTL = timedelta(minutes=10)
 #: How many pending chat turns one *acting user* may hold at once, across
 #: every conversation they created.
 _USER_PENDING_CAP = 2
+#: How many pending chat turns one task may hold at once, whoever started
+#: them: two people each at their own cap fill it, so one person at their cap
+#: never shuts another out, and a large organisation cannot pile turns onto
+#: one task.
+_TASK_PENDING_CAP = 4
 _TURN_LOCKS_MAX = 256
 _turn_locks_guard = threading.Lock()
 _turn_locks: dict[uuid.UUID, threading.Lock] = {}
@@ -145,12 +151,9 @@ def _phase_one_turn(
     Three findings moved it:
 
     - *What the task lock was thought to protect, it did not.* The chat
-      turn's ``run_active`` fence reads ``capability_run`` under the lock, but
-      ``runs.create_run`` **commits and releases** its own task lock before
-      its executor thread inserts the ``running`` row (``runs.py``, the
-      ``_await_new_run`` poll). The run row therefore appears outside any
-      lock this function could hold, so the fence was already a best-effort
-      read and stays exactly as good as it was.
+      turn's ``run_active`` fence reads ``capability_run`` under the lock, and
+      a start stores its ``queued`` row under the task row's lock, which this
+      function does not hold, so the fence is a best-effort read.
     - *What it actually protected is the reservation itself* — the
       per-conversation "one pending turn" check, the ``client_turn_id``
       idempotency branch, the ``max(turn_index)`` read and the title write.
@@ -176,6 +179,10 @@ def _phase_one_turn(
     immediately before the count and released by the commit — the conversation
     lock still serializing the turn indices, the title write and the
     idempotency branch within one chat.
+
+    **A third lock bounds the task.** ``_TASK_PENDING_CAP`` counts every
+    live pending turn on the task, whoever started it, under an advisory lock
+    keyed to the task and taken after the user's lock.
 
     Authorization is layered, not duplicated: the **router** resolves the
     caller's tenancy grade on the task (``chat_mutable_task`` — owner or
@@ -222,9 +229,7 @@ def _phase_one_turn(
     # so two concurrent reservations by one user could otherwise deadlock on
     # chat_turn rows swept in opposite orders. Full rationale at the cap
     # check below.
-    conn.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext(:user_id))"), {"user_id": user_id}
-    )
+    advisory_locks.take(conn, advisory_locks.chat_user(user_id))
     _expire_stale_pending_turns(conn, user_id=user_id)
     existing = (
         conn.execute(
@@ -244,7 +249,7 @@ def _phase_one_turn(
     active_run = conn.execute(
         select(capability_run.c.capability_run_id)
         .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.status.in_(("running", "paused")))
+        .where(capability_run.c.status.in_(run_status.ACTIVE))
         .limit(1)
     ).scalar_one_or_none()
     if active_run is not None:
@@ -252,7 +257,7 @@ def _phase_one_turn(
     completed_run = conn.execute(
         select(capability_run.c.capability_run_id)
         .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.status.in_(("succeeded", "degraded")))
+        .where(capability_run.c.status.in_(run_status.WITH_RESULT))
         .limit(1)
     ).scalar_one_or_none()
     if completed_run is None:
@@ -311,11 +316,8 @@ def _phase_one_turn(
     # in the same edit as the sweeper above — re-keying either alone is
     # the defect the contract names. Scope is deliberately unchanged: still
     # one bound over *all* of the counted subject's pending turns, across
-    # every task, not a per-task or per-conversation allowance.
-    # Named consequence, accepted by the contract: this removes the only
-    # per-task chat-spend bound, so an organisation of N members can drive
-    # 2N concurrent turns against one owner's task. Org-level capacity
-    # policy is Out of this slice.
+    # every task, not a per-task or per-conversation allowance. The task's
+    # own bound follows it (``_TASK_PENDING_CAP``).
     # The conversation-row lock cannot serialize a per-user count across
     # conversations: two POSTs from one person to two different chats lock two
     # different rows, so both read a count below the cap and both insert. The
@@ -337,6 +339,24 @@ def _phase_one_turn(
     ).scalar_one()
     if int(user_pending) >= _USER_PENDING_CAP:
         raise ApiCapacity("chat_capacity", "too many chat turns are in progress")
+    # The task's own bound, serialized the same way under a second advisory
+    # lock keyed to the task: two members reserving on one task at once lock
+    # two different users, so without it both would count below this cap. It
+    # is always taken after the user's lock, so the order is the same for
+    # every reservation. A pending turn older than its time to live counts
+    # for nobody: only its own author's next reservation sweeps it.
+    advisory_locks.take(conn, advisory_locks.chat_task(task_id))
+    task_pending = conn.execute(
+        select(func.count())
+        .select_from(
+            chat_turn.join(conversation, chat_turn.c.conversation_id == conversation.c.id)
+        )
+        .where(conversation.c.task_id == task_id)
+        .where(chat_turn.c.status == "pending")
+        .where(chat_turn.c.created_at >= _now() - _PENDING_TTL)
+    ).scalar_one()
+    if int(task_pending) >= _TASK_PENDING_CAP:
+        raise ApiCapacity("chat_capacity", "too many chat turns are in progress on this task")
 
     if chat["title"] == "New chat":
         conn.execute(

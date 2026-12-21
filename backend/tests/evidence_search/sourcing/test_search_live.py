@@ -7,14 +7,21 @@ Every test injects a fetch callable — zero real sockets, no sleeps (``_sleep``
 monkeypatched to a recorder), no RNG.
 """
 
+import gc
+import itertools
 import json
+import random
+import threading
+import tracemalloc
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+from structlog.testing import capture_logs
 
+from policy_atlas.core import tracing
 from policy_atlas.evidence_search.sourcing import search_live
 from policy_atlas.evidence_search.sourcing.acquire import (
     _OPENALEX_RETAIN_KEYS,
@@ -26,8 +33,6 @@ from policy_atlas.evidence_search.sourcing.search_live import (
     OA_SELECT,
     OPENALEX_MIN_INTERVAL_S,
     OVERTON_MIN_INTERVAL_S,
-    RETRY_BACKOFF_S,
-    RETRY_MAX_ATTEMPTS,
     OpenAlexLiveBackend,
     OvertonLiveBackend,
     SearchTransportError,
@@ -73,6 +78,11 @@ def _status_error(status_code: int, host: str = "api.openalex.org") -> httpx.HTT
     request = httpx.Request("GET", url)
     response = httpx.Response(status_code, request=request)
     return httpx.HTTPStatusError(f"status {status_code}", request=request, response=response)
+
+
+def _connect_error(host: str = "api.openalex.org") -> httpx.ConnectError:
+    request = httpx.Request("GET", f"https://{host}/works?api_key=SECRET123")
+    return httpx.ConnectError("connection refused", request=request)
 
 
 def _timeout_error(host: str = "api.openalex.org") -> httpx.TimeoutException:
@@ -213,8 +223,8 @@ def test_search_cache_error_response_not_cached(monkeypatch: pytest.MonkeyPatch)
         del url, params
         calls["n"] += 1
         # Fail every attempt of the first search, so it exhausts its retries.
-        if calls["n"] <= RETRY_MAX_ATTEMPTS:
-            raise _status_error(429)
+        if calls["n"] <= tracing.MODEL_CALL_ATTEMPTS:
+            raise _status_error(500)
         return {"results": []}
 
     backend = OpenAlexLiveBackend("KEY", fetch=fetch)
@@ -222,7 +232,7 @@ def test_search_cache_error_response_not_cached(monkeypatch: pytest.MonkeyPatch)
         backend.search("policy", max_results=1)
 
     assert backend.search("policy", max_results=1) == []
-    assert calls["n"] == RETRY_MAX_ATTEMPTS + 1
+    assert calls["n"] == tracing.MODEL_CALL_ATTEMPTS + 1
 
 
 def test_search_cache_malformed_payload_not_cached() -> None:
@@ -281,6 +291,110 @@ def test_search_cache_covers_validated_next_page_url(
     assert first == second
     assert len(calls) == 2
     assert len(sleeps) == 1
+
+
+def _real_shaped_page(page_id: int) -> dict[str, Any]:
+    """One 50-result OpenAlex page built from the sanitised provider records."""
+    path = Path(__file__).parents[2] / "data" / "provider_records" / "openalex_works.json"
+    records = json.loads(path.read_text())["records"]
+    results = [
+        {**records[i % len(records)], "id": f"https://openalex.org/W{page_id}{i}"}
+        for i in range(50)
+    ]
+    return {"meta": {"count": 50}, "results": results}
+
+
+@pytest.mark.slow
+def test_search_cache_stays_within_its_byte_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    bound = 4 * 1024 * 1024
+    monkeypatch.setattr(search_live, "_SEARCH_CACHE_MAX_BYTES", bound)
+    pages = [_real_shaped_page(n) for n in range(20)]
+    gc.collect()
+    tracemalloc.start()
+    try:
+        for n, page in enumerate(pages):
+            key = ("https", "api.openalex.org", "/works", (("q", str(n)),))
+            search_live._search_cache_set(key, page, ttl_s=3600.0)
+        held, _ = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    accounted = sum(len(blob) for _, blob in search_live._SEARCH_CACHE.values())
+    assert 0 < accounted <= bound
+    # The stored form plus the dict and key overheads, not 20 parsed pages (about 50 MB).
+    assert held <= bound * 1.25
+
+
+def test_search_cache_drops_an_expired_entry_on_a_later_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = {"value": 0.0}
+    monkeypatch.setattr(search_live, "_monotonic", lambda: now["value"])
+
+    def fetch(url: str, params: dict[str, str]) -> Any:
+        del url, params
+        return {"results": [_oa_stub_record()]}
+
+    backend = OpenAlexLiveBackend("KEY", fetch=fetch)
+    backend.search("old query", max_results=1)
+    now["value"] = 3601.0
+    backend.search("new query", max_results=1)
+
+    assert len(search_live._SEARCH_CACHE) == 1
+    [(_, _, _, params)] = search_live._SEARCH_CACHE.keys()
+    assert "new query" in dict(params)["filter"]
+
+
+def test_search_cache_hit_is_unchanged_by_caller_edits() -> None:
+    calls = {"n": 0}
+
+    def fetch(url: str, params: dict[str, str]) -> Any:
+        del url, params
+        calls["n"] += 1
+        return {"results": [_oa_stub_record()]}
+
+    backend = OpenAlexLiveBackend("KEY", fetch=fetch)
+    first = backend.search("policy", max_results=1)
+    first[0]["display_name"] = "edited after the fetch"
+    second = backend.search("policy", max_results=1)
+    second[0]["display_name"] = "edited after a hit"
+    third = backend.search("policy", max_results=1)
+
+    assert third == [_oa_stub_record()]
+    assert calls["n"] == 1
+
+
+def test_search_cache_concurrent_readers_and_writers_do_not_raise(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(search_live, "_SEARCH_CACHE_MAX_BYTES", 2_000)
+    ticks = itertools.count()
+    # Each clock read moves time on, so entries expire and get evicted while threads race.
+    monkeypatch.setattr(search_live, "_monotonic", lambda: float(next(ticks)))
+    threads = 8
+    barrier = threading.Barrier(threads)
+    errors: list[BaseException] = []
+
+    def worker(n: int) -> None:
+        barrier.wait()
+        try:
+            for i in range(300):
+                key = ("https", "api.openalex.org", "/works", (("q", str((n + i) % 7)),))
+                payload = {"results": [{"i": i, "pad": "x" * 200}]}
+                search_live._search_cache_set(key, payload, ttl_s=50.0)
+                hit = search_live._search_cache_get(key, ttl_s=50.0)
+                assert hit is None or isinstance(hit["results"], list)
+        except BaseException as exc:
+            errors.append(exc)
+
+    pool = [threading.Thread(target=worker, args=(n,)) for n in range(threads)]
+    for thread in pool:
+        thread.start()
+    for thread in pool:
+        thread.join()
+
+    assert errors == []
+    assert sum(len(blob) for _, blob in search_live._SEARCH_CACHE.values()) <= 2_000
 
 
 def test_search_cache_key_excludes_credentials_and_sorts_params() -> None:
@@ -432,57 +546,29 @@ def test_default_client_carries_pinned_timeout(
     backend._client.close()
 
 
-# --- Retry: retryable statuses + timeout ---
+# --- Retry: the one retry rule (core/tracing.py) ---
+
+_TRANSIENT = [
+    lambda: _status_error(500),
+    lambda: _status_error(502),
+    lambda: _status_error(503),
+    lambda: _status_error(504),
+    _timeout_error,
+    _connect_error,
+]
+_TRANSIENT_IDS = ["500", "502", "503", "504", "timeout", "connection"]
 
 
-@pytest.mark.parametrize(
-    "make_exc",
-    [
-        lambda: _status_error(429),
-        lambda: _status_error(500),
-        lambda: _status_error(502),
-        lambda: _status_error(503),
-        lambda: _status_error(504),
-        lambda: _timeout_error(),
-    ],
-)
-def test_retry_once_then_succeed(
+def _ceilings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every random wait takes its ceiling, so the waits can be read exactly."""
+    monkeypatch.setattr(search_live, "_random", lambda: 1.0)
+
+
+@pytest.mark.parametrize("make_exc", _TRANSIENT, ids=_TRANSIENT_IDS)
+def test_a_passing_failure_is_retried_then_succeeds(
     monkeypatch: pytest.MonkeyPatch, make_exc: Callable[[], Exception]
 ) -> None:
-    monkeypatch.setattr(search_live, "RATE_LIMIT_BACKOFF_S", RETRY_BACKOFF_S)  # 429: own test
-    sleeps = _sleep_recorder(monkeypatch)
-    calls = {"n": 0}
-
-    def fetch(url: str, params: dict[str, str]) -> Any:
-        calls["n"] += 1
-        if calls["n"] == 1:
-            raise make_exc()
-        return {"results": [_oa_stub_record()]}
-
-    backend = OpenAlexLiveBackend("KEY", fetch=fetch)
-    records = backend.search("policy", max_results=1)
-
-    assert len(records) == 1
-    assert calls["n"] == 2
-    assert sleeps == [RETRY_BACKOFF_S]
-
-
-@pytest.mark.parametrize(
-    "make_exc",
-    [
-        lambda: _status_error(429),
-        lambda: _status_error(500),
-        lambda: _status_error(502),
-        lambda: _status_error(503),
-        lambda: _status_error(504),
-        lambda: _timeout_error(),
-    ],
-)
-def test_retry_backoff_doubles_then_succeeds(
-    monkeypatch: pytest.MonkeyPatch, make_exc: Callable[[], Exception]
-) -> None:
-    """A burst that outlasts the first wait still succeeds, waiting 1s then 2s."""
-    monkeypatch.setattr(search_live, "RATE_LIMIT_BACKOFF_S", RETRY_BACKOFF_S)  # 429: own test
+    _ceilings(monkeypatch)
     sleeps = _sleep_recorder(monkeypatch)
     calls = {"n": 0}
 
@@ -497,25 +583,14 @@ def test_retry_backoff_doubles_then_succeeds(
 
     assert len(records) == 1
     assert calls["n"] == 3
-    assert sleeps == [RETRY_BACKOFF_S, RETRY_BACKOFF_S * 2]
+    assert sleeps == [tracing.TRANSIENT_WAIT_S, tracing.TRANSIENT_WAIT_S * 2]
 
 
-@pytest.mark.parametrize(
-    "make_exc",
-    [
-        lambda: _status_error(429),
-        lambda: _status_error(500),
-        lambda: _status_error(502),
-        lambda: _status_error(503),
-        lambda: _status_error(504),
-        lambda: _timeout_error(),
-    ],
-)
-def test_retry_exhausted_raises_search_transport_error(
+@pytest.mark.parametrize("make_exc", _TRANSIENT, ids=_TRANSIENT_IDS)
+def test_a_passing_failure_is_sent_three_times_then_raises_redacted(
     monkeypatch: pytest.MonkeyPatch, make_exc: Callable[[], Exception]
 ) -> None:
-    """Four attempts, three doubling waits, then the failure is recorded."""
-    monkeypatch.setattr(search_live, "RATE_LIMIT_BACKOFF_S", RETRY_BACKOFF_S)  # 429: own test
+    _ceilings(monkeypatch)
     sleeps = _sleep_recorder(monkeypatch)
     calls = {"n": 0}
 
@@ -526,13 +601,85 @@ def test_retry_exhausted_raises_search_transport_error(
     backend = OpenAlexLiveBackend("KEY", fetch=fetch)
     with pytest.raises(SearchTransportError) as excinfo:
         backend.search("policy", max_results=1)
-    assert calls["n"] == RETRY_MAX_ATTEMPTS == 4
-    assert sleeps == [RETRY_BACKOFF_S, RETRY_BACKOFF_S * 2, RETRY_BACKOFF_S * 4]
+    assert calls["n"] == tracing.MODEL_CALL_ATTEMPTS == 3
+    assert sleeps == [tracing.TRANSIENT_WAIT_S, tracing.TRANSIENT_WAIT_S * 2]
 
     message = str(excinfo.value)
     assert "api.openalex.org" in message
     assert "SECRET123" not in message
     assert "api_key" not in message
+
+
+@pytest.mark.parametrize("backend_cls", [OpenAlexLiveBackend, OvertonLiveBackend])
+def test_a_throttled_search_keeps_trying_for_90_seconds_then_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    backend_cls: type[OpenAlexLiveBackend] | type[OvertonLiveBackend],
+) -> None:
+    _ceilings(monkeypatch)
+    sleeps = _sleep_recorder(monkeypatch)
+    calls = {"n": 0}
+    host = "api.openalex.org" if backend_cls is OpenAlexLiveBackend else "app.overton.io"
+
+    def fetch(url: str, params: dict[str, str]) -> Any:
+        calls["n"] += 1
+        raise _status_error(429, host)
+
+    with pytest.raises(SearchTransportError) as excinfo:
+        backend_cls("KEY", fetch=fetch).search("policy", max_results=1)
+
+    assert excinfo.value.status_code == 429
+    assert isinstance(excinfo.value.__cause__, tracing.Throttled)
+    # Overton also waits its pacing interval after each 429.
+    if backend_cls is OvertonLiveBackend:
+        sleeps = [wait for wait in sleeps if wait != OVERTON_MIN_INTERVAL_S]
+    # Growing waits (each at its ceiling here), 90 s in all, then the failure.
+    assert sleeps == [2.0, 4.0, 8.0, 16.0, 30.0, 30.0]
+    assert sum(sleeps) == tracing.THROTTLE_BUDGET_S
+    assert calls["n"] == len(sleeps) + 1
+
+
+def test_two_throttled_searches_of_one_provider_wait_different_times_for_90_seconds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Full jitter: each wait is drawn below its ceiling, so two searches do not retry in step."""
+    monkeypatch.setattr(search_live, "_random", random.Random(7).random)
+    sleeps = _sleep_recorder(monkeypatch)
+
+    def fetch(url: str, params: dict[str, str]) -> Any:
+        raise _status_error(429)
+
+    waits: list[list[float]] = []
+    for _search in range(2):
+        start = len(sleeps)
+        with pytest.raises(SearchTransportError):
+            OpenAlexLiveBackend("KEY", fetch=fetch).search("policy", max_results=1)
+        waits.append(sleeps[start:])
+
+    first, second = waits
+    assert first != second
+    # The recorded sleeps hold the pacing gaps too, so each wait is read against the cap only.
+    for each in waits:
+        assert all(0 <= wait <= tracing.THROTTLE_WAIT_CAP_S for wait in each)
+        assert sum(each) >= tracing.THROTTLE_BUDGET_S
+
+
+def test_a_throttled_search_obeys_retry_after_up_to_30_seconds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps = _sleep_recorder(monkeypatch)
+    calls = {"n": 0}
+
+    def fetch(url: str, params: dict[str, str]) -> Any:
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            error = _status_error(429)
+            error.response.headers["Retry-After"] = "7" if calls["n"] == 1 else "120"
+            raise error
+        return {"results": [_oa_stub_record()]}
+
+    OpenAlexLiveBackend("KEY", fetch=fetch).search("policy", max_results=1)
+
+    assert sleeps == [7.0, 30.0]
 
 
 def test_400_status_error_no_retry_immediate_failure(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -945,7 +1092,8 @@ def test_live_search_backends_missing_overton_key(monkeypatch: pytest.MonkeyPatc
 
 
 def test_a_429_waits_longer_than_other_errors(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Too many requests: 5 s, then 10 s (other errors wait 1 s, then 2 s)."""
+    """Too many requests: ceilings of 2 s, then 4 s (other errors 1 s, then 2 s)."""
+    _ceilings(monkeypatch)
     sleeps = _sleep_recorder(monkeypatch)
     monkeypatch.setenv("POLICY_ATLAS_SEARCH_CACHE_TTL_S", "0")
     calls = {"n": 0}
@@ -957,5 +1105,36 @@ def test_a_429_waits_longer_than_other_errors(monkeypatch: pytest.MonkeyPatch) -
         return {"results": [_oa_stub_record()]}
 
     OpenAlexLiveBackend("KEY", fetch=fetch).search("policy", max_results=1)
-    assert sleeps == [search_live.RATE_LIMIT_BACKOFF_S, search_live.RATE_LIMIT_BACKOFF_S * 2]
-    assert search_live.RATE_LIMIT_BACKOFF_S > RETRY_BACKOFF_S
+    assert sleeps == [tracing.THROTTLE_WAIT_S, tracing.THROTTLE_WAIT_S * 2]
+    assert tracing.THROTTLE_WAIT_S > tracing.TRANSIENT_WAIT_S
+
+
+# --- one log line per request ---
+
+
+def test_each_search_request_logs_host_time_status_and_pacing_wait_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _sleep_recorder(monkeypatch)
+    calls = iter([_status_error(503), {"results": [_oa_stub_record()], "meta": {"count": 1}}])
+
+    def fetch(url: str, params: dict[str, str]) -> Any:
+        result = next(calls)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    backend = OpenAlexLiveBackend("SECRET-KEY-123", email="someone@example.org", fetch=fetch)
+    with capture_logs() as logs:
+        backend.search("household energy debt", max_results=1)
+
+    lines = [line for line in logs if line["event"] == "search.http_request"]
+    assert [line["status_code"] for line in lines] == [503, 200]
+    for line in lines:
+        assert set(line) == {"event", "log_level", "host", "ms", "status_code", "pacing_wait_ms"}
+        assert line["host"] == "api.openalex.org"
+        assert line["ms"] >= 0
+        assert line["pacing_wait_ms"] >= 0
+        text = repr(line)
+        for secret in ("household", "SECRET-KEY-123", "someone@example.org", "/works"):
+            assert secret not in text

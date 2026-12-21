@@ -27,7 +27,11 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.identity import owner_display_for
-from policy_atlas.api.stage_vocabulary import STAGE_COUNTS, STAGE_PRESENTATION, stage_for_payload
+from policy_atlas.api.stage_vocabulary import (
+    STAGE_PRESENTATION,
+    displayed_counts,
+    stage_for_payload,
+)
 from policy_atlas.core.schema import app_user, task
 
 #: The subject of Policy Atlas's own acts.
@@ -205,11 +209,7 @@ def _step_counts(payload: Mapping[str, Any]) -> str | None:
         return f"{ingested:,} collected" + (f", {failed:,} failed" if failed else "")
     if stage is None:
         return None
-    parts = [
-        _counted(value, noun)
-        for key, noun in STAGE_COUNTS.get(stage, ())
-        if (value := _int(payload, key)) is not None
-    ]
+    parts = [_counted(value, noun) for value, noun in displayed_counts(stage, payload)]
     return ", ".join(parts) if parts else None
 
 

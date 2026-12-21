@@ -70,6 +70,15 @@ dependencies = [
     # group because the image leaves the `ops` group out (review finding 2); Linux
     # only, the platform the image is built for (it has no macOS build to install).
     "awslambdaric>=3,<4; sys_platform == 'linux'",
+    # PostHog's ASGI middleware requires 7.69.0+; stay on the documented 7.x SDK line.
+    "posthog[otel]>=7.69,<8",
+    "opentelemetry-api",
+    "opentelemetry-exporter-otlp",
+    "opentelemetry-instrumentation-botocore",
+    "opentelemetry-sdk",
+    # AWS's span-metrics processor (core/otel.py): request, error and duration
+    # figures from our own spans, for CloudWatch Omni's service views.
+    "cloudwatch-plugin-otel>=0.1.1,<0.2",
     # Task 075 Labs (owner-approved dependency): the Model Context Protocol SDK for
     # the local-only /mcp endpoint (POLICY_ATLAS_LABS_MCP=1). Exact pin: the
     # prototype was proven on 2.4.0 and the 2.x API is still moving.
@@ -90,6 +99,11 @@ testpaths = ["tests"]
 # tasks 008/009/010. The test DB is postgres on localhost TCP; allow-hosts
 # covers loopback in both address families plus the unix-socket path.
 addopts = "-v --disable-socket --allow-hosts=127.0.0.1,::1,localhost --allow-unix-socket"
+# "slow": a test that takes 1 second or more on CI, or a round trip of an old
+# migration; scripts/mark_slow_tests.py picks them from measured CI times. The fast
+# gates (make test-fast, verify-fast, test-changed) leave these out; the full gate
+# (make test, make verify) runs them.
+markers = ["slow: 1 s or more on CI, or an old migration's round trip; full gate only"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -115,6 +129,8 @@ dev = [
     "pytest-socket>=0.8.0",
     "ipykernel>=7.3.0",
     "pytest-xdist>=3.6",
+    "plotly>=7.2.0",
+    "nbformat>=5.11.1",
 ]
 
 # Task 033 (approved dependency gate, contract rev 3.0 § 10): the operator CLI's

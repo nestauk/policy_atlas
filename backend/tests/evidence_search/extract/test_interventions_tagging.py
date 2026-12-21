@@ -54,6 +54,7 @@ from policy_atlas.evidence_search.extract.iof_records import ExtractionWindowPay
 from policy_atlas.options_scoping.longlist_intent import plan_tagging_context
 from policy_atlas.runtime.harness import run_harness
 from policy_atlas.runtime.run_spec import Plan, compile
+from policy_atlas.runtime.step_io import StepIO
 from tests.evidence_search.extract.test_extract_interventions import (
     NON_EVIDENCE,
     _profile,
@@ -216,10 +217,11 @@ def test_a_context_without_the_intervention_profile_is_refused(conn: Connection)
     task_id, _ = seed_task_and_run(conn)
     scope_id = seed_scope(conn, task_id)
     with pytest.raises(ExtractError, match="intervention profile only"):
+        step_run_id = seed_run(conn, task_id)
         extract_scope(
-            conn,
+            StepIO.over_connection(conn, task_id=task_id, run_id=step_run_id),
             task_id=task_id,
-            run_id=seed_run(conn, task_id),
+            run_id=step_run_id,
             context=ExtractContext(
                 scope_id=scope_id, intent="unused", context={}, selection_run_id=uuid.uuid4()
             ),
@@ -440,10 +442,11 @@ def test_the_selection_path_counts_no_title_only_documents(conn: Connection) -> 
     )
     _seed_selection(conn, task_id, sel_run, scope_id,
                     [{"tss_id": str(tss_id), "text_basis": "full_text"}])
+    step_run_id = seed_run(conn, task_id)
     summary = extract_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=step_run_id),
         task_id=task_id,
-        run_id=seed_run(conn, task_id),
+        run_id=step_run_id,
         context=ExtractContext(
             scope_id=scope_id, intent="unused", context={}, selection_run_id=sel_run
         ),

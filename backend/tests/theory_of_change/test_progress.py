@@ -17,13 +17,14 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.routers.common import _active_stage, _latest_run_out
+from policy_atlas.api.routers.common import _active_stages, _latest_run_out
 from policy_atlas.api.routers.sse import walk_stages
 from policy_atlas.api.stage_vocabulary import STAGE_COUNTS, STAGE_PRESENTATION
 from policy_atlas.api.toc_start import (
     DRAFT_LANDED_MESSAGE,
     STRESS_TEST_MESSAGE,
-    run_toc_sequence,
+    follow_draft,
+    post_walk_message,
 )
 from policy_atlas.core import liveness
 from policy_atlas.core.schema import capability_run, event_log, evidence_scope, task
@@ -33,7 +34,8 @@ from policy_atlas.runtime.runner import NullIO, RunnerBackends, run_plan
 from policy_atlas.runtime.toc_plan import TOC_REVIEW_FIRST_KEY
 from policy_atlas.theory_of_change.backend import StubTocBackend
 from policy_atlas.theory_of_change.check.shared import _map_traced
-from tests.api.resource_support import api_client, create_task
+from tests.api.resource_support import api_client, create_task, renewed
+from tests.theory_of_change.conftest import FinishedWalk
 from tests.theory_of_change.test_walks import (
     Records,
     _replies,
@@ -165,24 +167,17 @@ def test_the_draft_component_reports_toc_draft_in_a_draft_and_toc_read_in_an_upl
 
 
 def test_a_check_walk_reports_each_step_with_the_server_words_and_counts(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, stub_walk: FinishedWalk
 ) -> None:
-    task_id, plan_row = seed_toc(engine)
-    cleanup.append(task_id)
-    _start(
-        engine,
-        task_id,
-        plan_row,
-        RunnerBackends(search_backends=[Records()], toc=StubTocBackend()),
-    )
+    task_id = stub_walk.task_id
     draft, check = _walks(engine, task_id)
     with engine.connect() as conn:
         stages = walk_stages(
             conn, task_id=task_id, walk_ids=[draft.capability_run_id, check.capability_run_id]
         )
-        active = _active_stage(
-            conn, task_id, cast(Any, {"capability_run_id": check.capability_run_id})
-        )
+        active = _active_stages(
+            conn, {task_id: cast(Any, {"capability_run_id": check.capability_run_id})}
+        )[task_id]
         walk = (
             conn.execute(
                 select(capability_run).where(
@@ -241,6 +236,7 @@ def test_a_check_walk_reports_each_step_with_the_server_words_and_counts(
 # --- A3 and A4: the live counts --------------------------------------------------
 
 
+@pytest.mark.slow
 def test_the_check_loops_publish_their_live_counts_under_toc_stages(
     engine: Engine, cleanup: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -308,17 +304,9 @@ def test_map_traced_reports_each_item_as_it_finishes_on_the_calling_thread() -> 
 
 
 def test_the_automatic_chain_posts_no_draft_landed_line(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, stub_walk: FinishedWalk
 ) -> None:
-    task_id, plan_row = seed_toc(engine)
-    cleanup.append(task_id)
-    _start(
-        engine,
-        task_id,
-        plan_row,
-        RunnerBackends(search_backends=[Records()], toc=StubTocBackend()),
-    )
-    replies = _replies(engine, task_id)
+    replies = _replies(engine, stub_walk.task_id)
     assert DRAFT_LANDED_MESSAGE not in replies
     # The check's end message stays.
     assert len(replies) == 1 and replies[0].endswith(STRESS_TEST_MESSAGE)
@@ -330,9 +318,13 @@ def test_an_uploaded_theory_keeps_its_review_line(
     task_id, plan_row = seed_toc(engine)
     cleanup.append(task_id)
     _review_first(engine, plan_row)
-    backends = RunnerBackends(search_backends=[], toc=StubTocBackend())
     read = _draft(engine, task_id, plan_row)
-    assert run_toc_sequence(engine, task_id=task_id, first_outcome=read, backends=backends) is None
+    post_walk_message(engine, task_id=task_id, ended=read)
+    assert read.capability_run_id is not None
+    with engine.begin() as conn:
+        assert not follow_draft(
+            conn, task_id=task_id, walk_id=read.capability_run_id, status=read.status
+        )
     # The reader acts here: the review line is posted and no check starts.
     assert len(_replies(engine, task_id)) == 1
     assert [w.context["toc_walk"] for w in _walks(engine, task_id)] == ["draft"]
@@ -341,6 +333,7 @@ def test_an_uploaded_theory_keeps_its_review_line(
 # --- A5: the walk kind on the run read ---------------------------------------------
 
 
+@pytest.mark.slow
 def test_the_run_read_names_the_toc_walk_kind_and_the_draft_a_check_follows(
     engine: Engine, tmp_path: Path, cleanup: list[uuid.UUID]
 ) -> None:
@@ -363,6 +356,8 @@ def test_the_run_read_names_the_toc_walk_kind_and_the_draft_a_check_follows(
             RunnerBackends(search_backends=[Records()], toc=StubTocBackend()),
         )
         draft, check = _walks(engine, task_id)
+        # The walk ran in this process and can outlast the first token.
+        owner = renewed(owner, tmp_path)
         response = client.get(f"/api/v1/tasks/{task_id}/runs?parentless=true", headers=owner)
         assert response.status_code == 200, response.text
         runs = {run["capability_run_id"]: run for run in response.json()["data"]}

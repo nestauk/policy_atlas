@@ -9,7 +9,7 @@ It also allows three more task kinds, made from Labs: critical review, stakehold
 mapping and value for money.
 
 Revision ID: 7e8330e54e13
-Revises: 9c5cdd050525
+Revises: 0e70c4964544
 Create Date: 2026-12-19 00:00:00.000000
 
 """
@@ -21,7 +21,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "7e8330e54e13"
-down_revision: str | Sequence[str] | None = "9c5cdd050525"
+down_revision: str | Sequence[str] | None = "0e70c4964544"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

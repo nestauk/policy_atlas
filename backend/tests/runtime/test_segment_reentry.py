@@ -112,6 +112,7 @@ def _runs_by_component(compiled: list[dict[str, Any]]) -> dict[str, list[uuid.UU
     return by_component
 
 
+@pytest.mark.slow
 def test_segment_reentry_happy_path_re_walks_segment_and_reenters_once(
     engine: Engine,
 ) -> None:
@@ -241,6 +242,7 @@ def test_segment_reentry_happy_path_re_walks_segment_and_reenters_once(
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_segment_reentry_second_request_at_reentry_boundary_rejected(
     engine: Engine,
 ) -> None:
@@ -299,6 +301,7 @@ def test_segment_reentry_second_request_at_reentry_boundary_rejected(
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_segment_reentry_rejected_at_before_component_boundary(engine: Engine) -> None:
     """Segment re-entry stays OUT at P4 (before synthesise): a re-walk there would
     additively re-run the run-scoped select/extract/group, so a ReEnterSegment at
@@ -408,6 +411,7 @@ def _boundary_state(
     return outcome, successful_runs, state, set(_SEGMENT)
 
 
+@pytest.mark.slow
 def test_segment_reentry_spine_failure_mid_segment_degrades_and_does_not_reenter(
     engine: Engine,
     monkeypatch: pytest.MonkeyPatch,
@@ -462,6 +466,7 @@ def test_segment_reentry_spine_failure_mid_segment_degrades_and_does_not_reenter
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_segment_reentry_invariant_rejects_completed_component_after_boundary(
     engine: Engine,
 ) -> None:
@@ -550,6 +555,7 @@ def test_apply_segment_reentry_rejects_malformed_amendment(engine: Engine) -> No
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_no_new_characterisation_row_leak_and_both_persist(engine: Engine) -> None:
     """Union coverage at the row grain: after an additive re-entry both the
     original and re-walk characterisation rows persist (replacement-never-deletes
@@ -599,6 +605,7 @@ def test_no_new_characterisation_row_leak_and_both_persist(engine: Engine) -> No
 # --- P2 (before select) segment re-entry (Task 15b) ------------------------
 
 
+@pytest.mark.slow
 def test_p2_segment_reentry_re_presents_once_and_second_request_rejected(
     engine: Engine,
 ) -> None:
@@ -658,6 +665,7 @@ def test_p2_segment_reentry_re_presents_once_and_second_request_rejected(
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_p2_criteria_rescreen_writes_new_generation(engine: Engine) -> None:
     """A P2 criteria re-screen rides the segment-re-entry path with a screening
     amendment: the acquire→characterise re-walk re-screens abstracts at new

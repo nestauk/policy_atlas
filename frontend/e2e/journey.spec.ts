@@ -50,14 +50,20 @@ function runTrace(page: Page) {
 }
 
 /** The trace's header line (owner round 6): live or paused a line over the
- *  open step list; ended, a button whose chevron opens the list. */
+ *  open step list, with Stop for the task's owner; ended, a button whose
+ *  chevron opens the list. */
 function traceHeader(page: Page) {
   return runTrace(page).getByTestId("trace-header");
 }
 
-/** The ended trace's fold: the header's button. */
+/** The ended trace's fold: the header's "Show steps" / "Hide steps" button. */
 function traceFold(page: Page) {
-  return traceHeader(page).getByRole("button");
+  return traceHeader(page).getByRole("button", { name: /^(Show|Hide) steps$/ });
+}
+
+/** Stop, in the trace header's quiet slot while the owner's run is live or paused. */
+function traceStop(page: Page) {
+  return traceHeader(page).getByRole("button", { name: "Stop", exact: true });
 }
 
 /** Show the trace's step list: open already while the run is live or
@@ -207,9 +213,10 @@ test.describe("mock task-lifecycle journey", () => {
     const runCard = runTrace(page);
     await expect(runCard).toBeVisible({ timeout: 15_000 });
     // Live, the steps are the trace's body and stay open (owner, round 6):
-    // the header is a line, not a control.
+    // the header has no fold, only Stop for the task's owner.
     await expect(page.getByRole("list", { name: "Run steps" })).toBeVisible();
     await expect(traceFold(page)).toHaveCount(0);
+    await expect(traceStop(page)).toBeVisible();
     const timeline = page.getByRole("list", { name: "Run steps" });
     await expect(timeline.getByText(/^Searching\b/).first()).toBeVisible({ timeout: 15_000 });
     await expect(timeline.getByRole("listitem").filter({ hasText: /^Writing/ })).toBeVisible({ timeout: 15_000 });
@@ -522,16 +529,18 @@ test.describe("mock task-lifecycle journey", () => {
   });
 
   // (q) The ended trace's fold is a real button: keyboard-operable. Live,
-  // the steps are open and the header is not a control (owner, round 6).
+  // the steps are open and the header has no fold (owner, round 6), only Stop.
   test("keyboard: the ended trace's chevron opens the steps via Enter and closes them via Space", async ({ page }) => {
     await openWorkspaceFromLanding(page);
     await page.getByRole("button", { name: "Start the search" }).click();
     await expect(page.getByRole("list", { name: "Run steps" })).toBeVisible({ timeout: 15_000 });
     await expect(traceFold(page)).toHaveCount(0);
+    await expect(traceStop(page)).toBeVisible();
     await answerCheckIn(page);
     await expect(runCompletionLink(page)).toBeVisible({ timeout: 30_000 });
     const fold = traceFold(page);
     await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await expect(traceStop(page)).toHaveCount(0);
     await expect(page.getByRole("list", { name: "Run steps" })).toHaveCount(0);
     await fold.focus();
     await page.keyboard.press("Enter");

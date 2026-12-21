@@ -81,6 +81,14 @@ describe("ReportView", () => {
     expect(within(screen.getByRole("table")).getByRole("link", { name: "Boiler ban" })).toHaveAttribute("href", `/tasks/${TASK_ID}/options/${OPTION_ID}`);
   });
 
+  it("opens the baseline from the current policy row in the table", () => {
+    renderReport(written());
+    expect(within(screen.getByRole("table")).getByRole("link", { name: "Current policy continues" })).toHaveAttribute(
+      "href",
+      `/tasks/${TASK_ID}/result?view=baseline`,
+    );
+  });
+
   it("leads to each option's assessment under Options considered", async () => {
     const user = userEvent.setup();
     renderReport(written());

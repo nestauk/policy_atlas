@@ -27,6 +27,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
@@ -138,6 +139,7 @@ def _capability_run_statuses(engine: Engine, task_id: uuid.UUID) -> list[str]:
     return [row.status for row in rows]
 
 
+@pytest.mark.slow
 def test_cli_pause_continue_completes_succeeded_no_paused_status(engine: Engine) -> None:
     """A full stub CLI walk answering Continue ("1") at every attended pause
     finishes with status "succeeded", and the walk's capability_run row is
@@ -181,6 +183,7 @@ def test_cli_pause_continue_completes_succeeded_no_paused_status(engine: Engine)
 # --- (c) NullIO walks never pause/park -------------------------------------
 
 
+@pytest.mark.slow
 def test_nullio_walk_never_pauses_and_never_parks(engine: Engine) -> None:
     """The default/harness IO (NullIO) auto-continues through every attended
     pause on a moderate-mode plan (which has attended lattice points) and

@@ -1,10 +1,10 @@
-"""The shortlist buttons and their History lines (task 055, items 2 and 5; P9).
+"""The shortlist buttons and their History lines.
 
-Contract acceptance, item 2: *add to shortlist* on a pick turns it the
+*Add to shortlist* on a pick turns it the
 user's place; *remove* on a pick sets it aside and opens no walk; *remove*
 on the user's place clears it; *exclude* clears a place and *include again*
-does not restore it; the events carry the actor. Item 5's route: Suggest
-more opens a shortlist walk (202 with the walk) and is refused while a walk
+does not restore it; the events carry the actor. Suggest more stores a
+shortlist walk ``queued`` (202 with the walk) and is refused while a walk
 runs, when nothing is left to propose, and when there is no longlist. The
 History lines: the two user events read as the user's decision with the
 option's name; ``shortlist.proposed`` reads as Policy Atlas's.
@@ -12,6 +12,7 @@ option's name; ``shortlist.proposed`` reads as Policy Atlas's.
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -22,13 +23,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.deps import get_executor, get_runner_backends
+from policy_atlas.api.deps import get_runner_backends
 from policy_atlas.core import events
 from policy_atlas.core.schema import (
     baseline_measure,
     capability_run,
     evidence_scope,
     longlist_result,
+    model_job,
     option,
     task_plan,
 )
@@ -42,13 +44,36 @@ from tests.api.resource_support import (  # noqa: F401 — autouse teardown
     remove_committed_tasks_after_walks,
 )
 from tests.api.test_longlist_routes import _build, _Built, _org_build
-from tests.api.test_longlist_start import RecordingExecutor
+from tests.api.test_longlist_start import queued_runs
 from tests.helpers import now
 from tests.runtime.test_runner import _runner_backends
 
 
-def _overrides(executor: RecordingExecutor) -> dict[Callable[..., object], Callable[..., object]]:
-    return {get_executor: lambda: executor, get_runner_backends: _runner_backends}
+def _overrides() -> dict[Callable[..., object], Callable[..., object]]:
+    return {get_runner_backends: _runner_backends}
+
+
+def _refresh_note(
+    client: TestClient, engine: Engine, task_id: uuid.UUID, headers: Any
+) -> dict[str, Any]:
+    """Ask for the note, wait for its job to end well, and return the job's result."""
+    response = client.post(f"/api/v1/tasks/{task_id}/shortlist/note", headers=headers)
+    assert response.status_code == 202, response.text
+    job_id = uuid.UUID(response.json()["job_id"])
+    deadline = time.monotonic() + 30
+    while True:
+        with engine.connect() as conn:
+            job = conn.execute(
+                select(model_job.c.status, model_job.c.result, model_job.c.error_code).where(
+                    model_job.c.job_id == job_id
+                )
+            ).one()
+        if job.status != "pending":
+            break
+        assert time.monotonic() < deadline, "the note job did not end"
+        time.sleep(0.05)
+    assert job.status == "completed", job.error_code
+    return dict(job.result)
 
 
 def _set(engine: Engine, option_id: uuid.UUID, **values: Any) -> None:
@@ -99,11 +124,13 @@ def _set_appetite(engine: Engine, built: _Built, appetite: str) -> None:
         )
 
 
-def _scope_context(engine: Engine, executor: RecordingExecutor) -> dict[str, Any]:
+def _scope_context(engine: Engine, task_id: uuid.UUID) -> dict[str, Any]:
+    """The intent record of the task's newest stored ``queued`` walk."""
     with engine.connect() as conn:
         record = conn.execute(
             select(evidence_scope).where(
-                evidence_scope.c.evidence_scope_id == executor.submitted[-1]["evidence_scope_id"]
+                evidence_scope.c.evidence_scope_id
+                == queued_runs(engine, task_id)[-1].evidence_scope_id
             )
         ).one()
     assert record.purpose == "shortlist"
@@ -318,8 +345,7 @@ def test_exclude_clears_a_place_and_include_again_does_not_restore_it(
 def test_the_buttons_are_run_active_while_a_parentless_walk_runs(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_overrides(executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides()) as (
         client,
         (owner, colleague, _),
     ):
@@ -338,15 +364,14 @@ def test_the_buttons_are_run_active_while_a_parentless_walk_runs(
         ):
             assert response.status_code == 409, response.text
             assert response.json()["error"]["code"] == "run_active"
-        assert executor.submitted == []
+        assert queued_runs(engine, built.task_id) == []
         end_walks(engine, built.task_id)
 
 
 def test_suggest_more_opens_a_shortlist_walk_and_a_second_press_is_run_active(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_overrides(executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides()) as (
         client,
         (owner, colleague, _),
     ):
@@ -357,15 +382,14 @@ def test_suggest_more_opens_a_shortlist_walk_and_a_second_press_is_run_active(
         )
         assert opened.status_code == 202, opened.text
         body = opened.json()
-        assert body["status"] == "running"
-        assert [str(call["capability_run_id"]) for call in executor.submitted] == [
-            body["capability_run_id"]
-        ]
+        assert body["status"] == "queued"
+        stored = queued_runs(engine, built.task_id)
+        assert [str(row.capability_run_id) for row in stored] == [body["capability_run_id"]]
+        assert stored[0].start_surface == "shortlist"
         with engine.connect() as conn:
             record = conn.execute(
                 select(evidence_scope).where(
-                    evidence_scope.c.evidence_scope_id
-                    == executor.submitted[0]["evidence_scope_id"]
+                    evidence_scope.c.evidence_scope_id == stored[0].evidence_scope_id
                 )
             ).one()
         assert (record.purpose, record.context.get("suggest")) == ("shortlist", True)
@@ -379,8 +403,7 @@ def test_suggest_more_opens_a_shortlist_walk_and_a_second_press_is_run_active(
 
 
 def test_suggest_more_with_nothing_left_is_refused(engine: Engine, tmp_path: Path) -> None:
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_overrides(executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides()) as (
         client,
         (owner, colleague, _),
     ):
@@ -394,13 +417,12 @@ def test_suggest_more_with_nothing_left_is_refused(engine: Engine, tmp_path: Pat
         )
         assert refused.status_code == 409, refused.text
         assert refused.json()["error"]["code"] == "nothing_to_propose"
-        assert executor.submitted == []
+        assert queued_runs(engine, built.task_id) == []
 
 
 def test_suggest_more_on_a_stale_proposal_re_proposes(engine: Engine, tmp_path: Path) -> None:
     """After an appetite change Suggest more proposes again, even with every option placed."""
-    executor = RecordingExecutor(status="succeeded")  # no 60-second teardown wait
-    with tenancy_client(tmp_path, overrides=_overrides(executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides()) as (
         client,
         (owner, colleague, _),
     ):
@@ -413,14 +435,13 @@ def test_suggest_more_on_a_stale_proposal_re_proposes(engine: Engine, tmp_path: 
             f"/api/v1/tasks/{built.task_id}/shortlist/suggest", headers=owner.headers
         )
         assert opened.status_code == 202, opened.text
-        assert "suggest" not in _scope_context(engine, executor)
+        assert "suggest" not in _scope_context(engine, built.task_id)
 
 
 def test_suggest_more_on_a_current_proposal_keeps_the_places(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor(status="succeeded")  # no 60-second teardown wait
-    with tenancy_client(tmp_path, overrides=_overrides(executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides()) as (
         client,
         (owner, colleague, _),
     ):
@@ -431,12 +452,11 @@ def test_suggest_more_on_a_current_proposal_keeps_the_places(
             f"/api/v1/tasks/{built.task_id}/shortlist/suggest", headers=owner.headers
         )
         assert opened.status_code == 202, opened.text
-        assert _scope_context(engine, executor).get("suggest") is True
+        assert _scope_context(engine, built.task_id).get("suggest") is True
 
 
 def test_suggest_more_without_a_longlist_is_a_404(engine: Engine, tmp_path: Path) -> None:
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_overrides(executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides()) as (
         client,
         (owner, colleague, _),
     ):
@@ -449,14 +469,13 @@ def test_suggest_more_without_a_longlist_is_a_404(engine: Engine, tmp_path: Path
             f"/api/v1/tasks/{built.task_id}/shortlist/suggest", headers=owner.headers
         )
         assert refused.status_code == 404, refused.text
-        assert executor.submitted == []
+        assert queued_runs(engine, built.task_id) == []
 
 
 def test_suggest_more_after_a_longlist_input_change_is_plan_stale(
     engine: Engine, tmp_path: Path
 ) -> None:
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_overrides(executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides()) as (
         client,
         (owner, colleague, _),
     ):
@@ -473,7 +492,7 @@ def test_suggest_more_after_a_longlist_input_change_is_plan_stale(
         )
         assert refused.status_code == 409, refused.text
         assert refused.json()["error"]["code"] == "plan_stale"
-        assert executor.submitted == []
+        assert queued_runs(engine, built.task_id) == []
 
 
 def test_the_proposal_reads_as_policy_atlas_s_decision(engine: Engine, tmp_path: Path) -> None:
@@ -504,8 +523,7 @@ def test_the_proposal_reads_as_policy_atlas_s_decision(engine: Engine, tmp_path:
 
 
 def test_the_buttons_are_422_on_an_evidence_search_task(engine: Engine, tmp_path: Path) -> None:
-    executor = RecordingExecutor()
-    with api_client(tmp_path, _overrides(executor)) as (client, owner, _other):
+    with api_client(tmp_path, _overrides()) as (client, owner, _other):
         task_id = create_task(client, owner)
         oid = uuid.uuid4()
         for response in (
@@ -514,13 +532,12 @@ def test_the_buttons_are_422_on_an_evidence_search_task(engine: Engine, tmp_path
             client.post(f"/api/v1/tasks/{task_id}/shortlist/suggest", headers=owner),
         ):
             assert response.status_code == 422, response.text
-        assert executor.submitted == []
+        assert queued_runs(engine, uuid.UUID(task_id)) == []
 
 
 def test_the_shortlist_routes_are_the_owner_s(engine: Engine, tmp_path: Path) -> None:
     """An outsider gets 404, a same-organisation reader 403, another task's option 404."""
-    executor = RecordingExecutor()
-    with tenancy_client(tmp_path, overrides=_overrides(executor)) as (
+    with tenancy_client(tmp_path, overrides=_overrides()) as (
         client,
         (owner, colleague, stranger),
     ):
@@ -540,7 +557,7 @@ def test_the_shortlist_routes_are_the_owner_s(engine: Engine, tmp_path: Path) ->
             assert refused.status_code == 404, (verb, refused.text)
         assert _row(engine, foreign).shortlist_state is None
         assert _row(engine, oid).shortlist_state is None
-        assert executor.submitted == []
+        assert queued_runs(engine, built.task_id) == []
 
 
 def test_the_note_is_rewritten_only_when_the_places_have_moved(
@@ -584,9 +601,9 @@ def test_the_note_is_rewritten_only_when_the_places_have_moved(
         url = f"/api/v1/tasks/{built.task_id}/shortlist/note"
         # Fresh: no places then, none now. The refresh changes nothing.
         assert shortlist()["note_stale"] is False
-        fresh = client.post(url, headers=owner.headers)
-        assert fresh.status_code == 200, fresh.text
-        assert fresh.json()["note"] == "Old note." and note_lines() == []
+        fresh = _refresh_note(client, engine, built.task_id, owner.headers)
+        assert fresh == {"written": False}
+        assert shortlist()["note"] == "Old note." and note_lines() == []
 
         # The reader adds a place by hand: the note is stale.
         assert _post(client, built, guarantee, "shortlist", owner.headers).status_code == 200
@@ -594,10 +611,9 @@ def test_the_note_is_rewritten_only_when_the_places_have_moved(
         # A colleague cannot rewrite it.
         assert client.post(url, headers=colleague.headers).status_code in (403, 404)
 
-        written = client.post(url, headers=owner.headers)
-        assert written.status_code == 200, written.text
-        assert written.json()["note"] == "stub note"
-        assert written.json()["note_stale"] is False
+        assert _refresh_note(client, engine, built.task_id, owner.headers) == {"written": True}
+        assert shortlist()["note"] == "stub note"
+        assert shortlist()["note_stale"] is False
         assert note_lines() == ["Policy Atlas updated the shortlist note."]
         with engine.connect() as conn:
             stored = conn.execute(
@@ -608,7 +624,8 @@ def test_the_note_is_rewritten_only_when_the_places_have_moved(
         assert stored["places_at"] == [str(guarantee)]
         assert stored["provenance"] == {"appetite": "mostly_tried"}
         # Fresh again: a second press writes nothing.
-        assert client.post(url, headers=owner.headers).json()["note"] == "stub note"
+        assert _refresh_note(client, engine, built.task_id, owner.headers) == {"written": False}
+        assert shortlist()["note"] == "stub note"
         assert note_lines() == ["Policy Atlas updated the shortlist note."]
 
 
@@ -649,11 +666,9 @@ def test_a_note_refresh_carries_the_tasks_session(
         _stale_note(engine, built)
         assert _post(client, built, guarantee, "shortlist", owner.headers).status_code == 200
         monkeypatch.setattr(tracing, "propagate_attributes", fake_propagate_attributes)
-        refreshed = client.post(
-            f"/api/v1/tasks/{built.task_id}/shortlist/note", headers=owner.headers
-        )
+        refreshed = _refresh_note(client, engine, built.task_id, owner.headers)
 
-    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed == {"written": True}
     assert {"session_id": str(built.task_id), "user_id": owner.user_id} in scopes
 
 
@@ -685,11 +700,9 @@ def test_a_note_with_a_link_has_the_link_taken_out(
         app.dependency_overrides[get_runner_backends] = lambda: SimpleNamespace(
             longlist=writer
         )
-        refreshed = client.post(
-            f"/api/v1/tasks/{built.task_id}/shortlist/note", headers=owner.headers
-        )
+        refreshed = _refresh_note(client, engine, built.task_id, owner.headers)
 
-    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed == {"written": True}
     assert writer.calls["shortlist_note"] == 1
     with engine.connect() as conn:
         stored = conn.execute(
@@ -703,9 +716,10 @@ def test_a_note_with_a_link_has_the_link_taken_out(
 def test_a_note_refresh_opens_no_run_and_writes_only_its_history_line(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Round 15 (owner): the refresh runs inline under the request: no
+    """Round 15 (owner): the refresh runs as a job of the API process: no
     capability or component run, no ``run.*`` or stage event, so the Task
-    Agent thread gets no new progress card; only its one History line."""
+    Agent thread gets no new progress card; only its one History line and
+    the job's end."""
     with tenancy_client(tmp_path) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         guarantee = built.options["Youth guarantee"]
@@ -753,11 +767,7 @@ def test_a_note_refresh_opens_no_run_and_writes_only_its_history_line(
                     capability_run.c.task_id == built.task_id
                 )
             ).all()
-        refreshed = client.post(
-            f"/api/v1/tasks/{built.task_id}/shortlist/note", headers=owner.headers
-        )
-        assert refreshed.status_code == 200, refreshed.text
-        assert refreshed.json()["note_stale"] is False
+        assert _refresh_note(client, engine, built.task_id, owner.headers) == {"written": True}
         assert runs() == runs_before
         with engine.connect() as conn:
             capability_runs_after = conn.execute(
@@ -766,12 +776,15 @@ def test_a_note_refresh_opens_no_run_and_writes_only_its_history_line(
                 )
             ).all()
         assert capability_runs_after == capability_runs_before
-        assert event_types()[len(events_before) :] == ["shortlist.note_updated"]
+        assert event_types()[len(events_before) :] == [
+            "shortlist.note_updated",
+            "shortlist.note_written",
+        ]
         assert hub_ticks == []
-        # The persisted half: the stream maps the new event to no frame at all.
+        # The persisted half: the stream maps the History line to no frame; only
+        # the job's end reaches it.
         with engine.connect() as conn:
             rows = sse._event_rows(conn, task_id=built.task_id, after=0, through=None)
             new_rows = rows[len(events_before) :]
-            assert [row["event_type"] for row in new_rows] == ["shortlist.note_updated"]
             frames = sse._map_rows(conn, task_id=built.task_id, rows=new_rows, through=None)
-        assert frames == []
+        assert [frame["type"] for frame in frames] == ["shortlist.note_written"]

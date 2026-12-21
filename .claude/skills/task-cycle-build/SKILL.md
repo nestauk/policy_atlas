@@ -46,8 +46,10 @@ conversation that wrote the code.
 
 ## Re-ground
 
-Read `contract.md`, `plan.md` and the cited specs. Run `make verify`: **never build on a
-red base** that you will later blame on your own changes.
+Read `contract.md`, `plan.md` and the cited specs. Confirm the base is green: the CI
+`verify` run of the `dev` commit the branch starts from, or a local `make verify` when
+the branch already adds code. **Never build on a red base** that you will later blame on
+your own changes.
 
 ## Step 5 — Implement
 
@@ -95,11 +97,21 @@ structlog only (no print or stdlib logging in package code). Touch only what the
 requires. Each plan checkpoint ends with a commit on `task/NNN-slug`, gated by the
 **tiered commit gate**:
 
-- Intermediate commits: green `make verify-fast` (test-fast + typecheck + lint).
-- Frontend polish commits: green `make verify-fast` and `make frontend-verify-fast`.
-- **Full `make verify`** at the build-open baseline, at any phase touching **schema or
-  ingest-adjacent code** (its table-count and metadata assertions live in
-  `test_ingest_full_text.py`, which test-fast excludes), and at the **step-6 exit**.
+- Intermediate commits gate **what the commit changed**: backend files → green
+  `make test-changed` (every test of the changed areas, slow ones too, plus the
+  cross-cutting guards the change triggers + typecheck + lint; it prints its choice and
+  falls back to the whole fast suite for shared code; `FAST=1` is for a quick check
+  while working, never a commit gate); frontend files →
+  green `make frontend-verify-fast`; `infra/` → green `make -C infra test`. A commit
+  that touches the schema runs `make test`: the migration round trips are marked `slow`.
+- **Full `make verify`** once at each join of parallel lanes and at the **step-6 exit**.
+- **One full suite at a time on a machine.** Lanes and delegated agents gate with
+  `make test-changed`; only the lead runs a full suite. Lane briefs say so.
+- **A tree is gated once.** Skip a gate when nothing changed since a green one except
+  paths that `scripts/test_areas.tsv` maps to `none`. The build-open baseline is the
+  green CI run of the `dev` commit the branch starts from.
+- A slice that changes the frontend runs `pnpm e2e` before the PR: CI runs it, and no
+  local gate does.
 - Any red is a full stop, whichever suite ran.
 
 **When building reveals a design problem**, size it:
@@ -115,7 +127,7 @@ conversation boundary unless it goes on step 6's knowledge-candidates list.
 
 ## Step 5b — Polish passes (frontend-heavy slices)
 
-After step 5, on green `make verify-fast`, two passes on the live dev app, in the same PR:
+After step 5, on a green commit gate, two passes on the live dev app, in the same PR:
 
 1. **Agent pass**: the pinned `frontend-designer` reviews the build against
    `design-annex.md` and applies material fixes within the annex. Copy and direction

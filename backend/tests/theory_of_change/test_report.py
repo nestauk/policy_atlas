@@ -6,6 +6,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.routers.toc import toc_graph_out
@@ -28,6 +29,7 @@ from policy_atlas.theory_of_change.report_prompt import (
     ReportResponse,
     WhatToTestWire,
 )
+from tests.theory_of_change.conftest import FinishedWalk
 from tests.theory_of_change.test_check_steps import _run, _summary
 
 
@@ -176,10 +178,9 @@ def test_a_citation_names_the_first_author_et_al() -> None:
 
 
 def test_the_step_stores_the_report_and_the_read_serves_it(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, stub_walk: FinishedWalk
 ) -> None:
-    backend = StubTocBackend()
-    task_id = _run(engine, cleanup, backend)
+    task_id, backend = stub_walk
     with engine.connect() as conn:
         report = toc_graph_out(conn, task_id).report
     assert report is not None
@@ -211,6 +212,7 @@ def test_the_step_stores_the_report_and_the_read_serves_it(
     assert all(len(row.sources) <= 3 for row in report.assumptions)
 
 
+@pytest.mark.slow
 def test_the_step_counts_what_its_checks_removed(engine: Engine, cleanup: list[uuid.UUID]) -> None:
     bad = ReportResponse(
         title="A title",

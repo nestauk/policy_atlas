@@ -4,8 +4,8 @@ title: Tests run against a dedicated test database, each test in a rolled-back t
 description: Tests use a separate policy_atlas_test database on the same local container; the conn fixture also rolls back each test. conftest refuses to run against the dev DB.
 tags: [testing, database, pitfall]
 generated:
-  by: process:okf-migrate
-  at: 2026-09-17
+  by: claude-opus/5.5
+  at: 2026-12-12
 sources:
   - resource: "../../tests/conftest.py"
     title: "[tests/conftest.py](../../tests/conftest.py)"
@@ -37,6 +37,13 @@ Run tests via `make test` / `make verify`, not bare `uv run pytest` against a `.
 that points at the dev DB — `conftest` will fail loudly with a hint if you do. The test database is
 disposable: drop and let `make setup` recreate it if it gets into a bad state. Aurora/prod is never a
 test target — it's a separate `DATABASE_URL` with secrets-manager credentials.
+
+**The make targets read `TEST_DATABASE_URL`, not `DATABASE_URL`.** `make test` and
+`make test-fast` run pytest with `DATABASE_URL="$(TEST_DATABASE_URL)"` (`backend/Makefile`), and
+`make reset-test-db` drops and recreates the database `TEST_DATABASE_URL` names. A
+`DATABASE_URL` set in the shell is overwritten, so with only `DATABASE_URL` set to a private
+`*_test` database these targets still act on the default `policy_atlas_test`. To point them at
+another database, set `TEST_DATABASE_URL`.
 
 **The test DB is a shared resource — parallel-lane file fences must include it** (023, twice).
 Concurrent DB-backed pytest runs contaminate each other: an interrupted migration roundtrip leaves

@@ -2,7 +2,6 @@
 // the page already holds: the references as CSV, the graph as JSON, a draw.io
 // file and the canvas as PNG or SVG. PowerPoint is parked:
 // the draw.io file covers editing elsewhere.
-import { toPng, toSvg } from "html-to-image";
 
 import { scrub } from "../../lib/scrub";
 import { TONE_HEX } from "../../ui/brand/evidence";
@@ -145,6 +144,8 @@ async function canvasDataUrl(graph: TocGraph, kind: "png" | "svg"): Promise<stri
   };
   canvas.classList.add("toc-exporting");
   try {
+    // The image library loads when an image is first made, not with the page.
+    const { toPng, toSvg } = await import("html-to-image");
     return kind === "png" ? await toPng(viewport, options) : await toSvg(viewport, options);
   } finally {
     canvas.classList.remove("toc-exporting");
@@ -173,9 +174,16 @@ export async function printReport(graph: TocGraph): Promise<void> {
   image.className = "toc-print-image";
   image.alt = "The theory of change canvas";
   image.src = url;
-  await image.decode();
-  area.append(image);
-  window.addEventListener("afterprint", () => image.remove(), { once: true });
+  // A picture that cannot be decoded is a picture that failed: the print
+  // dialog must open all the same, because the caller waits for it to close.
+  const decoded = await image.decode().then(
+    () => true,
+    () => false,
+  );
+  if (decoded) {
+    area.append(image);
+    window.addEventListener("afterprint", () => image.remove(), { once: true });
+  }
   window.print();
 }
 

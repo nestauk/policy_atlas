@@ -136,6 +136,8 @@ def _seed_finding(
     return extraction_record_id, finding_id
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_effect_direction_rename_migration_roundtrip(engine: Engine) -> None:
     cfg = _alembic_cfg()
     try:
@@ -196,6 +198,8 @@ def test_effect_direction_rename_migration_roundtrip(engine: Engine) -> None:
         connection.close()
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_effect_direction_rename_migration_rewrites_existing_data(engine: Engine) -> None:
     """A row seeded 'positive' pre-rename is rewritten to 'increase' post-upgrade,
     and downgrading rewrites it back to 'positive' — proving the data UPDATE,

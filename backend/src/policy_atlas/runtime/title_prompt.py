@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.core.prompt_fields import sanitize_prompt_field
@@ -63,7 +63,7 @@ five words. Name what the message asks about, not the fact that it asks.
 _USER_TEMPLATE = "The text, as data:\n\n{data}"
 
 
-def _messages(system: str, *, text: str, field: str) -> list[ChatCompletionMessageParam]:
+def _messages(system: str, *, text: str, field: str) -> list[EasyInputMessageParam]:
     clean = sanitize_prompt_field(text, max_chars=TITLE_SOURCE_MAX_CHARS)
     data = json.dumps({field: clean}, ensure_ascii=False)
     return [
@@ -72,26 +72,26 @@ def _messages(system: str, *, text: str, field: str) -> list[ChatCompletionMessa
     ]
 
 
-def build_task_title_messages(*, question: str) -> list[ChatCompletionMessageParam]:
+def build_task_title_messages(*, question: str) -> list[EasyInputMessageParam]:
     """Assemble the task-title call's prompt.
 
     Args:
         question: The refined research question the user confirmed.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return _messages(TASK_TITLE_SYSTEM_PROMPT, text=question, field="question")
 
 
-def build_chat_title_messages(*, first_message: str) -> list[ChatCompletionMessageParam]:
+def build_chat_title_messages(*, first_message: str) -> list[EasyInputMessageParam]:
     """Assemble the chat-title call's prompt.
 
     Args:
         first_message: The user's first message in the chat.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return _messages(CHAT_TITLE_SYSTEM_PROMPT, text=first_message, field="message")
 

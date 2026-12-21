@@ -63,6 +63,7 @@ from policy_atlas.evidence_search.extract.iof_records import ExtractionWindowPay
 from policy_atlas.runtime.harness import run_harness
 from policy_atlas.runtime.run_spec import Plan, compile
 from policy_atlas.runtime.runner import LLM_BEARING_COMPONENTS, RunnerBackends
+from policy_atlas.runtime.step_io import StepIO
 from tests.evidence_search.extract.test_extract import (
     _icf_record,
     _record,
@@ -158,10 +159,11 @@ def _profile(
     run_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     """Run the selection-free intervention profile over ``scope_id``."""
+    run_id = run_id if run_id is not None else seed_run(conn, task_id)
     return extract_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
-        run_id=run_id if run_id is not None else seed_run(conn, task_id),
+        run_id=run_id,
         context=ExtractContext(
             scope_id=scope_id, intent="unused", context={}, selection_run_id=None
         ),
@@ -461,10 +463,11 @@ def test_the_selection_free_path_runs_the_intervention_profile_only(conn: Connec
     task_id, _ = seed_task_and_run(conn)
     scope_id = seed_scope(conn, task_id)
     with pytest.raises(ExtractError, match="selection-free path"):
+        step_run_id = seed_run(conn, task_id)
         extract_scope(
-            conn,
+            StepIO.over_connection(conn, task_id=task_id, run_id=step_run_id),
             task_id=task_id,
-            run_id=seed_run(conn, task_id),
+            run_id=step_run_id,
             context=ExtractContext(
                 scope_id=scope_id, intent="unused", context={}, selection_run_id=None
             ),
@@ -477,10 +480,11 @@ def test_a_missing_interventions_backend_fails_loudly(conn: Connection) -> None:
     task_id, _ = seed_task_and_run(conn)
     scope_id = seed_scope(conn, task_id)
     with pytest.raises(ExtractError, match="no interventions backend"):
+        step_run_id = seed_run(conn, task_id)
         extract_scope(
-            conn,
+            StepIO.over_connection(conn, task_id=task_id, run_id=step_run_id),
             task_id=task_id,
-            run_id=seed_run(conn, task_id),
+            run_id=step_run_id,
             context=ExtractContext(
                 scope_id=scope_id, intent="unused", context={}, selection_run_id=None
             ),
@@ -550,6 +554,7 @@ def test_the_iof_and_icf_fingerprints_are_pinned(
     Re-pinned on 2026-11-03 (task 057, N14) when the quote verifier moved from ``qv_v1``
     to ``qv_v2`` (markup ignored on both sides): re-digesting with ``qv_v1`` reproduces
     the earlier hashes exactly, so the verifier is the only moved component.
+    The digest also embeds each step's output cap, so a changed cap moves the key too.
     """
     assert extraction_fingerprint(mode, finding_vetter_active=vetted)[0] == iof
     assert icf_extraction_fingerprint(mode, finding_vetter_active=vetted)[0] == icf
@@ -596,10 +601,11 @@ def test_the_union_view_returns_the_three_kinds(conn: Connection) -> None:
     )
     _seed_selection(conn, task_id, sel_run, scope_id,
                     [{"tss_id": str(tss_id), "text_basis": "full_text"}])
+    step_run_id = seed_run(conn, task_id)
     extract_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=step_run_id),
         task_id=task_id,
-        run_id=seed_run(conn, task_id),
+        run_id=step_run_id,
         context=ExtractContext(
             scope_id=scope_id, intent="unused", context={}, selection_run_id=sel_run
         ),
@@ -645,6 +651,7 @@ def test_the_component_runs_through_the_harness_with_a_scope_alone(conn: Connect
 
     assert outcome["error"] is None
     summary = outcome["summary"]
+    assert summary is not None
     assert summary["selection_run_id"] is None
     assert list(summary["counts"]["profiles"]) == [INTERVENTIONS_PROFILE_ID]
     assert len(_records(conn, task_id)) == 1
@@ -666,6 +673,7 @@ def test_the_component_ignores_an_es_extraction_directive(conn: Connection) -> N
     )
 
     assert outcome["error"] is None
+    assert outcome["summary"] is not None
     assert list(outcome["summary"]["counts"]["profiles"]) == [INTERVENTIONS_PROFILE_ID]
 
 
@@ -808,6 +816,7 @@ def test_a_sibling_walk_s_memo_row_is_reused_not_a_failed_transaction(
 
     assert outcome["error"] is None
     summary = outcome["summary"]
+    assert summary is not None
     by_tss = {
         doc["tss_id"]: doc["profiles"][INTERVENTIONS_PROFILE_ID] for doc in summary["docs"]
     }

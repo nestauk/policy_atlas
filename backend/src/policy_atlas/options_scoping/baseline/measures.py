@@ -25,7 +25,7 @@ from sqlalchemy.engine import Connection
 from policy_atlas.core import events
 from policy_atlas.core.schema import baseline_measure, capability_run
 from policy_atlas.options_scoping.baseline.ledger import parse_date
-from policy_atlas.options_scoping.baseline.short_form import stored_baseline
+from policy_atlas.options_scoping.baseline.text import stored_baseline
 from policy_atlas.runtime import steering_events
 from policy_atlas.runtime.scoping_plan import BASELINE_CONFIRM
 from policy_atlas.runtime.task_plan import canonical_steer_point

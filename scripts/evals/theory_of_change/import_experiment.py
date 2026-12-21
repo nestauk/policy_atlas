@@ -182,11 +182,11 @@ def main() -> None:
             response, usage = traced_parse(
                 client,
                 None,
-                messages=messages,
-                response_format=ImportResponse,
+                input=messages,
+                text_format=ImportResponse,
                 model=model,
                 step="toc_import",
-                reasoning_effort=route().effort_for("toc_import"),
+                effort=route().effort_for("toc_import"),
                 timeout_s=300.0,
                 prompt_cache="off",
                 max_output_tokens=8000,
@@ -211,17 +211,17 @@ def main() -> None:
             response, _ = traced_parse(
                 client,
                 None,
-                messages=[
+                input=[
                     {"role": "system", "content": SYSTEM},
                     {"role": "user", "content": [
-                        {"type": "text", "text": "Transcribe this theory of change."},
-                        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}},
+                        {"type": "input_text", "text": "Transcribe this theory of change."},
+                        {"type": "input_image", "image_url": f"data:image/png;base64,{data}", "detail": "auto"},
                     ]},
                 ],
-                response_format=ImportResponse,
+                text_format=ImportResponse,
                 model=model,
                 step="toc_import",
-                reasoning_effort=route().effort_for("toc_import"),
+                effort=route().effort_for("toc_import"),
                 timeout_s=300.0,
                 prompt_cache="off",
                 max_output_tokens=12000,

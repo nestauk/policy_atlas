@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, Outlet, useLocation, useParams } from "react-router";
 import { useFinishAlerts } from "./finishAlerts";
 
@@ -6,12 +6,14 @@ import { useArchiveTask, useUpdateTask } from "../api/mutations";
 import { useCheckIns, useMe, useProject, useTask } from "../api/queries";
 import { useAuth } from "../auth";
 import { capabilityLabel, isLabsKind } from "../lib/capabilities";
+import { feedbackEnabled } from "../lib/feedback";
+import { forgetSkipped } from "../lib/profileGate";
 import { TitleMarkerProvider } from "../lib/title";
 import { scrub } from "../lib/scrub";
 import { StatusMark } from "../ui/brand/Card";
 import { cn } from "../ui/brand/cn";
 import { LifecycleBar, LifecycleBottomBar } from "../ui/brand/LifecycleBar";
-import { NavBar, NavHomeLink, NavItem } from "../ui/brand/Nav";
+import { NAV_ICON_BUTTON_CLASS, NAV_ICON_GLYPH_CLASS, NavBar, NavHomeLink, NavItem } from "../ui/brand/Nav";
 import { TASK_LOCK_ROOT_CLASS, TASK_LOCK_SHELL_CLASS } from "./taskLock";
 import { SkipLink, useFocusPaneOnNavigate } from "../ui/brand/SkipLink";
 import { COPY, PROJECT, TASK, TENANCY_COPY } from "../lib/vocabulary";
@@ -23,12 +25,18 @@ import { RunStatusBar } from "./RunStatusBar";
 import { TaskLiveProvider, useTaskLive, withTabMarks } from "./taskLive";
 import { useTabOptions } from "./taskResult";
 import { ErrorBoundary } from "../ui/feedback/ErrorBoundary";
+import { NotFoundView } from "../ui/feedback/NotFoundView";
 import { RunStreamProvider } from "../store";
+import { useTaskStreamConnected } from "../store/streamPresence";
+import { useUserStream } from "../store/userStream";
+import { useReloadForNewRelease } from "../lib/release";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/radix/Popover";
 import { MENU_ITEM_CLASS, moveMenuFocus } from "../ui/radix/menu";
-import { iconButtonClass } from "../ui/brand/icons";
+import { ICON_HEADER, UserIcon } from "../ui/brand/icons";
 import { PROSE_LINK_CLASS } from "../ui/brand/inlineActions";
 import { AppFooter } from "./AppFooter";
+import { OnboardingGate } from "./feedback/OnboardingGate";
+import { ReportProblem } from "./feedback/ReportProblem";
 import { QuotaBanner } from "./QuotaBanner";
 import { SensitiveInfoBanner } from "./SensitiveInfoBanner";
 import { ChatSidePanel } from "./workspace/chat/ChatSidePanel";
@@ -38,6 +46,7 @@ import { ToastProvider, useToast } from "../ui/radix/Toast";
 import { TooltipProvider } from "../ui/radix/Tooltip";
 import { NameMenu, useAddToProjectStep } from "./NameMenu";
 import { useForgetReportExpandOnLeave } from "./ArtefactOutline";
+import { runInProgress } from "../ui/brand/taskStatus";
 
 /**
  * The task header's left side: the name at
@@ -148,34 +157,21 @@ function TaskKindLine({
 function AccountMenu({ signOut }: { signOut: () => void }) {
   const me = useMe();
   const menuRef = useRef<HTMLDivElement>(null);
+  // Controlled, so that the "Your profile" link can close the menu.
+  const [open, setOpen] = useState(false);
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        {/* The open state shows on the trigger (the pressed look: Blue Wash,
-            Navy) while the menu is open; Radix sets `aria-expanded`. */}
+        {/* The open state shows on the trigger (the full rule, as under the
+            current nav link) while the menu is open; Radix sets `aria-expanded`. */}
         <button
           type="button"
           aria-label="Account"
           aria-haspopup="menu"
           title="Account"
-          className={cn(
-            iconButtonClass("chrome"),
-            "text-navy hover:text-navy data-[state=open]:bg-blue-tint-2 data-[state=open]:text-navy",
-          )}
+          className={cn(NAV_ICON_BUTTON_CLASS, "data-[state=open]:after:scale-x-100")}
         >
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            className="h-6 w-6"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2.75}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-            <circle cx="12" cy="7" r="4" />
-          </svg>
+          <UserIcon size={ICON_HEADER} className={NAV_ICON_GLYPH_CLASS} />
         </button>
       </PopoverTrigger>
       {/* The account menu: the
@@ -219,6 +215,15 @@ function AccountMenu({ signOut }: { signOut: () => void }) {
           className="border-t border-line py-1"
           onKeyDown={(event) => moveMenuFocus(event, menuRef.current)}
         >
+          {/* The reader's name and, where onboarding is on, its answers. */}
+          <Link
+            to="/profile"
+            role="menuitem"
+            onClick={() => setOpen(false)}
+            className={MENU_ITEM_CLASS}
+          >
+            Your profile
+          </Link>
           <button
             type="button"
             role="menuitem"
@@ -289,7 +294,7 @@ function ShellPlanPanel({ taskId }: { taskId: string }) {
         placement="side"
         readOnly
         closing={plan.closing}
-        runActive={status === "running" || status === "paused"}
+        runActive={runInProgress(status)}
         onClose={plan.closePlan}
         overlay={{}}
         onOverlayChange={() => undefined}
@@ -311,7 +316,10 @@ export function AppShell() {
   // already invalidates this query on `stage.completed` / `run.status`, but
   // polling covers a reconnect gap so lifecycle locking stays honest.
   const task = useTask(taskId ?? "", { pollWhileRunning: true });
-  const base = taskId === undefined ? null : `/tasks/${taskId}`;
+  // The task's read answers 404 (it is gone, or access ended while the tab
+  // was open): the page is the unavailable view with no task name or tabs.
+  const taskGone = task.isError && (task.error as { status?: number } | null)?.status === 404;
+  const base = taskId === undefined || taskGone ? null : `/tasks/${taskId}`;
   // Public-leg access: a signed-in outsider reading a public Task
   // gets the same two-tab view as an anonymous visitor — no chat, no SSE,
   // no Plan/Share/History (their URLs redirect in LifecycleRoute).
@@ -324,6 +332,10 @@ export function AppShell() {
   // A Labs task runs Labs operations, not capability runs: no run stream, no
   // Task Agent, no check-ins, no Agent overlay (their reads do not exist for it).
   const labsTask = isLabsKind(task.data?.capability);
+  // A tab left open reloads for a newer release at a moment that loses nothing.
+  useReloadForNewRelease(location.pathname);
+  // The user's own stream keeps the task lists and the finish alerts current.
+  useUserStream(auth.status === "authenticated");
   // Browser alerts when a task's work finishes, on any page.
   useFinishAlerts();
   // A Labs task's Agent tab is a page like any other, scrolling in the pane.
@@ -361,9 +373,12 @@ export function AppShell() {
   // A scoping task's Result tab unlocks on its baseline, not
   // on the walk's ending (`ArtefactView` shares the read's cache entry).
   const tabOptions = useTabOptions(taskId ?? "");
+  // The task's stream says when a check-in opens or closes; the timer runs
+  // only while it is not connected.
+  const streamConnected = useTaskStreamConnected(taskId ?? "");
   const pendingCheckIns = useCheckIns(taskId ?? "", "pending", {
     enabled: base !== null && !inWorkspace && isOwner && !labsTask,
-    refetchInterval: 15_000,
+    refetchInterval: streamConnected ? false : 15_000,
   });
   const hasPendingCheckIn =
     base !== null && !inWorkspace && isOwner && (pendingCheckIns.data?.data.length ?? 0) > 0;
@@ -439,12 +454,14 @@ export function AppShell() {
           {/* Below md the link group wraps to its own second row (order-last +
               w-full), left-justified, while the account icon stays on the logo
               row; from md up the DOM order and right grouping are unchanged
-              (ml-auto pins the links against the account icon, mr-5 restores the
-              gap-5 the icon had inside this div on dev — only when it renders). */}
+              (ml-auto pins the links against the icon buttons). One 20 px rhythm
+              runs along the row: between two links (gap-5), from the last link to
+              the first glyph (mr-3.5 plus the 6 px a glyph stands inside its
+              button), and between the two glyphs. */}
           <div
             className={cn(
               "flex items-center gap-5 md:ml-auto max-md:order-last max-md:w-full",
-              auth.user !== null && "md:mr-5",
+              auth.user !== null && "md:mr-3.5",
             )}
           >
             {/* A Policy Agent chat starts on New, so New stays current on it. */}
@@ -461,7 +478,22 @@ export function AppShell() {
           </div>
           {/* 026 live-check gap: the AuthApi always had signOut; nothing
               rendered it — Cognito users had no way out of a session. */}
-          {auth.user !== null && <AccountMenu signOut={() => auth.signOut()} />}
+          {auth.user !== null && (
+            // One group, so the two buttons stay together at every width. The
+            // negative margin puts the last glyph, not its button, on the bar's
+            // right padding, as the logo is on the left.
+            <div className="-mr-1.5 flex items-center gap-2">
+              {/* In-app feedback, element E: beside the account button on every signed-in page. */}
+              {feedbackEnabled("problem_report") && <ReportProblem task={task.data} />}
+              <AccountMenu
+                signOut={() => {
+                  // The next login shows the onboarding form again after a skip.
+                  forgetSkipped();
+                  return auth.signOut();
+                }}
+              />
+            </div>
+          )}
         </NavBar>
         {base !== null && (
           <NavBar
@@ -532,7 +564,10 @@ export function AppShell() {
             data-testid={footerInScrollPane ? "task-scroll-pane" : undefined}
             className={cn(
               "min-h-0 min-w-0 flex-1 outline-hidden",
-              inWorkspace ? "overflow-hidden" : "overflow-y-auto [scrollbar-gutter:stable]",
+              // Outside a task the document scrolls, not this pane: a scroll
+              // container here that never scrolls would hold a page's sticky
+              // contents list and take its scroll-to-section calls.
+              inWorkspace ? "overflow-hidden" : base !== null && "overflow-y-auto [scrollbar-gutter:stable]",
               // The pane is a flex column only to pin the footer with
               // `mt-auto`; children must never flex-shrink, or a view
               // root with an explicit min-height (Sources' `min-h-full`)
@@ -542,7 +577,7 @@ export function AppShell() {
             )}
           >
             <ErrorBoundary key={location.pathname}>
-              <Outlet />
+              {taskGone ? <NotFoundView /> : <Outlet />}
             </ErrorBoundary>
             {footerInScrollPane && <AppFooter />}
           </div>
@@ -561,6 +596,7 @@ export function AppShell() {
   );
 
   return (
+    <OnboardingGate>
     <ToastProvider>
       <TooltipProvider delayDuration={200}>
         <TitleMarkerProvider active={hasPendingCheckIn}>
@@ -597,5 +633,6 @@ export function AppShell() {
         </TitleMarkerProvider>
       </TooltipProvider>
     </ToastProvider>
+    </OnboardingGate>
   );
 }

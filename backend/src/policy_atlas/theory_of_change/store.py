@@ -23,7 +23,6 @@ from sqlalchemy.engine import Connection, Row
 
 from policy_atlas.core import events
 from policy_atlas.core.schema import (
-    event_log,
     source_snapshot,
     task_source_snapshot,
     toc_band_item,
@@ -189,14 +188,11 @@ def next_code(
         The code.
     """
     used = list(conn.execute(select(table.c.code).where(table.c.task_id == task_id)).scalars())
+    # Through events.read: it also has the steps this transaction has not written yet.
     befores = [
         entry
-        for payload in conn.execute(
-            select(event_log.c.payload).where(
-                event_log.c.task_id == task_id, event_log.c.event_type == TOC_CHANGED_EVENT
-            )
-        ).scalars()
-        for entry in payload.get("before", [])
+        for changed in events.read(conn, task_id, event_types=[TOC_CHANGED_EVENT])
+        for entry in changed["payload"].get("before", [])
     ]
     used += [
         entry["row"].get("code")

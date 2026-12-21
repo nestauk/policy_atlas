@@ -24,6 +24,7 @@ from policy_atlas.evidence_search.synthesis.synthesise import (
     synthesise_scope,
 )
 from policy_atlas.runtime.progress import ProgressEmitter
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import seed_ingested_full_text, seed_scope, seed_task_and_run
 from tests.helpers import seed_select_doc as _seed_select_doc
 
@@ -89,7 +90,7 @@ def _run(
     progress_emitter: ProgressEmitter | None = None,
 ) -> dict[str, Any]:
     return synthesise_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=SynthesiseContext(

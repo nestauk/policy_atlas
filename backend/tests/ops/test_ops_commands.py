@@ -1575,7 +1575,7 @@ def test_resend_after_the_hour_sends_with_message_action_resend_and_stamps_invit
         _set_flags(conn, sub, invited_at=moment - timedelta(hours=hours_ago))
     with cognito() as (client, stubber):
         expect_sub_lookup(stubber, sub=sub, status="FORCE_CHANGE_PASSWORD")
-        expect_resend(stubber, username=sub)
+        expect_resend(stubber, username=email)
         resend = commands.resend_invitation(conn, client, pool_id=POOL_ID, sub=sub, now=moment)
         stubber.assert_no_pending_responses()
     assert (resend.user_id, resend.email, resend.sent_at) == (sub, email, moment)
@@ -1833,15 +1833,23 @@ def test_domain_add_refuses_a_duplicate_even_for_another_organisation(conn: Conn
         commands.add_domain(conn, domain=typed, org=first)
 
 
-@pytest.mark.parametrize("bad", ["", " ", "nes ta.org.uk", "a@example.test", "@example.test"])
+@pytest.mark.parametrize(
+    "bad", ["", " ", "nes ta.org.uk", "a@example.test", "@example.test", "com", "a/b.test"]
+)
 def test_domain_commands_refuse_an_empty_blank_or_address_shaped_value(
     conn: Connection, bad: str
 ) -> None:
     org = _org(conn)
     with pytest.raises(OpsError, match="domain must be"):
         commands.add_domain(conn, domain=bad, org=org)
-    with pytest.raises(OpsError, match="domain must be"):
+    # Remove checks no shape, so a domain listed under an older rule can still go.
+    with pytest.raises(OpsError, match="no organisation domain"):
         commands.remove_domain(conn, domain=bad)
+
+
+def test_domain_add_refuses_a_public_email_provider(conn: Connection) -> None:
+    with pytest.raises(OpsError, match="public email provider"):
+        commands.add_domain(conn, domain="Gmail.com", org=_org(conn))
 
 
 def test_record_action_inserts_one_row_and_returns_its_id(conn: Connection) -> None:

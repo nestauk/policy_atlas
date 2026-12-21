@@ -77,7 +77,7 @@ def ledger_rows(conn, task_id: uuid.UUID) -> list[dict]:
         SystemExit: If the task has no baseline.
     """
     from policy_atlas.core.schema import baseline_measure as bm
-    from policy_atlas.options_scoping.baseline.short_form import stored_baseline
+    from policy_atlas.options_scoping.baseline.text import stored_baseline
     from sqlalchemy import select
 
     baseline = stored_baseline(conn, task_id)

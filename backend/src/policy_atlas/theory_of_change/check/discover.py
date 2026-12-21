@@ -20,6 +20,7 @@ from policy_atlas.core.schema import (
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import CallOutcome
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.runtime.toc_plan import (
     as_drawn,
 )
@@ -40,7 +41,9 @@ from policy_atlas.theory_of_change.check.shared import (
     _map_traced,
     _outcome_value,
     _short_keys,
+    already_saved,
     quote_found,
+    saved_by_slot,
     screened_documents,
 )
 from policy_atlas.theory_of_change.draft import plan_data, walk_toc_plan
@@ -266,7 +269,7 @@ def _route_suggestion(
 
 
 def toc_discover_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -275,8 +278,13 @@ def toc_discover_scope(
 ) -> dict[str, Any]:
     """Propose routes the screened-in documents describe and the theory lacks.
 
+    Reads in a short transaction, calls the model holding no connection,
+    then writes the found routes (or the suggestion) and the step's change
+    record in one short transaction. Run again in the same slot after that
+    write, it writes nothing more.
+
     Args:
-        conn: Open connection inside the component transaction.
+        io: The step's database access.
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -285,15 +293,17 @@ def toc_discover_scope(
     Returns:
         Batch and proposal counts and the usage totals.
     """
-    plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    graph, graph_rows = store.load_graph(conn, task_id)
-    documents = screened_documents(conn, task_id=task_id, scope_id=context.scope_id)
+    with io.read() as conn:
+        if saved_by_slot(conn, io, store.TOC_CHANGED_EVENT, step="toc_discover") is not None:
+            return already_saved(backend)
+        plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        graph, graph_rows = store.load_graph(conn, task_id)
+        documents = screened_documents(conn, task_id=task_id, scope_id=context.scope_id)
     short, back = _short_keys(graph)
     theory = _theory_for_discover(graph, short)
     # An uploaded diagram kept as drawn: found routes wait as one suggestion.
     suggest_only = as_drawn(plan)
     code_of = {short[key]: graph_rows.boxes[key].code or short[key] for key in graph.boxes}
-    suggested: list[Any] = []
     # Each checked proposal's documents and quotes, for the suggestion and the report.
     evidence_of: dict[str, list[dict[str, str]]] = {}
     data = plan_data(plan)
@@ -322,8 +332,6 @@ def toc_discover_scope(
     }
     # Conditions already in the theory: a discovered link never repeats one.
     taken = [c for link in graph.links.values() for c in link.conditions]
-    log_ = store.ChangeLog()
-    changes: list[store.Change] = []
     accepted = rejected = failed_batches = 0
     # Every batch's checked proposals, held back: one consolidate call joins
     # the repeats and reuses boxes before anything is written.
@@ -370,140 +378,172 @@ def toc_discover_scope(
             ),
             usage,
         )
-    new_boxes = {box.key: box for box in consolidated.new_boxes} if consolidated else {}
-    clash = set(new_boxes) & set(layers)
-    ids = {str(candidate["id"]) for candidate in candidates}
-    written: dict[str, str] = {}
-    counts = {"success": 0, "failure": 0}
-    for path in consolidated.pathways if consolidated else []:
-        problem = (
-            "a new box reuses an existing key"
-            if clash & set(path.route)
-            else "it joins no checked proposal"
-            if not set(path.from_proposals) & ids
-            else f"more than {limit[path.kind]} new {path.kind} pathways"
-            if counts[path.kind] >= limit[path.kind]
-            else route_problem(
-                path.kind,
-                path.route,
-                known={**layers, **{key: box.layer for key, box in new_boxes.items()}},
-                pairs=pairs,
-                new_links=path.new_links,
-            )
-        )
-        if problem:
-            rejected += 1
-            log.info("toc_discover.pathway_dropped", problem=problem)
-            continue
-        counts[path.kind] += 1
-        accepted += 1
-        if suggest_only:
-            suggested.extend(
-                _route_suggestion(
-                    path,
-                    new_boxes,
-                    code_of,
-                    {pair: graph_rows.links[key].code or key for pair, key in link_of_pair.items()},
-                    proposed={op.key for op in suggested if op.key},
-                    # Each found route is offered on its own.
-                    group=f"r{sum(1 for op in suggested if op.op == 'add_pathway') + 1}",
-                    evidence=list(
-                        {
-                            item["tss"]: item
-                            for proposal_id in path.from_proposals
-                            for item in evidence_of.get(proposal_id, [])
-                        }.values()
-                    )[:ROUTE_DOCUMENTS],
+    def save_routes(
+        conn: Connection,
+        *,
+        layers: dict[str, str],
+        back: dict[str, str],
+        pairs: set[tuple[str, str]],
+        link_of_pair: dict[tuple[str, str], str],
+        taken: list[str],
+        accepted: int,
+        rejected: int,
+    ) -> tuple[int, int]:
+        suggested: list[Any] = []
+        log_ = store.ChangeLog()
+        changes: list[store.Change] = []
+        new_boxes = {box.key: box for box in consolidated.new_boxes} if consolidated else {}
+        clash = set(new_boxes) & set(layers)
+        ids = {str(candidate["id"]) for candidate in candidates}
+        written: dict[str, str] = {}
+        counts = {"success": 0, "failure": 0}
+        for path in consolidated.pathways if consolidated else []:
+            problem = (
+                "a new box reuses an existing key"
+                if clash & set(path.route)
+                else "it joins no checked proposal"
+                if not set(path.from_proposals) & ids
+                else f"more than {limit[path.kind]} new {path.kind} pathways"
+                if counts[path.kind] >= limit[path.kind]
+                else route_problem(
+                    path.kind,
+                    path.route,
+                    known={**layers, **{key: box.layer for key, box in new_boxes.items()}},
+                    pairs=pairs,
+                    new_links=path.new_links,
                 )
             )
-            continue
-        # A new box is written once, the first time a kept route uses it.
-        for key in path.route:
-            if key not in new_boxes or key in written:
+            if problem:
+                rejected += 1
+                log.info("toc_discover.pathway_dropped", problem=problem)
                 continue
-            box_id = uuid.uuid4()
-            written[key] = f"b{len(layers) + 1}"
-            layers[written[key]] = new_boxes[key].layer
-            back[written[key]] = str(box_id)
-            store.insert(
-                conn,
-                log_,
-                toc_box,
-                {
-                    "box_id": box_id,
-                    "task_id": task_id,
-                    "layer": new_boxes[key].layer,
-                    "text": new_boxes[key].text,
-                    "result_criteria": {"definition": None, "timing": None},
-                    "origin": "found_in_evidence",
-                },
-            )
-        route = [written.get(key, key) for key in path.route]
-        new_links = {
-            (written.get(link.source, link.source), written.get(link.target, link.target)): link
-            for link in path.new_links
-        }
-        link_ids: list[uuid.UUID] = []
-        for source, target in zip(route, route[1:], strict=False):
-            if (source, target) in link_of_pair:
-                link_ids.append(uuid.UUID(link_of_pair[(source, target)]))
+            counts[path.kind] += 1
+            accepted += 1
+            if suggest_only:
+                suggested.extend(
+                    _route_suggestion(
+                        path,
+                        new_boxes,
+                        code_of,
+                        {
+                            pair: graph_rows.links[key].code or key
+                            for pair, key in link_of_pair.items()
+                        },
+                        proposed={op.key for op in suggested if op.key},
+                        # Each found route is offered on its own.
+                        group=f"r{sum(1 for op in suggested if op.op == 'add_pathway') + 1}",
+                        evidence=list(
+                            {
+                                item["tss"]: item
+                                for proposal_id in path.from_proposals
+                                for item in evidence_of.get(proposal_id, [])
+                            }.values()
+                        )[:ROUTE_DOCUMENTS],
+                    )
+                )
                 continue
-            wire = new_links[(source, target)]
-            [conditions] = trim_conditions([list(wire.conditions)], existing=taken)
-            taken.extend(conditions)
-            link_id = uuid.uuid4()
-            store.insert(
-                conn,
-                log_,
-                toc_link,
-                {
-                    "link_id": link_id,
-                    "task_id": task_id,
-                    "source_box_id": uuid.UUID(back[source]),
-                    "target_box_id": uuid.UUID(back[target]),
-                    "sentence": wire.sentence,
-                    "if_text": wire.if_text,
-                    "for_text": wire.for_text,
-                    "then_text": wire.then_text,
-                    "because_text": wire.because_text,
-                    "conditions": conditions,
-                    "origin": "found_in_evidence",
-                },
-            )
-            pairs.add((source, target))
-            link_of_pair[(source, target)] = str(link_id)
-            link_ids.append(link_id)
-        pathway_id = uuid.uuid4()
-        store.insert_pathway(
-            conn,
-            log_,
-            task_id=task_id,
-            pathway_id=pathway_id,
-            kind=path.kind,
-            label=path.label,
-            link_ids=link_ids,
-            origin="found_in_evidence",
-        )
-        changes.append(
-            {
-                "text": f"Added a {path.kind} pathway from the evidence: {path.label}.",
-                "pathway_id": str(pathway_id),
+            # A new box is written once, the first time a kept route uses it.
+            for key in path.route:
+                if key not in new_boxes or key in written:
+                    continue
+                box_id = uuid.uuid4()
+                written[key] = f"b{len(layers) + 1}"
+                layers[written[key]] = new_boxes[key].layer
+                back[written[key]] = str(box_id)
+                store.insert(
+                    conn,
+                    log_,
+                    toc_box,
+                    {
+                        "box_id": box_id,
+                        "task_id": task_id,
+                        "layer": new_boxes[key].layer,
+                        "text": new_boxes[key].text,
+                        "result_criteria": {"definition": None, "timing": None},
+                        "origin": "found_in_evidence",
+                    },
+                )
+            route = [written.get(key, key) for key in path.route]
+            new_links = {
+                (written.get(link.source, link.source), written.get(link.target, link.target)): link
+                for link in path.new_links
             }
+            link_ids: list[uuid.UUID] = []
+            for source, dest in zip(route, route[1:], strict=False):
+                if (source, dest) in link_of_pair:
+                    link_ids.append(uuid.UUID(link_of_pair[(source, dest)]))
+                    continue
+                wire = new_links[(source, dest)]
+                [conditions] = trim_conditions([list(wire.conditions)], existing=taken)
+                taken.extend(conditions)
+                link_id = uuid.uuid4()
+                store.insert(
+                    conn,
+                    log_,
+                    toc_link,
+                    {
+                        "link_id": link_id,
+                        "task_id": task_id,
+                        "source_box_id": uuid.UUID(back[source]),
+                        "target_box_id": uuid.UUID(back[dest]),
+                        "sentence": wire.sentence,
+                        "if_text": wire.if_text,
+                        "for_text": wire.for_text,
+                        "then_text": wire.then_text,
+                        "because_text": wire.because_text,
+                        "conditions": conditions,
+                        "origin": "found_in_evidence",
+                    },
+                )
+                pairs.add((source, dest))
+                link_of_pair[(source, dest)] = str(link_id)
+                link_ids.append(link_id)
+            pathway_id = uuid.uuid4()
+            store.insert_pathway(
+                conn,
+                log_,
+                task_id=task_id,
+                pathway_id=pathway_id,
+                kind=path.kind,
+                label=path.label,
+                link_ids=link_ids,
+                origin="found_in_evidence",
+            )
+            changes.append(
+                {
+                    "text": f"Added a {path.kind} pathway from the evidence: {path.label}.",
+                    "pathway_id": str(pathway_id),
+                }
+            )
+        if suggested:
+            routes = sum(1 for op in suggested if op.op == "add_pathway")
+            proposals.create_proposal(
+                conn,
+                task_id=task_id,
+                source="discover",
+                summary=(
+                    f"{routes} route{'s' if routes != 1 else ''} found in the evidence that "
+                    "your diagram does not show"
+                ),
+                ops=suggested,
+            )
+        store.record(
+            conn, task_id=task_id, run_id=run_id, step="toc_discover", log=log_, changes=changes
         )
-    if suggested:
-        routes = sum(1 for op in suggested if op.op == "add_pathway")
-        proposals.create_proposal(
+        return accepted, rejected
+
+    # Each try starts from copies: the write adds to them as it adds boxes and links.
+    accepted, rejected = io.write_item(
+        lambda conn: save_routes(
             conn,
-            task_id=task_id,
-            source="discover",
-            summary=(
-                f"{routes} route{'s' if routes != 1 else ''} found in the evidence that "
-                "your diagram does not show"
-            ),
-            ops=suggested,
+            layers=dict(layers),
+            back=dict(back),
+            pairs=set(pairs),
+            link_of_pair=dict(link_of_pair),
+            taken=list(taken),
+            accepted=accepted,
+            rejected=rejected,
         )
-    store.record(
-        conn, task_id=task_id, run_id=run_id, step="toc_discover", log=log_, changes=changes
     )
     summary = {
         "documents": len(documents),

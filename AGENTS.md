@@ -1,7 +1,8 @@
 # Agent protocol
 
-- Use the commands in the `Makefile`. `make verify` is the green bar; `make verify-fast`
-  (backend) and `make frontend-verify-fast` (frontend) gate intermediate commits.
+- Use the commands in the `Makefile`. `make verify` is the green bar; `make test-changed`
+  (backend) and `make frontend-verify-fast` (frontend) gate intermediate commits. Run one
+  full suite at a time on a machine.
 - For non-trivial work, plan before editing. The per-slice lifecycle is the `task-cycle`
   skill (`.claude/skills/task-cycle/`), tiered by risk.
 - Write Google-style docstrings (`Args:`/`Returns:`/`Raises:` sections) for public modules,

@@ -22,6 +22,8 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.contract import TocPlanDraft
+from policy_atlas.core import run_status
+from policy_atlas.core.run_status import parentless_walk
 from policy_atlas.core.schema import capability_run, evidence_scope
 from policy_atlas.runtime.capability_registry import (
     THEORY_OF_CHANGE,
@@ -112,7 +114,7 @@ def read_theory_state(conn: Connection, task_id: uuid.UUID) -> tuple[str, bool]:
             )
         )
         .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.parent_capability_run_id.is_(None))
+        .where(parentless_walk())
         .where(evidence_scope.c.purpose == TOC_PURPOSE)
         .order_by(capability_run.c.started_at.desc())
     ).all()
@@ -126,7 +128,7 @@ def read_theory_state(conn: Connection, task_id: uuid.UUID) -> tuple[str, bool]:
     check = latest[TOC_WALK_CHECK]
     if check in (None, "running"):
         return CHECKING, True
-    return (CHECKED if check in ("succeeded", "degraded") else NOT_CHECKED), True
+    return (CHECKED if check in run_status.WITH_RESULT else NOT_CHECKED), True
 
 
 def load_toc_inputs(conn: Connection, task_id: uuid.UUID) -> TocInputs:
@@ -228,7 +230,10 @@ def toc_after_approve(
     import os
 
     from policy_atlas.core import tracing
-    from policy_atlas.evidence_search.sourcing.search_live import OpenAlexLiveBackend
+    from policy_atlas.evidence_search.sourcing.search_live import (
+        OpenAlexLiveBackend,
+        shared_pacer,
+    )
     from policy_atlas.evidence_search.sourcing.search_loop import _semantic_filter_parts
     from policy_atlas.runtime.agent_backend import StubAgentBackend
     from policy_atlas.theory_of_change.backend import OpenAITocBackend
@@ -237,7 +242,9 @@ def toc_after_approve(
     key = os.environ.get("OPENALEX_API_KEY")
     if isinstance(agent, StubAgentBackend) or not key:
         return plan, None
-    openalex = OpenAlexLiveBackend(key, email=os.environ.get("OPENALEX_EMAIL"))
+    openalex = OpenAlexLiveBackend(
+        key, email=os.environ.get("OPENALEX_EMAIL"), pacer=shared_pacer("openalex")
+    )
     shared = toc_scope_constraints(plan).to_filters().get("shared", {})
     years, _local = _semantic_filter_parts(shared)
     warning = run_sense_check(

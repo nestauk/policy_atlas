@@ -272,11 +272,11 @@ class OpenAITaskAgentBackend:
         parsed, _usage = traced_parse(
             self._client,
             self._langfuse_client,
-            messages=messages,
-            response_format=profile.wire,
+            input=messages,
+            text_format=profile.wire,
             model=route().model_for(profile.step),
             step=profile.step,
-            reasoning_effort=route().effort_for(profile.step),
+            effort=route().effort_for(profile.step),
             timeout_s=route().timeout_for(profile.step),
             prompt_cache=cache_mode_for(profile.step),
             max_output_tokens=profile.max_output_tokens,
@@ -303,49 +303,31 @@ class OpenAITaskAgentBackend:
         session_id: uuid.UUID | None,
         metadata: dict[str, Any],
     ) -> Any:
-        """Stream one turn, retrying once only if nothing has arrived yet.
+        """Stream one turn, retrying only while nothing has arrived yet.
 
         In plain terms: the reply reaches the user piece by piece, so a request
         that fails after the first piece cannot be sent again without showing
         the user the same words twice; that failure fails the turn. A passing
         failure *before* the first word of the reply has shown the user
-        nothing, so it is sent once more, as its own traced attempt
-        (deferred.md, the chat stream's missing pre-token retry).
-        "Passing" is the rule every other model call retries on
-        (:func:`tracing._retryable`: a timeout, a dropped connection, a 429 or
-        a 5xx), and the wait before the retry is theirs too.
+        nothing, so it is sent again, each time as its own traced attempt, by
+        the rule every other model call retries on (:class:`tracing.Retries`:
+        a timeout, a dropped connection, a throttle or a 5xx, with the short
+        budget of a person who is waiting).
         """
-        logical_call_id = uuid.uuid4().hex[:12]
-        for attempt in (1, 2):
-            started: list[bool] = []
-            try:
-                return self._stream_attempt(
-                    profile,
-                    messages,
-                    on_delta=on_delta,
-                    started=started,
-                    session_id=session_id,
-                    metadata={
-                        **metadata,
-                        "attempt": attempt,
-                        "logical_call_id": logical_call_id,
-                    },
-                )
-            except Exception as exc:
-                # The same failures traced_attempts retries.
-                if attempt == 2 or started or not tracing._retryable(exc):
-                    raise
-                wait_s = tracing._retry_wait_s(exc)
-                log.warning(
-                    "task_agent.turn.pre_token_retry",
-                    step=profile.step,
-                    attempt=attempt,
-                    logical_call_id=logical_call_id,
-                    error=type(exc).__name__,
-                    wait_s=wait_s,
-                )
-                time.sleep(wait_s)
-        raise AssertionError("unreachable: the second attempt returns or raises")
+        return tracing.retry_before_first_token(
+            lambda started, ids: tracing.with_model_place(profile.step, self._stream_attempt)(
+                profile,
+                messages,
+                on_delta=on_delta,
+                started=started,
+                session_id=session_id,
+                metadata={**metadata, **ids},
+            ),
+            name="task_agent.turn",
+            step=profile.step,
+            log_event="task_agent.turn.pre_token_retry",
+            sleep=time.sleep,
+        )
 
     def _stream_attempt(
         self,
@@ -365,32 +347,31 @@ class OpenAITaskAgentBackend:
         """
         step = profile.step
         model = route().model_for(step)
-        reasoning_effort = route().effort_for(step)
+        effort = route().effort_for(step)
         prompt_cache = cache_mode_for(step)
 
         def _call(span: Any | None) -> Any:
             stream = stream_turn(
                 self._client,
                 label=profile.label,
-                messages=with_system_breakpoint(messages)
+                input=with_system_breakpoint(messages)
                 if prompt_cache == "breakpoint"
                 else messages,
                 # The schema ``parse`` sends for the same wire (strict mode
                 # needs every key listed as required), so the model is held to
                 # the same shape on both paths.
-                response_format={
-                    "type": "json_schema",
-                    "json_schema": {
+                text={
+                    "format": {
+                        "type": "json_schema",
                         "name": "turn",
                         "strict": True,
                         "schema": to_strict_json_schema(profile.wire),
                     },
                 },
-                stream_options={"include_usage": True},
-                max_completion_tokens=profile.max_output_tokens,
+                max_output_tokens=profile.max_output_tokens,
                 **openai_kwargs(
                     model,
-                    reasoning_effort=reasoning_effort,
+                    effort=effort,
                     prompt_cache=prompt_cache,
                     timeout_s=route().timeout_for(step),
                 ),
@@ -426,7 +407,7 @@ class OpenAITaskAgentBackend:
                     output=turn.model_dump(),
                     metadata={
                         "prompt_version": profile.prompt_version,
-                        "reasoning_effort": reasoning_effort,
+                        "reasoning_effort": effort,
                         "prompt_cache": prompt_cache,
                         "streamed": True,
                         **metadata,

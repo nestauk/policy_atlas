@@ -13,7 +13,7 @@ links = {lid: h.load_link(uuid.UUID(H.DEFAULT_TASK), lid) for lid in LABELS}
 def one(job):
     lid, doi, rep = job; l = links[lid]; d = docs[doi]
     msgs = JP.build_judge_messages(item_text=l.item_text, population=l.population, place=l.place, document_id="d", title=d["title"], year=d["year"], text=d["abstract"], neighbours=l.neighbours)
-    p, u = parse_structured(h.client, messages=msgs, response_format=JP.JudgeResponse, usage_event="judge_experiment", label="judge", model="gpt-6.1-terra", reasoning_effort="none", prompt_cache="auto", timeout_s=120.0, max_completion_tokens=4000)
+    p, u = parse_structured(h.client, input=msgs, text_format=JP.JudgeResponse, usage_event="judge_experiment", label="judge", model="gpt-6.1-terra", effort="none", prompt_cache="auto", timeout_s=120.0, max_output_tokens=4000)
     sup = p.support
     if sup != "not_about" and not shared.quote_found(d["abstract"], p.quote): sup = "not_about*"
     return dict(lid=lid, doi=doi, rep=rep, support=sup, rel=p.relevance, why=p.relevance_reason, usd=(u.prompt*1.0+u.completion*5.0)/1e6 if u else 0.0)

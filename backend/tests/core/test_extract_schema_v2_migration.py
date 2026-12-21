@@ -126,6 +126,8 @@ def _seed_v1_finding(
     return extraction_record_id, finding_id
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_extract_schema_v2_migration_roundtrip(engine: Engine) -> None:
     """A v1-shaped row survives the upgrade untouched, with new columns NULL;
     the new CHECKs are live post-upgrade; downgrade drops the columns/CHECKs

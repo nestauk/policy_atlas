@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "react-router";
 
 import { AuthProvider, useAuth } from "./auth";
+import { createQueryClient } from "./api/readPolicy";
+import { identifyUser } from "./lib/analytics";
 import { authenticatedRouter, publicRouter } from "./routes";
 
-export const queryClient = new QueryClient();
+export const queryClient = createQueryClient();
 
 /**
  * Pick the public splash router or the authenticated app router from auth
@@ -22,6 +24,14 @@ function AppRouter() {
   const auth = useAuth();
   const status = auth.status;
   const [lastSettled, setLastSettled] = useState<string | null>(null);
+
+  // Tell PostHog who is signed in, so events and feature flags follow the
+  // person and not the browser.
+  const sub = auth.user?.sub ?? null;
+  const email = auth.user?.email;
+  useEffect(() => {
+    if (status !== "loading") identifyUser(sub, email);
+  }, [status, sub, email]);
 
   // Land on the stashed deep link after a sign-in round trip.
   // `OidcAuthProvider.onSigninCallback` restores it with

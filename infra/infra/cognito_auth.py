@@ -16,6 +16,8 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+from infra.naming import prefixed
+
 EMAIL_DIRECTORY = Path(__file__).resolve().parents[1] / "email"
 BRANDING_DIRECTORY = Path(__file__).resolve().parents[1] / "branding"
 SIGN_IN_VALUES = {"mfa": ("off", "app"), "page": ("classic", "managed")}
@@ -116,6 +118,7 @@ class CognitoAuth(Construct):
             address, ``auth.<domain_name>``). With no block nothing changes.
         auth_certificate: us-east-1 certificate for ``sign_in.domain``.
         hosted_zone: Hosted zone that receives the ``sign_in.domain`` DNS record.
+        name_prefix: The environment's name prefix (infra/naming.py).
 
     Raises:
         ValueError: The ``sign_in`` block has an unknown key or value, or names a
@@ -134,6 +137,7 @@ class CognitoAuth(Construct):
         sign_in: dict | None = None,
         auth_certificate: acm.ICertificate | None = None,
         hosted_zone: r53.IHostedZone | None = None,
+        name_prefix: str = "",
     ) -> None:
         super().__init__(scope, construct_id)
 
@@ -293,30 +297,30 @@ class CognitoAuth(Construct):
         ssm.StringParameter(
             self,
             "UserPoolIdParameter",
-            parameter_name="/policy_atlas_v3/auth/user_pool_id",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/auth/user_pool_id"),
             string_value=self.user_pool.user_pool_id,
         )
         ssm.StringParameter(
             self,
             "IssuerParameter",
-            parameter_name="/policy_atlas_v3/auth/issuer",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/auth/issuer"),
             string_value=self.issuer,
         )
         ssm.StringParameter(
             self,
             "JwksUrlParameter",
-            parameter_name="/policy_atlas_v3/auth/jwks_url",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/auth/jwks_url"),
             string_value=self.jwks_url,
         )
         ssm.StringParameter(
             self,
             "ClientIdParameter",
-            parameter_name="/policy_atlas_v3/auth/client_id",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/auth/client_id"),
             string_value=self.client_id_value,
         )
         ssm.StringParameter(
             self,
             "HostedDomainParameter",
-            parameter_name="/policy_atlas_v3/auth/hosted_domain",
+            parameter_name=prefixed(name_prefix, "/policy_atlas_v3/auth/hosted_domain"),
             string_value=self.hosted_domain,
         )

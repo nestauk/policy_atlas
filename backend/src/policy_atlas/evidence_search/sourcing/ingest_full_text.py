@@ -37,7 +37,7 @@ import socket
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from contextlib import AbstractContextManager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -52,10 +52,11 @@ import pymupdf
 import pymupdf4llm  # type: ignore[import-untyped]
 import structlog
 import trafilatura
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, not_, select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.stage_vocabulary import activity
+from policy_atlas.core import limits
 from policy_atlas.core.embeddings import (
     AdaptivePool,
     EmbeddingBackend,
@@ -66,6 +67,7 @@ from policy_atlas.core.embeddings import (
 from policy_atlas.core.liveness import publish_progress
 from policy_atlas.core.markup import strip_markup
 from policy_atlas.core.schema import (
+    runs,
     source_screening_result,
     source_snapshot,
     task_source_snapshot,
@@ -78,6 +80,7 @@ from policy_atlas.evidence_search.sourcing.parse_jats import (
 
 if TYPE_CHECKING:
     from policy_atlas.evidence_search.sourcing.ingest_queue import QueueClient, SendResult
+    from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -122,17 +125,9 @@ FETCH_BYTE_CAP = 100 * 1024 * 1024  # generous guard, never a scissor (decision 
 PARSE_TIMEOUT_SECONDS = 120.0  # hard per-document parse timeout; worker is terminated
 # (120s: generous for a 200+-page report; fan-out absorbs the tail)
 THIN_TEXT_MIN_CHARS = 200  # below this, parsed text is a failure, never "ok" (decision 7)
-# Parse workers are separate processes doing CPU-bound work, so the width follows
-# the cores: 4 on the 2-vCPU staging task, up to 8 on a developer machine.
-# In process the ingest threads
-# are ``ingest_queue.IN_PROCESS_INGEST_THREADS`` (10); this
-# count still bounds the parse step through ``INGEST_SLOTS``.
-DEFAULT_MAX_WORKERS = max(4, min(8, os.cpu_count() or 4))
-#: Live parse-job worker processes across every walk in the process.
-#: Defined here, beside the width it is sized from, so the cloud function's
-#: handler takes it without importing the runtime (``runtime.walk_pool``
-#: re-exports it).
-INGEST_SLOTS = threading.BoundedSemaphore(DEFAULT_MAX_WORKERS)
+# Live parse-job worker processes across every walk in the process are bounded
+# by the ``ingest_slots`` limit (``policy_atlas.core.limits``); in process the
+# ingest threads (``ingest_threads``) run wider, and this bounds their parse step.
 # How often the stage reads the documents' statuses while they are being ingested.
 STAGE_POLL_SECONDS = 3.0
 # The per-document deadline, as a ``time.monotonic()`` value, for
@@ -140,6 +135,28 @@ STAGE_POLL_SECONDS = 3.0
 # process). No wait or parse is started that would end within the margin of it.
 FETCH_DEADLINE: ContextVar[float | None] = ContextVar("fetch_deadline", default=None)
 DEADLINE_MARGIN_S = 5.0
+# The longest one request to a document address may take (the live fetcher's timeout).
+FETCH_TIMEOUT_S = 30.0
+
+
+def no_room_before_deadline(now: float, seconds: float) -> bool:
+    """Say whether something lasting ``seconds`` from ``now`` would end too close to the deadline.
+
+    The one rule for extra tries inside a document's fetch: the Europe PMC
+    retry, a retry wait, and a further address of the document are each started
+    only when they still end before ``FETCH_DEADLINE`` less ``DEADLINE_MARGIN_S``.
+    With no deadline set (in process) there is always room.
+
+    Args:
+        now: The current time on the caller's monotonic clock.
+        seconds: How long the extra try may take.
+
+    Returns:
+        True when the extra try must not be started.
+    """
+    deadline = FETCH_DEADLINE.get()
+    return deadline is not None and now + seconds > deadline - DEADLINE_MARGIN_S
+
 
 # Parse profile v2: the same parsers and cuts as v1, with the markup
 # rule (``core.markup.strip_markup``) applied to every chunk's text and heading. The v1
@@ -159,6 +176,8 @@ _JATS_CONTENT_TYPES = frozenset({"application/xml", "text/xml"})
 # Which route served an ingested document (stored as ``source_kind`` on the
 # full-text snapshot's metadata; counted as ``by_route`` in the run summary).
 ROUTE_EUROPE_PMC_XML = "europe_pmc_xml"
+# Served from an open copy that OpenAlex lists and that no other address named.
+ROUTE_OPEN_COPY = "open_copy"
 # Europe PMC full-text XML endpoint: the only
 # thing sent is the PubMed Central id, in the path.
 EUROPE_PMC_HOST = "www.ebi.ac.uk"
@@ -229,6 +248,11 @@ FETCH_FAILURE_REASON_PRIORITY = (
     "no_url",
 )
 _FETCH_FAILURE_REASON_SET = frozenset(FETCH_FAILURE_REASON_PRIORITY)
+# A ``fetch_failed`` row with one of these stored reasons is not queued again on a
+# rerun: they rank lowest in FETCH_FAILURE_REASON_PRIORITY, so every address tried
+# (the open copies included) answered "no such file" or there was no address at
+# all. An address skipped for the deadline counts as ``timeout``, which passes.
+LASTING_FETCH_FAILURE_REASONS = frozenset({"not_found", "no_url"})
 
 
 def _redact_url(url: str | None) -> str | None:
@@ -524,7 +548,8 @@ def candidate_urls(metadata: dict[str, Any]) -> list[str]:
     """Resolve the ordered candidate-URL cascade from a snapshot's provider fields.
 
     OpenAlex: ``best_oa_location.pdf_url`` → ``primary_location.pdf_url`` →
-    ``open_access.oa_url`` → ``primary_location.landing_page_url``. Overton:
+    ``open_access.oa_url`` → ``primary_location.landing_page_url`` → the open
+    copies (``open_copy_urls``, kept from OpenAlex's ``locations``). Overton:
     ``pdf_url`` → ``document_url``. Deduplicated preserving order; non-URL
     sentinels (e.g. Overton's ``"n/a"``) are treated as absent.
 
@@ -541,6 +566,11 @@ def candidate_urls(metadata: dict[str, Any]) -> list[str]:
     Returns:
         Ordered, deduplicated candidate URLs (possibly empty).
     """
+    return _cascade(metadata, open_copies=True)
+
+
+def _cascade(metadata: dict[str, Any], *, open_copies: bool) -> list[str]:
+    """:func:`candidate_urls`, with or without the open copies."""
     fields = metadata.get("provider_fields") or {}
     backend = metadata.get("backend")
     raw: list[Any]
@@ -553,6 +583,7 @@ def candidate_urls(metadata: dict[str, Any]) -> list[str]:
             primary.get("pdf_url"),
             open_access.get("oa_url"),
             primary.get("landing_page_url"),
+            *(open_copy_urls(metadata) if open_copies else []),
         ]
     elif backend == "overton":
         raw = [fields.get("pdf_url"), fields.get("document_url")]
@@ -572,6 +603,22 @@ def candidate_urls(metadata: dict[str, Any]) -> list[str]:
         if not _doi_url_already_present(urls, encoded):
             urls.append(f"https://doi.org/{encoded}")
     return urls
+
+
+def open_copy_urls(metadata: dict[str, Any]) -> list[str]:
+    """Return the open copies' addresses kept in a snapshot's provider fields.
+
+    Args:
+        metadata: The envelope snapshot's metadata JSONB.
+
+    Returns:
+        The stored ``open_copy_urls`` (web addresses only), or an empty list.
+    """
+    fields = metadata.get("provider_fields")
+    stored = fields.get("open_copy_urls") if isinstance(fields, dict) else None
+    if not isinstance(stored, list):
+        return []
+    return [url for url in (_normalize_url(value) for value in stored) if url is not None]
 
 
 def normalise_pmcid(value: object) -> str | None:
@@ -616,10 +663,19 @@ def europe_pmc_candidate(metadata: dict[str, Any]) -> tuple[str, str] | None:
     return pmcid, EUROPE_PMC_FULL_TEXT_URL.format(pmcid=pmcid)
 
 
-def _route_of(fetched_from: str | None, xml_url: str | None, content_type: str | None) -> str:
-    """Name the route that served a document: Europe PMC XML, PDF, HTML or plain text."""
+def _route_of(
+    fetched_from: str | None,
+    xml_url: str | None,
+    content_type: str | None,
+    metadata: dict[str, Any],
+) -> str:
+    """Name the route that served a document: Europe PMC XML, an open copy, PDF, HTML or plain."""
     if xml_url is not None and fetched_from == xml_url:
         return ROUTE_EUROPE_PMC_XML
+    if fetched_from in open_copy_urls(metadata) and fetched_from not in _cascade(
+        metadata, open_copies=False
+    ):
+        return ROUTE_OPEN_COPY
     base_type = _base_content_type(content_type)
     if base_type == "application/pdf":
         return "pdf"
@@ -844,10 +900,23 @@ def _decode(body: bytes) -> str:
     return body.decode("utf-8", errors="replace")
 
 
+def _empty_html_reason(body: bytes) -> str:
+    """The reason for an HTML page with no readable text.
+
+    A page whose only content is script (a JavaScript or cookie stub, such as a
+    publisher's redirect page) is the host keeping a bot out, not an empty
+    document: ``blocked_by_host``. A page with no script is ``empty``.
+    """
+    lowered = _decode(body).lower()
+    if "<script" in lowered or any(marker in lowered for marker in _STUB_PAGE_MARKERS):
+        return "blocked_by_host"
+    return "empty"
+
+
 def _parse_html(body: bytes) -> dict[str, Any]:
     extracted = trafilatura.extract(body, include_comments=False, include_tables=True)
     if not extracted or not extracted.strip():
-        return {"status": "error", "reason": "empty"}
+        return {"status": "error", "reason": _empty_html_reason(body)}
     # Parse profile v2: the markup rule on each paragraph (a ``<br>`` inside one starts
     # a new line within the same chunk); a paragraph that was only markup is dropped.
     chunks = [
@@ -976,7 +1045,12 @@ def parse_and_segment(body: bytes, content_type: str, thin_min: int) -> dict[str
             ]
     total_chars = sum(len(c["content"]) for c in result["chunks"])
     if total_chars == 0:
-        reason = "no_text_layer" if base_type == "application/pdf" else "empty"
+        if base_type == "application/pdf":
+            reason = "no_text_layer"
+        elif base_type == "text/html":
+            reason = _empty_html_reason(body)
+        else:
+            reason = "empty"
         return {"status": "error", "reason": reason}
     if total_chars < _STUB_PAGE_CEILING_CHARS:
         lowered = "\n".join(c["content"] for c in result["chunks"]).lower()
@@ -1071,7 +1145,7 @@ def run_parse_worker(
         "reason": "timeout"}`` when the worker was killed.
     """
     ctx = _parse_process_context()
-    with INGEST_SLOTS:
+    with limits.slots("ingest"):
         recv_conn, send_conn = ctx.Pipe(duplex=False)
         proc = ctx.Process(
             target=_worker_entry, args=(send_conn, parse_fn, body, content_type, thin_min)
@@ -1205,20 +1279,33 @@ def _fetch_next_body(doc: _DocState, fetcher: DocumentFetcher) -> _FetchStep:
     bytes_fetched = 0
     while doc.next_url < len(doc.urls):
         url = doc.urls[doc.next_url]
+        if doc.attempts and no_room_before_deadline(time.monotonic(), FETCH_TIMEOUT_S):
+            # A further address would not finish before the deadline: stop here.
+            # ``timeout`` outranks ``not_found``, so the row stays one to try again.
+            doc.attempts.append(f"{_redact_url(url)}: timeout")
+            doc.fetch_failure_reasons.append("timeout")
+            log.info(
+                "fulltext.fetch_attempt",
+                tss_id=str(doc.tss_id),
+                url=_redact_url(url),
+                outcome="past_deadline",
+            )
+            break
         doc.next_url += 1
         if doc.xml_pmcid is not None and url == doc.xml_url:
             xml = _safe_fetch_xml(fetcher, doc.xml_pmcid, tss_id=doc.tss_id)
             if xml is None:
                 # No XML from Europe PMC: fall through to the next candidate,
-                # exactly as a failed URL does.
-                doc.attempts.append(f"{_redact_url(url)}: not_found")
-                doc.fetch_failure_reasons.append("not_found")
+                # exactly as a failed URL does. The hook's ``None`` does not tell a
+                # missing article from a transport failure, so it passes (``fetch_error``).
+                doc.attempts.append(f"{_redact_url(url)}: fetch_error")
+                doc.fetch_failure_reasons.append("fetch_error")
                 doc.reason = _highest_priority_fetch_reason(doc.fetch_failure_reasons)
                 log.info(
                     "fulltext.fetch_attempt",
                     tss_id=str(doc.tss_id),
                     url=_redact_url(url),
-                    outcome="not_found",
+                    outcome="fetch_error",
                 )
                 continue
             bytes_fetched += len(xml)
@@ -1393,13 +1480,20 @@ def _spread_queued_by_host(connect: ConnectFactory, queued: list[uuid.UUID]) -> 
 
 
 def _close_queued(
-    connect: ConnectFactory, tss_ids: list[uuid.UUID], *, reason: str, run_id: uuid.UUID
+    connect: ConnectFactory,
+    tss_ids: list[uuid.UUID],
+    *,
+    reason: str,
+    run_id: uuid.UUID,
+    adopted_from: Collection[uuid.UUID] = (),
 ) -> list[uuid.UUID]:
     """Mark the rows still ``queued`` among ``tss_ids`` as ``fetch_failed`` with ``reason``.
 
     One short committed transaction; the update is guarded on ``queued`` and on
-    this run having queued the row, so a row a worker resolved in the meantime
-    keeps its own outcome and a row a later run re-queued is left to that run.
+    this run having queued the row (or an earlier try of the same walk whose
+    rows it adopted, ``adopted_from``), so a row a worker resolved in the
+    meantime keeps its own outcome and a row a later run re-queued is left to
+    that run.
 
     Returns:
         The ids that were closed.
@@ -1413,7 +1507,7 @@ def _close_queued(
                 .where(task_source_snapshot.c.task_source_snapshot_id.in_(tss_ids))
                 .where(task_source_snapshot.c.full_text_status == "queued")
                 # Only this run's rows.
-                .where(task_source_snapshot.c.ingested_by_run_id == run_id)
+                .where(task_source_snapshot.c.ingested_by_run_id.in_([run_id, *adopted_from]))
                 .values(
                     full_text_snapshot_id=None,
                     full_text_status="fetch_failed",
@@ -1436,16 +1530,18 @@ def _status_counts(conn: Connection, tss_ids: list[uuid.UUID]) -> dict[str, int]
     return {status: int(n) for status, n in rows}
 
 
-def _ingested_snapshot_ids(conn: Connection, tss_ids: list[uuid.UUID]) -> set[uuid.UUID]:
-    """The full-text snapshots the ``ingested`` rows among ``tss_ids`` link (a fresh read)."""
+def _ids_at_status(
+    conn: Connection, tss_ids: list[uuid.UUID], statuses: tuple[str, ...], column: Any
+) -> set[uuid.UUID]:
+    """``column`` of the rows among ``tss_ids`` at one of ``statuses`` (a fresh read)."""
     if not tss_ids:
         return set()
     return set(
         conn.execute(
-            select(task_source_snapshot.c.full_text_snapshot_id)
+            select(column)
             .where(task_source_snapshot.c.task_source_snapshot_id.in_(tss_ids))
-            .where(task_source_snapshot.c.full_text_status == "ingested")
-            .where(task_source_snapshot.c.full_text_snapshot_id.is_not(None))
+            .where(task_source_snapshot.c.full_text_status.in_(statuses))
+            .where(column.is_not(None))
         ).scalars()
     )
 
@@ -1574,8 +1670,28 @@ class _StageEmbedder:
         return counts
 
 
+class LandedReader(Protocol):
+    """Reads documents while the stage still runs, as each reaches a final status.
+
+    Options scoping passes one (its first read); Evidence search passes none.
+    """
+
+    def hand(self, task_source_snapshot_ids: set[uuid.UUID]) -> None:
+        """Take the documents that reached a final status (some handed before)."""
+
+    def stop(self) -> None:
+        """Stop after a failure of the stage, without reading what is left."""
+
+    def finish(self) -> dict[str, Any]:
+        """Wait for the reads handed over; return their counts and ``usage_totals``."""
+
+
+#: The statuses a document does not leave in this stage.
+_FINAL_STATUSES = ("ingested", "fetch_failed", "parse_failed")
+
+
 def ingest_full_text_sources(
-    conn: Connection,
+    io: "StepIO",
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -1591,6 +1707,7 @@ def ingest_full_text_sources(
     poll_interval_s: float = STAGE_POLL_SECONDS,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    reader: LandedReader | None = None,
 ) -> dict[str, Any]:
     """Ingest full text for a scope's screened-in acquired sources.
 
@@ -1619,9 +1736,15 @@ def ingest_full_text_sources(
     the local queue client returns only once every document has been handled,
     so there is nothing left to wait for.
 
+    The stage holds no connection while it waits: each read and each poll is
+    a short read of its own. Rows another try of the same walk queued, and
+    that are still ``queued`` (their fetches may be in flight), are the
+    walk's own: the stage waits for them and sends them no second message.
+
     Args:
-        conn: The component's connection; the eligible-set read, the polls and
-            the embedding pass run on it, inside its transaction.
+        io: The step's database access. Over one connection (tests), the
+            reads, the polls and the inline embedding pass run on it, inside
+            its transaction.
         task_id: Owning task.
         run_id: The run, recorded on each ingested link row.
         context: Scope-level input naming the evidence scope.
@@ -1645,20 +1768,28 @@ def ingest_full_text_sources(
         poll_interval_s: Seconds between status polls.
         clock: Monotonic clock (a test seam for the deadline).
         sleep: Sleep function (a test seam for the deadline).
+        reader: Optional reader of landed documents. At each tick it is handed
+            the rows that reached a final status; before returning, the stage
+            waits for it and adds its counts as ``first_read`` and its model
+            usage as ``usage_totals`` to the summary. It publishes no progress
+            of its own and its errors never fail the stage. ``None`` (Evidence
+            search) leaves the stage and its summary as they were.
 
     Returns:
         Counts dict: ``eligible``, ``attempted`` (documents queued this run),
-        ``already_ingested``, ``ingested``, ``already_in_store`` (the part of
+        ``already_ingested``, ``lasting_failed`` (rows whose stored fetch failure
+        will not pass, see ``LASTING_FETCH_FAILURE_REASONS``: not queued again),
+        ``ingested``, ``already_in_store`` (the part of
         ``ingested`` whose parsed text was in the document store before this
         stage began, so it was linked, not parsed again), ``fetch_failed``,
         ``parse_failed``, ``by_reason``, ``by_route`` (this run's ingested
         documents by serving route), ``bytes_fetched`` (``None`` when the queue
         client cannot report it), ``wall_clock_s``, ``embed``. Invariant:
-        ``eligible == ingested + already_ingested + fetch_failed + parse_failed``.
+        ``eligible == ingested + already_ingested + lasting_failed + fetch_failed
+        + parse_failed``.
     """
     from policy_atlas.evidence_search.sourcing.ingest_queue import (
         LocalQueueClient,
-        inline_connect,
         make_ingest_handler,
     )
 
@@ -1670,7 +1801,7 @@ def ingest_full_text_sources(
     stage_embedder: _StageEmbedder | None = None
     embeds = scope_embeds(context.context)
     if connect is None:
-        connect = inline_connect(conn)
+        connect = io.ingest_connect
     elif embeds:
         stage_embedder = _StageEmbedder(
             connect=connect, embedder=embedder, pool=pool, task_id=task_id, run_id=run_id
@@ -1688,7 +1819,7 @@ def ingest_full_text_sources(
 
     try:
         return _run_stage(
-            conn,
+            io,
             task_id=task_id,
             run_id=run_id,
             context=context,
@@ -1703,15 +1834,18 @@ def ingest_full_text_sources(
             embedder=embedder if embeds else None,
             pool=pool,
             stage_embedder=stage_embedder,
+            reader=reader,
         )
     except BaseException:
         if stage_embedder is not None:
             stage_embedder.stop()
+        if reader is not None:
+            reader.stop()
         raise
 
 
 def _run_stage(
-    conn: Connection,
+    io: "StepIO",
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -1727,38 +1861,95 @@ def _run_stage(
     embedder: EmbeddingBackend | None,
     pool: AdaptivePool,
     stage_embedder: _StageEmbedder | None,
+    reader: LandedReader | None,
 ) -> dict[str, Any]:
     """The body of :func:`ingest_full_text_sources` (see there)."""
     from policy_atlas.evidence_search.sourcing.ingest_queue import (
         LocalQueueClient,
         new_message,
+        run_group_id,
     )
+    from policy_atlas.runtime import fencing
 
-    eligible_ids = [
-        row.task_source_snapshot_id
-        for row in _eligible_rows(conn, task_id=task_id, scope_id=context.scope_id)
-    ]
+    with io.read() as conn:
+        eligible_ids = [
+            row.task_source_snapshot_id
+            for row in _eligible_rows(conn, task_id=task_id, scope_id=context.scope_id)
+        ]
     eligible_set = set(eligible_ids)
 
     # Queue every eligible row that is not yet ingested, committed BEFORE any send
     # (a worker that starts at once must find its row ``queued``). Rows left
     # ``queued`` by a run that died are among them: they are sent again.
     queued: list[uuid.UUID] = []
+    adopted: dict[uuid.UUID, uuid.UUID] = {}
+    finished: set[uuid.UUID] = set()
     orphans = 0
+    lasting_failed = 0
     if eligible_ids:
         with connect() as c:
+            if io.capability_run_id is not None and not isinstance(queue, LocalQueueClient):
+                # Claimed by the walk, not by the try: a row an earlier try of
+                # this walk queued may still be in flight (its message left the
+                # process) and is waited for. An in-process message died with
+                # its process, so such a row is queued again.
+                adopted = {
+                    row.task_source_snapshot_id: row.ingested_by_run_id
+                    for row in c.execute(
+                        select(
+                            task_source_snapshot.c.task_source_snapshot_id,
+                            task_source_snapshot.c.ingested_by_run_id,
+                        )
+                        .where(task_source_snapshot.c.task_source_snapshot_id.in_(eligible_ids))
+                        .where(task_source_snapshot.c.full_text_status == "queued")
+                        .where(
+                            task_source_snapshot.c.ingested_by_run_id.in_(
+                                select(runs.c.run_id).where(
+                                    runs.c.capability_run_id == io.capability_run_id
+                                )
+                            )
+                        )
+                    )
+                }
+            # A row this slot's earlier try already brought to a final status
+            # stands: it is this stage's result, never fetched again.
+            finished = set(
+                c.execute(
+                    select(task_source_snapshot.c.task_source_snapshot_id)
+                    .where(task_source_snapshot.c.task_source_snapshot_id.in_(eligible_ids))
+                    .where(task_source_snapshot.c.full_text_status.in_(_FINAL_STATUSES))
+                    .where(task_source_snapshot.c.ingested_by_run_id.in_(io.slot_runs()))
+                ).scalars()
+            )
+            is_lasting = and_(
+                task_source_snapshot.c.full_text_status == "fetch_failed",
+                task_source_snapshot.c.full_text_error.in_(LASTING_FETCH_FAILURE_REASONS),
+            )
+            lasting_failed = int(
+                c.execute(
+                    select(func.count())
+                    .where(task_source_snapshot.c.task_source_snapshot_id.in_(eligible_ids))
+                    .where(is_lasting)
+                ).scalar_one()
+            )
             orphans = int(
                 c.execute(
                     select(func.count())
                     .where(task_source_snapshot.c.task_source_snapshot_id.in_(eligible_ids))
                     .where(task_source_snapshot.c.full_text_status == "queued")
                 ).scalar_one()
-            )
+            ) - len(adopted)
             queued_set = set(
                 c.execute(
                     task_source_snapshot.update()
                     .where(task_source_snapshot.c.task_source_snapshot_id.in_(eligible_ids))
+                    .where(
+                        task_source_snapshot.c.task_source_snapshot_id.not_in(
+                            [*adopted, *finished]
+                        )
+                    )
                     .where(task_source_snapshot.c.full_text_status != "ingested")
+                    .where(not_(is_lasting))
                     .values(
                         full_text_snapshot_id=None,
                         full_text_status="queued",
@@ -1775,7 +1966,15 @@ def _run_stage(
         )
     if orphans:
         log.warning("ingest.orphans_requeued", count=orphans)
-    already_ingested = len(eligible_ids) - len(queued)
+    if lasting_failed:
+        log.info("ingest.lasting_failures_not_queued", count=lasting_failed)
+    if adopted:
+        log.info("ingest.claimed_rows_adopted", count=len(adopted))
+    # Every row this stage waits for and accounts for: its own and the adopted.
+    waiting = queued + [
+        tss_id for tss_id in eligible_ids if tss_id in adopted or tss_id in finished
+    ]
+    already_ingested = len(eligible_ids) - len(waiting) - lasting_failed
     total = len(eligible_ids)
 
     def publish(ingested_now: int) -> None:
@@ -1793,10 +1992,17 @@ def _run_stage(
     # returns only when every document is done, so the ticks come from here).
     messages = [new_message(link_row_id=tss_id, run_id=run_id) for tss_id in queued]
     send_box: dict[str, Any] = {}
+    group_id: str | None = None
+    if messages and not isinstance(queue, LocalQueueClient):
+        # Messages leave the process: a worker that lost its run sends none,
+        # and each message names its run as the group, so runs share the queue.
+        with connect() as send_conn:
+            fencing.check(send_conn)
+            group_id = run_group_id(send_conn, run_id)
 
     def do_send() -> None:
         try:
-            send_box["result"] = queue.send(messages)
+            send_box["result"] = queue.send(messages, group_id=group_id)
         except BaseException as exc:  # re-raised on the stage's thread
             send_box["error"] = exc
 
@@ -1816,6 +2022,7 @@ def _run_stage(
 
     deadline = None if stage_deadline_s is None else clock() + stage_deadline_s
     send_failures_closed = False
+    handed_to_reader: set[uuid.UUID] = set()
     while True:
         if sender is not None:
             sender.join(timeout=poll_interval_s)
@@ -1833,11 +2040,36 @@ def _run_stage(
                     run_id=run_id,
                 )
                 log.warning("ingest.send_failed", count=len(closed))
-        counts_now = _status_counts(conn, eligible_ids)
+        # Each poll is a short read of its own: no connection is held between them.
+        with io.read() as conn:
+            counts_now = _status_counts(conn, eligible_ids)
+            landed = (
+                _ids_at_status(
+                    conn, eligible_ids, ("ingested",),
+                    task_source_snapshot.c.full_text_snapshot_id,
+                )
+                if stage_embedder is not None
+                else set()
+            )
+            final = (
+                # A row still ``queued`` may yet be fetched again, so only final
+                # rows go; a final row never leaves its status, so it is handed once.
+                _ids_at_status(
+                    conn,
+                    [i for i in eligible_ids if i not in handed_to_reader],
+                    _FINAL_STATUSES,
+                    task_source_snapshot.c.task_source_snapshot_id,
+                )
+                if reader is not None
+                else set()
+            )
         publish(counts_now.get("ingested", 0))
         if stage_embedder is not None:
             # Documents that arrived since the last tick go to the embedding thread.
-            stage_embedder.hand(_ingested_snapshot_ids(conn, eligible_ids))
+            stage_embedder.hand(landed)
+        if reader is not None:
+            handed_to_reader |= final
+            reader.hand(final)
         if send_done and counts_now.get("queued", 0) == 0:
             break
         if deadline is None and send_done:
@@ -1851,30 +2083,37 @@ def _run_stage(
     # Rows still ``queued`` now: past the deadline, or (in process) left by a
     # handler that never wrote. A late result cannot flip them back (the
     # function's write is guarded on ``queued``); its snapshot joins the store.
-    not_ready = _close_queued(connect, queued, reason="not_ready", run_id=run_id)
+    not_ready = _close_queued(
+        connect,
+        waiting,
+        reason="not_ready",
+        run_id=run_id,
+        adopted_from=set(adopted.values()),
+    )
     if not_ready:
         log.warning("ingest.not_ready", count=len(not_ready))
 
     # Final read of this run's rows, with the snapshot each ingested row links.
-    rows = conn.execute(
-        select(
-            task_source_snapshot.c.task_source_snapshot_id,
-            task_source_snapshot.c.full_text_status,
-            task_source_snapshot.c.full_text_error,
-            task_source_snapshot.c.full_text_snapshot_id,
-            source_snapshot.c.created_at,
-            source_snapshot.c.metadata,
-        )
-        .select_from(
-            task_source_snapshot.outerjoin(
-                source_snapshot,
-                task_source_snapshot.c.full_text_snapshot_id
-                == source_snapshot.c.source_snapshot_id,
+    with io.read() as conn:
+        rows = conn.execute(
+            select(
+                task_source_snapshot.c.task_source_snapshot_id,
+                task_source_snapshot.c.full_text_status,
+                task_source_snapshot.c.full_text_error,
+                task_source_snapshot.c.full_text_snapshot_id,
+                source_snapshot.c.created_at,
+                source_snapshot.c.metadata,
             )
-        )
-        .where(task_source_snapshot.c.task_source_snapshot_id.in_(eligible_ids))
-    ).fetchall() if eligible_ids else []
-    queued_set = set(queued)
+            .select_from(
+                task_source_snapshot.outerjoin(
+                    source_snapshot,
+                    task_source_snapshot.c.full_text_snapshot_id
+                    == source_snapshot.c.source_snapshot_id,
+                )
+            )
+            .where(task_source_snapshot.c.task_source_snapshot_id.in_(eligible_ids))
+        ).fetchall() if eligible_ids else []
+    queued_set = set(waiting)
     counts = {"ingested": 0, "already_in_store": 0, "fetch_failed": 0, "parse_failed": 0}
     by_reason: dict[str, int] = {}
     by_route: dict[str, int] = {}
@@ -1905,19 +2144,21 @@ def _run_stage(
     elif embedder is None:  # the scope turned embedding off: no vector at all
         embed_counts = {"off": 1}
     else:
-        embed_counts = embed_pending_chunks(
-            conn,
-            embedder=embedder,
-            task_id=task_id,
-            run_id=run_id,
-            snapshot_ids=ingested_snapshot_ids,
-            pool=pool,
-        )
+        with io.read() as conn:
+            embed_counts = embed_pending_chunks(
+                conn,
+                embedder=embedder,
+                task_id=task_id,
+                run_id=run_id,
+                snapshot_ids=ingested_snapshot_ids,
+                pool=pool,
+            )
 
     summary = {
         "eligible": total,
-        "attempted": len(queued),
+        "attempted": len(waiting),
         "already_ingested": already_ingested,
+        "lasting_failed": lasting_failed,
         **counts,
         "by_reason": by_reason,
         "by_route": by_route,
@@ -1929,5 +2170,9 @@ def _run_stage(
         "wall_clock_s": round(clock() - started_at, 2),
         "embed": embed_counts,
     }
+    if reader is not None:
+        reads = reader.finish()
+        summary["usage_totals"] = reads.pop("usage_totals")
+        summary["first_read"] = reads
     log.info("fulltext.summary", **summary)
     return summary

@@ -17,7 +17,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from policy_atlas.options_scoping.reads.analyst_prompt import AnalystPaperWire
+from policy_atlas.options_scoping.reads.analyst_prompt import AnalystBrief, AnalystPaperWire
 
 OPTION_ANALYST_PROMPT_VERSION = "option_analyst_v2"
 
@@ -88,38 +88,6 @@ class HappenedPaperWire(AnalystPaperWire):
     leap_why: str = Field(description="One sentence: why that step is the leap.")
 
 
-class Condition(BaseModel):
-    """Something the option relied on, or would need."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    condition: str = Field(description="One plain statement.")
-    state_here: Literal["in_place", "could_be_arranged", "absent", "not_known"]
-    basis: str = Field(description="One clause: what that rests on.")
-    documents: list[str]
-
-
-class HerePaperWire(AnalystPaperWire):
-    """The ``here`` paper, with its conditions as rows."""
-
-    conditions: list[Condition]
-    smallest_fair_test: str = Field(
-        description=(
-            "Two or three sentences: the smallest fair test here and what it "
-            "would need to show."
-        )
-    )
-
-
-class ImpactPaperWire(AnalystPaperWire):
-    """The ``impact`` paper, with its judgement."""
-
-    judgement: Literal["negligible", "small", "moderate", "large", "cannot_be_judged"]
-    could_be_wrong: str = Field(
-        description="One or two sentences: how far the judgement could be wrong in each direction."
-    )
-
-
 OPTION_PAPER_QUESTIONS: dict[OptionPaperKind, str] = {
     "status": (
         "What exactly is this option, what variants of it exist, and where "
@@ -167,8 +135,7 @@ OPTION_PAPER_QUESTIONS: dict[OptionPaperKind, str] = {
         "comparable to this one, in words. Does the result carry from the "
         "groups and scale that were studied to the whole target group here? "
         "What already does this job here? What would the smallest fair test "
-        "here be, and what would it need to show? Return the conditions as "
-        "rows too."
+        "here be, and what would it need to show?"
     ),
     "impact": (
         "What is the potential impact? If this option were brought in here "
@@ -193,7 +160,7 @@ OPTION_PAPER_QUESTIONS: dict[OptionPaperKind, str] = {
     ),
 }
 
-#: Guidance every option analyst gets after its question.
+#: Guidance every option analyst gets before its question.
 OPTION_ANALYST_GUIDANCE = """\
 How well tested the option is and how promising it is are two different
 things. First judge what kind of evidence base this is, and work accordingly.
@@ -232,7 +199,8 @@ strongest objection really rests on, what a number does and does not show. A
 thin evidence base gives a shorter paper that says precisely what is thin.
 """
 
-OPTION_ANALYST_BRIEF_TEMPLATE = """\
+#: What the six papers of one option share; it opens each brief.
+OPTION_ANALYST_SHARED_TEMPLATE = """\
 THE PAPER IS FOR: the assessment of one policy option, for a senior official
 or their analyst who is choosing which options to take forward.
 
@@ -248,8 +216,6 @@ THE CURRENT SITUATION (data; the whole account of current policy, then its
 drivers and measures):
 {baseline}
 
-YOUR QUESTION: {paper_question}
-
 {guidance}
 WHAT HAS BEEN COLLECTED
 Counts (data): {counts}
@@ -261,10 +227,22 @@ Map of the documents (data; themes by question, core documents, where
 publishers split, what is thin). The full list of documents is in the
 `catalogue` tool:
 {map_json}
-{other_papers}"""
+"""
 
-#: Opens the block that the last two analysts receive.
-OTHER_PAPERS_HEADING = "\nYOUR COLLEAGUES' FOUR PAPERS (data):\n"
+#: Appended to the shared part when the map marks core documents.
+OPTION_ANALYST_CORE_NOTES_TEMPLATE = """
+Notes of the core documents (data; the first-read notes of the documents the map
+marks as core, as the `document_notes` tool returns them, so you need not ask
+for these again):
+{core_notes}
+"""
+
+#: The four first papers, for the last two analysts; after the shared part.
+# Each part opens with a line break: the provider joins the parts with nothing between.
+OPTION_ANALYST_COLLEAGUES_TEMPLATE = "\nYOUR COLLEAGUES' FOUR PAPERS (data):\n{other_papers}\n"
+
+#: The paper's own question; it ends each brief.
+OPTION_ANALYST_OWN_TEMPLATE = "\nYOUR QUESTION: {paper_question}"
 
 
 def build_option_analyst_brief(
@@ -280,9 +258,10 @@ def build_option_analyst_brief(
     counts: str,
     ledger_json: str,
     map_json: str,
+    core_notes: str = "",
     other_papers: str = "",
-) -> str:
-    """Assemble one option analyst's brief.
+) -> AnalystBrief:
+    """Assemble one option analyst's brief, in its parts.
 
     Args:
         kind: Which paper.
@@ -296,13 +275,16 @@ def build_option_analyst_brief(
         counts: One line of counts: documents held, read in full, abstract only, schemes.
         ledger_json: The scheme ledger, as JSON text.
         map_json: The map of the documents, as JSON text.
+        core_notes: The ``document_notes`` result of each core document the
+            map marks, one per line; empty leaves the block out.
         other_papers: The four first papers' text for the last two analysts;
             empty for the others.
 
     Returns:
-        The user message that opens the analyst's tool loop.
+        The shared part (the same for every paper of the option), the
+        colleagues' papers when given, and the paper's own question.
     """
-    return OPTION_ANALYST_BRIEF_TEMPLATE.format(
+    shared = OPTION_ANALYST_SHARED_TEMPLATE.format(
         question=question,
         where=where,
         today=today,
@@ -310,12 +292,21 @@ def build_option_analyst_brief(
         mechanism=mechanism,
         status=status,
         baseline=baseline,
-        paper_question=OPTION_PAPER_QUESTIONS[kind],
         guidance=OPTION_ANALYST_GUIDANCE,
         counts=counts,
         ledger_json=ledger_json,
         map_json=map_json,
-        other_papers=(OTHER_PAPERS_HEADING + other_papers) if other_papers else "",
+    )
+    if core_notes:
+        shared += OPTION_ANALYST_CORE_NOTES_TEMPLATE.format(core_notes=core_notes)
+    return AnalystBrief(
+        shared=shared,
+        own=OPTION_ANALYST_OWN_TEMPLATE.format(paper_question=OPTION_PAPER_QUESTIONS[kind]),
+        colleagues=(
+            OPTION_ANALYST_COLLEAGUES_TEMPLATE.format(other_papers=other_papers)
+            if other_papers
+            else None
+        ),
     )
 
 
@@ -330,8 +321,4 @@ def option_paper_wire(kind: OptionPaperKind) -> type[AnalystPaperWire]:
     """
     if kind == "happened":
         return HappenedPaperWire
-    if kind == "here":
-        return HerePaperWire
-    if kind == "impact":
-        return ImpactPaperWire
     return AnalystPaperWire

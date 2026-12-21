@@ -14,6 +14,12 @@ export type AuthStatus = "loading" | "authenticated" | "unauthenticated";
 interface AuthUser {
   /** Token `sub` claim — the owner-scoping identity the API keys on. */
   sub: string;
+  /**
+   * The person's email address, when the sign-in gives one. Only product
+   * analytics reads it (`identifyUser` in lib/analytics.ts). The dev-token
+   * provider has none.
+   */
+  email?: string;
 }
 
 /**

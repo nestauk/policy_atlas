@@ -52,7 +52,7 @@ const CLASSIFYING: StageEntry[] = [
 ];
 
 const classifyTick = (occurredAt = ago(0)): Record<string, StageLiveness> => ({
-  classify: { activity: "40 of 118 classified", done: 40, total: 118, heartbeat: false, dropped: 0, occurredAt },
+  classify: { activity: "40 of 118 classified", done: 40, total: 118, heartbeat: false, occurredAt },
 });
 
 type Props = Partial<ComponentProps<typeof RunTrace>>;
@@ -209,7 +209,6 @@ describe("RunTrace — live", () => {
             total: 1234,
             unit: "candidates",
             heartbeat: false,
-            dropped: 0,
             occurredAt: ago(0),
           },
         },
@@ -257,7 +256,7 @@ describe("RunTrace — live", () => {
           entry({ stage: "acquire", label: "Searching", status: "completed", startedAt: ago(600), seconds: 40, summary: { acquired: 312 } }),
           entry({ stage: "screen", label: "Screening", status: "started", startedAt: ago(60) }),
         ],
-        liveness: { screen: { activity: "screening 87 new abstracts · 104 relevant so far", heartbeat: false, dropped: 0, occurredAt: ago(0) } },
+        liveness: { screen: { activity: "screening 87 new abstracts · 104 relevant so far", heartbeat: false, occurredAt: ago(0) } },
       }),
     );
     expect(flat(rowOf("Searching").textContent)).toBe("Searching, done312 found · 40 s ·Sources →");
@@ -265,6 +264,25 @@ describe("RunTrace — live", () => {
     expect(flat(within(rowOf("Screening")).getByTestId("row-activity").textContent)).toBe(
       "screening 87 new abstracts · 104 relevant so far",
     );
+  });
+
+  it("counts documents read during collection and leaves off a zero clock", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    render(
+      trace({
+        stages: [
+          entry({
+            stage: "first_read",
+            label: "Reading the documents",
+            status: "completed",
+            seconds: 0.12,
+            counts: [{ value: 341, noun: "read" }],
+          }),
+        ],
+        liveness: {},
+      }),
+    );
+    expect(flat(rowOf("Reading the documents").textContent)).toBe("Reading the documents, done341 read");
   });
 
   it("reads Writing's section above the action line in its row, and in the screen reader's words", () => {
@@ -277,7 +295,6 @@ describe("RunTrace — live", () => {
             activity: "Looking for: childcare cost as a barrier to take-up",
             section: "Section 3 of 7 · Costs and funding",
             heartbeat: false,
-            dropped: 0,
             occurredAt: ago(0),
           },
         },
@@ -426,14 +443,42 @@ describe("RunTrace — ended", () => {
   });
 
   it.each([
-    ["failed", "Failed"],
-    ["aborted", "Stopped"],
-    ["interrupted", "Stopped"],
-  ] as const)("reads a %s run as '%s' with the failed mark and no link, the same card", (status, words) => {
+    ["failed", "Failed", "failed"],
+    ["aborted", "Stopped", "idle"],
+    ["interrupted", "Stopped", "failed"],
+  ] as const)("reads a %s run as '%s' with the %s mark and no link, the same card", (status, words, tone) => {
     render(trace({ status, stages: SEARCHED, liveness: {}, endedAt: ago(0) }));
     expect(flat(header().textContent)).toBe(`${words}6 minShow steps`);
-    expect(mark()).toHaveAttribute("data-tone", "failed");
+    expect(mark()).toHaveAttribute("data-tone", tone);
     expect(screen.queryByRole("link", { name: "Read it →" })).toBeNull();
+  });
+});
+
+describe("RunTrace — a finished longlist whose shortlist waits for review", () => {
+  const finishedLonglist = (awaitingShortlistReview: boolean) =>
+    trace({
+      status: "succeeded",
+      stages: [entry({ stage: "suggest", label: "Suggesting options", status: "completed", seconds: 20 })],
+      plan: null,
+      liveness: {},
+      capability: "options_scoping",
+      purpose: "longlist",
+      endedAt: ago(0),
+      awaitingShortlistReview,
+    });
+  const guidance = "Check the shortlist and change it if you need to. Then click Assess.";
+
+  it("reads as paused, waiting on the owner, and shows the guidance", () => {
+    render(finishedLonglist(true));
+    expect(flat(header().textContent)).toContain("Paused · waiting on you");
+    expect(mark()).toHaveAttribute("data-tone", "paused");
+    expect(within(header()).getByText(guidance)).toBeInTheDocument();
+  });
+
+  it("shows no guidance once nothing waits on the owner", () => {
+    render(finishedLonglist(false));
+    expect(header()).toHaveTextContent("The longlist is ready");
+    expect(within(header()).queryByText(guidance)).toBeNull();
   });
 });
 
@@ -612,5 +657,76 @@ describe("RunTrace — a separator never starts a line (lead, 2026-11-05)", () =
     const check = (el: Element) => expect(visible(el)).not.toMatch(/ ·/);
     check(header());
     for (const item of within(screen.getByRole("list", { name: "Run steps" })).getAllByRole("listitem")) check(item);
+  });
+});
+
+describe("RunTrace for a run that waits to start", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("says it waits, with a still square and no clock", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    render(trace({ status: "queued", stages: [], liveness: {} }));
+    expect(flat(header().textContent)).toContain("Waiting to start");
+    expect(liveMark()).toBeNull();
+    expect(screen.queryByTestId("trace-time")).toBeNull();
+  });
+
+  it("with steps already run, never reads as stalled while it waits", () => {
+    vi.useFakeTimers({ now: NOW });
+    render(trace({ status: "queued", liveness: classifyTick(ago(0)), waitingReason: "Other runs are in progress." }));
+    act(() => {
+      vi.advanceTimersByTime(180_000);
+    });
+    expect(flat(header().textContent)).toContain("Waiting to start");
+    expect(screen.getByRole("region", { name: "Analysis run" })).not.toHaveTextContent("Still working");
+  });
+
+  it("with steps already run, tells a screen reader it waits and why", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    render(trace({ status: "queued", waitingReason: "Other runs are in progress." }));
+    expect(within(screen.getByRole("region", { name: "Analysis run" })).getByRole("status")).toHaveTextContent(
+      /^Waiting to start\. Other runs are in progress\.$/,
+    );
+  });
+});
+
+describe("RunTrace for a status this build does not know", () => {
+  it("says In progress, as the task list does", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    render(trace({ status: "rebalancing" as never }));
+    expect(flat(header().textContent)).toMatch(/^In progress/);
+  });
+});
+
+describe("RunTrace — Stop", () => {
+  it("moves the focus to the stopping line once a confirmed stop takes the control away", async () => {
+    const onStop = vi.fn();
+    const user = userEvent.setup();
+    const { rerender } = render(trace({ stop: { onStop, busy: false, notice: null } }));
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(screen.getByRole("button", { name: "Keep running" })).toHaveFocus();
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(screen.getByRole("button", { name: "Stop run" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onStop).toHaveBeenCalledTimes(1);
+    rerender(trace({ stopping: true }));
+    expect(screen.getByText("Stopping after this step.")).toHaveFocus();
+  });
+});
+
+describe("RunTrace for a run that was cut and continued", () => {
+  it("says so once, just before the step it continued from, with that step's label", () => {
+    render(trace({ resumes: [{ stage: "classify", label: null }] }));
+    const steps = within(screen.getByRole("list", { name: "Run steps" })).getAllByRole("listitem");
+    const at = steps.findIndex((item) => item.textContent === "The run was interrupted and continued from Classifying.");
+    expect(at).toBeGreaterThan(-1);
+    expect(steps[at + 1]).toHaveTextContent(/^Classifying/);
+    expect(screen.getAllByText(/was interrupted/)).toHaveLength(1);
+  });
+
+  it("names the step with the label the server sent with the resume", () => {
+    render(trace({ resumes: [{ stage: "appraise", label: "Appraising" }] }));
+    const steps = within(screen.getByRole("list", { name: "Run steps" })).getAllByRole("listitem");
+    expect(steps.some((item) => item.textContent === "The run was interrupted and continued from Appraising.")).toBe(true);
   });
 });

@@ -17,7 +17,7 @@ from sqlalchemy.engine import Engine
 
 from policy_atlas.api.auth import AuthenticatedUser
 from policy_atlas.api.contract.labs import LabsObjectOut, LabsOperationOut
-from policy_atlas.api.deps import get_current_user, get_engine, get_executor, get_settings
+from policy_atlas.api.deps import get_current_user, get_engine, get_job_executor, get_settings
 from policy_atlas.api.settings import Settings
 from policy_atlas.labs.agent import ops as agent_ops
 from policy_atlas.labs.operations import jsonable, run_operation
@@ -36,7 +36,7 @@ router = APIRouter(
 
 User = Annotated[AuthenticatedUser, Depends(get_current_user)]
 EngineDep = Annotated[Engine, Depends(get_engine)]
-ExecutorDep = Annotated[ThreadPoolExecutor, Depends(get_executor)]
+ExecutorDep = Annotated[ThreadPoolExecutor, Depends(get_job_executor)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 

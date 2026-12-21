@@ -2,10 +2,11 @@ import { useState } from "react";
 
 import { useConfirmBaseline, usePatchPlan, useStartRun } from "../../api/mutations";
 import { useLonglist, usePlan, useRuns, useTask } from "../../api/queries";
-import { actionFailedNotice, conflictSentences, isConflictCode } from "../../lib/errors";
+import { actionFailedNotice, PLAN_CHANGE_LOST, refusalMessage } from "../../lib/errors";
 import { countOf } from "../../lib/vocabulary";
 import { activeRun, hasLonglist } from "../scopingActivity";
 import { overlayIsDirty, overlayToPlanPatch, type PlanOverlay } from "./planOverlay";
+import { hasResult, runInProgress } from "../../ui/brand/taskStatus";
 
 const APPLY_FAILED_FALLBACK = "The plan edits couldn't be applied. Try again.";
 
@@ -76,14 +77,13 @@ export function usePlanStart({
         beginRun();
       },
       onError: (error) => {
-        const code = (error as { code?: string }).code;
-        const message = (error as Error | undefined)?.message;
+        const message = refusalMessage(error);
         setStartNotice(
-          isConflictCode(code)
-            ? conflictSentences[code]
-            : message != null && message !== ""
-              ? `Those plan edits couldn't be saved: ${message}`
-              : APPLY_FAILED_FALLBACK,
+          actionFailedNotice(
+            error,
+            message !== null ? `Those plan edits couldn't be saved: ${message}` : APPLY_FAILED_FALLBACK,
+            { lost: PLAN_CHANGE_LOST },
+          ),
         );
       },
     });
@@ -200,11 +200,6 @@ export const SCOPING_RUNS_PAGE_SIZE = 200;
 /** The start area's words when the longlist exists but could not be read. */
 const LONGLIST_UNREAD_NOTICE = "The longlist couldn't be loaded.";
 
-/** A walk that produced a baseline worth confirming or rebuilding from. */
-function baselineProduced(status: string): boolean {
-  return status === "succeeded" || status === "degraded";
-}
-
 /** One scoping walk, in the fields every state rule below reads. */
 interface ScopingWalk {
   status: string;
@@ -259,7 +254,7 @@ export function scopingWalkStatus({
   const baselineRunConfirmed =
     baselineRun !== null &&
     currentVersion !== null &&
-    baselineProduced(baselineRun.status) &&
+    hasResult(baselineRun.status) &&
     currentVersion === baselineRun.plan_version;
   return {
     latestRun,
@@ -353,8 +348,7 @@ export function useScopingPlanStart({
   const active =
     runActive ||
     activeRun(taskQuery.data) !== null ||
-    latestRun?.status === "running" ||
-    latestRun?.status === "paused";
+    runInProgress(latestRun?.status);
   if (active) return { kind: "none", buildingLonglist: confirmed || longlistExists };
   if (latestRun === null) return build;
   if (longlistExists) {

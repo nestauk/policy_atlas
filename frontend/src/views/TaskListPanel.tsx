@@ -32,6 +32,8 @@ type TaskListItem = {
   active_run?: LatestRun;
   /** Whether a scoping task has a longlist. */
   has_longlist?: boolean;
+  /** Whether the shortlist waits for its owner: the row reads as paused. */
+  awaiting_shortlist_review?: boolean;
   project_ids?: string[];
   source_count?: number | null;
   is_owner?: boolean;
@@ -234,6 +236,7 @@ function TaskRowWithMenu({
         showOwner={showOwner}
         ownerlessLabel={ownerlessLabel}
         archived={archived}
+        awaitingShortlistReview={row.awaiting_shortlist_review === true}
       />
       {isOwner && (
         <RowMenuControl

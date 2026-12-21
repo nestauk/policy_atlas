@@ -22,6 +22,7 @@ from policy_atlas.evidence_search.group.group import (
     StubGroupClusteringBackend,
     group_findings,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import seed_run, seed_scope, seed_task_and_run
 
 from .test_group import seed_extraction
@@ -42,7 +43,7 @@ def _run_group(
 ) -> tuple[dict[str, Any], uuid.UUID]:
     run_id = seed_run(conn, task_id)
     summary = group_findings(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=GroupContext(

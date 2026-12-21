@@ -4,8 +4,8 @@ title: A guard keyed on accumulated state is weakest on day zero — test it aga
 description: 033's ops-CLI environment guard proved database identity by resolving recent app_user subs against the Cognito pool; an empty table degraded to a confirmation a --yes flag could script away. The migration itself ships an empty app_user — the guard's weakest state WAS the state every fresh deploy is in, and a wrong write then poisons the guard's own evidence.
 tags: [ops, guards, deployment, security, "033"]
 generated:
-  by: process:okf-migrate
-  at: 2026-08-25
+  by: claude-opus/5.5
+  at: 2026-12-12
 ---
 
 # Rule
@@ -37,6 +37,15 @@ forever after.
 
 # Watch out
 
+- **"Every item passes" passes when there are no items.** Python's `all([])` is
+  `True`. The deploy's path check (`scripts/deploy_path_check.py`) allows a
+  rolling deploy when every migration the database has not run says
+  `compatible_with_previous = True`. A re-run after a full-stop deploy that
+  failed part-way finds no new migration (the failed run already applied them),
+  so that check alone would pass and quietly switch the re-run to the rolling
+  path. The script also reads `deploy_state.no_claims`, which a failed full
+  stop leaves set, and then answers "full stop" whatever the migrations say.
+  When a check over a list can meet an empty list, decide what empty means.
 - A snapshot restored from another environment carries that environment's
   identities — accumulated-state guards mis-verify after restores; the
   runbook, not the guard, has to carry that case.

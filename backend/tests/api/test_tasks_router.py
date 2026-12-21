@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
@@ -10,13 +12,35 @@ from typing import cast
 import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.engine import Engine
 
-from policy_atlas.core.schema import capability_run, evidence_scope, task
+from policy_atlas.api.locks import task_lock
+from policy_atlas.core import events
+from policy_atlas.core.schema import (
+    capability_run,
+    evidence_scope,
+    option,
+    option_assessment,
+    task,
+    task_plan,
+)
 from tests.api.org_support import ops_enrol, seeded, tenancy_client
-from tests.api.resource_support import api_client, create_task
-from tests.helpers import delete_task_data, seed_run, seed_screening_result, seed_source
+from tests.api.resource_support import (  # noqa: F401 — the autouse teardown
+    api_client,
+    create_task,
+    end_walks,
+    remove_committed_tasks,
+)
+from tests.api.test_longlist_routes import _Built, _org_build
+from tests.helpers import (
+    delete_task_data,
+    now,
+    seed_run,
+    seed_screening_result,
+    seed_source,
+    seed_walk,
+)
 
 
 def test_tasks_create_list_get_archive_and_owner_404(engine: Engine, tmp_path: Path) -> None:
@@ -344,3 +368,189 @@ def test_an_administrator_has_no_task_quota(engine: Engine, tmp_path: Path) -> N
             assert response.status_code == 201, response.text
         finally:
             _drop_owned(engine, admin.user_id)
+
+
+# --- the shortlist waiting for its review ---------------------------------------------
+
+
+def _give_a_place(engine: Engine, built: _Built) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            option.update()
+            .where(option.c.option_id == built.options["Mentoring"])
+            .values(shortlist_state="proposed")
+        )
+
+
+def _take_every_place(engine: Engine, built: _Built) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            option.update().where(option.c.task_id == built.task_id).values(shortlist_state=None)
+        )
+
+
+def _start_a_walk(engine: Engine, built: _Built) -> None:
+    with engine.begin() as conn:
+        seed_walk(conn, built.task_id, purpose="targeted", status="running", plan_version=2)
+
+
+def _record_an_assessment(engine: Engine, built: _Built) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            option_assessment.insert().values(
+                option_assessment_id=uuid.uuid4(),
+                task_id=built.task_id,
+                option_id=built.options["Mentoring"],
+                design_version=1,
+                generation=1,
+                state="queued",
+                plan_version=1,
+                created_at=now(),
+                updated_at=now(),
+            )
+        )
+
+
+def _make_the_plan_unattended(engine: Engine, built: _Built) -> None:
+    with engine.begin() as conn:
+        for plan_id, payload in conn.execute(
+            select(task_plan.c.plan_id, task_plan.c.payload).where(
+                task_plan.c.task_id == built.task_id
+            )
+        ).all():
+            conn.execute(
+                task_plan.update()
+                .where(task_plan.c.plan_id == plan_id)
+                .values(payload={**payload, "steering_mode": "unattended"})
+            )
+
+
+def _awaiting(client: TestClient, built: _Built, headers: dict[str, str]) -> tuple[bool, bool]:
+    one = client.get(f"/api/v1/tasks/{built.task_id}", headers=headers)
+    assert one.status_code == 200, one.text
+    listed = client.get("/api/v1/tasks?page=1&page_size=100", headers=headers)
+    assert listed.status_code == 200, listed.text
+    row = next(item for item in listed.json()["data"] if item["task_id"] == str(built.task_id))
+    return one.json()["awaiting_shortlist_review"], row["awaiting_shortlist_review"]
+
+
+def test_a_finished_longlist_with_a_shortlisted_option_awaits_its_review(
+    engine: Engine, tmp_path: Path
+) -> None:
+    with tenancy_client(tmp_path) as (client, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _give_a_place(engine, built)
+        assert _awaiting(client, built, owner.headers) == (True, True)
+        assert _awaiting(client, built, colleague.headers) == (True, True)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [_start_a_walk, _take_every_place, _record_an_assessment, _make_the_plan_unattended],
+)
+def test_the_shortlist_does_not_await_review_once_any_condition_fails(
+    engine: Engine, tmp_path: Path, change: Callable[[Engine, _Built], None]
+) -> None:
+    with tenancy_client(tmp_path) as (client, (owner, colleague, _)):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _give_a_place(engine, built)
+        change(engine, built)
+        assert _awaiting(client, built, owner.headers) == (False, False)
+        end_walks(engine, built.task_id)
+
+
+def test_an_evidence_search_task_never_awaits_a_shortlist_review(
+    engine: Engine, tmp_path: Path
+) -> None:
+    with api_client(tmp_path) as (client, owner, _other):
+        task_id = create_task(client, owner)
+        with engine.begin() as conn:
+            seed_walk(conn, uuid.UUID(task_id), capability="evidence_search", status="succeeded")
+        body = client.get(f"/api/v1/tasks/{task_id}", headers=owner).json()
+        assert body["latest_run"]["status"] == "succeeded"
+        assert body["awaiting_shortlist_review"] is False
+
+
+def test_a_task_list_page_reads_in_the_same_number_of_statements_whatever_its_size(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """A page of 20 tasks costs the database as many statements as a page of 5."""
+    with api_client(tmp_path) as (client, owner, _other):
+        for index in range(20):
+            kind = index % 4
+            task_id = uuid.UUID(
+                create_task(
+                    client, owner, capability="options_scoping" if kind == 3 else None
+                )
+            )
+            with engine.begin() as conn:
+                if kind == 1:
+                    seed_walk(conn, task_id, capability="evidence_search", status="succeeded")
+                elif kind == 2:
+                    walk = seed_walk(conn, task_id, capability="evidence_search", status="paused")
+                    for event_type in ("run.started", "run.parked"):
+                        events.append(
+                            conn,
+                            task_id=task_id,
+                            run_id=None,
+                            event_type=event_type,
+                            payload={
+                                "capability_run_id": str(walk.walk_id),
+                                "component": "search",
+                            },
+                        )
+                elif kind == 3:
+                    seed_walk(conn, task_id, status="succeeded")
+
+        statements: list[str] = []
+
+        def count(*_args: object) -> None:
+            statements.append("statement")
+
+        def page_cost(page_size: int) -> int:
+            statements.clear()
+            event.listen(Engine, "before_cursor_execute", count)
+            try:
+                response = client.get(f"/api/v1/tasks?page_size={page_size}", headers=owner)
+            finally:
+                event.remove(Engine, "before_cursor_execute", count)
+            assert response.status_code == 200, response.text
+            assert len(response.json()["data"]) == page_size
+            return len(statements)
+
+        assert page_cost(5) == page_cost(20)
+
+
+@pytest.mark.slow
+def test_archive_waits_for_a_start_holding_the_task_then_refuses_its_run(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """Archive takes the task row first, as every start does, so it queues behind one.
+
+    A start locks the task row and stores its run in one transaction. An
+    archive sent meanwhile must wait for that row rather than take any other
+    lock first, then see the stored run and refuse.
+    """
+    with api_client(tmp_path) as (client, owner, _other):
+        task_id = uuid.UUID(create_task(client, owner))
+        outcome: list[Response] = []
+        finished = threading.Event()
+
+        def archive() -> None:
+            try:
+                outcome.append(client.post(f"/api/v1/tasks/{task_id}/archive", headers=owner))
+            finally:
+                finished.set()
+
+        with engine.begin() as conn:
+            task_lock(conn, task_id)
+            seed_walk(conn, task_id, capability="evidence_search", status="paused")
+            racer = threading.Thread(target=archive)
+            racer.start()
+            assert not finished.wait(1.0)
+
+        racer.join(timeout=30.0)
+        assert finished.is_set()
+        assert outcome[0].status_code == 409, outcome[0].text
+        assert outcome[0].json()["error"]["code"] == "run_active"
+        end_walks(engine, task_id)

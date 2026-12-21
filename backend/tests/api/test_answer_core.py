@@ -16,6 +16,7 @@ import pytest
 from sqlalchemy import func, select, update
 from sqlalchemy.engine import Engine
 
+from policy_atlas.api import answer_core
 from policy_atlas.api.answer_core import AnswerBackends, answer_over_scope
 from policy_atlas.api.app import ApiConflict
 from policy_atlas.api.chat_scope import (
@@ -34,6 +35,7 @@ from policy_atlas.core.schema import (
     task,
     task_source_snapshot,
 )
+from policy_atlas.evidence_search.synthesis import synthesis_tools
 from policy_atlas.runtime.chat_backend import StubChatBackend
 from policy_atlas.runtime.chat_prompt import (
     CHAT_SCOPING_TOOLS_NOTE,
@@ -348,7 +350,7 @@ def test_scoping_chat_answers_from_a_document_with_no_vectors(engine: Engine) ->
         assert payload.stripped == []
         # The model was offered the document tools, not the passage search,
         # and told how to read with them.
-        offered = {tool["function"]["name"] for tool in backend.offered[0]}
+        offered = {tool["name"] for tool in backend.offered[0]}
         assert {"catalogue", "document_notes", "search_text", "read_lines"} <= offered
         assert "search_chunks" not in offered
         assert backend.system[0].endswith(CHAT_SCOPING_TOOLS_NOTE)
@@ -409,7 +411,9 @@ def test_scoping_chat_stores_each_line_read(engine: Engine) -> None:
         _cleanup(engine, task_id)
 
 
-def test_evidence_search_chat_still_searches_passages(engine: Engine) -> None:
+def test_evidence_search_chat_still_searches_passages(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """An Evidence search chat keeps its passage search and the standard tool set."""
     task_id: uuid.UUID | None = None
     try:
@@ -418,6 +422,14 @@ def test_evidence_search_chat_still_searches_passages(engine: Engine) -> None:
         scope = resolve_terminal_run_components(engine, task_id=task_id)
         assert scope is not None
         backend = _ReadThenCite([{"tool": "search_chunks", "arguments": {"query": "housing"}}])
+        given: dict[str, Any] = {}
+        real_build = synthesis_tools.build_section_tools
+
+        def recording_build(**kwargs: Any) -> Any:
+            given.update(kwargs)
+            return real_build(**kwargs)
+
+        monkeypatch.setattr(answer_core, "build_section_tools", recording_build)
 
         answer_over_scope(
             engine,
@@ -436,5 +448,9 @@ def test_evidence_search_chat_still_searches_passages(engine: Engine) -> None:
         assert "error" not in backend.results[0]
         assert backend.offered == [None, None]
         assert not backend.system[0].endswith(CHAT_SCOPING_TOOLS_NOTE)
+        # Chat keeps its own reading budget and the plain cut, not the report writer's.
+        assert given["char_budget"] == 24_000
+        assert "already_returned" not in backend.results[0]
+        assert all("description" not in c for c in backend.results[0]["chunks"])
     finally:
         _cleanup(engine, task_id)

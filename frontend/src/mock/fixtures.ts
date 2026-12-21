@@ -223,6 +223,7 @@ export const mockTask: components["schemas"]["TaskOut"] = {
   // What exists and what is active. No walk, no longlist yet.
   active_run: null,
   has_longlist: false,
+  awaiting_shortlist_review: false,
 };
 
 /**
@@ -265,6 +266,7 @@ export const mockOtherTasks: components["schemas"]["TaskOut"][] = Array.from({ l
     links: [],
     active_run: null,
     has_longlist: false,
+    awaiting_shortlist_review: false,
   };
 });
 
@@ -286,6 +288,11 @@ mockOtherTasks.unshift({
     status: "succeeded",
     started_at: "2026-07-16T09:05:00Z",
     ended_at: "2026-07-16T11:30:00Z",
+    first_claimed_at: "2026-07-16T09:05:00Z",
+    stage: null,
+    stage_label: null,
+    waiting_reason: null,
+    end_reason: null,
   },
   visibility: "org",
   is_owner: true,
@@ -297,6 +304,7 @@ mockOtherTasks.unshift({
   links: [],
   active_run: null,
   has_longlist: false,
+  awaiting_shortlist_review: false,
 });
 
 /** The one project the mock serves. `task_count`
@@ -2078,6 +2086,7 @@ export function mockScopingDecisionTurn(
       check_in_id: MOCK_BASELINE_CHECK_IN_ID,
       capability_run_id: MOCK_RUN_ID,
       plan_version: 1,
+      opened_run: null,
     },
     status: "completed",
     created_at: createdAt,

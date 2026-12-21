@@ -28,7 +28,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.core.model_routes import route
@@ -264,7 +264,7 @@ def _intent_json(intent: str) -> str:
 
 def build_screen_messages(
     payload: ScreenEnvelopePayload,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the two-message stage-1 prompt for one screen rep.
 
     Every untrusted field is sanitized at assembly (contract M10); the intent
@@ -274,7 +274,7 @@ def build_screen_messages(
         payload: The document's envelope fields plus scope intent.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     document = {
         "title": sanitize_prompt_field(payload.title, max_chars=SCREEN_TITLE_MAX),
@@ -308,7 +308,7 @@ def build_screen_messages(
 
 def build_screen_fulltext_messages(
     payload: ScreenFullTextPayload,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the two-message stage-2 prompt for the full-text screen call.
 
     Segment content is untrusted acquired text; it enters id-keyed as data
@@ -319,7 +319,7 @@ def build_screen_fulltext_messages(
         payload: The document's windowed segments plus scope intent.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     segments = [
         {

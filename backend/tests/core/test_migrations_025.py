@@ -52,6 +52,7 @@ def _seed_capability_run(
     status: str,
     ended_at: datetime | None,
     legacy: bool = False,
+    parent: uuid.UUID | None = None,
 ) -> uuid.UUID:
     """Insert a capability run with the supplied status and completion time.
 
@@ -63,6 +64,7 @@ def _seed_capability_run(
         ended_at: Completion time, or ``None`` for an open walk.
         legacy: Seed BELOW revision c1a7f4e9b0d2 — the column is ``project_id``
             and the capability's stored value is still ``evidence_base``.
+        parent: The walk this one is a child of, or ``None``.
 
     Returns:
         The new walk's ``capability_run_id``.
@@ -81,10 +83,14 @@ def _seed_capability_run(
         "started_at": _timestamp(5),
         "ended_at": ended_at,
     }
+    if parent is not None:
+        values["parent_capability_run_id"] = parent
     connection.execute(table.insert().values(**values))
     return capability_run_id
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_025_migrations_roundtrip_with_populated_predecessor(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -221,6 +227,8 @@ def test_025_migrations_roundtrip_with_populated_predecessor(
                 scope_id=scope_id,
                 status="paused",
                 ended_at=None,
+                # A child of the open legacy walk: a task holds one active parentless walk.
+                parent=legacy_run_ids["running"],
             )
             interrupted_run_id = _seed_capability_run(
                 connection,

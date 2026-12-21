@@ -5,7 +5,9 @@ import { Link, useParams, useSearchParams } from "react-router";
 import type { components } from "../api/gen/types";
 import { useApiClient, useFindings, useGroups, useTask } from "../api/queries";
 import { HighlightedContext } from "./ArtefactView";
-import { errorCode } from "../lib/errors";
+import { OutputRating } from "./feedback/OutputRating";
+import { track } from "../lib/analytics";
+import { apiError, errorCode } from "../lib/errors";
 import { scrub } from "../lib/scrub";
 import { useDocumentTitle } from "../lib/title";
 import { Chip } from "../ui/brand/Chip";
@@ -103,7 +105,7 @@ function ExactWords({
     retry: false,
     staleTime: 5 * 60 * 1000,
     queryFn: async () => {
-      const { data, error } = await client.GET(
+      const { data, error, response } = await client.GET(
         "/api/v1/tasks/{task_id}/chunks/{chunk_id}/context",
         {
           params: {
@@ -112,7 +114,7 @@ function ExactWords({
           },
         },
       );
-      if (data === undefined) throw error;
+      if (data === undefined) throw apiError(error, response);
       return data;
     },
   });
@@ -238,6 +240,27 @@ function groupLabel(finding: FindingOut): string | null {
   return null;
 }
 
+/**
+ * The text that Copy puts on the clipboard for one finding: what it says,
+ * then its source.
+ *
+ * Args:
+ *   finding: The finding.
+ *
+ * Returns:
+ *   An effect as "intervention: outcome (direction)". An implementation
+ *   finding as "intervention: claim". Then the title of the source.
+ */
+export function findingCopyText(finding: FindingOut): string {
+  const direction =
+    finding.profile === "iof" ? findingLabel(DIRECTION_LABEL, finding.effect_direction) : null;
+  const says =
+    finding.profile === "iof"
+      ? `${finding.outcome}${direction !== null ? ` (${direction})` : ""}`
+      : finding.claim;
+  return scrub(`${finding.intervention}: ${says}\n\nSource:\n${finding.source_title}`);
+}
+
 function FindingRow({
   finding,
   showKind,
@@ -329,6 +352,13 @@ function FindingRow({
             ) : (
               <IcfExpansion finding={finding} taskId={taskId} />
             )}
+            <OutputRating
+              taskId={taskId}
+              type="finding"
+              id={finding.finding_id}
+              copyText={findingCopyText(finding)}
+              className="mt-4"
+            />
           </td>
         </tr>
       )}
@@ -509,9 +539,10 @@ export function FindingsView() {
                       finding={finding}
                       showKind={showKind}
                       expanded={open === finding.finding_id}
-                      onToggle={() =>
-                        setOpen(open === finding.finding_id ? null : finding.finding_id)
-                      }
+                      onToggle={() => {
+                        if (open !== finding.finding_id) track("finding_opened", { task_id: taskId });
+                        setOpen(open === finding.finding_id ? null : finding.finding_id);
+                      }}
                       taskId={taskId}
                     />
                   </Fragment>

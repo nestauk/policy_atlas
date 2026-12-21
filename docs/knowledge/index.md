@@ -19,6 +19,8 @@ request that changes the code, and run `make okf-validate`.
 * [A request size limit in an ASGI middleware: order, disconnect, what tests prove](asgi-body-limit-middleware.md) - when you change the body limit or add a middleware that writes its own reply.
 * [An attacker-chosen cache key cannot bound outbound fetches](bound-the-fetch-not-the-key.md) - when you cache lookups keyed on token content (JWKS).
 * [Cross-process turn correctness lives in the database row](db-row-is-the-single-flight-authority.md) - when you add a guard against two concurrent turns or walks.
+* [Show error text to a person only from the API's own error classes](user-facing-error-text-from-own-error-classes-only.md) - when you turn an exception into a message someone sees.
+* [On SIGTERM uvicorn waits for open responses, then exits 143](uvicorn-stop-waits-for-open-responses.md) - when you add a long-lived response or read a stopped task's exit code.
 * [A mutation that commits and then waits returns what it made](mutation-never-fails-after-its-commit.md) - when a route commits and then waits for async work.
 * [A read model pins the referencing row's foreign key, never latest-by-date](read-model-refs-pin-by-fk.md) - when a read model resolves another table's payload.
 * [A displayed count comes from the producing component's summary](read-the-producing-components-summary.md) - when you show a count from a run.
@@ -48,7 +50,9 @@ request that changes the code, and run `make okf-validate`.
 * [Retiring a UI affordance does not retire its grammar channel](retiring-ui-affordance-keeps-grammar-channel.md) - when you remove a steering option.
 * [Harness scope lookups filter by owner as well as id](harness-scope-lookup-project-scoped.md) - when you add a harness lookup.
 * [A run id from a success-only map is stale on failure](success-map-is-stale-on-the-failure-path.md) - when you build a steer-point bundle.
-* [The executor's capacity counts running walks in the database](run-executor-capacity-counts-database-rows.md) - when you change walk capacity.
+* [Runs wait in the database queue; the run ceiling is counted from rows](run-executor-capacity-counts-database-rows.md) - when you change run limits or run two servers on one database.
+* [The run queue's claim statement and the worker's lease](run-queue-claims-and-leases.md) - when you change the claim, the heartbeat, the worker loop or who may take a run.
+* [A pool for blocking work gives each item its own thread; a no-candidate marker is not None](fair-walk-pools-own-threads-and-sentinel.md) - when you add a pool or a fair queue.
 * [A task link grants no read](task-link-grants-no-read.md) - when you copy or read across linked tasks.
 * [Live structured-output wire models: strict schemas and envelope variance](live-structured-output-wire-seam.md) - when you add a wire model.
 * [gpt-5.6-terra rejects function tools unless reasoning effort is none](gpt-56-terra-tool-calls-reasoning-effort.md) - when you route a tool-calling step.
@@ -57,7 +61,7 @@ request that changes the code, and run `make okf-validate`.
 
 ## Database, events and migrations (`backend/src/policy_atlas/core`, `backend/alembic`)
 
-* [Event-log sequence is assigned in app code under a retry](event-log-sequence.md) - when you append events from a new concurrent writer.
+* [An event's number is taken at commit, under the task's advisory lock](event-log-sequence.md) - when you append or read events, or add a lock taken at commit.
 * [Run-less audit events carry no run id](run-id-fk-shapes-audit-carriers.md) - when you record audit state outside a run.
 * [SQLAlchemy execution options belong on the statement](execution-options-statement-not-connection.md) - when you set execution options.
 * [A Core INSERT's rowcount is not a did-it-insert signal](sqlalchemy-core-insert-rowcount-is-not-a-signal.md) - when you branch on an insert result.
@@ -82,7 +86,7 @@ request that changes the code, and run `make okf-validate`.
 * [Retries inside a component the runner also retries multiply](retry-layers-multiply.md) - when you add a retry.
 * [Omitted reasoning effort means medium; GPT-6 request shapes](reasoning-effort-omitted-is-medium-gpt6-shapes.md) - when you build a model request.
 * [On reasoning models the output cap covers reasoning too](reasoning-model-output-cap.md) - when you set max tokens.
-* [Bedrock from London: models, API and key variable](bedrock-route-facts.md) - when you use the Bedrock route.
+* [Bedrock from London: models, API and key variable](bedrock-route-facts.md) - when you use the Bedrock route or share a cached prompt start.
 * [Thread fan-outs carry context and return usage to the caller](executor-fanout-context-and-usage.md) - when you fan out model calls.
 * [A wire-model field addition breaks every construction site](wire-field-additions-break-all-construction-sites.md) - when you add a wire field.
 * [A max length on a wire field truncates mid-word](wire-max-length-truncates-not-fails.md) - when you limit structured output length.
@@ -98,7 +102,8 @@ request that changes the code, and run `make okf-validate`.
 * [Langfuse usage buckets are exclusive](langfuse-usage-buckets-are-exclusive.md) - when you report usage to Langfuse.
 * [structlog is the only logger](logging-structlog.md) - when you add logging.
 * [A new route step is registered in several places](new-route-step-registration-places.md) - when you add a step to `model_routes.toml`.
-* [A stream that goes silent part-way fails as a raw httpx error](stream-silence-is-a-raw-transport-error.md) - when you retry a streamed call.
+* [A stream that fails part-way raises a raw httpx error or a plain `openai.APIError`](stream-silence-is-a-raw-transport-error.md) - when you retry or classify a streamed call's failure.
+* [Langfuse owns OpenTelemetry's global tracer provider](otel-global-tracer-provider-belongs-to-langfuse.md) - when you add tracing or an instrumentation library.
 
 ## Evidence search: search and ingest (`evidence_search/sourcing`)
 
@@ -143,8 +148,9 @@ request that changes the code, and run `make okf-validate`.
 
 * [A link's verdict is a weighted score; a pathway shows its lowest link](lower-grade-colours-the-canvas.md) - when a canvas looks empty.
 * [Study geography from abstracts is mostly unknown](study-geography-from-abstracts-mostly-unknown.md) - when you show where an option was tried.
-* [A document handle is an id prefix; a line range belongs to the task's document row](document-handles-and-line-ranges.md) - when you cite or name documents to a model.
+* [A document handle is an id prefix; a line range belongs to the task's document row](document-handles-and-line-ranges.md) - when you cite or name documents to a model, or ask a model for line ranges.
 * [A chain step needs its source to happen in the document](placement-needs-the-step-source-to-happen.md) - when a final step reads "Not enough evidence".
+* [On stub backends the longlist chat's sort always answers "other"](stub-longlist-chat-sort-answers-other.md) - when you check a chat verb without paid calls.
 
 ## Frontend (`frontend/src`)
 
@@ -213,7 +219,7 @@ request that changes the code, and run `make okf-validate`.
 * [Live-check drives: environment and product facts](live-check-drive-runbook.md) - before a live check.
 * [A readback script prints the task it read](evidence-readbacks-name-the-task-they-read.md) - when you read back live evidence.
 * [Audit sanitized fixtures against the raw recording](sanitized-fixtures-audit-against-raw.md) - when you record fixtures.
-* [The prompt hash guard hashes the whole module](prompt-hash-guard-hashes-whole-module.md) - when a prompt module moves.
+* [The prompt hash guard hashes the whole module](prompt-hash-guard-hashes-whole-module.md) - when a prompt module moves, or you edit a prompt or a request's shape.
 * [Repository-root scripts are outside the typecheck gate](repo-root-scripts-not-typechecked.md) - when you edit scripts/.
 * [Define the cost-per-run basis before a target](cost-per-run-basis-before-target.md) - when you measure cost.
 * [An eval cost figure names its unit](eval-cost-figures-name-their-unit.md) - when you report a cost.

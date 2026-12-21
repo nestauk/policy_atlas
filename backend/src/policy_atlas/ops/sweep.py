@@ -13,6 +13,7 @@ from sqlalchemy.engine import Engine
 
 from policy_atlas.api.deps import Identity
 from policy_atlas.api.settings import Settings
+from policy_atlas.core import advisory_locks
 from policy_atlas.core.schema import (
     invite_link,
     ops_action,
@@ -44,9 +45,6 @@ _CANDIDATES_PER_TICK = 200
 #: request that keeps failing spends at most four of the hour's cap.
 RETRY_WAIT = timedelta(minutes=15)
 
-#: The PostgreSQL advisory-lock key that lets one tick run at a time. Outside
-#: the 32-bit range that ``hashtext`` keys elsewhere in the product use.
-_TICK_LOCK_KEY = 0x5357454550
 
 #: A second name for the request table, to count a link's uses inside the query.
 _redeemed = waitlist_entry.alias("redeemed")
@@ -81,7 +79,9 @@ def sweep_once(
     A request is eligible when its code names an invite link that accepts it
     (it is redeemed through the link, also in a listed domain) or when its email
     domain is listed. A request that failed waits :data:`RETRY_WAIT` before its
-    next try. One tick runs at a time: a tick that finds another running does
+    next try. Nothing happens while the switch is off (the operator's choice on
+    the ops pages, or the configured value until there is one). A listed domain
+    that is off is not served. One tick runs at a time: a tick that finds another running does
     nothing. Each candidate is handled in its own transaction, so a malformed or
     transiently failing entry cannot prevent subsequent requests from being
     processed.
@@ -95,6 +95,10 @@ def sweep_once(
     Returns:
         Counts for the outcomes observed during this tick.
     """
+    with engine.connect() as conn:
+        if not commands.self_signup_enabled(conn, default=settings.self_signup_enabled):
+            return SweepReport()
+
     if identity.cognito is None or identity.pool_id is None:
         log.info("ops.sweep_skipped", reason="no_identity")
         return SweepReport()
@@ -104,13 +108,14 @@ def sweep_once(
     # hour's cap or a link's uses. AUTOCOMMIT, so the holder is never idle in a
     # transaction for the length of the tick.
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as lock:
-        if not lock.execute(select(func.pg_try_advisory_lock(_TICK_LOCK_KEY))).scalar_one():
+        tick = select(func.pg_try_advisory_lock(advisory_locks.SWEEP_TICK))
+        if not lock.execute(tick).scalar_one():
             log.info("ops.sweep_skipped", reason="tick_running")
             return SweepReport()
         try:
             return _tick(engine, identity, settings, now or datetime.now(UTC))
         finally:
-            lock.execute(select(func.pg_advisory_unlock(_TICK_LOCK_KEY)))
+            lock.execute(select(func.pg_advisory_unlock(advisory_locks.SWEEP_TICK)))
 
 
 def _candidates(tick_now: datetime) -> Select[Any]:
@@ -163,7 +168,9 @@ def _candidates(tick_now: datetime) -> Select[Any]:
             waitlist_entry.c.rejected_at.is_(None),
             or_(
                 invite_link.c.invite_link_id.is_not(None),
-                domain.in_(select(organisation_domain.c.domain)),
+                domain.in_(
+                    select(organisation_domain.c.domain).where(organisation_domain.c.enabled)
+                ),
             ),
             ~held_back,
         )
@@ -183,7 +190,9 @@ def _tick(
             for row in conn.execute(
                 select(
                     organisation_domain.c.domain, organisation.c.org_id, organisation.c.name
-                ).join(organisation, organisation.c.org_id == organisation_domain.c.org_id)
+                )
+                .join(organisation, organisation.c.org_id == organisation_domain.c.org_id)
+                .where(organisation_domain.c.enabled)
             ).mappings()
         }
         candidates = conn.execute(_candidates(tick_now)).mappings().all()

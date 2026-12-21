@@ -12,6 +12,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
+import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -19,18 +22,22 @@ from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.deps import get_agent_backend, get_task_agent_backend
+from policy_atlas.api.routers import sse
 from policy_atlas.core.schema import (
     capability_run,
     longlist_result,
+    model_job,
     runs,
+    task,
     task_plan,
 )
 from policy_atlas.runtime.agent_backend import StubAgentBackend
 from policy_atlas.runtime.capability_registry import TaskAgentProfile
+from policy_atlas.runtime.option_design_prompt import OptionDesignWire
 from policy_atlas.runtime.task_agent import TaskAgentTurnWire
 from policy_atlas.runtime.task_agent_scoping import (
     NO_BASELINE_STATE,
@@ -48,6 +55,7 @@ from tests.api.resource_support import (
     task_agent_turn_ok,
     to_ready,
 )
+from tests.api.test_sse import _api_session
 from tests.helpers import seed_walk
 
 
@@ -106,6 +114,19 @@ def _patch(
     )
     assert response.status_code == 200, response.text
     return dict(response.json()["scoping"])
+
+
+def _job_status(engine: Engine, job_id: str) -> str:
+    """Wait for a job the route answered 202 for to end, and return how it ended."""
+    deadline = time.monotonic() + 30
+    while True:
+        with engine.connect() as conn:
+            status = conn.execute(
+                select(model_job.c.status).where(model_job.c.job_id == uuid.UUID(job_id))
+            ).scalar_one()
+        if status != "pending" or time.monotonic() > deadline:
+            return str(status)
+        time.sleep(0.05)
 
 
 def _defaults(scoping: dict[str, Any]) -> list[dict[str, Any]]:
@@ -195,16 +216,143 @@ def test_a_patch_rewording_an_option_drops_and_re_proposes_its_design(
     with api_client(tmp_path, _overrides(scoping, agent)) as (client, owner, _other):
         task_id = create_scoping_task(client, owner)
         first = to_ready(client, owner, task_id)["scoping_plan"]["your_options"]
-        patched = _patch(
-            client,
-            owner,
-            task_id,
-            {"your_options": [{"text": "a youth guarantee"}, {"text": "apprenticeship levy"}]},
+        accepted = client.patch(
+            f"/api/v1/tasks/{task_id}/plan",
+            headers=owner,
+            json={
+                "scoping": {
+                    "your_options": [
+                        {"text": "a youth guarantee"},
+                        {"text": "apprenticeship levy"},
+                    ]
+                }
+            },
         )
+        assert accepted.status_code == 202, accepted.text
+        assert _job_status(engine, accepted.json()["job_id"]) == "completed"
+        patched = client.get(f"/api/v1/tasks/{task_id}/plan", headers=owner).json()["scoping"]
         assert patched["your_options"][0] == first[0]
         assert patched["your_options"][1]["design"]["name"] == "apprenticeship levy"
         assert agent.option_design_words[-1] == "apprenticeship levy"
         assert agent.option_design_calls == 3
+
+
+def test_the_plan_update_from_a_patch_job_names_the_job(engine: Engine, tmp_path: Path) -> None:
+    """``plan.updated`` carries the job id of the 202 edit that made it, and null otherwise."""
+    scoping, agent = _OptionsScopingAgent(), StubAgentBackend()
+    scoping.options = ["a youth guarantee"]
+    with api_client(tmp_path, _overrides(scoping, agent)) as (client, owner, _other):
+        task_id = create_scoping_task(client, owner)
+        to_ready(client, owner, task_id)
+        accepted = client.patch(
+            f"/api/v1/tasks/{task_id}/plan",
+            headers=owner,
+            json={"scoping": {"your_options": [{"text": "apprenticeship levy"}]}},
+        )
+        assert accepted.status_code == 202, accepted.text
+        job_id = accepted.json()["job_id"]
+        assert _job_status(engine, job_id) == "completed"
+
+    async def replay() -> list[Any]:
+        async with _api_session(tmp_path / "stream") as api:
+            with engine.begin() as conn:
+                conn.execute(
+                    update(task)
+                    .where(task.c.task_id == uuid.UUID(task_id))
+                    .values(owner_user_id=api.owner_id)
+                )
+            stream = await api.open_stream(uuid.UUID(task_id))
+            items = await stream.collect_until(lambda item: item.comment == "replay.done")
+            await stream.aclose()
+            return [item.data for item in items if item.event == "plan.updated"]
+
+    updates = asyncio.run(replay())
+    assert [update_["job_id"] for update_ in updates][-2:] == [None, job_id]
+
+
+class _HeldDesigns(StubAgentBackend):
+    """A stub agent whose option design waits until the test lets it go."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.called = threading.Event()
+        self.release = threading.Event()
+
+    def propose_option_design(self, words: str, **kwargs: Any) -> OptionDesignWire:
+        """Say the call started, wait for the test, then design as the stub does."""
+        self.called.set()
+        assert self.release.wait(timeout=30)
+        return super().propose_option_design(words, **kwargs)
+
+
+def test_a_patch_job_is_stored_pending_before_its_design_ends(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """The job row is there, pending, with its kind and asker, while the design is held."""
+    scoping, agent = _OptionsScopingAgent(), _HeldDesigns()
+    scoping.options = ["a youth guarantee"]
+    agent.release.set()
+    with api_client(tmp_path, _overrides(scoping, agent)) as (client, owner, _other):
+        task_id = create_scoping_task(client, owner)
+        to_ready(client, owner, task_id)
+        agent.called.clear()
+        agent.release.clear()
+        try:
+            accepted = client.patch(
+                f"/api/v1/tasks/{task_id}/plan",
+                headers=owner,
+                json={"scoping": {"your_options": [{"text": "apprenticeship levy"}]}},
+            )
+            assert accepted.status_code == 202, accepted.text
+            job_id = accepted.json()["job_id"]
+            assert agent.called.wait(timeout=30)
+            with engine.connect() as conn:
+                stored = conn.execute(
+                    select(model_job.c.kind, model_job.c.status, model_job.c.caller).where(
+                        model_job.c.job_id == uuid.UUID(job_id)
+                    )
+                ).one()
+                asker = conn.execute(
+                    select(task.c.owner_user_id).where(task.c.task_id == uuid.UUID(task_id))
+                ).scalar_one()
+            assert tuple(stored) == ("plan_patch", "pending", asker)
+        finally:
+            agent.release.set()
+        assert _job_status(engine, job_id) == "completed"
+
+
+def test_a_patch_refused_after_its_design_sends_the_failure_frame_and_keeps_the_plan(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """A walk that starts while the design is written refuses the edit: ``plan.patch_failed``."""
+    scoping, agent = _OptionsScopingAgent(), _HeldDesigns()
+    scoping.options = ["a youth guarantee"]
+    agent.release.set()
+    with api_client(tmp_path, _overrides(scoping, agent)) as (client, owner, _other):
+        task_id = create_scoping_task(client, owner)
+        to_ready(client, owner, task_id)
+        before = _plan(client, owner, task_id)
+        agent.called.clear()
+        agent.release.clear()
+        accepted = client.patch(
+            f"/api/v1/tasks/{task_id}/plan",
+            headers=owner,
+            json={"scoping": {"your_options": [{"text": "apprenticeship levy"}]}},
+        )
+        assert accepted.status_code == 202, accepted.text
+        assert agent.called.wait(timeout=30)
+        with engine.begin() as conn:
+            seed_walk(conn, uuid.UUID(task_id), status="running")
+        agent.release.set()
+        job_id = accepted.json()["job_id"]
+        assert _job_status(engine, job_id) == "failed"
+        with engine.connect() as conn:
+            rows = sse._event_rows(conn, task_id=uuid.UUID(task_id), after=0, through=None)
+            frames = sse._map_rows(conn, task_id=uuid.UUID(task_id), rows=rows, through=None)
+        failed = [frame for frame in frames if frame["type"] == "plan.patch_failed"]
+        assert [(f["job_id"], f["code"]) for f in failed] == [(job_id, "run_active")]
+        assert failed[0]["message"]
+        assert _plan(client, owner, task_id) == before
 
 
 def test_a_patch_may_not_edit_another_users_options(engine: Engine, tmp_path: Path) -> None:

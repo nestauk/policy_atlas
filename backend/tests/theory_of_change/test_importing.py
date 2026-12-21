@@ -8,9 +8,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pymupdf
+import pytest
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.routers.toc import check_status, toc_graph_out
+from policy_atlas.core import events
 from policy_atlas.runtime.runner import RunnerBackends
 from policy_atlas.theory_of_change.backend import StubTocBackend
 from policy_atlas.theory_of_change.import_prompt import (
@@ -27,6 +29,7 @@ from policy_atlas.theory_of_change.importing import (
     store_import,
     theory_text,
 )
+from tests.theory_of_change.conftest import FinishedWalk
 from tests.theory_of_change.test_walks import Records, _replies, _start, _walks, seed_toc, toc_plan
 
 BRACKETS = ImportResponse(
@@ -150,6 +153,7 @@ def test_save_stores_the_file_records_it_and_audits(
             data=b"\x89PNG\r\n\x1a\n" + b"\x00" * 32,
             user_id="u1",
         )
+        events.flush(conn)
         audit = conn.execute(
             select(event_log.c.payload).where(
                 event_log.c.task_id == task_id, event_log.c.event_type == uploads.UPLOAD_EVENT
@@ -303,6 +307,7 @@ def test_a_route_brings_a_shared_box_along_and_rejecting_leaves_it_for_the_other
     assert _route_edits(ops, "r1", accept=False) == [1, 2]
 
 
+@pytest.mark.slow
 def test_a_theory_drawn_on_the_canvas_is_kept_and_the_draft_suggests_the_rest(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:
@@ -360,16 +365,12 @@ def test_a_theory_drawn_on_the_canvas_is_kept_and_the_draft_suggests_the_rest(
 
 
 def test_a_diagram_uploaded_after_the_draft_offers_only_what_the_canvas_lacks(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, stub_walk: FinishedWalk
 ) -> None:
     from policy_atlas.theory_of_change import proposals
     from policy_atlas.theory_of_change.importing import suggest_from_diagram
 
-    task_id, plan_row = seed_toc(engine, toc_plan())
-    cleanup.append(task_id)
-    _start(
-        engine, task_id, plan_row, RunnerBackends(search_backends=[Records()], toc=StubTocBackend())
-    )
+    task_id = stub_walk.task_id
     from sqlalchemy import select
 
     from policy_atlas.core.schema import toc_box, toc_link
@@ -404,11 +405,13 @@ def test_a_diagram_uploaded_after_the_draft_offers_only_what_the_canvas_lacks(
         notes=[],
         unreadable=[],
     )
-    with engine.begin() as conn:
+    # The walk is shared: the offer is rolled back once read.
+    with engine.connect() as conn, conn.begin() as transaction:
         reply = suggest_from_diagram(conn, task_id=task_id, response=diagram, file_name="v2.png")
         [offer] = [
             p for p in proposals.open_proposals(conn, task_id) if p.summary.startswith("From")
         ]
+        transaction.rollback()
     assert "1 box and 1 connection the canvas does not have" in reply
     assert [(op["op"], op.get("text") or op.get("dest")) for op in offer.edits] == [
         ("add_box", "Parents talk to schools"),

@@ -1,26 +1,29 @@
 """Live OpenAlex and Overton search backends with redacted HTTP transport.
 
-Search-response caching is in-process only and TTL bounded. It trusts exactly
+Search-response caching is in-process only, bounded by age (TTL, time to live)
+and by total size, and stores each response as compact JSON text. It trusts exactly
 the same origin payload the uncached path would consume, and keys include every
 non-credential request parameter so differing filters do not collide. API keys
 and polite-pool mailto values are excluded from cache structures.
 """
 
 import html
+import json
 import os
+import random
 import re
 import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
-from copy import deepcopy
-from typing import Any, cast
+from typing import Any, Literal, cast
 from urllib.parse import parse_qsl, quote, urlparse
 
 import httpx
 import structlog
 
+from policy_atlas.core import limits, tracing
 from policy_atlas.evidence_search.sourcing.acquire import BackendCaps
 
 log = structlog.get_logger()
@@ -35,8 +38,6 @@ __all__ = (
     "OVERTON_MIN_INTERVAL_S",
     "OpenAlexLiveBackend",
     "OvertonLiveBackend",
-    "RETRY_BACKOFF_S",
-    "RETRY_MAX_ATTEMPTS",
     "SearchTransportError",
     "USER_AGENT",
     "live_search_backends",
@@ -58,16 +59,11 @@ OVERTON_MIN_INTERVAL_S = 1.2
 # if a fixed gap ever proves too blunt.
 OPENALEX_MIN_INTERVAL_S = 0.2
 OPENALEX_SEMANTIC_MIN_INTERVAL_S = 1.0
-# Transient-failure retry (see ``_TransportMixin._request_json``). Four attempts
-# with a doubling wait: try, wait 1s, try, wait 2s, try, wait 4s, try, give up.
-# OpenAlex returns 500/504 in bursts under load, and a burst usually outlasts a
-# single short wait — one flat retry gave up while the API was still coming
-# back. Worst case a dead host costs 7s of waiting before the call fails (35s for repeated
-# 429s, which wait 5s, 10s and 20s: RATE_LIMIT_BACKOFF_S).
-RETRY_BACKOFF_S = 1.0
-# A 429 means "too many requests": wait longer than for other errors (5 s, 10 s, 20 s).
-RATE_LIMIT_BACKOFF_S = 5.0
-RETRY_MAX_ATTEMPTS = 4
+# Retries follow the one retry rule (``core/tracing.py``, see
+# ``_TransportMixin._request_json``): a timeout, a dropped connection or a
+# 500/502/503/504 is tried up to three times with short random waits; a 429
+# ("too many requests") waits growing random times for at least 90 s in total,
+# obeying a ``Retry-After`` header up to 30 s.
 # A 429 means the provider is refusing the current rate, which with concurrent
 # callers is the backend's whole pacing, not one thread's. The refused thread
 # backs off (above) and every thread's next admission is pushed this far out.
@@ -87,6 +83,7 @@ OA_SELECT: tuple[str, ...] = (
     "type",
     "primary_location",
     "best_oa_location",
+    "locations",
     "open_access",
     "topics",
     "primary_topic",
@@ -104,6 +101,8 @@ OA_SELECT: tuple[str, ...] = (
 
 _sleep = time.sleep
 _monotonic = time.monotonic
+#: A number in [0, 1) that sets each retry wait; tests fix it.
+_random = random.random
 
 _Fetch = Callable[[str, dict[str, str]], Any]
 _SearchCacheKey = tuple[str, str, str, tuple[tuple[str, str], ...]]
@@ -114,7 +113,13 @@ _CACHE_CREDENTIAL_PARAMS = frozenset({"api_key", "mailto"})
 _UNLOGGABLE_PARAMS = _CACHE_CREDENTIAL_PARAMS | {"select"}
 _DEFAULT_SEARCH_CACHE_TTL_S = 3600.0
 _SEARCH_CACHE_MAX_ENTRIES = 512
-_SEARCH_CACHE: OrderedDict[_SearchCacheKey, tuple[float, Any]] = OrderedDict()
+# The whole cache's limit, counted in bytes of stored JSON text. One 50-result
+# OpenAlex page is about 0.7 MB as JSON (2.4 MB once parsed into Python objects),
+# so 64 MiB keeps roughly the last 90 full pages, about a run or two of searches:
+# enough for a repeat of the same question soon after, while the process stays small.
+_SEARCH_CACHE_MAX_BYTES = 64 * 1024 * 1024
+# Each value is (time stored, the response as compact UTF-8 JSON).
+_SEARCH_CACHE: OrderedDict[_SearchCacheKey, tuple[float, bytes]] = OrderedDict()
 _SEARCH_CACHE_LOCK = threading.Lock()
 _DEFAULT_MAX_RESULTS = 50
 _OPENALEX_MAX_PER_PAGE = 200
@@ -195,8 +200,11 @@ class _TransportMixin:
     # override it; 0.0 means no pacing.
     _min_interval_s: float = 0.0
 
-    def _init_transport(self, fetch: _Fetch | None) -> None:
+    def _init_transport(self, fetch: _Fetch | None, pacer: "_SharedPacer | None" = None) -> None:
         self.http_calls = 0
+        # The process's pacer for this provider, when the backend shares one
+        # (``live_search_backends``); otherwise the backend paces itself.
+        self._pacer = pacer
         self._last_request_at: float | None = None
         # Paced admission: one thread at a time sleeps
         # and stamps the last request time, so concurrent callers never send
@@ -227,7 +235,7 @@ class _TransportMixin:
         response.raise_for_status()
         return response.json()
 
-    def _wait_rate_limit(self, *, min_interval_s: float | None = None) -> None:
+    def _wait_rate_limit(self) -> None:
         """Sleep until ``_min_interval_s`` has passed since the last request.
 
         Shared by both backends so neither can burst past its provider's rate
@@ -235,7 +243,7 @@ class _TransportMixin:
         ignored pacing would arrive during exactly the overload that caused the
         failure.
         """
-        interval_s = self._min_interval_s if min_interval_s is None else min_interval_s
+        interval_s = self._min_interval_s
         if interval_s <= 0:
             return
         now = _monotonic()
@@ -265,7 +273,7 @@ class _TransportMixin:
         params: dict[str, str],
         *,
         overton_retry_wait: bool = False,
-        min_interval_s: float | None = None,
+        shared_pacer: "_SharedPacer | None" = None,
     ) -> Any:
         host = _host_from_url(url)
         cache_ttl_s = _search_cache_ttl_s()
@@ -275,17 +283,41 @@ class _TransportMixin:
             if cached is not None:
                 return cached
 
+        retries = tracing.Retries(
+            name=f"search {host}",
+            classify=_failure_kind,
+            rand=_random,
+            provider="overton" if host == _host_from_url(OVERTON_HOST) else "openalex",
+        )
         attempts = 0
         while True:
+            paced_at = time.perf_counter()
+            if shared_pacer is not None:
+                shared_pacer.wait()
+            if self._pacer is not None:
+                self._pacer.wait()
             with self._pace_lock:
-                self._wait_rate_limit(min_interval_s=min_interval_s)
+                if self._pacer is None:
+                    self._wait_rate_limit()
                 self.http_calls += 1
+            sent_at = time.perf_counter()
             try:
                 data = self._fetch(url, dict(params))
             except Exception as exc:
                 redacted = _redacted_error(exc, host)
-                retryable = _is_retryable_error(exc, redacted)
-                if attempts + 1 >= RETRY_MAX_ATTEMPTS or not retryable:
+                _log_request(host, sent_at, redacted.status_code, sent_at - paced_at)
+                try:
+                    wait_s = retries.wait_after(exc)
+                except tracing.Throttled as throttled:
+                    # Built anew, so the provider's own error (its URL carries
+                    # the key) is not chained to what the caller sees.
+                    wait_s = None
+                    cause: BaseException | None = tracing.Throttled(
+                        name=throttled.name, waited_s=throttled.waited_s
+                    )
+                else:
+                    cause = None
+                if wait_s is None:
                     log.warning(
                         "search.http_failed",
                         host=host,
@@ -293,7 +325,7 @@ class _TransportMixin:
                         attempts=attempts + 1,
                         params=_loggable_params(params),
                     )
-                    raise redacted from None
+                    raise redacted from cause
                 log.warning(
                     "search.http_retry",
                     host=host,
@@ -301,17 +333,73 @@ class _TransportMixin:
                     attempt=attempts + 1,
                 )
                 if redacted.status_code == 429:
-                    self._pause_admission(RATE_LIMIT_PAUSE_S)
-                backoff_s = RATE_LIMIT_BACKOFF_S if redacted.status_code == 429 else RETRY_BACKOFF_S
-                _sleep(backoff_s * 2**attempts)
+                    (self._pacer or self)._pause_admission(RATE_LIMIT_PAUSE_S)
+                _sleep(wait_s)
                 if overton_retry_wait and redacted.status_code == 429:
                     _sleep(OVERTON_MIN_INTERVAL_S)
                 attempts += 1
                 continue
 
+            # A fetch that returns has passed ``raise_for_status``: the provider answered 200.
+            _log_request(host, sent_at, 200, sent_at - paced_at)
             if cache_key is not None and _cacheable_payload(data):
-                _search_cache_set(cache_key, data)
+                _search_cache_set(cache_key, data, ttl_s=cache_ttl_s)
             return data
+
+
+def _log_request(host: str, sent_at: float, status_code: int | None, pacing_wait_s: float) -> None:
+    """Write one line for one search request: never the path, query, params or key."""
+    log.info(
+        "search.http_request",
+        host=host,
+        ms=round((time.perf_counter() - sent_at) * 1000),
+        status_code=status_code,
+        pacing_wait_ms=round(pacing_wait_s * 1000),
+    )
+
+
+class _SharedPacer(_TransportMixin):
+    """The pacing of ``_TransportMixin`` alone, kept once for the whole process.
+
+    The provider's rate is for the whole deployment, so each live process
+    takes its share: the gap between two requests is the provider's gap
+    times the live processes (``limits.live_workers``).
+    """
+
+    def __init__(self, min_interval_s: float) -> None:
+        self._base_interval_s = min_interval_s
+        self._last_request_at = None
+        self._pace_lock = threading.Lock()
+
+    @property
+    def _min_interval_s(self) -> float:  # type: ignore[override]
+        return self._base_interval_s * limits.live_workers()
+
+    def wait(self) -> None:
+        """Sleep until the interval has passed since the last request of any caller."""
+        with self._pace_lock:
+            self._wait_rate_limit()
+
+
+# OpenAlex limits semantic search per key, not per backend object: every backend
+# bundle in the process waits on this one pacer.
+_OPENALEX_SEMANTIC_PACER = _SharedPacer(OPENALEX_SEMANTIC_MIN_INTERVAL_S)
+# The same for every other OpenAlex request and for Overton: one pacer for
+# each provider in the process, shared by every bundle the process builds.
+_OPENALEX_PACER = _SharedPacer(OPENALEX_MIN_INTERVAL_S)
+_OVERTON_PACER = _SharedPacer(OVERTON_MIN_INTERVAL_S)
+
+
+def shared_pacer(provider: Literal["openalex", "overton"]) -> _SharedPacer:
+    """Return the process's pacer of one search provider.
+
+    Args:
+        provider: ``openalex`` or ``overton``.
+
+    Returns:
+        The pacer every live backend of that provider in this process waits on.
+    """
+    return _OPENALEX_PACER if provider == "openalex" else _OVERTON_PACER
 
 
 class OpenAlexLiveBackend(_TransportMixin):
@@ -321,6 +409,8 @@ class OpenAlexLiveBackend(_TransportMixin):
         api_key: OpenAlex API key carried as a query parameter.
         email: Optional polite-pool email carried as ``mailto``.
         fetch: Optional injectable JSON fetcher for tests.
+        pacer: The process's shared pacer for OpenAlex (:func:`shared_pacer`),
+            or ``None`` for a backend that paces only itself.
     """
 
     name = "openalex"
@@ -336,10 +426,17 @@ class OpenAlexLiveBackend(_TransportMixin):
     )
     _min_interval_s = OPENALEX_MIN_INTERVAL_S
 
-    def __init__(self, api_key: str, *, email: str | None = None, fetch: _Fetch | None = None):
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        email: str | None = None,
+        fetch: _Fetch | None = None,
+        pacer: _SharedPacer | None = None,
+    ):
         self._api_key = api_key
         self._email = email
-        self._init_transport(fetch)
+        self._init_transport(fetch, pacer)
 
     def search(
         self,
@@ -416,7 +513,7 @@ class OpenAlexLiveBackend(_TransportMixin):
         data = self._request_json(
             f"{OPENALEX_HOST}/works",
             params,
-            min_interval_s=OPENALEX_SEMANTIC_MIN_INTERVAL_S,
+            shared_pacer=_OPENALEX_SEMANTIC_PACER,
         )
         return _results_array(data, _host_from_url(OPENALEX_HOST))[:limit]
 
@@ -599,6 +696,8 @@ class OvertonLiveBackend(_TransportMixin):
     Args:
         api_key: Overton API key carried as a query parameter.
         fetch: Optional injectable JSON fetcher for tests.
+        pacer: The process's shared pacer for Overton (:func:`shared_pacer`),
+            or ``None`` for a backend that paces only itself.
     """
 
     name = "overton"
@@ -607,11 +706,32 @@ class OvertonLiveBackend(_TransportMixin):
     caps = BackendCaps(has_snowball=False, has_title_lookup=False, has_fetch_by_id=True)
     _min_interval_s = OVERTON_MIN_INTERVAL_S
 
-    def __init__(self, api_key: str, *, fetch: _Fetch | None = None):
+    def __init__(
+        self, api_key: str, *, fetch: _Fetch | None = None, pacer: _SharedPacer | None = None
+    ):
         self._api_key = api_key
-        self.last_post_filter_excluded: int | None = None
-        self.last_pages: int | None = None
-        self._init_transport(fetch)
+        # Per thread: the search loop sends several searches at once and reads
+        # each search's counts in the thread that ran it.
+        self._last = threading.local()
+        self._init_transport(fetch, pacer)
+
+    @property
+    def last_pages(self) -> int | None:
+        """Pages fetched by this thread's last search."""
+        return cast(int | None, getattr(self._last, "pages", None))
+
+    @last_pages.setter
+    def last_pages(self, value: int | None) -> None:
+        self._last.pages = value
+
+    @property
+    def last_post_filter_excluded(self) -> int | None:
+        """Records the source-country filter dropped in this thread's last search."""
+        return cast(int | None, getattr(self._last, "excluded", None))
+
+    @last_post_filter_excluded.setter
+    def last_post_filter_excluded(self, value: int | None) -> None:
+        self._last.excluded = value
 
     def search(
         self,
@@ -701,7 +821,7 @@ class OvertonLiveBackend(_TransportMixin):
             else:
                 data = self._request_json(next_url, {}, overton_retry_wait=True)
             response = _json_object(data, _host_from_url(OVERTON_HOST))
-            self.last_pages += 1
+            self.last_pages = (self.last_pages or 0) + 1
             page_results = _results_array(response, _host_from_url(OVERTON_HOST))
             if source_country_post_filter is None:
                 remaining = limit - len(records)
@@ -842,8 +962,10 @@ def live_search_backends(
         raise RuntimeError("OVERTON_API_KEY is required for live search")
     email = os.environ.get("OPENALEX_EMAIL")
     return [
-        OpenAlexLiveBackend(openalex_key, email=email, fetch=openalex_fetch),
-        OvertonLiveBackend(overton_key, fetch=overton_fetch),
+        OpenAlexLiveBackend(
+            openalex_key, email=email, fetch=openalex_fetch, pacer=shared_pacer("openalex")
+        ),
+        OvertonLiveBackend(overton_key, fetch=overton_fetch, pacer=shared_pacer("overton")),
     ]
 
 
@@ -979,20 +1101,40 @@ def _search_cache_get(key: _SearchCacheKey, *, ttl_s: float) -> Any | None:
         cached = _SEARCH_CACHE.get(key)
         if cached is None:
             return None
-        cached_at, payload = cached
+        cached_at, blob = cached
         if _monotonic() - cached_at >= ttl_s:
             _SEARCH_CACHE.pop(key, None)
             return None
         _SEARCH_CACHE.move_to_end(key)
-        return deepcopy(payload)
+    # A fresh parse gives every caller its own objects, so edits never reach the cache.
+    return json.loads(blob)
 
 
-def _search_cache_set(key: _SearchCacheKey, payload: Any) -> None:
+def _search_cache_set(key: _SearchCacheKey, payload: Any, *, ttl_s: float) -> None:
+    """Store one response, then drop expired entries and the least recently used over the limits.
+
+    Expired entries go on every write, so dead entries never crowd out live
+    ones. A process that falls idle keeps what it last held, at most the size
+    limit, until its next search.
+    """
+    try:
+        blob = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+    except (TypeError, ValueError):
+        return
+    if len(blob) > _SEARCH_CACHE_MAX_BYTES:
+        return
+    now = _monotonic()
     with _SEARCH_CACHE_LOCK:
-        _SEARCH_CACHE[key] = (_monotonic(), deepcopy(payload))
+        _SEARCH_CACHE[key] = (now, blob)
         _SEARCH_CACHE.move_to_end(key)
-        while len(_SEARCH_CACHE) > _SEARCH_CACHE_MAX_ENTRIES:
-            _SEARCH_CACHE.popitem(last=False)
+        # Use moves entries to the end, so expired ones can sit anywhere: check all
+        # (at most a few hundred).
+        for stale in [k for k, (at, _) in _SEARCH_CACHE.items() if now - at >= ttl_s]:
+            del _SEARCH_CACHE[stale]
+        total = sum(len(stored) for _, stored in _SEARCH_CACHE.values())
+        while total > _SEARCH_CACHE_MAX_BYTES or len(_SEARCH_CACHE) > _SEARCH_CACHE_MAX_ENTRIES:
+            _, (_, evicted) = _SEARCH_CACHE.popitem(last=False)
+            total -= len(evicted)
 
 
 def _cacheable_payload(data: Any) -> bool:
@@ -1033,12 +1175,26 @@ def _status_code(exc: Exception) -> int | None:
     return None
 
 
-def _is_retryable_error(exc: Exception, redacted: SearchTransportError) -> bool:
-    if isinstance(exc, httpx.TimeoutException):
-        return True
-    if isinstance(exc, SearchTransportError) and redacted.status_code is None:
-        return True
-    return redacted.status_code in _RETRYABLE_STATUSES
+def _failure_kind(exc: BaseException) -> tracing.FailureKind | None:
+    """How the one retry rule treats a failed search request.
+
+    A 429 is a throttle. A timeout, a dropped or refused connection, a request
+    that never got an answer, and a 500/502/503/504 are transient. Anything
+    else (a 400, a refused key) would fail the same way again.
+    """
+    if isinstance(exc, httpx.TransportError):
+        return "transient"
+    if isinstance(exc, SearchTransportError):
+        status: int | None = exc.status_code
+    elif isinstance(exc, httpx.HTTPStatusError):
+        status = int(exc.response.status_code)
+    else:
+        return None
+    if status == 429:
+        return "throttle"
+    if status is None or status in _RETRYABLE_STATUSES:
+        return "transient"
+    return None
 
 
 def _json_object(data: Any, host: str) -> dict[str, Any]:
@@ -1090,10 +1246,6 @@ CROSSREF_URL = "https://api.crossref.org/works/{doi}"
 CROSSREF_TIMEOUT_S = 5.0
 #: Crossref's polite pool allows about 3 requests at once.
 CROSSREF_WORKERS = 3
-#: The wait before the one retry after a 429 when Crossref sends no Retry-After,
-#: and the longest Retry-After honoured.
-CROSSREF_RETRY_S = 1.0
-CROSSREF_RETRY_MAX_S = 10.0
 
 _TAG = re.compile(r"<[^>]+>")
 
@@ -1117,8 +1269,9 @@ def crossref_abstracts(dois: list[str], *, client: httpx.Client | None = None) -
         dois: DOIs, bare (``10.1/abc``).
         client: Optional HTTP client (tests pass one with a mock transport).
 
-    A 429 (too many requests) is retried once, after its Retry-After or
-    :data:`CROSSREF_RETRY_S`. One summary line is logged per call.
+    A failed lookup is retried by the one retry rule, as a search is (a 429,
+    a timeout, a dropped connection, a server error). One summary line is
+    logged per call.
 
     Returns:
         DOI → plain-text abstract, for the DOIs Crossref had one for.
@@ -1130,16 +1283,20 @@ def crossref_abstracts(dois: list[str], *, client: httpx.Client | None = None) -
     def one(doi: str) -> tuple[str, str | None, bool]:
         """``(doi, abstract or None, whether the lookup failed)``."""
         url = CROSSREF_URL.format(doi=quote(doi, safe="/"))
+        retries = tracing.Retries(
+            name="crossref", classify=_failure_kind, rand=_random, provider="crossref"
+        )
         try:
-            response = http.get(url)
-            if response.status_code == 429:
+            while True:
                 try:
-                    wait = float(response.headers.get("Retry-After", CROSSREF_RETRY_S))
-                except ValueError:
-                    wait = CROSSREF_RETRY_S
-                time.sleep(min(max(wait, 0.0), CROSSREF_RETRY_MAX_S))
-                response = http.get(url)
-            response.raise_for_status()
+                    response = http.get(url)
+                    response.raise_for_status()
+                    break
+                except Exception as exc:  # noqa: BLE001 - sorted by the retry rule
+                    wait_s = retries.wait_after(exc)
+                    if wait_s is None:
+                        raise
+                    _sleep(wait_s)
             jats = response.json().get("message", {}).get("abstract")
         except Exception as exc:  # noqa: BLE001 - a missing abstract is not an error
             log.debug("crossref.abstract_failed", doi=doi, error_type=type(exc).__name__)

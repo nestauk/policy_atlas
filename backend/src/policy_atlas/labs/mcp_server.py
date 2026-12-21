@@ -143,7 +143,7 @@ def build_server(app: FastAPI) -> Server[Any]:
         call = partial(
             run_operation,
             engine=state.engine,
-            executor=state.run_executor,
+            executor=state.job_executor,
             settings=state.settings,
             task_id=task_id,
             user_id=user_id,

@@ -302,7 +302,9 @@ def refresh_basis_counts(
 
     Returns:
         The basis as stored: ``searches_planned``, ``searches_run``,
-        ``documents_found``, ``held``, ``read_in_full`` and ``abstract_only``,
+        ``documents_found`` (the option's own searches only), ``held``,
+        ``held_from_baseline`` (held documents carried from the baseline),
+        ``read_in_full`` and ``abstract_only``,
         and on each held document's screen decision its ``text`` (``full
         text`` or ``abstract only``), beside what other steps stored there.
     """
@@ -354,6 +356,9 @@ def refresh_basis_counts(
         searches_run=int(run),
         documents_found=len(scope_documents(conn, task_id=task_id, scope_id=scope_id)),
         held=len(held),
+        held_from_baseline=sum(
+            1 for tss_id in held if documents.get(str(tss_id), {}).get("from_baseline")
+        ),
         read_in_full=len(full),
         abstract_only=len(held) - len(full),
     )

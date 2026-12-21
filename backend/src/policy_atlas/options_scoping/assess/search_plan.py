@@ -32,7 +32,7 @@ from sqlalchemy.engine import Connection
 
 from policy_atlas.core.embeddings import ConnectFactory
 from policy_atlas.core.prompt_fields import scrub_nul_deep
-from policy_atlas.core.schema import event_log, evidence_scope, option_assessment
+from policy_atlas.core.schema import event_log, option_assessment
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.evidence_search.sourcing.search_loop import SEARCH_PLAN_KEY
 from policy_atlas.options_scoping.assess.inputs import (
@@ -55,12 +55,13 @@ from policy_atlas.options_scoping.assess.store import (
     move_state,
     stored_for_option,
 )
-from policy_atlas.options_scoping.baseline.search_plan import runnable_groups
-from policy_atlas.options_scoping.baseline.short_form import baseline_full_text
+from policy_atlas.options_scoping.baseline.search_plan import merge_scope_context, runnable_groups
+from policy_atlas.options_scoping.baseline.text import baseline_full_text
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.model_calls import call_with_retry
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -121,7 +122,7 @@ def _already_run(
 
 
 def option_search_plan_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -132,7 +133,8 @@ def option_search_plan_scope(
     """Move the assessment to ``searching``, plan the option's searches and store the plan.
 
     Args:
-        conn: The step's connection; the plan commits with the step.
+        io: The step's database access. The
+            call runs holding no connection; the plan commits with the step's end.
         task_id: The task.
         run_id: This component run.
         context: The option walk's intent record; it names the assessment row.
@@ -149,29 +151,37 @@ def option_search_plan_scope(
     Raises:
         RuntimeError: If the call fails, or leaves out a lane, after its retry.
     """
-    row = assessment_for_step(conn, task_id=task_id, context=context)
+    with io.read() as conn:
+        row = assessment_for_step(conn, task_id=task_id, context=context)
     move_state(
         connect, task_id=task_id, option_assessment_id=row.option_assessment_id, state="searching"
     )
-    stored = stored_for_option(
-        conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
-    )
     usage = UsageAccumulator()
     plan: dict[str, Any]
+    with io.read() as conn:
+        stored = stored_for_option(
+            conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
+        )
+        ran = _already_run(conn, task_id=task_id, scope_id=context.scope_id)
+        if stored.search_plan is None:
+            scoping_plan, _ = walk_plan(
+                conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id
+            )
+            option = option_row(conn, task_id=task_id, option_id=row.option_id)
+            messages = build_option_search_plan_messages(
+                question=scoping_plan.question,
+                where=scoping_plan.where.text,
+                today=date.today().isoformat(),
+                option=option_text(option),
+                status=status_text(option),
+                longlist_findings=longlist_findings(
+                    conn, task_id=task_id, option_id=row.option_id
+                ),
+                baseline=baseline_full_text(conn, task_id, cited=False),
+            )
     if stored.search_plan is not None:
         plan = dict(stored.search_plan)
     else:
-        scoping_plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-        option = option_row(conn, task_id=task_id, option_id=row.option_id)
-        messages = build_option_search_plan_messages(
-            question=scoping_plan.question,
-            where=scoping_plan.where.text,
-            today=date.today().isoformat(),
-            option=option_text(option),
-            status=status_text(option),
-            longlist_findings=longlist_findings(conn, task_id=task_id, option_id=row.option_id),
-            baseline=baseline_full_text(conn, task_id, cited=False),
-        )
         outcome = call_with_retry(
             OPTION_SEARCH_PLAN_STEP,
             lambda: backend.structured(
@@ -192,13 +202,6 @@ def option_search_plan_scope(
             "prompt_version": OPTION_SEARCH_PLAN_PROMPT_VERSION,
             **scrub_nul_deep(outcome.value.model_dump(mode="json")),
         }
-    conn.execute(
-        option_assessment.update()
-        .where(option_assessment.c.task_id == task_id)
-        .where(option_assessment.c.option_assessment_id == row.option_assessment_id)
-        .values(search_plan=plan)
-    )
-    ran = _already_run(conn, task_id=task_id, scope_id=context.scope_id)
     planned, cut = planned_groups(plan)
     groups, dropped = runnable_groups(planned)
     groups = [
@@ -217,22 +220,24 @@ def option_search_plan_scope(
     )
     if not any(group["queries"] for group in groups):
         groups = []
-    scope_context = conn.execute(
-        select(evidence_scope.c.context)
-        .where(evidence_scope.c.evidence_scope_id == context.scope_id)
-        .where(evidence_scope.c.task_id == task_id)
-    ).scalar_one()
-    conn.execute(
-        evidence_scope.update()
-        .where(evidence_scope.c.evidence_scope_id == context.scope_id)
-        .where(evidence_scope.c.task_id == task_id)
-        .values(
-            context={
-                **scope_context,
-                SEARCH_PLAN_KEY: {"prompt_version": plan.get("prompt_version"), "groups": groups},
-            }
+
+    def save(conn: Connection) -> None:
+        conn.execute(
+            option_assessment.update()
+            .where(option_assessment.c.task_id == task_id)
+            .where(option_assessment.c.option_assessment_id == row.option_assessment_id)
+            .values(search_plan=plan)
         )
-    )
+        merge_scope_context(
+            conn,
+            task_id=task_id,
+            scope_id=context.scope_id,
+            values={
+                SEARCH_PLAN_KEY: {"prompt_version": plan.get("prompt_version"), "groups": groups}
+            },
+        )
+
+    io.at_end(save)
     summary = {
         "queries": sum(len(group["queries"]) for group in groups),
         "lanes": len(groups),

@@ -1,9 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { FrameBusContext, type SubscribeFrames } from "../../api/frameBus";
 import * as queries from "../../api/queries";
+import type { SseFrame } from "../../api/sseFrame";
 import { ToastProvider } from "../../ui/radix/Toast";
 import { TooltipProvider } from "../../ui/radix/Tooltip";
 import { REPORT_BODY_CLASS, REPORT_LABEL_CLASS, REPORT_PART_HEADING_CLASS, REPORT_SECTION_HEADING_CLASS } from "../artefactPresentation";
@@ -37,6 +39,16 @@ vi.mock("html-to-image", () => ({
 }));
 vi.mock("../../api/mutations", () => ({ useTocEdit: vi.fn(() => ({ mutate, isPending: false })) }));
 
+/** The task stream the page listens to; `sendFrame` delivers a frame to it. */
+const frameListeners = new Set<(frame: SseFrame) => void>();
+const subscribeFrames: SubscribeFrames = (listener) => {
+  frameListeners.add(listener);
+  return () => frameListeners.delete(listener);
+};
+const sendFrame = (frame: Record<string, unknown>) => {
+  for (const listener of frameListeners) listener(frame as unknown as SseFrame);
+};
+
 function renderResult(graph: TocGraph = tocGraphFixture(), evidence = tocEvidenceFixture()) {
   vi.mocked(queries.useTask).mockReturnValue({ data: { name: "Ads and obesity" } } as unknown as ReturnType<typeof queries.useTask>);
   vi.mocked(queries.useToc).mockReturnValue({ data: graph, isPending: false } as unknown as ReturnType<typeof queries.useToc>);
@@ -48,11 +60,13 @@ function renderResult(graph: TocGraph = tocGraphFixture(), evidence = tocEvidenc
   } as unknown as ReturnType<typeof queries.useTocDocumentContext>);
   return render(
     <MemoryRouter>
-      <ToastProvider>
-        <TooltipProvider delayDuration={0}>
-          <TocResult taskId={TASK_ID} />
-        </TooltipProvider>
-      </ToastProvider>
+      <FrameBusContext.Provider value={subscribeFrames}>
+        <ToastProvider>
+          <TooltipProvider delayDuration={0}>
+            <TocResult taskId={TASK_ID} />
+          </TooltipProvider>
+        </ToastProvider>
+      </FrameBusContext.Provider>
     </MemoryRouter>,
   );
 }
@@ -826,6 +840,15 @@ describe("review and suggestions (C45, C46)", () => {
     await user.click(screen.getByLabelText("More actions"));
     await user.click(screen.getByRole("menuitem", { name: "Review the theory (6 changes)" }));
     expect(lastEdit()).toEqual({ kind: "review" });
+  });
+
+  it("says the review did not finish when its end carries a failure code, and nothing after a normal end", () => {
+    renderResult(editable({ reviewing: true }));
+    const stored = { occurred_at: "2026-12-10T10:00:00Z", sequence: 9 };
+    act(() => sendFrame({ type: "toc.review_changed", reviewing: false, code: null, message: null, ...stored }));
+    expect(screen.queryByText("The review did not finish. Run it again.")).not.toBeInTheDocument();
+    act(() => sendFrame({ type: "toc.review_changed", reviewing: false, code: "lost", message: null, ...stored }));
+    expect(screen.getByRole("alert")).toHaveTextContent("The review did not finish. Run it again.");
   });
 
   it("offers a found route as one suggestion, previewed faded on the canvas", async () => {

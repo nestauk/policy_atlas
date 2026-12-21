@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { askForFinishAlerts } from "../../lib/askForAlerts";
 import { prefersReducedMotion } from "../../lib/motion";
 import { useSearchParams } from "react-router";
@@ -12,12 +12,16 @@ import type { LiveSection, LiveSketch } from "../../store";
 import { Button } from "../../ui/brand/Button";
 import { cn } from "../../ui/brand/cn";
 import { QUIET_CONTROL_CLASS } from "../../ui/brand/inlineActions";
+import { endedWithoutResult, hasResult, runInProgress } from "../../ui/brand/taskStatus";
 import { useToast } from "../../ui/radix/Toast";
 import { theoryVerdictColour, VERDICT_RULE_BLOCK_CLASS, VerdictRule } from "../../ui/brand/verdictTones";
 import { REPORT_BODY_CLASS } from "../artefactPresentation";
 import { ReportExpandScope, seedReportExpanded } from "../ArtefactOutline";
 import { LiveDraft, SeePlanLink, SourceDossier, usePrefersReducedMotion } from "../ArtefactView";
 import { DownloadMenu } from "../DownloadMenu";
+import { OutputQuestion } from "../feedback/OutputQuestion";
+import { TOC_QUESTIONS } from "../feedback/questions";
+import type { UseIntentHandle } from "../feedback/UseIntentPrompt";
 import { usePlanPanel } from "../planPanel";
 import { usePublicView } from "../publicView";
 import { REPORT_ACTIONS_CLASS, REPORT_DATELINE_CLASS, REPORT_TITLE_CLASS, ReportFacts, ReportKindRow, ReportPage, type ReportFact } from "../reportPage";
@@ -54,6 +58,17 @@ const HEADER_P = `mt-3 max-w-[56em] ${REPORT_BODY_CLASS}`;
 
 /** The canvas between a draft that failed its checks and its retry. */
 const EMPTY_SKETCH: LiveSketch = { boxes: [], links: [] };
+
+/** The `id` of the marker at the end of Detailed information. The use-intent
+ *  question opens when the reader scrolls down to it. */
+const DETAIL_END_ID = "toc-detail-end";
+
+/** Whether no edit form is open. The use-intent question never opens over one.
+ *  ponytail: the add-box, edit-box and edit-connection forms are the only
+ *  `<form>` elements in the canvas area, and two of them keep their open state
+ *  inside `DetailPanel`, so this reads the DOM. If another kind of form goes
+ *  into the canvas area, lift the open state to `TocPage` and pass it down. */
+const noEditFormOpen = () => document.querySelector("#toc-canvas form") === null;
 
 /** The steps an "Update the report" walk runs (`toc_plan`): a walk
  *  whose steps are only these rewrites the report and searches nothing. */
@@ -128,10 +143,20 @@ function HeaderParts({
  *  header, the canvas with its bar and detail panel, and the report under it.
  *  The report's expand state is the task's, as the Evidence search's is. */
 /** The report's Download menu; a download that cannot be made says so in
- *  the page's error toast. Only a signed-in reader has it. */
-function TocDownload({ graph }: { graph: TocGraph }) {
+ *  the page's error toast. Only a signed-in reader has it. `onExport` runs
+ *  after each export; for the PDF, after the browser's print dialog closes,
+ *  so that nothing of the page's is in front of the printed report. */
+function TocDownload({ graph, onExport }: { graph: TocGraph; onExport: () => void }) {
   const { toast } = useToast();
-  return <DownloadMenu items={tocDownloads(graph, (message) => toast({ title: message, tone: "error" }))} />;
+  const items = tocDownloads(graph, (message) => toast({ title: message, tone: "error" })).map((item) => ({
+    ...item,
+    onSelect: () => {
+      item.onSelect();
+      if ("prints" in item) window.addEventListener("afterprint", onExport, { once: true });
+      else onExport();
+    },
+  }));
+  return <DownloadMenu items={items} />;
 }
 
 export function TocResult({ taskId }: { taskId: string }) {
@@ -163,6 +188,7 @@ function TocPage({ taskId }: { taskId: string }) {
   // A reference's dossier, by its document row (or its title, for a report written before ids).
   const [reference, setReference] = useState<string | null>(null);
   const canEdit = toc.data?.can_edit === true;
+  const useIntent = useRef<UseIntentHandle>(null);
   const panel = usePanelWidth({ label: "Resize the details panel", initial: 380, edge: "left" });
   const { editor, toast, dismissToast, undoLast, error } = useTocEditor(taskId, canEdit);
   // A review runs in the background; poll for its card while it runs, and once more when it ends.
@@ -191,7 +217,7 @@ function TocPage({ taskId }: { taskId: string }) {
     graph != null &&
     report === null &&
     parts.size > 0 &&
-    (runStatus === "running" || runStatus === "paused" || runStatus === "succeeded" || runStatus === "degraded");
+    (runInProgress(runStatus) || hasResult(runStatus));
   const active = useActivePart(parts);
   const sources = useLiveSourceNames(stream?.run?.id ?? null, [...parts.values()]);
 
@@ -202,14 +228,14 @@ function TocPage({ taskId }: { taskId: string }) {
   const key = reportKey(report);
   const stages = stream?.stages ?? [];
   const updateRunning =
-    (runStatus === "running" || runStatus === "paused") && stages.length > 0 && stages.every((entry) => UPDATE_STAGES.has(entry.stage));
+    runInProgress(runStatus) && stages.length > 0 && stages.every((entry) => UPDATE_STAGES.has(entry.stage));
   if (requested !== null && graph != null && (key !== requested.from || graph.check_status === "failed" || graph.check_status === "stopped")) {
     setRequested(null);
   }
   const updating = report !== null && (updateRunning || requested !== null);
 
   // The swap: the committed report replaces the live one, or the old
-  // one, in place; what it brings fades in once (058's swap). A cut under
+  // one, in place; what it brings fades in once. A cut under
   // reduced motion. A reader who watched it written finds its sections open.
   const [swap, setSwap] = useState<{ from: string | null; waiting: boolean; arriving: boolean }>({ from: null, waiting: false, arriving: false });
   if ((showLive || updating) && !swap.waiting) {
@@ -217,7 +243,7 @@ function TocPage({ taskId }: { taskId: string }) {
     setSwap({ from: key, waiting: true, arriving: false });
   } else if (swap.waiting && !showLive && !updating) {
     if (report !== null && key !== swap.from) setSwap({ from: null, waiting: false, arriving: !reduceMotion });
-    else if (runStatus === "failed" || runStatus === "aborted" || runStatus === "interrupted") setSwap({ from: null, waiting: false, arriving: false });
+    else if (endedWithoutResult(runStatus)) setSwap({ from: null, waiting: false, arriving: false });
   }
   const arriving = swap.arriving ? "anim-swap-in" : "";
 
@@ -264,7 +290,7 @@ function TocPage({ taskId }: { taskId: string }) {
   // drops it.
   const streamSketch = stream?.liveSketch ?? null;
   const draftStage = stages.findLast((entry) => entry.stage === "toc_draft");
-  const draftFailed = draftStage?.status === "failed" || runStatus === "failed" || runStatus === "aborted" || runStatus === "interrupted";
+  const draftFailed = draftStage?.status === "failed" || endedWithoutResult(runStatus);
   const stored = graph != null && graph.boxes.length > 0;
   const [held, setHeld] = useState<{ sketch: LiveSketch | null; retired: LiveSketch | null }>({ sketch: null, retired: null });
   const reset = streamSketch === null && draftStage?.status === "started";
@@ -369,7 +395,7 @@ function TocPage({ taskId }: { taskId: string }) {
           {/* Download arrives with the committed report. */}
           {report !== null && !isPublicView && (
             <span className={arriving}>
-              <TocDownload graph={graph} />
+              <TocDownload graph={graph} onExport={() => useIntent.current?.ask()} />
             </span>
           )}
         </ReportKindRow>
@@ -535,11 +561,21 @@ function TocPage({ taskId }: { taskId: string }) {
       {(showLive || report !== null) && (
         <section aria-label="Detailed information" className="mt-10 border-t border-line pt-6">
           {report !== null ? (
-            <ReportBody taskId={taskId} graph={graph} rows={rows} arriving={arriving} onSelect={select} onPathway={showPathway} onOpenReference={openReference} />
+            <>
+              <ReportBody taskId={taskId} graph={graph} rows={rows} arriving={arriving} onSelect={select} onPathway={showPathway} onOpenReference={openReference} />
+              <div id={DETAIL_END_ID} aria-hidden="true" className="h-px" />
+            </>
           ) : (
             <LiveReportBody parts={parts} active={active} sources={sources} still={reduceMotion || stream?.connectionStatus !== "connected"} />
           )}
         </section>
+      )}
+      {/* In-app feedback, element C: asked once the theory is checked and its
+          report is written, at the end of Detailed information or after an
+          export. Never over an edit form. While a follow-up is due, the
+          same triggers ask it. The component checks the flags. */}
+      {!isPublicView && graph.check_status === "checked" && report !== null && (
+        <OutputQuestion ref={useIntent} taskId={taskId} questions={TOC_QUESTIONS} triggerId={DETAIL_END_ID} canOpen={noEditFormOpen} />
       )}
       {reference !== null && <SourceDossier taskId={taskId} sourceRef={reference} onClose={() => setReference(null)} />}
       {toast !== null && <UndoToast text={toast} onUndo={undoLast} onClose={dismissToast} />}

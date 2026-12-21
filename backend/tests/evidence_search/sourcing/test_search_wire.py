@@ -27,6 +27,7 @@ from policy_atlas.evidence_search.sourcing.search_loop import (
     to_wire_params,
 )
 from policy_atlas.evidence_search.sourcing.search_prompts import SearchQueriesWire
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import ScriptedGenerationBackend, seed_scope, seed_task_and_run
 from tests.provider_fixtures import OpenAlexFixtureBackend, OvertonFixtureBackend
 
@@ -50,6 +51,16 @@ class CapturingFetch:
         if "overton" in url:
             return {"results": [], "next_page_url": False}
         return {"results": []}
+
+
+@pytest.fixture(autouse=True)
+def _fresh_semantic_pacer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The semantic pacer is process-wide; each test starts with an unused one."""
+    monkeypatch.setattr(
+        search_live,
+        "_OPENALEX_SEMANTIC_PACER",
+        search_live._SharedPacer(search_live.OPENALEX_SEMANTIC_MIN_INTERVAL_S),
+    )
 
 
 class ScriptedFetch(CapturingFetch):
@@ -123,6 +134,7 @@ def test_openalex_fetch_citing_wire_shape_and_bounds() -> None:
         backend.fetch_citing(["W1"], page=0)
 
 
+@pytest.mark.slow
 def test_overton_fetch_by_id_wire_shape_and_mismatch(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("POLICY_ATLAS_SEARCH_CACHE_TTL_S", "0")
     fetch = ScriptedFetch(
@@ -146,6 +158,7 @@ def test_overton_fetch_by_id_wire_shape_and_mismatch(monkeypatch: pytest.MonkeyP
         backend.fetch_by_id("not valid")
 
 
+@pytest.mark.slow
 def test_overton_relevance_sort_is_protected_and_counts_pages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -184,16 +197,40 @@ def test_semantic_retry_and_interval(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     OpenAlexLiveBackend("openalex-test-key", fetch=retry_fetch).search_semantic("housing")
     assert len(retry_fetch.calls) == 2
-    assert len(retry_fetch.calls) <= search_live.RETRY_MAX_ATTEMPTS
 
     sleeps.clear()  # the retry half's back-off sleep must not satisfy the interval check
-    values = iter([0.0, 0.0, 1.0])
-    monkeypatch.setattr(search_live, "_monotonic", lambda: next(values))
+    monkeypatch.setattr(
+        search_live,
+        "_OPENALEX_SEMANTIC_PACER",
+        search_live._SharedPacer(search_live.OPENALEX_SEMANTIC_MIN_INTERVAL_S),
+    )
+    monkeypatch.setattr(search_live, "_monotonic", lambda: 0.0)
     interval_fetch = CapturingFetch()
     backend = OpenAlexLiveBackend("openalex-test-key", fetch=interval_fetch)
     backend.search_semantic("first")
     backend.search_semantic("second")
     assert any(wait >= 1.0 for wait in sleeps)
+
+
+def test_two_backends_share_one_semantic_interval(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("POLICY_ATLAS_SEARCH_CACHE_TTL_S", "0")
+    clock = {"now": 50.0}
+    sleeps: list[float] = []
+
+    def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        clock["now"] += seconds
+
+    monkeypatch.setattr(search_live, "_monotonic", lambda: clock["now"])
+    monkeypatch.setattr(search_live, "_sleep", fake_sleep)
+    first = OpenAlexLiveBackend("openalex-test-key", fetch=CapturingFetch())
+    second = OpenAlexLiveBackend("openalex-test-key", fetch=CapturingFetch())
+
+    first.search_semantic("housing")
+    assert sleeps == []
+    second.search_semantic("housing")
+
+    assert sleeps == [pytest.approx(search_live.OPENALEX_SEMANTIC_MIN_INTERVAL_S)]
 
 
 def test_pacing_admits_concurrent_requests_one_interval_apart(
@@ -208,8 +245,8 @@ def test_pacing_admits_concurrent_requests_one_interval_apart(
     class Stamping(OpenAlexLiveBackend):
         _min_interval_s = 0.05
 
-        def _wait_rate_limit(self, *, min_interval_s: float | None = None) -> None:
-            super()._wait_rate_limit(min_interval_s=min_interval_s)
+        def _wait_rate_limit(self) -> None:
+            super()._wait_rate_limit()
             # Still inside the pacing lock: the stamp is this admission's.
             assert self._last_request_at is not None
             stamps.append(self._last_request_at)
@@ -256,8 +293,7 @@ def test_a_429_pauses_every_threads_admission(monkeypatch: pytest.MonkeyPatch) -
     # No retry back-off: the only thing that can delay the retry is the pause
     # itself (review finding, 2026-10-09: with the back-off in place the old
     # assertion held with the pause deleted).
-    monkeypatch.setattr(search_live, "RETRY_BACKOFF_S", 0.0)
-    monkeypatch.setattr(search_live, "RATE_LIMIT_BACKOFF_S", 0.0)
+    monkeypatch.setattr(search_live, "_random", lambda: 0.0)
     fetch = ScriptedFetch(
         [search_live.SearchTransportError(429, "api.openalex.org"), {"results": []}]
     )
@@ -284,6 +320,7 @@ def test_rate_limit_pauses_coalesce(monkeypatch: pytest.MonkeyPatch) -> None:
     assert next_admission == pytest.approx(100.0 + search_live.RATE_LIMIT_PAUSE_S)
 
 
+@pytest.mark.slow
 def test_new_transport_calls_redact_keys_and_urls() -> None:
     def fail(_url: str, _params: dict[str, str]) -> dict[str, Any]:
         raise search_live.SearchTransportError(400, "secret.example")
@@ -367,7 +404,7 @@ def test_live_backends_receive_backend_native_wire_params_via_run_search(
     overton = OvertonLiveBackend("overton-test-key", fetch=overton_fetch)
 
     run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -478,7 +515,7 @@ def test_overton_post_filter_without_capable_backend_fails_closed(
 
     with pytest.raises(SearchDirectiveError, match="search_with_post_filter"):
         run_search(
-            conn,
+            StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
             task_id=task_id,
             run_id=run_id,
             context=AcquireContext(
@@ -521,7 +558,7 @@ def test_overton_post_filter_exclusion_count_reaches_event_and_coverage(
 
     overton = OvertonLiveBackend("overton-test-key", fetch=fetch)
     run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=AcquireContext(

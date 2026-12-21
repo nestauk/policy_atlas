@@ -19,6 +19,7 @@ from sqlalchemy.engine import Connection, Engine
 from policy_atlas.core.hashing import content_hash
 from policy_atlas.core.schema import chunk as chunk_table
 from policy_atlas.core.schema import event_log, source_snapshot, task_source_snapshot
+from policy_atlas.evidence_search.sourcing.ingest_full_text import FixtureFetcher
 from tests.evidence_search.sourcing.test_ingest_full_text import (
     EXPECTED_BY_REASON,
     EXPECTED_ELIGIBLE,
@@ -26,11 +27,12 @@ from tests.evidence_search.sourcing.test_ingest_full_text import (
     EXPECTED_INGESTED,
     EXPECTED_PARSE_FAILED,
     CorpusFixture,
+    _seed_acquired_link,
     local_queue,
     run_ingest,
     seed_corpus,
 )
-from tests.helpers import delete_task_data
+from tests.helpers import delete_task_data, seed_scope, seed_screening_result, seed_task_and_run
 
 # Ground-truth strings below are extracted from the actual committed fixtures at
 # authoring time (scratch `parse_and_segment` / pymupdf runs) — never invented.
@@ -45,6 +47,7 @@ FRONTIERS_ABSTRACT_SENTENCE = (
 # worldbank_obesity_flagship.pdf, back-matter eco-audit page (doc[-2].get_text()) —
 # survives only if the 233-page document is parsed whole, never truncated.
 WB_BACKMATTER_PHRASE = "Green Press Initiative"
+WB_URL = "https://example.org/63c7141e1da9.pdf"
 
 # nesta_heat_pumps_report_page.html, main-content paragraph 2 (verified present
 # via trafilatura extraction at authoring time).
@@ -87,9 +90,9 @@ def _envelope_snapshots(conn: Connection, task_id: uuid.UUID) -> list[dict[str, 
 def ingested_corpus(engine: Engine) -> Generator[CorpusFixture, None, None]:
     """One committed acquire+screen+ingest run, shared read-only across this module.
 
-    Real PDF/HTML parses cost ~15-20s; every read-only test below rides this single
-    run instead of paying for its own (mutating tests use the rollback-safe function-
-    scoped ``conn`` fixture and seed their own corpus).
+    The long PDFs are cut to two text pages (``run_ingest``'s light corpus): every link
+    keeps its outcome, and the run takes seconds instead of a minute. The one test
+    that needs a long document whole parses it on its own.
 
     Task 057: the documents run through the in-process queue client on one
     worker thread, which writes through its own committed connections, so the
@@ -153,6 +156,7 @@ def _by_backend_record_id(conn: Connection, task_id: uuid.UUID, record_id: str) 
     return matches[0]
 
 
+@pytest.mark.slow
 def test_outcome_distribution(ingested_corpus: CorpusFixture) -> None:
     _, _, _, summary, _ = ingested_corpus
     assert summary["eligible"] == EXPECTED_ELIGIBLE
@@ -244,27 +248,28 @@ def test_pdf_structure_chunks(ingested_corpus: CorpusFixture, engine: Engine) ->
         norm_sentence = _norm_ws(FRONTIERS_ABSTRACT_SENTENCE)
         assert any(norm_sentence in _norm_ws(c.content) for c in chunks)
 
-        wb_row = _by_backend_record_id(
-            conn, task_id, "sanitizedorgf49937-f18086f777c8acbad55bb7f2230c557d"
-        )
-        wb_chunks = conn.execute(
-            select(chunk_table.c.content)
-            .where(chunk_table.c.source_snapshot_id == wb_row.full_text_snapshot_id)
-        ).fetchall()
-        assert any(c.content.startswith("|") for c in wb_chunks)  # table kept whole
 
-
-def test_no_truncation_long_report(ingested_corpus: CorpusFixture, engine: Engine) -> None:
-    task_id, _, _, _, _ = ingested_corpus
-    with engine.connect() as conn:
-        row = _by_backend_record_id(
-            conn, task_id, "sanitizedorgf49937-f18086f777c8acbad55bb7f2230c557d"
-        )
-        assert row.full_text_status == "ingested"
-        chunks = conn.execute(
-            select(chunk_table.c.content, chunk_table.c.locator)
-            .where(chunk_table.c.source_snapshot_id == row.full_text_snapshot_id)
-        ).fetchall()
+@pytest.mark.slow
+def test_no_truncation_long_report(conn: Connection) -> None:
+    """The 233-page report, ingested alone and whole: its stored chunks reach the
+    last pages and the back matter, and its tables stay whole chunks."""
+    task_id, run_id = seed_task_and_run(conn)
+    scope_id = seed_scope(conn, task_id)
+    _, tss_id = _seed_acquired_link(
+        conn, task_id, run_id, {"backend": "overton", "provider_fields": {"pdf_url": WB_URL}}
+    )
+    seed_screening_result(conn, task_id, run_id, scope_id, tss_id, status="relevant")
+    summary = run_ingest(conn, task_id, run_id, scope_id, fetcher=FixtureFetcher())
+    assert summary["ingested"] == 1
+    chunks = conn.execute(
+        select(chunk_table.c.content, chunk_table.c.locator)
+        .select_from(chunk_table.join(
+            task_source_snapshot,
+            task_source_snapshot.c.full_text_snapshot_id == chunk_table.c.source_snapshot_id,
+        ))
+        .where(task_source_snapshot.c.task_source_snapshot_id == tss_id)
+    ).fetchall()
+    assert any(c.content.startswith("|") for c in chunks)  # table kept whole
     max_page = max(p for c in chunks for p in c.locator["pages"])
     assert max_page >= 220  # 233-page doc parsed whole (decision 6 — never truncated)
     total_chars = sum(len(c.content) for c in chunks)

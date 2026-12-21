@@ -2,13 +2,15 @@
     "staging": {
         "aws_region": "eu-west-2",
         "writer_instance_size": "t3.medium",
+        "writer_max_connections": 400,
         "reader_instance_size": "t3.medium",
         "readers": 0,
         "backup_retention_days": 7
     },
     "prod": {
         "aws_region": "eu-west-2",
-        "writer_instance_size": "t3.medium",
+        "writer_instance_size": "t4g.large",
+        "writer_max_connections": 839,
         "reader_instance_size": "t3.medium",
         "readers": 0,
         "backup_retention_days": 35

@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import pytest
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.routers.toc import toc_graph_out
@@ -12,6 +13,7 @@ from policy_atlas.theory_of_change.backend import StubTocBackend
 from policy_atlas.theory_of_change.plausibility_prompt import SenseCheckResponse, SenseQuote
 from policy_atlas.theory_of_change.sense_check import for_verdict, latest, run_sense_check
 from tests.helpers import seed_toc_task
+from tests.theory_of_change.conftest import FinishedWalk
 from tests.theory_of_change.test_check_steps import _run
 
 PLAN = {
@@ -127,10 +129,9 @@ def test_a_plausible_plan_or_a_failed_check_says_nothing(
 
 
 def test_the_report_leads_with_the_overall_verdict(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, stub_walk: FinishedWalk
 ) -> None:
-    backend = StubTocBackend()
-    task_id = _run(engine, cleanup, backend)
+    task_id, backend = stub_walk
     with engine.connect() as conn:
         report = toc_graph_out(conn, task_id).report
     assert report is not None and report.verdict is not None
@@ -147,6 +148,7 @@ def test_the_report_leads_with_the_overall_verdict(
     assert backend.inputs["report"][0]["theory"]["overall_verdict"]["label"] == report.verdict.label
 
 
+@pytest.mark.slow
 def test_a_failed_verdict_leaves_the_report_without_one(
     engine: Engine, cleanup: list[uuid.UUID]
 ) -> None:

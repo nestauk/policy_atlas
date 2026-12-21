@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from policy_atlas.evidence_search.extract.quote_verify import build_basis
+from policy_atlas.core.quote_match import build_basis
 from policy_atlas.evidence_search.synthesis.grounding_judge import (
     StubGroundingJudgeBackend,
     build_envelope,

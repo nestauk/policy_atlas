@@ -16,6 +16,7 @@ from sqlalchemy.engine import Connection
 
 from policy_atlas.core.embeddings import StubEmbeddingBackend
 from policy_atlas.core.hashing import content_hash
+from policy_atlas.core.quote_match import build_basis
 from policy_atlas.core.schema import (
     addressable_unit,
     annotation,
@@ -40,7 +41,6 @@ from policy_atlas.core.schema import chunk as chunk_table
 from policy_atlas.core.usage import UsageResult
 from policy_atlas.evidence_search.extract.icf_records import PROFILE_ID as ICF_PROFILE_ID
 from policy_atlas.evidence_search.extract.iof_records import PROFILE_ID as IOF_PROFILE_ID
-from policy_atlas.evidence_search.extract.quote_verify import build_basis
 from policy_atlas.evidence_search.synthesis.grounding_judge import (
     JudgeResponseWire,
     StubGroundingJudgeBackend,
@@ -95,6 +95,7 @@ from policy_atlas.evidence_search.synthesis.synthesise import (
     synthesise_scope,
 )
 from policy_atlas.runtime.agent import persist_approved_plan
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.runtime.task_plan import TaskPlan
 from tests import progress_recorder
 from tests.evidence_search.group.test_group import (
@@ -830,7 +831,7 @@ def _run_synthesise(
     judge_backend: Any | None = None,
 ) -> dict[str, Any]:
     return synthesise_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=SynthesiseContext(
@@ -3853,9 +3854,10 @@ def test_each_section_start_publishes_its_number_title_and_sections_done(
 
     summary = _run_synthesise(conn, task_id=task_id, run_id=run_id, scope_id=scope_id)
 
-    # The section starts are the lines that count sections; the writer's other
-    # lines (task 058, N3) carry no count.
-    calls = [call for call in recorded if call.get("unit") == "sections"]
+    # The section starts are the lines that count sections and name one; the
+    # writer's other lines carry no count, and the summary pass's count
+    # sections without naming one.
+    calls = [call for call in recorded if call.get("unit") == "sections" and "section" in call]
     total = summary["section_count"]
     assert total >= 1
     assert [c["done"] for c in calls] == list(range(total))

@@ -25,7 +25,7 @@ from policy_atlas.theory_of_change.graph import Layer
 from .check_ins import CheckInOut
 from .common import StageKey
 from .runs import RunStatus, StageCount
-from .task_agent import PlanDraft, ScopingPlanDraft, TocPlanDraft
+from .task_agent import PlanDraft, ScopingPlanDraft, TaskAgentTurnOut, TocPlanDraft
 from .tasks import TaskStatus
 
 #: Who decided a resolved check-in. Mirrors `steering_events.DecidedBy`.
@@ -44,12 +44,66 @@ class _PersistedFrameBase(BaseModel):
     occurred_at: datetime
 
 
+class _FailedFrameBase(_PersistedFrameBase):
+    """Common fields of a frame that says work a route answered 202 for has failed.
+
+    Args:
+        code: Why it failed; ``lost`` when the server that ran it stopped.
+        message: What went wrong, in words for the person, as the route's
+            error answer words it; null for ``lost``.
+    """
+
+    code: str
+    message: str | None = None
+
+
 class RunStatusFrame(_PersistedFrameBase):
     """Walk open/park/finish/interrupt."""
 
     type: Literal["run.status"]
     capability_run_id: uuid.UUID
     status: RunStatus
+
+
+class RunResumedFrame(_PersistedFrameBase):
+    """A run whose worker was lost goes on from its last finished step on another worker."""
+
+    type: Literal["run.resumed"]
+    capability_run_id: uuid.UUID
+    stage: StageKey | None = None
+    #: The stage's label, as the stage frames carry it; `None` with no stage.
+    label: str | None = None
+
+
+class StageRestartedFrame(_PersistedFrameBase):
+    """A step that was cut runs again: drop that stage's partial output."""
+
+    type: Literal["stage.restarted"]
+    stage: StageKey
+    capability_run_id: uuid.UUID | None = None
+
+
+class UserRunStatusFrame(BaseModel):
+    """The user stream's frame: one run of a task the user owns changed status.
+
+    Sent on ``GET /me/events``: on connect for each run that is queued,
+    running or paused, then for each change. Carries ids, the capability and
+    the status only; no ``sequence`` (the user stream has no cursor).
+
+    Args:
+        task_id: The task.
+        capability_run_id: The run (a parentless walk).
+        capability: Which capability the run is.
+        status: Its status now.
+        occurred_at: When the change was recorded (on connect: when it was read).
+    """
+
+    type: Literal["run.status"]
+    task_id: uuid.UUID
+    capability_run_id: uuid.UUID
+    capability: str
+    status: RunStatus
+    occurred_at: datetime
 
 
 class _StageFrameBase(_PersistedFrameBase):
@@ -240,13 +294,18 @@ class CheckinResolvedFrame(_PersistedFrameBase):
 
 
 class PlanUpdatedFrame(_PersistedFrameBase):
-    """A plan row supersession (new draft turn, or approval)."""
+    """A plan row supersession (new draft turn, or approval).
+
+    ``job_id`` names the stored job of a plan edit that answered 202; null for
+    every other new version.
+    """
 
     type: Literal["plan.updated"]
     plan: PlanDraft | None = None
     scoping: ScopingPlanDraft | None = None
     toc: TocPlanDraft | None = None
     version: int
+    job_id: uuid.UUID | None = None
 
 
 class TaskUpdatedFrame(_PersistedFrameBase):
@@ -256,6 +315,200 @@ class TaskUpdatedFrame(_PersistedFrameBase):
     name: str | None = None
     question: str | None = None
     status: TaskStatus | None = None
+
+
+class AgentTurnCompletedFrame(_PersistedFrameBase):
+    """A Task Agent turn the route accepted has ended and is stored."""
+
+    type: Literal["agent_turn.completed"]
+    client_turn_id: uuid.UUID
+    turn_index: int
+    turn: TaskAgentTurnOut
+
+
+class AgentTurnFailedFrame(_FailedFrameBase):
+    """A Task Agent turn the route accepted failed; ``code`` says why.
+
+    ``lost`` means the server that ran it stopped.
+    """
+
+    type: Literal["agent_turn.failed"]
+    client_turn_id: uuid.UUID
+    turn_index: int
+
+
+class PlanPatchFailedFrame(_FailedFrameBase):
+    """A plan edit the route accepted failed; a success arrives as ``plan.updated``."""
+
+    type: Literal["plan.patch_failed"]
+    job_id: uuid.UUID
+
+
+class CheckinCompiledFrame(_PersistedFrameBase):
+    """A free-text check-in answer is compiled.
+
+    Ids only: the person who asked reads the preview and its confirm token from
+    ``GET …/check-ins/{check_in_id}/compile/{job_id}``.
+    """
+
+    type: Literal["checkin.compiled"]
+    check_in_id: uuid.UUID
+    job_id: uuid.UUID
+
+
+class CheckinCompileFailedFrame(_FailedFrameBase):
+    """A free-text check-in compile failed."""
+
+    type: Literal["checkin.compile_failed"]
+    check_in_id: uuid.UUID
+    job_id: uuid.UUID
+
+
+class OptionDesignedFrame(_PersistedFrameBase):
+    """An option added by hand has its design and is on the longlist.
+
+    Args:
+        job_id: The job the add route answered with.
+        option_id: The new option; its card is ``GET …/options/{option_id}``.
+    """
+
+    type: Literal["option.designed"]
+    job_id: uuid.UUID
+    option_id: uuid.UUID
+
+
+class OptionDesignFailedFrame(_FailedFrameBase):
+    """An option added by hand was not added; ``code`` says why.
+
+    ``model_failed`` when no design came back, a refusal's code (such as
+    ``run_active``) when the longlist would not take it, ``lost`` when the
+    server that ran it stopped.
+    """
+
+    type: Literal["option.design_failed"]
+    job_id: uuid.UUID
+
+
+class FeedbackPaperResolvedFrame(_PersistedFrameBase):
+    """The lookup of a reported missing paper has ended, and its answer is stored.
+
+    Ids only: every reader of the task gets the frame, and the answer is for
+    the person who reported the paper. They read it from
+    ``GET /api/v1/feedback/{feedback_event_id}``.
+    """
+
+    type: Literal["feedback.paper_resolved"]
+    job_id: uuid.UUID
+    feedback_event_id: uuid.UUID
+
+
+class FeedbackPaperFailedFrame(_FailedFrameBase):
+    """The lookup of a reported missing paper failed; the report stays pending.
+
+    ``lookup_failed`` when the paper could not be looked up just now (the same
+    report sent again tries once more), ``lost`` when the server that ran it
+    stopped.
+    """
+
+    type: Literal["feedback.paper_failed"]
+    job_id: uuid.UUID
+    feedback_event_id: uuid.UUID
+
+
+class ShortlistNoteWrittenFrame(_PersistedFrameBase):
+    """The rewrite of the shortlist's not-covered note has ended.
+
+    The note itself is read from ``GET …/longlist`` (its ``shortlist``).
+
+    Args:
+        job_id: The job the note route answered with.
+        written: Whether a new note was stored. False when the note was
+            already current, or when the shortlist's places changed while the
+            note was written (the note stays stale and nothing is stored).
+    """
+
+    type: Literal["shortlist.note_written"]
+    job_id: uuid.UUID
+    written: bool
+
+
+class ShortlistNoteFailedFrame(_FailedFrameBase):
+    """The rewrite of the shortlist's note failed; nothing was stored.
+
+    ``model_failed`` when the call failed, a refusal's code (such as
+    ``run_active``) when the shortlist would not take it, ``lost`` when the
+    server that ran it stopped.
+    """
+
+    type: Literal["shortlist.note_failed"]
+    job_id: uuid.UUID
+
+
+class TocUploadReadFrame(_PersistedFrameBase):
+    """An uploaded theory diagram was read.
+
+    Args:
+        job_id: The job the upload route answered with.
+        upload_id: The upload.
+        answered: Whether the chat already has the message and its reply (an
+            upload after the draft).
+        counts: ``boxes``, ``drawn`` and ``inferred`` connections, ``groups``,
+            ``unconnected`` boxes.
+    """
+
+    type: Literal["toc.upload_read"]
+    job_id: uuid.UUID
+    upload_id: uuid.UUID
+    answered: bool
+    counts: dict[str, int]
+
+
+class TocUploadFailedFrame(_FailedFrameBase):
+    """An uploaded theory diagram could not be read; ``code`` says why.
+
+    ``upload_not_theory`` when it is not a theory of change (the upload is
+    removed), ``model_failed`` when the read failed, ``lost`` when the server
+    that ran it stopped.
+    """
+
+    type: Literal["toc.upload_failed"]
+    job_id: uuid.UUID
+    upload_id: uuid.UUID
+
+
+class TocReviewChangedFrame(_PersistedFrameBase):
+    """The Theory of change review started (``reviewing``) or ended.
+
+    Args:
+        reviewing: True when it started, false when it ended.
+        code: On an end, why the review did not finish: the failure's code,
+            or ``lost`` when the server that ran it stopped. Null when it
+            started or ended well.
+        message: The failure's message for the person; null otherwise and
+            for ``lost``.
+    """
+
+    type: Literal["toc.review_changed"]
+    reviewing: bool
+    code: str | None = None
+    message: str | None = None
+
+
+class AgentTurnDeltaFrame(BaseModel):
+    """Ephemeral: the newest text of a Task Agent reply while it is written.
+
+    Sent only to the streams of the person who made the turn. ``text`` is the
+    reply so far, whole (each frame replaces the one before). ``label`` says
+    what the Task Agent is doing (such as "Drafting the plan"); the first frame
+    of a reply carries it with empty text. Never persisted, no ``id:`` line, no
+    ``sequence``.
+    """
+
+    type: Literal["agent_turn.delta"]
+    ephemeral: Literal[True] = True
+    client_turn_id: uuid.UUID
+    text: str
+    label: str | None = None
 
 
 class TickFrame(BaseModel):
@@ -279,8 +532,6 @@ class TickFrame(BaseModel):
         heartbeat: True when the hub repeated the current tick because a
             model call is still in flight (every 10 s), not because anything
             changed.
-        dropped: The hub's dropped-tick counter for this task (slow
-            subscriber evictions), for the silent-gap measure (N25).
         capability_run_id: The walk the line belongs to (round 11): a
             longlist walk's option searches are walks of their own and run
             the same stages, so the page keeps the tracked walk's lines only.
@@ -296,7 +547,6 @@ class TickFrame(BaseModel):
     unit: str | None = None
     section: str | None = None
     heartbeat: bool = False
-    dropped: int = 0
     capability_run_id: uuid.UUID | None = None
     occurred_at: datetime
 
@@ -313,6 +563,10 @@ class ArtefactSectionDeltaFrame(BaseModel):
         mode: `append` adds `text` to the client's draft; `replace` resets
             the draft to `text` (a reconnect mid-section, or the streamed
             turn's fallback resetting an abandoned draft with empty text).
+        attempt: The draft's restart counter: it rises each time the section
+            is written again, so text of an earlier try can be dropped.
+        start: The character offset in that attempt's draft where `text`
+            begins (`0` for a `replace`).
     """
 
     type: Literal["artefact.section_delta"]
@@ -321,6 +575,8 @@ class ArtefactSectionDeltaFrame(BaseModel):
     text: str
     mode: Literal["append", "replace"]
     occurred_at: datetime
+    attempt: int | None = None
+    start: int | None = None
 
 
 class SectionSpan(BaseModel):
@@ -547,6 +803,8 @@ class TocSketchFrame(BaseModel):
 #: Discriminated union of every SSE frame type, keyed on `type`.
 SseFrame = Annotated[
     RunStatusFrame
+    | RunResumedFrame
+    | StageRestartedFrame
     | StageStartedFrame
     | StageCompletedFrame
     | StageFailedFrame
@@ -557,6 +815,21 @@ SseFrame = Annotated[
     | CheckinResolvedFrame
     | PlanUpdatedFrame
     | TaskUpdatedFrame
+    | AgentTurnCompletedFrame
+    | AgentTurnFailedFrame
+    | PlanPatchFailedFrame
+    | CheckinCompiledFrame
+    | CheckinCompileFailedFrame
+    | OptionDesignedFrame
+    | OptionDesignFailedFrame
+    | TocUploadReadFrame
+    | TocUploadFailedFrame
+    | FeedbackPaperResolvedFrame
+    | FeedbackPaperFailedFrame
+    | ShortlistNoteWrittenFrame
+    | ShortlistNoteFailedFrame
+    | TocReviewChangedFrame
+    | AgentTurnDeltaFrame
     | TickFrame
     | ArtefactSectionDeltaFrame
     | ArtefactSectionRevisingFrame

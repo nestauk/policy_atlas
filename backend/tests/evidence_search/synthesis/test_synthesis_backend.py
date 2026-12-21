@@ -10,9 +10,10 @@ from types import TracebackType
 from typing import Any, Literal, cast
 
 import pytest
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from structlog.testing import capture_logs
 
-from policy_atlas.core import tracing
+from policy_atlas.core import otel, tracing
 from policy_atlas.core.model_routes import route
 from policy_atlas.core.usage import TokenUsage
 from policy_atlas.evidence_search.synthesis.grounding_judge import (
@@ -123,18 +124,18 @@ def test_section_messages_split_run_and_section_seed_deterministically() -> None
     second = build_section_messages(_seed(), transcript, force_emit=True)
 
     assert first == second
-    assert [message["role"] for message in first] == [
+    assert [item.get("role") or item.get("type") for item in first] == [
         "system",
         "user",
         "user",
-        "assistant",
-        "tool",
+        "function_call",
+        "function_call_output",
         "user",
     ]
     # Task 056 D8: the run message is one text content part carrying the
     # explicit cache breakpoint; its text is unchanged.
     [run_part] = first[1]["content"]
-    assert run_part["type"] == "text"
+    assert run_part["type"] == "input_text"
     assert run_part["prompt_cache_breakpoint"] == {"mode": "explicit"}
     run_payload = _message_json(run_part["text"])
     section_payload = _message_json(first[2]["content"])
@@ -254,7 +255,7 @@ def test_stub_section_turn_default_tool_ordering_is_gated() -> None:
 
 
 #: The token usage ``tool_call_response`` and ``text_stream_events`` report by default.
-_DEFAULT_USAGE = TokenUsage(prompt=10, completion=5, total=15, cached=0, reasoning=0)
+_DEFAULT_USAGE = TokenUsage(input=10, output=5, total=15, cached=0, reasoning=0)
 
 
 def _backend_with_fake_client(tool_calls: list[tuple[str, str]]) -> OpenAISynthesisBackend:
@@ -290,17 +291,15 @@ def test_live_section_turn_parses_two_read_tool_calls_in_order(
     # signal (never emit_section on an open turn, never emit_repairs).
     assert kwargs["tool_choice"] == {
         "type": "allowed_tools",
-        "allowed_tools": {
-            "mode": "required",
-            "tools": [
-                {"type": "function", "function": {"name": name}}
-                for name in ("search_chunks", "query_findings", "lookup", "write_section")
-            ],
-        },
+        "mode": "required",
+        "tools": [
+            {"type": "function", "name": name}
+            for name in ("search_chunks", "query_findings", "lookup", "write_section")
+        ],
     }
     assert kwargs["model"] == SYNTHESIS_MODEL
-    assert kwargs["reasoning_effort"] == route().effort_for("synthesise_section_turn")
-    assert kwargs["reasoning_effort"] == "low"
+    assert kwargs["reasoning"] == {"effort": route().effort_for("synthesise_section_turn")}
+    assert kwargs["reasoning"] == {"effort": "low"}
 
 
 def test_live_section_turn_drops_emit_section_alongside_reads() -> None:
@@ -367,15 +366,17 @@ def test_step_kwargs_send_the_steps_model_and_effort() -> None:
 
     assert sb._step_kwargs("synthesise_section_turn") == {
         "model": route().model_for("synthesise_section_turn"),
-        "reasoning_effort": "low",
+        "reasoning": {"effort": "low"},
         "timeout": route().timeout_for("synthesise_section_turn"),
+        "max_output_tokens": sb.SYNTHESIS_MAX_OUTPUT_TOKENS,
     }
     # A "breakpoint" step also sends the body that turns the provider's own storing off.
     assert sb._step_kwargs("synthesise_write_source_note") == {
         "model": route().model_for("synthesise_write_source_note"),
-        "reasoning_effort": "medium",
+        "reasoning": {"effort": "medium"},
         "timeout": route().timeout_for("synthesise_write_source_note"),
         "extra_body": {"prompt_cache_options": {"mode": "explicit"}},
+        "max_output_tokens": sb.SYNTHESIS_MAX_OUTPUT_TOKENS,
     }
 
 
@@ -739,7 +740,6 @@ def test_component_span_opens_the_root_span_inside_the_session_scope(
     """The real seam is ``propagate_attributes`` (SDK 4.13 has no ``update_current_trace``):
     the whole root-span creation must sit inside its scope, since attributes only reach
     observations OPENED while the scope is active — updating after opening is a no-op."""
-    fake_client = _FakeLangfuse()
     session_id = uuid.uuid4()
     events: list[str] = []
 
@@ -750,31 +750,30 @@ def test_component_span_opens_the_root_span_inside_the_session_scope(
         events.append("session_exit")
 
     monkeypatch.setattr(tracing, "propagate_attributes", fake_propagate_attributes)
-    original_start = fake_client.start_as_current_observation
+    real_turn_span = otel.turn_span
 
-    def recording_start(*, name: str, as_type: str) -> _FakeObservation:
-        events.append(f"observation:{name}")
-        return original_start(name=name, as_type=as_type)
+    @contextmanager
+    def recording_turn_span(name: str, attributes: Any = None) -> Iterator[Any]:
+        events.append(f"span:{name}")
+        with real_turn_span(name, attributes) as span:
+            yield span
 
-    fake_client.start_as_current_observation = recording_start  # type: ignore[method-assign]
+    monkeypatch.setattr(otel, "turn_span", recording_turn_span)
+    monkeypatch.setattr(otel, "_tracing", None)
+    assert otel.configure(InMemorySpanExporter(), langfuse=False, sync=True)
+    try:
+        with tracing.component_span(
+            cast(Any, _FakeLangfuse()),
+            run_id=uuid.uuid4(),
+            task_id=uuid.uuid4(),
+            component="synthesise",
+            session_id=session_id,
+        ):
+            pass
+    finally:
+        otel.shutdown(1.0)
 
-    with tracing.component_span(
-        cast(Any, fake_client),
-        run_id=uuid.uuid4(),
-        task_id=uuid.uuid4(),
-        component="synthesise",
-        session_id=session_id,
-    ):
-        pass
-
-    enter_index = events.index(f"session_enter:{session_id}")
-    exit_index = events.index("session_exit")
-    observation_indexes = [i for i, event in enumerate(events) if event.startswith("observation:")]
-    assert observation_indexes
-    assert all(enter_index < index < exit_index for index in observation_indexes)
-    assert fake_client.spans[0][0] == "run:synthesise"
-    assert [span[1] for span in fake_client.spans] == ["span", "span"]
-    assert fake_client.spans[1][0] == "component:synthesise"
+    assert events == [f"session_enter:{session_id}", "span:run:synthesise", "session_exit"]
 
 
 def test_session_scope_propagates_session_id_into_the_real_otel_context() -> None:
@@ -931,17 +930,17 @@ def test_section_emit_stream_request_shape(
     [kwargs] = calls
     [sent] = client.calls
     assert sent["stream"] is True
-    assert kwargs["stream_options"] == {"include_usage": True}
+    assert "stream_options" not in kwargs
     # Probe 2026-11-05 (shape B): the section turns' tools stay on the request
     # with no tool allowed, so the cached prefix is reused; a structured-output
     # schema would break that prefix, so none is sent.
     assert kwargs["tools"] == section_request_tools(_seed())
     assert kwargs["tool_choice"] == "none"
-    assert "response_format" not in kwargs
+    assert "text" not in kwargs
     assert kwargs["model"] == route().model_for("synthesise_section_emit")
-    assert kwargs["reasoning_effort"] == route().effort_for("synthesise_section_emit")
+    assert kwargs["reasoning"] == {"effort": route().effort_for("synthesise_section_emit")}
     assert kwargs["timeout"] == route().timeout_for("synthesise_section_emit")
-    assert kwargs["messages"][-1] == {"role": "user", "content": SECTION_WRITE_TURN_MESSAGE}
+    assert kwargs["input"][-1] == {"role": "user", "content": SECTION_WRITE_TURN_MESSAGE}
 
 
 @pytest.mark.parametrize(
@@ -1014,7 +1013,7 @@ def test_section_emit_stream_turn_matches_the_forced_tool_parse(
     assert [claim.text for claim in claims.claims] == ["next"]
     # The usage comes from the final event.
     assert usage is not None
-    assert (usage.prompt, usage.completion, usage.total) == (120, 40, 160)
+    assert (usage.input, usage.output, usage.total) == (120, 40, 160)
 
 
 def test_section_emit_stream_records_one_generation(
@@ -1099,7 +1098,7 @@ def test_section_emit_stream_cut_off_counts_its_tokens_with_the_fallbacks(
     events = text_stream_events(pieces, ending="incomplete", usage=_STREAM_USAGE)
     backend = _streaming_backend(FakeResponsesClient(events))
     fallback_turn: SectionTurn = {"tool_calls": [], "claims": None}
-    fallback_usage = TokenUsage(prompt=1, completion=2, total=3)
+    fallback_usage = TokenUsage(input=1, output=2, total=3)
     monkeypatch.setattr(
         backend, "section_turn", lambda *_args, **_kwargs: (fallback_turn, fallback_usage)
     )
@@ -1109,7 +1108,7 @@ def test_section_emit_stream_cut_off_counts_its_tokens_with_the_fallbacks(
 
     assert turn is fallback_turn
     assert usage is not None
-    assert (usage.prompt, usage.completion, usage.total) == (121, 42, 163)
+    assert (usage.input, usage.output, usage.total) == (121, 42, 163)
     [logged] = [e for e in logs if e["event"] == "synthesis.section_emit_stream.usage"]
     assert logged["total_tokens"] == 160
 
@@ -1254,6 +1253,65 @@ def test_run_section_loop_without_the_stream_method_uses_the_forced_tool() -> No
     assert claims is not None
     assert claims.prose == "Forced."
     assert result["turn_cap_hit"] is True
+
+
+def test_a_structured_step_at_the_cap_fails_as_a_cut_answer_logged_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from policy_atlas.core.openai_client import AnswerCutOff
+    from policy_atlas.evidence_search.synthesis import synthesis_backend as sb
+    from policy_atlas.evidence_search.synthesis.synthesis_backend import (
+        SYNTHESIS_MAX_OUTPUT_TOKENS,
+    )
+
+    client = FakeResponsesClient(cut_off_response('{"note": "Half'))
+    backend = _streaming_backend(client)
+    monkeypatch.setattr(sb, "resolve_openai_client", lambda *_args, **_kwargs: client)
+
+    with capture_logs() as logs, pytest.raises(AnswerCutOff):
+        backend.write_source_note({"title": "Housing First evaluation"})
+    assert [call["max_output_tokens"] for call in client.calls] == [SYNTHESIS_MAX_OUTPUT_TOKENS]
+    assert [entry["event"] for entry in logs].count("model_call.at_cap") == 1
+
+
+def test_a_tool_turn_at_the_cap_is_a_malformed_emission_logged_once() -> None:
+    from policy_atlas.evidence_search.synthesis.synthesis_backend import (
+        SYNTHESIS_MAX_OUTPUT_TOKENS,
+    )
+    from policy_atlas.evidence_search.synthesis.synthesis_tools import MalformedEmissionError
+
+    client = FakeResponsesClient(cut_off_response(""))
+    backend = _streaming_backend(client)
+
+    with capture_logs() as logs, pytest.raises(MalformedEmissionError):
+        backend.section_turn(_seed(), [], force_emit=True)
+    assert [call["max_output_tokens"] for call in client.calls] == [SYNTHESIS_MAX_OUTPUT_TOKENS]
+    assert [entry["event"] for entry in logs].count("model_call.at_cap") == 1
+
+
+def test_a_stream_at_the_cap_falls_back_and_a_fallback_at_the_cap_fails_as_a_cut_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from policy_atlas.core.openai_client import AnswerCutOff
+    from policy_atlas.evidence_search.synthesis import synthesis_backend as sb
+    from policy_atlas.evidence_search.synthesis.synthesis_backend import (
+        SYNTHESIS_MAX_OUTPUT_TOKENS,
+    )
+
+    client = FakeResponsesClient(
+        text_stream_events(['{"intro": "Half'], ending="incomplete"),
+        cut_off_response('{"intro": "Half'),
+    )
+    backend = _streaming_backend(client)
+    monkeypatch.setattr(sb, "resolve_openai_client", lambda *_args, **_kwargs: client)
+
+    with capture_logs() as logs, pytest.raises(AnswerCutOff):
+        backend.write_full_report_intro_stream({"intent": "I", "sections": []}, index=1)
+    assert [call["max_output_tokens"] for call in client.calls] == [
+        SYNTHESIS_MAX_OUTPUT_TOKENS,
+        SYNTHESIS_MAX_OUTPUT_TOKENS,
+    ]
+    assert [entry["event"] for entry in logs].count("model_call.at_cap") == 2
 
 
 def test_a_section_turn_cut_off_at_the_token_limit_is_a_malformed_emission_not_retried() -> None:

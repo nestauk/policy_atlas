@@ -61,7 +61,7 @@ class OpContext:
         user_id: The person acting, or the person an agent acts for.
         agent: The agent acting (``policy_agent``, ``mcp:<client>``), or ``None``.
         settings: Application settings.
-        executor: The app's background thread pool (the walk executor).
+        executor: The API process's pool for background model jobs.
         after_commit: Jobs to start once the transaction has committed.
     """
 

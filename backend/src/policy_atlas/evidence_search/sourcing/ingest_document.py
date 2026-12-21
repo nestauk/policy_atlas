@@ -441,7 +441,7 @@ def ingest_document(
     route: str | None = None
     if doc.resolution == "ingested":
         assert parsed is not None and doc.fetched_from is not None
-        route = _route_of(doc.fetched_from, doc.xml_url, doc.content_type)
+        route = _route_of(doc.fetched_from, doc.xml_url, doc.content_type, doc.metadata)
         try:
             written = _write_ingested(
                 connect, tss_id=tss_id, run_id=run_id, parsed=parsed,

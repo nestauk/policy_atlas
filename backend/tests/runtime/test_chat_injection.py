@@ -85,8 +85,10 @@ class _StubRetriever:
     def __init__(self, chunks: list[dict[str, Any]]) -> None:
         self._chunks = chunks
 
-    def search(self, _query: str, filters: Any = None) -> list[dict[str, Any]]:
-        del filters
+    def search(
+        self, _query: str, filters: Any = None, exclude: Any = ()
+    ) -> list[dict[str, Any]]:
+        del filters, exclude
         return self._chunks
 
 

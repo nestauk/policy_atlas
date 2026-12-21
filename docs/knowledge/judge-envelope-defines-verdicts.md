@@ -9,6 +9,8 @@ generated:
 sources:
   - resource: "../tasks/018-dress-rehearsal/verification.md"
     title: "[018 verification.md \u00a7 B3](../tasks/018-dress-rehearsal/verification.md) (judge-envelope A/B, self-cert fixture PASS; \u00a7 B4 unspanned-flag calibration)"
+  - resource: "../tasks/073-scoping-cost-latency-quality/verification.md"
+    title: "073 verification § A5 (the scoping judge replay and its repeat run)"
   - resource: "src/policy_atlas/grounding_judge.py"
     title: "`build_envelope`, `grounding_judge_v2` in `src/policy_atlas/grounding_judge.py`"
 ---
@@ -51,6 +53,14 @@ pinned projects. Consequences:
    in stubs). The prompt's verdict-duty framing does not bind; response validators
    must anticipate echo of any visible envelope content (drop-and-count, the
    invented-id posture — `judge_extra_verdicts_dropped`).
+6. **First-pass failures live in the traces, not the database.** The database keeps only a
+   judged sentence's last verdict: a repaired sentence is stored with its new text and its new
+   verdict. A replay of the judge's failures must read them from the stored judge calls in
+   Langfuse; the database alone shows almost none.
+7. **Measure the judge's own variation with a repeat run.** Asked twice with the same envelope,
+   the grounding judge changed its verdict on about 10% of failures (Options scoping, scoping
+   envelope). A judge envelope change therefore needs a replay that includes a repeat run, so
+   the flips the change causes can be told from the flips the judge makes anyway.
 
 # Why
 

@@ -333,6 +333,7 @@ def test_event_log_five_types_in_order(conn: Connection) -> None:
     outcome = run_harness(
         conn, config=config, task_id=pid, run_id=rid, provider=StubEchoProvider()
     )
+    events.flush(conn)
 
     log = events.read(conn, pid)
     types = [e["event_type"] for e in log]

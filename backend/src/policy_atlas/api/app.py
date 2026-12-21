@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
+import contextvars
 import os
 import re
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import structlog
@@ -18,25 +20,41 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
-from sqlalchemy import create_engine
+from posthog import Posthog
+from posthog import contexts as posthog_contexts
+from posthog.integrations.asgi import PosthogASGIMiddleware
+from psycopg.errors import LockNotAvailable
+from sqlalchemy import event
 from sqlalchemy.engine import Engine
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as SqlPoolTimeout
+from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
+from starlette.middleware.gzip import GZipMiddleware, GZipResponder
 from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from policy_atlas.api import continuation
 from policy_atlas.api.auth import JwtAuthenticator
 from policy_atlas.api.body_limit import BodyLimitMiddleware
 from policy_atlas.api.contract import ErrorBody, ErrorEnvelope
 from policy_atlas.api.deps import Identity
-from policy_atlas.api.settings import IngestMode, Settings, load_settings
-from policy_atlas.core import tracing
+from policy_atlas.api.settings import Settings, load_settings
+from policy_atlas.api.streams import StreamLimit, StreamRegistry, chain_stop_signal, listen
+from policy_atlas.core import db, otel, posthog_ai, tracing
 from policy_atlas.core.logging import configure_logging
+from policy_atlas.core.posthog_logs import (
+    configure_posthog_log_exporter,
+    log_api_ready,
+    log_api_stopping,
+)
 from policy_atlas.core.uploads import DIR_ENV, LocalUploadStore, S3UploadStore, UploadStore
 from policy_atlas.labs.store import LabsError
 from policy_atlas.ops.mail import MailSettings
 from policy_atlas.theory_of_change.edits import EditRefused
+
+if TYPE_CHECKING:
+    from policy_atlas.runtime.worker import Worker
 
 log = structlog.get_logger()
 
@@ -44,7 +62,6 @@ _CONFLICT_CODES = {
     "no_completed_run",
     "run_active",
     "already_answered",
-    "capacity",
     "task_agent_turn_in_progress",
     "chat_turn_in_progress",
     "stale_turn",
@@ -105,6 +122,48 @@ _CONFLICT_CODES = {
 }
 
 _CAPACITY_CODES = {"chat_capacity", "resend_cooldown"}
+
+#: Seconds a browser over the stream limit waits before it opens a stream again.
+STREAM_RETRY_AFTER_SECONDS = 60
+#: Seconds a browser told "busy" waits before it tries again.
+BUSY_RETRY_AFTER_SECONDS = 5
+#: Seconds a request may wait for a lock (a task's row or its event log) before it
+#: answers "busy".
+REQUEST_LOCK_WAIT_SECONDS = 5.0
+#: The lock wait a connection's session gets, in milliseconds: the request's
+#: own limit while a request runs, else every session's (``db.LOCK_TIMEOUT_MS``).
+_request_lock_wait_ms: contextvars.ContextVar[int] = contextvars.ContextVar(
+    "policy_atlas_request_lock_wait", default=db.LOCK_TIMEOUT_MS
+)
+
+
+def limit_request_lock_waits(engine: Engine) -> None:
+    """Make a connection taken for a request wait at most a few seconds for a lock.
+
+    A walk's or another request's open transaction can hold a task's row (the
+    task lock); a request must not wait on it for long. When a connection leaves the pool
+    for a request, its session gets ``lock_timeout`` of a few seconds; for any
+    other use (a walk on the in-process worker) it goes back to every session's
+    limit, ``db.LOCK_TIMEOUT_MS``, which the connection starts with. Past the
+    limit the database refuses the wait and the request answers 503 ``busy``.
+    The value is set only when it changes for that connection.
+
+    Args:
+        engine: The process's engine.
+    """
+
+    @event.listens_for(engine, "checkout")
+    def set_lock_wait(dbapi_connection: Any, record: Any, _proxy: Any) -> None:
+        wanted = _request_lock_wait_ms.get()
+        if record.info.get("lock_timeout_ms", db.LOCK_TIMEOUT_MS) == wanted:
+            return
+        # Outside any transaction, so a rollback cannot undo it.
+        dbapi_connection.autocommit = True
+        try:
+            dbapi_connection.execute(f"SET lock_timeout = {int(wanted)}")
+        finally:
+            dbapi_connection.autocommit = False
+        record.info["lock_timeout_ms"] = wanted
 
 #: A readable task that is not a theory of change.
 _NOT_FOUND_CODES = {"toc_not_found"}
@@ -203,6 +262,160 @@ class ApiCapacity(Exception):
         self.message = message
 
 
+_REMOVED_EXCEPTION_MESSAGE = "[message removed]"
+
+
+def _remove_exception_messages(event: dict[str, Any]) -> dict[str, Any]:
+    """Replace the message of each exception in a PostHog ``$exception`` event.
+
+    A message can quote what a person typed (a rejected value, the parameters of a
+    failed database write), and the privacy notice says no content of a person's
+    work goes to PostHog. The exception type and the stack trace stay.
+
+    Args:
+        event: One event that the PostHog client is about to send.
+
+    Returns:
+        The same event, with each exception message replaced.
+    """
+    if event.get("event") == "$exception":
+        for exception in event["properties"].get("$exception_list", []):
+            exception["value"] = _REMOVED_EXCEPTION_MESSAGE
+    return event
+
+
+def _before_send(event: dict[str, Any]) -> dict[str, Any]:
+    """Take out of one PostHog event what the privacy notice says PostHog does not get.
+
+    The request middleware adds the person's IP address to each API event as
+    ``$ip``, and the notice says PostHog does not store it. Without the property,
+    PostHog sees only the address of our own server.
+
+    Args:
+        event: One event that the PostHog client is about to send.
+
+    Returns:
+        The same event, with no ``$ip`` and no exception message.
+    """
+    event.get("properties", {}).pop("$ip", None)
+    return _remove_exception_messages(event)
+
+
+class _JsonOnlyGZipResponder(GZipResponder):
+    """Compresses a JSON answer and passes every other answer through unchanged.
+
+    A streamed answer (the event stream, a chat turn's lines) must reach the
+    browser line by line; compressing it would hold lines back.
+    """
+
+    async def send_with_compression(self, message: Message) -> None:
+        if message["type"] == "http.response.start":
+            content_type = Headers(raw=message["headers"]).get("content-type", "")
+            await super().send_with_compression(message)
+            self.content_type_is_excluded = not content_type.startswith("application/json")
+            return
+        await super().send_with_compression(message)
+
+
+class _JsonGZip(GZipMiddleware):
+    """Starlette's gzip middleware, for JSON answers only (see :class:`_JsonOnlyGZipResponder`)."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and "gzip" in Headers(scope=scope).get("Accept-Encoding", ""):
+            responder = _JsonOnlyGZipResponder(
+                self.app, self.minimum_size, compresslevel=self.compresslevel
+            )
+            await responder(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
+
+class _NoClientIpMiddleware:
+    """Take the caller's IP address out of what PostHog knows about a request.
+
+    PostHog's request middleware keeps the caller's address with each request, as
+    the tag ``$ip``. ``_before_send`` removes it from an event. A model-call span
+    (``core/posthog_ai.py``) also copies the tags of the request, and it goes to
+    PostHog by a different route that ``_before_send`` does not see. This class
+    empties the tag for the whole request, and a span leaves out an empty tag.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Empty the ``$ip`` tag, then pass the request on unchanged."""
+        posthog_contexts.tag("$ip", "")
+        await self.app(scope, receive, send)
+
+
+def _add_posthog_middleware(app: FastAPI, client: Posthog) -> None:
+    """Give each request a PostHog context that does not hold the caller's IP address.
+
+    Args:
+        app: The application to add the two middlewares to.
+        client: The PostHog client that receives the events of a request.
+    """
+    # Starlette puts a later middleware outside an earlier one. So PostHog's
+    # middleware runs first and tags the request, and then ours empties ``$ip``.
+    app.add_middleware(_NoClientIpMiddleware)
+    app.add_middleware(PosthogASGIMiddleware, client=client)
+
+
+def _configure_posthog(app: FastAPI, settings: Settings) -> Posthog | None:
+    """Create and expose the process-scoped PostHog client when configured.
+
+    Args:
+        app: The application. ``app.state.posthog`` gets the client, or ``None``.
+        settings: The application settings (the PostHog token and host).
+
+    Returns:
+        The client, or ``None`` when the token or the host is not set.
+    """
+    app.state.posthog = None
+    project_token = settings.posthog_project_token
+    host = settings.posthog_host
+    missing = tuple(
+        name
+        for name, value in (
+            ("POSTHOG_PROJECT_TOKEN", project_token),
+            ("POSTHOG_HOST", host),
+        )
+        if value is None
+    )
+    if missing:
+        if os.environ.get("ENVIRONMENT", "development") != "production":
+            for name in missing:
+                log.warning(
+                    "posthog.configuration_missing",
+                    message=(
+                        f"{name} variable required by PostHog is missing or un-configured, "
+                        f"this causes events to be silently missed. This error stops appearing "
+                        f"once {name} is configured"
+                    ),
+                )
+        return None
+
+    assert project_token is not None
+    assert host is not None
+    client = Posthog(
+        project_token,
+        host=host,
+        enable_exception_autocapture=True,
+        # privacy_mode covers model calls only, so exception messages and the
+        # person's IP address need their own hook.
+        before_send=_before_send,
+        # The privacy notice says no content of a person's work goes to PostHog:
+        # model calls send their usage figures, not their prompts and answers.
+        privacy_mode=True,
+        super_properties={"environment": settings.posthog_environment},
+    )
+    app.state.posthog = client
+    configure_posthog_log_exporter(project_token, host)
+    atexit.register(client.shutdown)
+    return client
+
+
 def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter] = ()) -> FastAPI:
     """Create the Policy Atlas HTTP application.
 
@@ -237,19 +450,33 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         dependencies=[Depends(bind_route_template)],
     )
     app.state.settings = app_settings
+    # Traces (staging): added first, so it sits innermost and sees the route.
+    otel.configure()
+    if otel.sends_to_cloudwatch():
+        app.add_middleware(otel.RequestSpans)
     # Added first, so it runs inside every middleware added after it (Starlette puts
     # a later middleware outside an earlier one): its 413 then carries the CORS and
     # security headers, and a browser can read it. Both service roles get it.
     app.add_middleware(BodyLimitMiddleware)
+    posthog_client = _configure_posthog(app, app_settings)
+    posthog_ai.install(posthog_client)
+    if posthog_client is not None:
+        _add_posthog_middleware(app, posthog_client)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[app_settings.app_origin],
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         # x-aws-waf-token: the waitlist form's CAPTCHA token;
         # read by the firewall, never by the API.
         allow_headers=["Authorization", "Content-Type", "x-aws-waf-token"],
+        # The browser may read when to try again, and which release answered.
+        expose_headers=["Retry-After", "X-Release"],
+        # The browser keeps the permission answer for 2 hours (its own cap may be lower).
+        max_age=7200,
     )
+    # JSON answers are compressed; streams (events, chat lines) are not.
+    app.add_middleware(_JsonGZip, minimum_size=500, compresslevel=6)
     _install_exception_handlers(app)
 
     @app.middleware("http")
@@ -289,7 +516,16 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
             http_path=request.url.path,
         )
         try:
-            return await call_next(request)
+            # A person is waiting for whatever this request asks a model:
+            # such calls get the short throttle budget. Walks run on their own
+            # threads and do not inherit it.
+            # A request waits at most a few seconds for a lock.
+            wait = _request_lock_wait_ms.set(int(REQUEST_LOCK_WAIT_SECONDS * 1000))
+            try:
+                with tracing.person_waiting():
+                    return await call_next(request)
+            finally:
+                _request_lock_wait_ms.reset(wait)
         finally:
             structlog.contextvars.clear_contextvars()
 
@@ -298,6 +534,8 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         """Defense-in-depth response headers on the JSON API and the ops pages."""
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        # The browser reloads a tab that sees a newer release than its own code.
+        response.headers.setdefault("X-Release", str(app_settings.release))
         if app_settings.service_role == "ops":
             # The ops pages are never embedded; refuse framing (clickjacking).
             response.headers.setdefault("X-Frame-Options", "DENY")
@@ -359,14 +597,17 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
     from policy_atlas.api.routers.email_preferences import (
         router as email_preferences_router,
     )
+    from policy_atlas.api.routers.feedback import router as feedback_router
     from policy_atlas.api.routers.labs import home_router as labs_home_router
     from policy_atlas.api.routers.labs import router as labs_router
     from policy_atlas.api.routers.longlist import router as longlist_router
     from policy_atlas.api.routers.me import router as me_router
+    from policy_atlas.api.routers.profile import router as profile_router
     from policy_atlas.api.routers.projects import router as projects_router
     from policy_atlas.api.routers.read_models import router as read_models_router
     from policy_atlas.api.routers.runs import router as runs_router
     from policy_atlas.api.routers.sse import router as sse_router
+    from policy_atlas.api.routers.sse import user_router as user_events_router
     from policy_atlas.api.routers.task_agent import router as task_agent_router
     from policy_atlas.api.routers.tasks import (
         public_read_router as tasks_public_read_router,
@@ -377,6 +618,8 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
 
     for router in (
         me_router,
+        profile_router,
+        feedback_router,
         tasks_router,
         tasks_public_read_router,
         projects_router,
@@ -386,6 +629,7 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         check_ins_router,
         conversations_router,
         sse_router,
+        user_events_router,
         read_models_router,
         longlist_router,
         baseline_router,
@@ -475,63 +719,98 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        engine = create_engine(
-            settings.database_url,
-            pool_pre_ping=True,
-            hide_parameters=True,  # keep bound values (user text) out of error logs
-            pool_size=settings.db_pool_size,
-            max_overflow=settings.db_max_overflow,
+        from policy_atlas.runtime.process import build_runtime, build_worker
+        from policy_atlas.runtime.worker import STOP_SIGNAL_STEP_END_S
+
+        runtime = build_runtime(settings)
+        engine = runtime.engine
+        limit_request_lock_waits(engine)
+        # In ``in_process`` mode this process runs the worker loop; in
+        # ``service`` mode it only keeps a heartbeat row and starts no walk.
+        # A process that starts marks no run interrupted: the leases cover it.
+        worker = build_worker(
+            runtime,
+            settings,
+            kind="api",
+            runs_walks=settings.worker_mode == "in_process",
         )
-        executor = ThreadPoolExecutor(
-            max_workers=settings.run_executor_max,
-            thread_name_prefix="policy-atlas-walk",
-        )
+        worker.register()
+        if settings.worker_loop:
+            worker.start()
+        app.state.worker = worker
         http_client = httpx.Client(timeout=httpx.Timeout(5.0), follow_redirects=False)
         # Built once at boot so a bad Langfuse configuration fails the start,
         # not the first traced request. Per-request get_langfuse() calls return
         # this same client (the SDK keeps one client per public key).
-        langfuse_client = tracing.get_langfuse()
+        tracing.get_langfuse()
         app.state.engine = engine
-        app.state.run_executor = executor
+        from policy_atlas.api import model_jobs
+
+        job_executor = app.state.job_executor = model_jobs.new_executor()
         app.state.http_client = http_client
         app.state.authenticator = JwtAuthenticator(settings, http_client)
+        # The problem report email (ADR 0051, amendment of 2026-12-03). Without
+        # the four sender settings there is no mailer, and a report is stored
+        # and not emailed.
+        app.state.mail_settings = mail_settings = mail_settings_from(settings)
+        app.state.mailer = None
+        if mail_settings is not None:
+            from policy_atlas.ops.mail import SesMailer, ses_client
+
+            # Credentials come from the task role; the region is the pool's.
+            app.state.mailer = SesMailer(
+                ses_client(identity_from_issuer(settings.oidc_issuer).region), mail_settings
+            )
+        streams = app.state.streams = StreamRegistry()
+        # On the stop signal every stream ends at once, before the server waits
+        # for open responses (it would wait for ever on a stream).
+        signalled: list[float] = []
+
+        def on_stop_signal() -> None:
+            signalled.append(time.monotonic())
+            streams.stop()
+
+        put_back_signals = chain_stop_signal(on_stop_signal)
+        listener: asyncio.Task[None] | None = None
+        # Jobs of a process that died are failed by every live process's sweep.
+        sweeper = (
+            asyncio.create_task(_lost_job_loop(engine, settings, worker))
+            if settings.worker_loop
+            else None
+        )
+        if settings.events_notify:
+            from policy_atlas.runtime.worker import wake_local_workers
+
+            listener = asyncio.create_task(
+                listen(streams, settings.database_url, on_run_status=wake_local_workers)
+            )
         try:
             from policy_atlas.api.deps import warn_on_partial_live_keys
 
             warn_on_partial_live_keys()
-            report = continuation.startup_sweep(engine)
-            for candidate in report.redispatch:
-                executor.submit(
-                    _claim_and_execute,
-                    engine,
-                    candidate.task_id,
-                    candidate.capability_run_id,
-                    claim_first=True,
-                    ingest_mode=settings.ingest_mode,
-                    ingest_queue_url=settings.ingest_queue_url,
-                )
-            for candidate in report.reexecute:
-                # Already claimed before the previous process died, never
-                # executed — execute directly, the claim is durable.
-                executor.submit(
-                    _claim_and_execute,
-                    engine,
-                    candidate.task_id,
-                    candidate.capability_run_id,
-                    claim_first=False,
-                    ingest_mode=settings.ingest_mode,
-                    ingest_queue_url=settings.ingest_queue_url,
-                )
+            log_api_ready(ingest_mode=settings.ingest_mode)
             yield
         finally:
+            log_api_stopping()
+            streams.stop()
+            put_back_signals()
+            for background in (listener, sweeper):
+                if background is not None:
+                    background.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await background
+            # First no new run, and the held runs told to stop at their step
+            # end, so a long model job does not use up their time.
+            worker.close_claims()
+            # The jobs finish next, while the heartbeat still runs: a sweep
+            # elsewhere must not fail a job this process is finishing.
+            job_executor.shutdown(wait=True)
+            # Its runs stop at their step end and go back to the queue, inside
+            # the time the stop signal left.
+            waited = time.monotonic() - signalled[0] if signalled else 0.0
+            worker.shutdown(step_end_s=max(0.0, STOP_SIGNAL_STEP_END_S - waited))
             http_client.close()
-            executor.shutdown(wait=True)
-            if langfuse_client is not None:
-                # Drains the span queue inside the ECS 10 s stop window.
-                # ponytail: a detached chat thread mid-turn at shutdown can
-                # still lose its tail spans; accepted.
-                langfuse_client.shutdown()
-            engine.dispose()
+            runtime.close()
 
     return lifespan
 
@@ -542,20 +821,18 @@ def _ops_lifespan(
     """Build the isolated operations-service lifespan.
 
     The operations service owns the identity provider and optional signup sweep,
-    but never starts the API process's executor, continuation drainer, ingest
-    consumer, or startup sweep.
+    but never starts the API process's executor, worker or ingest consumer.
     """
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        engine = create_engine(
+        # A database error's traceback must not carry bound parameters: on
+        # this host they can be email addresses (``db.create`` hides them).
+        engine = db.create(
             settings.database_url,
             pool_pre_ping=True,
             pool_size=settings.db_pool_size,
             max_overflow=settings.db_max_overflow,
-            # A database error's traceback must not carry bound parameters:
-            # on this host they can be email addresses.
-            hide_parameters=True,
         )
         http_client = httpx.Client(timeout=httpx.Timeout(5.0), follow_redirects=False)
         app.state.engine = engine
@@ -588,17 +865,16 @@ def _ops_lifespan(
             resume_all(engine, mailer, mail_settings)
         if settings.ops_ui_dir is None or not settings.ops_ui_dir.is_dir():
             log.info("ops.ui_absent", ops_ui_dir=str(settings.ops_ui_dir))
-        task: asyncio.Task[None] | None = None
-        if settings.self_signup_enabled:
-            task = asyncio.create_task(_sweep_loop(engine, identity, settings))
-            app.state.sweep_task = task
+        # Always running: each tick reads the self-signup switch, so an operator
+        # turns the sweep on or off from the ops pages without a deploy.
+        task = asyncio.create_task(_sweep_loop(engine, identity, settings))
+        app.state.sweep_task = task
         try:
             yield
         finally:
-            if task is not None:
-                task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await task
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
             http_client.close()
             engine.dispose()
 
@@ -647,8 +923,22 @@ def identity_from_issuer(issuer: str) -> Identity:
     return Identity(boto3.client("cognito-idp", region_name=region), pool_id, region)
 
 
+async def _lost_job_loop(engine: Engine, settings: Settings, worker: Worker) -> None:
+    """Fail, every heartbeat interval, the jobs of processes that died; a failing pass is logged."""
+    from policy_atlas.api import model_jobs
+
+    while True:
+        await asyncio.sleep(settings.heartbeat_seconds)
+        try:
+            await asyncio.to_thread(model_jobs.sweep_lost, engine, worker)
+        except Exception:
+            log.exception("model_job.sweep_failed")
+
+
 async def _sweep_loop(engine: Engine, identity: Identity, settings: Settings) -> None:
     """Run the self-signup sweep every minute; a failing tick is logged, never fatal.
+
+    A tick does nothing while the self-signup switch is off.
 
     The sweep itself lives in :mod:`policy_atlas.ops.sweep` and takes the clock,
     so its tests call it directly and never sleep (plan P10).
@@ -661,55 +951,6 @@ async def _sweep_loop(engine: Engine, identity: Identity, settings: Settings) ->
             await asyncio.to_thread(sweep_once, engine, identity, settings)
         except Exception:
             log.exception("ops.sweep_failed")
-
-
-def _claim_and_execute(
-    engine: Engine,
-    task_id: Any,
-    capability_run_id: Any,
-    *,
-    claim_first: bool,
-    ingest_mode: IngestMode = "in_process",
-    ingest_queue_url: str | None = None,
-) -> None:
-    """Claim (unless pre-claimed) and execute one durable continuation.
-
-    Builds the SAME key-driven backends as the request path, so the drainer
-    never falls through to run_plan's stub bundle and NullIO — which would run
-    a redispatched real continuation against deterministic stubs and
-    auto-continue every subsequent pause.
-    """
-    from policy_atlas.api.deps import get_agent_backend, runner_backends_for
-    from policy_atlas.api.run_io import ParkIO
-
-    try:
-        if claim_first:
-            claim = continuation.claim_continuation(
-                engine,
-                task_id=task_id,
-                capability_run_id=capability_run_id,
-            )
-            if claim is None:
-                return
-        continuation.execute_continuation(
-            engine,
-            task_id=task_id,
-            capability_run_id=capability_run_id,
-            backends=runner_backends_for(
-                engine, ingest_mode=ingest_mode, ingest_queue_url=ingest_queue_url
-            ),
-            io=ParkIO(),
-            agent=get_agent_backend(),
-        )
-    except Exception:
-        log.exception(
-            "continuation.startup_dispatch_failed",
-            task_id=str(task_id),
-            capability_run_id=str(capability_run_id),
-        )
-        continuation.mark_interrupted_best_effort(
-            engine, task_id=task_id, capability_run_id=capability_run_id
-        )
 
 
 def _install_exception_handlers(app: FastAPI) -> None:
@@ -730,6 +971,31 @@ def _install_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(ApiCapacity)
     async def api_capacity_handler(_: Request, exc: ApiCapacity) -> JSONResponse:
         return _error_response(429, exc.code, exc.message)
+
+    @app.exception_handler(SqlPoolTimeout)
+    async def pool_timeout_handler(_: Request, exc: SqlPoolTimeout) -> JSONResponse:
+        # No database connection came free in time: the server is busy, not broken.
+        log.warning("api.busy", reason="pool_timeout")
+        return _busy()
+
+    @app.exception_handler(OperationalError)
+    async def operational_error_handler(_: Request, exc: OperationalError) -> JSONResponse:
+        if isinstance(exc.orig, LockNotAvailable):
+            # A walk holds the task's event log longer than a request may wait.
+            log.warning("api.busy", reason="lock_timeout")
+            return _busy()
+        log.exception("api.unhandled_exception", exception_type=type(exc).__name__)
+        return _error_response(500, "internal", "internal server error")
+
+    @app.exception_handler(StreamLimit)
+    async def stream_limit_handler(_: Request, exc: StreamLimit) -> JSONResponse:
+        # The browser falls back to a slow timer and tries a stream again later.
+        return _error_response(
+            429,
+            "stream_limit",
+            "too many open event streams",
+            headers={"Retry-After": str(STREAM_RETRY_AFTER_SECONDS)},
+        )
 
     @app.exception_handler(EditRefused)
     async def edit_refused_handler(_: Request, exc: EditRefused) -> JSONResponse:
@@ -763,31 +1029,70 @@ def _install_exception_handlers(app: FastAPI) -> None:
             # Deliberately generic: cross-owner and absent must stay
             # byte-identical (BOLA pin) — never pass router detail through.
             return _error_response(404, "not_found", "resource not found")
-        # Router-authored 400/422 details are user-actionable ("change_mode
-        # requires a supported new_mode") — surfacing them is the point of
-        # raising with a message.
-        detail = exc.detail if isinstance(exc.detail, str) and exc.detail else None
-        if exc.status_code == 400:
-            return _error_response(400, "malformed", detail or "malformed request")
-        if exc.status_code == 403:
-            # This spends the 403 that web-api.md § Auth boundary
-            # pre-reserved: the row is readable, the action is not. Distinct
-            # from 404 by design — hiding a colleague's row from a colleague
-            # who can already see it would be theatre.
-            return _error_response(403, "forbidden", detail or "action is not permitted")
-        if exc.status_code == 422:
-            return _error_response(422, "validation_error", detail or "request validation failed")
-        if exc.status_code == 502:
-            # A service this one calls (the email service) refused or failed.
-            return _error_response(502, "upstream_failed", detail or "an outside service failed")
-        if exc.status_code == 503:
-            return _error_response(503, "unavailable", detail or "service unavailable")
-        return _error_response(exc.status_code, "internal", "internal server error")
+        # This spends the 403 that web-api.md § Auth boundary pre-reserved: the
+        # row is readable, the action is not. Distinct from 404 by design —
+        # hiding a colleague's row from a colleague who can already see it
+        # would be theatre. A 502 is a service this one calls (the email
+        # service) that refused or failed.
+        code = _HTTP_CODES.get(exc.status_code, "internal")
+        return _error_response(exc.status_code, code, http_error_message(exc))
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(_: Request, exc: Exception) -> JSONResponse:
         log.exception("api.unhandled_exception", exception_type=type(exc).__name__)
         return _error_response(500, "internal", "internal server error")
+
+
+#: The error code the answer gives for each HTTP status a router raises.
+_HTTP_CODES = {
+    400: "malformed",
+    403: "forbidden",
+    422: "validation_error",
+    502: "upstream_failed",
+    503: "unavailable",
+}
+#: The message for each such status when the router gave no detail of its own.
+_HTTP_DEFAULT_MESSAGES = {
+    400: "malformed request",
+    403: "action is not permitted",
+    422: "request validation failed",
+    502: "an outside service failed",
+    503: "service unavailable",
+}
+
+
+def http_error_message(exc: StarletteHTTPException) -> str:
+    """The message the error answer shows for an HTTP exception a router raised.
+
+    Router-authored 400, 403, 422, 502 and 503 details are user-actionable
+    ("change_mode requires a supported new_mode"); surfacing them is the point
+    of raising with a message. A 401 and a 404 are fixed (a 404 must stay
+    byte-identical for a row that is absent and one that is hidden).
+
+    Args:
+        exc: The exception.
+
+    Returns:
+        The message.
+    """
+    if exc.status_code == 401:
+        return "authentication is required"
+    if exc.status_code == 404:
+        return "resource not found"
+    if exc.status_code not in _HTTP_DEFAULT_MESSAGES:
+        return "internal server error"
+    detail = exc.detail if isinstance(exc.detail, str) and exc.detail else None
+    return detail or _HTTP_DEFAULT_MESSAGES[exc.status_code]
+
+
+def _busy() -> JSONResponse:
+    """The 503 "busy, try again" answer, with ``Retry-After``."""
+    return _error_response(
+        503,
+        "busy",
+        "the service is busy; try again shortly",
+        headers={"Retry-After": str(BUSY_RETRY_AFTER_SECONDS)},
+    )
 
 
 def _error_response(

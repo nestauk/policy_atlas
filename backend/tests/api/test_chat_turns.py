@@ -124,6 +124,42 @@ def _citable_tools(**_: Any) -> dict[str, Any]:
     }
 
 
+def test_a_traced_chat_answer_stores_the_span_its_rating_lands_on(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stored payload names the answer's ``run:chat`` span (its observation)."""
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from policy_atlas.core import otel
+
+    monkeypatch.setattr(otel, "_tracing", None)
+    exporter = InMemorySpanExporter()
+    assert otel.configure(exporter, langfuse=False, sync=True)
+    task_id: uuid.UUID | None = None
+    try:
+        task_id, scope_id, conversation_id = _chat(engine)
+        _walk(engine, task_id=task_id, scope_id=scope_id, status="succeeded")
+        monkeypatch.setattr(answer_core, "build_section_tools", _citable_tools)
+        with otel.turn_span("turn:task_agent"):
+            turn = chat_turns.run_chat_turn(
+                engine,
+                task_id=task_id,
+                conversation_id=conversation_id,
+                user_id="chat-owner",
+                message="What does the evidence say?",
+                client_turn_id=uuid.uuid4(),
+                chat_backend=OutputCappedChatBackend(),
+            )
+    finally:
+        otel.shutdown(1.0)
+        _cleanup(engine, task_id)
+
+    chat = next(span for span in exporter.get_finished_spans() if span.name == "run:chat")
+    assert turn.answer_payload is not None
+    assert turn.answer_payload["trace_id"] == format(chat.context.trace_id, "032x")
+    assert turn.answer_payload["trace_observation_id"] == format(chat.context.span_id, "016x")
+
+
 def test_stub_turn_completes_durably_and_replays(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1795,6 +1831,67 @@ def test_two_simultaneous_reservations_by_one_user_cannot_both_pass_the_cap(
         _cleanup(engine, task_id)
 
 
+def test_members_reserving_on_one_task_at_once_cannot_pass_the_task_cap(
+    engine: Engine,
+) -> None:
+    """The task's own cap holds when different people reserve at the same moment.
+
+    Each person is below their own cap, so only the task's bound can refuse
+    them. Three members already hold one live turn each; a fourth reserves
+    and is held open while a fifth reserves in a thread. The fifth must wait
+    for the fourth's commit, then be refused: the task now holds its cap.
+    """
+    owner = f"task-cap-owner-{uuid.uuid4()}"
+    members = [f"task-cap-member-{index}-{uuid.uuid4()}" for index in range(5)]
+    task_id: uuid.UUID | None = None
+    try:
+        task_id, scope_id, _owner_chat = _chat(engine, owner=owner)
+        _walk(engine, task_id=task_id, scope_id=scope_id, status="succeeded")
+        chats = [_second_chat_in_same_task(engine, task_id, created_by=m) for m in members]
+        for chat in chats[:3]:
+            _insert_pending_turn(engine, conversation_id=chat)
+
+        def reserve(conn: Any, index: int) -> uuid.UUID | ChatTurnResult:
+            return chat_turns._phase_one_turn(
+                conn,
+                task_id=task_id,
+                conversation_id=chats[index],
+                user_id=members[index],
+                message="a question",
+                client_turn_id=uuid.uuid4(),
+            )
+
+        started = threading.Event()
+        finished = threading.Event()
+        outcome: list[Any] = []
+
+        def fifth_reservation() -> None:
+            started.set()
+            try:
+                with engine.begin() as conn:
+                    outcome.append(reserve(conn, 4))
+            except BaseException as exc:  # noqa: BLE001 - reported to the test
+                outcome.append(exc)
+            finally:
+                finished.set()
+
+        with engine.begin() as conn:
+            assert isinstance(reserve(conn, 3), uuid.UUID)
+            racer = threading.Thread(target=fifth_reservation)
+            racer.start()
+            assert started.wait(5.0)
+            # Still blocked on the task's lock until the fourth commits.
+            assert not finished.wait(0.5)
+
+        racer.join(timeout=10.0)
+        assert finished.is_set()
+        assert len(outcome) == 1
+        assert isinstance(outcome[0], ApiCapacity), outcome[0]
+        assert outcome[0].code == "chat_capacity"
+    finally:
+        _cleanup(engine, task_id)
+
+
 def test_the_per_user_lock_is_taken_before_the_pending_turns_are_counted(
     engine: Engine,
 ) -> None:
@@ -1828,12 +1925,13 @@ def test_the_per_user_lock_is_taken_before_the_pending_turns_are_counted(
             for index, sql in enumerate(issued)
             if "count(*)" in sql.lower() and "chat_turn" in sql
         ]
-        assert len(locks) == 1, issued
-        assert counts, issued
-        assert locks[0] < counts[0]
+        # Two locks, the user's then the task's, each before the count it guards.
+        assert len(locks) == 2, issued
+        assert len(counts) == 2, issued
+        assert locks[0] < counts[0] < locks[1] < counts[1]
         # Transaction-scoped, not session-scoped: a `pg_advisory_lock` here
         # would outlive the reservation and leak into the pooled connection.
-        assert "pg_advisory_lock(" not in issued[locks[0]]
+        assert all("pg_advisory_lock(" not in issued[index] for index in locks)
     finally:
         _cleanup(engine, task_id)
 

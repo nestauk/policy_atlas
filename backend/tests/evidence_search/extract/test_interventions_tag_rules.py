@@ -203,8 +203,8 @@ def test_the_live_backend_sends_the_context_in_the_user_message(
 ) -> None:
     sent: list[Any] = []
 
-    def _parse(client: Any, *, messages: Any, **kwargs: Any) -> Any:
-        sent.append(messages)
+    def _parse(client: Any, *, input: Any, **kwargs: Any) -> Any:
+        sent.append(input)
         return InterventionsResponse(records=[], covers_no_intervention=True), None
 
     monkeypatch.setattr(backend_module, "parse_structured", _parse)

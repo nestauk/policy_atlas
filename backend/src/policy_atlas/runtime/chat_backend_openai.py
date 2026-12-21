@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import time
-import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
@@ -17,6 +16,7 @@ from policy_atlas.core.model_routes import route
 from policy_atlas.core.openai_client import (
     AnswerCutOff,
     ModelRefusal,
+    chat_style,
     openai_kwargs,
     parse_structured,
     resolve_openai_client,
@@ -36,7 +36,7 @@ from policy_atlas.evidence_search.synthesis.section_prompt import (
     LOOKUP_TOOL_SCHEMA,
     QUERY_FINDINGS_TOOL_SCHEMA,
     SEARCH_CHUNKS_TOOL_SCHEMA,
-    tool_history_messages,
+    tool_history_items,
 )
 from policy_atlas.evidence_search.synthesis.synthesis_tools import CarriedCall, ToolExchange
 from policy_atlas.runtime.chat_backend import ChatBackend, ChatTurn, traceable_turn
@@ -55,7 +55,7 @@ def _chat_kwargs() -> dict[str, Any]:
     """Model kwargs for every live chat call (the one shared ``chat`` step)."""
     return openai_kwargs(
         CHAT_MODEL,
-        reasoning_effort=route().effort_for("chat"),
+        effort=route().effort_for("chat"),
         prompt_cache=cache_mode_for("chat"),
         timeout_s=route().timeout_for("chat"),
     )
@@ -105,7 +105,7 @@ class OpenAIChatBackend(ChatBackend):
             answer = turn["answer"]
             span.update(
                 usage_details=usage_details(usage),
-                input={"messages": messages},
+                input={"messages": chat_style(messages)},
                 output=answer.model_dump() if answer is not None else traceable_turn(turn),
                 model=CHAT_MODEL,
                 metadata=usage_metadata(usage),
@@ -144,9 +144,9 @@ class OpenAIChatBackend(ChatBackend):
             One provider turn plus any available token usage.
         """
         # The trace's copy is rebuilt, so carried items never reach a trace.
-        traced = _chat_messages(messages, transcript, force_emit=force_emit)
+        traced = _chat_input(messages, transcript, force_emit=force_emit)
         provider_messages = (
-            _chat_messages(messages, transcript, force_emit=force_emit, carried=carried)
+            _chat_input(messages, transcript, force_emit=force_emit, carried=carried)
             if carried is not None
             else traced
         )
@@ -177,11 +177,11 @@ class OpenAIChatBackend(ChatBackend):
                 self._client,
                 label="chat tool turn",
                 **_chat_kwargs(),
-                messages=messages,
+                input=messages,
                 tools=list(tools),
                 parallel_tool_calls=True,
                 tool_choice="required",
-                max_completion_tokens=max_output_tokens,
+                max_output_tokens=max_output_tokens,
             )
         except AnswerCutOff as exc:
             if exc.turn is None or not exc.turn.tool_calls:
@@ -247,15 +247,15 @@ class OpenAIChatBackend(ChatBackend):
         def _parse_once() -> UsageResult[ChatTurn]:
             answer, usage = parse_structured(
                 self._client,
-                messages=structured_messages,
-                response_format=ChatAnswerWire,
+                input=structured_messages,
+                text_format=ChatAnswerWire,
                 usage_event="chat.final_answer.usage",
                 label="chat final answer",
                 model=CHAT_MODEL,
-                reasoning_effort=route().effort_for("chat"),
+                effort=route().effort_for("chat"),
                 prompt_cache=cache_mode_for("chat"),
                 timeout_s=route().timeout_for("chat"),
-                max_completion_tokens=max_output_tokens,
+                max_output_tokens=max_output_tokens,
             )
             if answer.prose != prose:
                 # The streamed prose is what the user saw. Keeping it as the
@@ -281,15 +281,15 @@ class OpenAIChatBackend(ChatBackend):
         max_output_tokens: int | None,
         on_delta: Callable[[str], None] | None,
     ) -> tuple[str, TokenUsage | None]:
-        """Stream the reply prose, trying once more only if no text has arrived yet.
+        """Stream the reply prose, trying again only while no text has arrived yet.
 
         In plain terms: the reply reaches the user piece by piece, so a failure
         after the first piece fails the answer (sending again would show the
         user the same words twice). A passing failure before the first piece
-        has shown nothing, so the request is sent once more, as its own traced
-        attempt. "Passing" and the wait before the retry are the rule every
-        other model call uses (:func:`tracing._retryable`,
-        :func:`tracing._retry_wait_s`), as in the task agent's streamed turn.
+        has shown nothing, so the request is sent again, each time as its own
+        traced attempt, by the rule every other model call uses
+        (:class:`tracing.Retries`, with the short budget of a person who is
+        waiting), as in the task agent's streamed turn.
 
         Args:
             messages: The request's messages (carried entries included); a
@@ -301,35 +301,20 @@ class OpenAIChatBackend(ChatBackend):
         Returns:
             The reply prose and its token usage.
         """
-        logical_call_id = uuid.uuid4().hex[:12]
-        for attempt in (1, 2):
-            started: list[bool] = []
-            try:
-                return self._reply_attempt(
-                    messages,
-                    traced=traced,
-                    max_output_tokens=max_output_tokens,
-                    on_delta=on_delta,
-                    started=started,
-                    metadata={
-                        "step": "chat",
-                        "attempt": attempt,
-                        "logical_call_id": logical_call_id,
-                    },
-                )
-            except Exception as exc:
-                if attempt == 2 or started or not tracing._retryable(exc):
-                    raise
-                wait_s = tracing._retry_wait_s(exc)
-                log.warning(
-                    "chat.reply.pre_token_retry",
-                    attempt=attempt,
-                    logical_call_id=logical_call_id,
-                    error=type(exc).__name__,
-                    wait_s=wait_s,
-                )
-                time.sleep(wait_s)
-        raise AssertionError("unreachable: the second attempt returns or raises")
+        return tracing.retry_before_first_token(
+            lambda started, ids: tracing.with_model_place("chat", self._reply_attempt)(
+                messages,
+                traced=traced,
+                max_output_tokens=max_output_tokens,
+                on_delta=on_delta,
+                started=started,
+                metadata={"step": "chat", **ids},
+            ),
+            name="chat.reply",
+            step="chat",
+            log_event="chat.reply.pre_token_retry",
+            sleep=time.sleep,
+        )
 
     def _reply_attempt(
         self,
@@ -354,8 +339,8 @@ class OpenAIChatBackend(ChatBackend):
                 self._client,
                 label="chat reply",
                 **_chat_kwargs(),
-                messages=messages,
-                max_completion_tokens=max_output_tokens,
+                input=messages,
+                max_output_tokens=max_output_tokens,
             )
             parts: list[str] = []
             try:
@@ -389,7 +374,7 @@ class OpenAIChatBackend(ChatBackend):
             ) as span,
             tracing.request_id_scope(span),
         ):
-            span.update(input={"messages": traced}, model=CHAT_MODEL, metadata=metadata)
+            span.update(input={"messages": chat_style(traced)}, model=CHAT_MODEL, metadata=metadata)
             try:
                 return _call(span)
             except Exception as exc:
@@ -397,23 +382,23 @@ class OpenAIChatBackend(ChatBackend):
                 raise
 
 
-def _chat_messages(
+def _chat_input(
     messages: list[dict[str, str]],
     transcript: list[ToolExchange],
     *,
     force_emit: bool,
     carried: Sequence[CarriedCall | None] | None = None,
 ) -> list[Any]:
-    """Rebuild the provider transcript with tool results labelled as data.
+    """Rebuild the request input with tool results labelled as data.
 
     The tool exchanges use the section writer's representation
-    (:func:`~policy_atlas.evidence_search.synthesis.section_prompt.tool_history_messages`),
+    (:func:`~policy_atlas.evidence_search.synthesis.section_prompt.tool_history_items`),
     carried model turns included. JSON encoding keeps control characters inert
     and the system prompt identifies all tool results as data, never
     instructions.
     """
     rendered: list[Any] = [dict(message) for message in messages]
-    rendered.extend(tool_history_messages(transcript, carried))
+    rendered.extend(tool_history_items(transcript, carried))
     if force_emit:
         rendered.append(
             {

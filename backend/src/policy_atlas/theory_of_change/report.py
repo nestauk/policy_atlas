@@ -42,6 +42,7 @@ from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.evidence_search.sourcing.acquire import normalize_doi
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.runtime.progress import ProgressEmitter
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.runtime.toc_plan import TOC_CHECK_MODE_KEY
 from policy_atlas.theory_of_change import sense_check, store
 from policy_atlas.theory_of_change.backend import TocBackend
@@ -395,8 +396,8 @@ PROGRAMME_CODE = "programme"
 
 
 def theory_verdict(
-    conn: Connection,
     *,
+    sense: dict[str, Any] | None,
     task_id: uuid.UUID,
     plan: dict[str, Any],
     facts: list[LinkFacts],
@@ -410,7 +411,8 @@ def theory_verdict(
 
     Reads every connection's verdict and evidence sentence, how many success
     pathways it is on, the whole programme's verdict and findings, and the
-    plan-stage sense check.
+    plan-stage sense check (``sense``: the task's latest one, as
+    :func:`~policy_atlas.theory_of_change.sense_check.latest` reads it).
     """
     payload: dict[str, object] = {
         "plan": {k: v for k, v in plan.items() if v},
@@ -428,7 +430,7 @@ def theory_verdict(
         "pathways": pathways,
         "whole_programme": whole or "not searched in this check",
     }
-    found = sense_check.for_verdict(sense_check.latest(conn, task_id))
+    found = sense_check.for_verdict(sense)
     response = _ask(
         "toc_verdict",
         lambda: backend.theory_verdict(theory=payload, sense_check=found),
@@ -600,7 +602,7 @@ def streams_to_page(conn: Connection, *, task_id: uuid.UUID, context: ScopeConte
 
 
 def toc_report_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -612,10 +614,12 @@ def toc_report_scope(
     """Write Detailed information as a short narrative report.
 
     A first report streams to the page as it is written
-    (:mod:`policy_atlas.theory_of_change.report_stream`).
+    (:mod:`policy_atlas.theory_of_change.report_stream`). Everything is read
+    in one short transaction; the two calls hold no connection. The report
+    is stored as the step's end event, in the step's end transaction.
 
     Args:
-        conn: Open connection inside the component transaction.
+        io: The step's database access.
         task_id: The task.
         run_id: This run.
         context: The check walk's intent record.
@@ -630,164 +634,176 @@ def toc_report_scope(
     Raises:
         RuntimeError: If the report call failed.
     """
-    plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    graph, rows = store.load_graph(conn, task_id)
-    counted = counted_judgements(conn, task_id=task_id)
-    every = [row for group in counted.values() for row in group]
-    appraisals = appraisals_for(conn, task_id=task_id, evidence_rows=every)
-    kept = [p for p in graph.pathways if p.status == "kept"]
-    on_failure = {key for p in kept if p.kind == "failure" for key in p.links}
-    success = [p for p in kept if p.kind == "success"]
-    on_success = {key for p in success for key in p.links}
-    box_code = {key: rows.boxes[key].code or key for key in graph.boxes}
-    facts = [
-        LinkFacts(
-            key=key,
-            code=rows.links[key].code or key,
-            source_code=box_code[link.source],
-            target_code=box_code[link.target],
-            sentence=link.sentence,
-            verdict=link_verdict_of(counted.get(key, []), appraisals).verdict,
-            evidence_sentence=rows.links[key].evidence_sentence,
-            critical=bool(rows.links[key].critical),
-            conditions=list(link.conditions),
-            on_failure=key in on_failure,
-            on_success=key in on_success,
-            on_pathways=sum(1 for p in success if key in p.links),
-        )
-        for key, link in graph.links.items()
-    ]
-    by_code = {f.code: f for f in facts}
-    fact_of = {f.key: f for f in facts}
-    path_links = {p.key: [fact_of[k].code for k in p.links if k in fact_of] for p in kept}
+    with io.read() as conn:
+        plan = walk_toc_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        graph, rows = store.load_graph(conn, task_id)
+        counted = counted_judgements(conn, task_id=task_id)
+        every = [row for group in counted.values() for row in group]
+        appraisals = appraisals_for(conn, task_id=task_id, evidence_rows=every)
+        kept = [p for p in graph.pathways if p.status == "kept"]
+        on_failure = {key for p in kept if p.kind == "failure" for key in p.links}
+        success = [p for p in kept if p.kind == "success"]
+        on_success = {key for p in success for key in p.links}
+        box_code = {key: rows.boxes[key].code or key for key in graph.boxes}
+        facts = [
+            LinkFacts(
+                key=key,
+                code=rows.links[key].code or key,
+                source_code=box_code[link.source],
+                target_code=box_code[link.target],
+                sentence=link.sentence,
+                verdict=link_verdict_of(counted.get(key, []), appraisals).verdict,
+                evidence_sentence=rows.links[key].evidence_sentence,
+                critical=bool(rows.links[key].critical),
+                conditions=list(link.conditions),
+                on_failure=key in on_failure,
+                on_success=key in on_success,
+                on_pathways=sum(1 for p in success if key in p.links),
+            )
+            for key, link in graph.links.items()
+        ]
+        by_code = {f.code: f for f in facts}
+        fact_of = {f.key: f for f in facts}
+        path_links = {p.key: [fact_of[k].code for k in p.links if k in fact_of] for p in kept}
 
-    # Sources: documents that support or refute the rows' and pathways' links, heaviest first.
-    preliminary = assumption_rows(facts, {}, len(success))
-    link_order = list(
-        dict.fromkeys(
-            [row["code"] for row in preliminary] + [c for p in kept for c in path_links[p.key]]
+        # Sources: documents that support or refute the rows' and pathways' links, heaviest first.
+        preliminary = assumption_rows(facts, {}, len(success))
+        link_order = list(
+            dict.fromkeys(
+                [row["code"] for row in preliminary] + [c for p in kept for c in path_links[p.key]]
+            )
         )
-    )
-    metadata = _metadata(conn, task_id, {row.task_source_snapshot_id for row in every})
-    types = {
-        doc.tss_id: doc.evidence_type
-        for doc in screened_documents(conn, task_id=task_id, scope_id=context.scope_id)
-    }
-    numbers: dict[uuid.UUID, int] = {}
-    by_work: dict[str, int] = {}
-    bears: dict[int, set[str]] = {}
-    sources_of: dict[str, list[int]] = {}
-    sources: list[dict[str, Any]] = []
+        metadata = _metadata(conn, task_id, {row.task_source_snapshot_id for row in every})
+        types = {
+            doc.tss_id: doc.evidence_type
+            for doc in screened_documents(conn, task_id=task_id, scope_id=context.scope_id)
+        }
+        numbers: dict[uuid.UUID, int] = {}
+        by_work: dict[str, int] = {}
+        bears: dict[int, set[str]] = {}
+        sources_of: dict[str, list[int]] = {}
+        sources: list[dict[str, Any]] = []
 
-    def number(
-        tss: uuid.UUID, code: str, *, evidence_id: str | None, quote: str | None, works: bool = True
-    ) -> int:
-        """Number a source once and note what it bears on; ``works``: one number per work."""
-        work = same_work(metadata.get(tss, ({}, None))[0]) if works else None
-        if tss not in numbers and work is not None and work in by_work:
-            # The same paper found twice (two copies, or a preprint): one number.
-            numbers[tss] = by_work[work]
-        if tss not in numbers:
-            numbers[tss] = len(sources) + 1
-            if work is not None:
-                by_work[work] = numbers[tss]
-            sources.append(
-                _source_entry(
-                    numbers[tss],
-                    metadata.get(tss, ({}, None)),
-                    types.get(tss),
-                    evidence_id=evidence_id,
-                    quote=quote,
+        def number(
+            tss: uuid.UUID,
+            code: str,
+            *,
+            evidence_id: str | None,
+            quote: str | None,
+            works: bool = True,
+        ) -> int:
+            """Number a source once and note what it bears on; ``works``: one number per work."""
+            work = same_work(metadata.get(tss, ({}, None))[0]) if works else None
+            if tss not in numbers and work is not None and work in by_work:
+                # The same paper found twice (two copies, or a preprint): one number.
+                numbers[tss] = by_work[work]
+            if tss not in numbers:
+                numbers[tss] = len(sources) + 1
+                if work is not None:
+                    by_work[work] = numbers[tss]
+                sources.append(
+                    _source_entry(
+                        numbers[tss],
+                        metadata.get(tss, ({}, None)),
+                        types.get(tss),
+                        evidence_id=evidence_id,
+                        quote=quote,
+                    )
+                )
+            bears.setdefault(numbers[tss], set()).add(code)
+            return numbers[tss]
+
+        for code in link_order:
+            group = [
+                r
+                for r in counted.get(by_code[code].key, [])
+                if row_judgement(r).support != "not_about"
+            ]
+            group.sort(
+                key=lambda r: (
+                    -weight(appraisals.get(str(r.task_source_snapshot_id)), row_judgement(r))
                 )
             )
-        bears.setdefault(numbers[tss], set()).add(code)
-        return numbers[tss]
+            for r in group:
+                n = number(
+                    r.task_source_snapshot_id, code, evidence_id=str(r.evidence_id), quote=r.quote
+                )
+                # Each connection's sources, heaviest first.
+                if n not in sources_of.setdefault(code, []):
+                    sources_of[code].append(n)
+        table = assumption_rows(facts, sources_of, len(success))
+        # The whole programme's evaluations (red team): numbered after the connections' sources.
+        programme = programme_judgements(conn, task_id)
+        whole: dict[str, Any] | None = None
+        if programme is not None:
+            programme_verdict, programme_rows = programme
+            found = [uuid.UUID(j["tss"]) for j in programme_rows]
+            metadata.update(_metadata(conn, task_id, set(found) - set(metadata)))
+            listed = []
+            for j, tss in zip(programme_rows, found, strict=True):
+                listed.append(
+                    {
+                        "n": number(tss, PROGRAMME_CODE, evidence_id=None, quote=j["quote"]),
+                        "support": j["support"],
+                        "finding": " ".join((j["quote"] or "").split()[:FINDING_WORDS]),
+                    }
+                )
+            whole = {"verdict": VERDICT_LABELS[programme_verdict], "documents": listed}
 
-    for code in link_order:
-        group = [
-            r for r in counted.get(by_code[code].key, []) if row_judgement(r).support != "not_about"
-        ]
-        group.sort(
-            key=lambda r: -weight(appraisals.get(str(r.task_source_snapshot_id)), row_judgement(r))
-        )
-        for r in group:
-            n = number(
-                r.task_source_snapshot_id, code, evidence_id=str(r.evidence_id), quote=r.quote
-            )
-            # Each connection's sources, heaviest first.
-            if n not in sources_of.setdefault(code, []):
-                sources_of[code].append(n)
-    table = assumption_rows(facts, sources_of, len(success))
-    # The whole programme's evaluations (red team): numbered after the connections' sources.
-    programme = programme_judgements(conn, task_id)
-    whole: dict[str, Any] | None = None
-    if programme is not None:
-        programme_verdict, programme_rows = programme
-        found = [uuid.UUID(j["tss"]) for j in programme_rows]
-        metadata.update(_metadata(conn, task_id, set(found) - set(metadata)))
-        listed = []
-        for j, tss in zip(programme_rows, found, strict=True):
-            listed.append(
+        # Routes found in the evidence that an as-drawn diagram does not show:
+        # their documents are numbered after the others, code "expand".
+        expandable = found_routes(conn, task_id)
+        documents = {item["tss"] for way in expandable for item in way["documents"]}
+        metadata.update(_metadata(conn, task_id, documents - set(metadata)))
+        for way in expandable:
+            for item in way["documents"]:
+                item["n"] = number(
+                    item["tss"], EXPAND_CODE, evidence_id=None, quote=item["quote"], works=False
+                )
+
+        pkey = {p.key: f"p{i}" for i, p in enumerate(kept, start=1)}
+        theory = {
+            "boxes": [
+                {"code": box_code[key], "layer": box.layer, "text": box.text}
+                for key, box in graph.boxes.items()
+            ],
+            "connections": [
                 {
-                    "n": number(tss, PROGRAMME_CODE, evidence_id=None, quote=j["quote"]),
-                    "support": j["support"],
-                    "finding": " ".join((j["quote"] or "").split()[:FINDING_WORDS]),
+                    "code": f.code,
+                    "from": f.source_code,
+                    "to": f.target_code,
+                    "sentence": f.sentence,
+                    "verdict": VERDICT_LABELS[f.verdict],
+                    "evidence_sentence": f.evidence_sentence,
+                    "critical": f.critical,
                 }
-            )
-        whole = {"verdict": VERDICT_LABELS[programme_verdict], "documents": listed}
-
-    # Routes found in the evidence that an as-drawn diagram does not show:
-    # their documents are numbered after the others, code "expand".
-    expandable = found_routes(conn, task_id)
-    documents = {item["tss"] for way in expandable for item in way["documents"]}
-    metadata.update(_metadata(conn, task_id, documents - set(metadata)))
-    for way in expandable:
-        for item in way["documents"]:
-            item["n"] = number(
-                item["tss"], EXPAND_CODE, evidence_id=None, quote=item["quote"], works=False
-            )
-
-    pkey = {p.key: f"p{i}" for i, p in enumerate(kept, start=1)}
-    theory = {
-        "boxes": [
-            {"code": box_code[key], "layer": box.layer, "text": box.text}
-            for key, box in graph.boxes.items()
-        ],
-        "connections": [
-            {
-                "code": f.code,
-                "from": f.source_code,
-                "to": f.target_code,
-                "sentence": f.sentence,
-                "verdict": VERDICT_LABELS[f.verdict],
-                "evidence_sentence": f.evidence_sentence,
-                "critical": f.critical,
-            }
-            for f in facts
-        ],
-        "pathways": [
-            {
-                "key": pkey[p.key],
-                "kind": p.kind,
-                "label": rows.pathways[p.key].label,
-                "connections": path_links[p.key],
-            }
-            for p in kept
-        ],
-        "weakest_critical_connections": weakest_links(facts),
-    }
-    plan_fields = {
-        "goal": plan.intended_change,
-        "intervention": plan.intervention,
-        "population": plan.target_population,
-        "place": plan.where,
-        "time_horizon": plan.time_horizon,
-        "setting": plan.context,
-    }
+                for f in facts
+            ],
+            "pathways": [
+                {
+                    "key": pkey[p.key],
+                    "kind": p.kind,
+                    "label": rows.pathways[p.key].label,
+                    "connections": path_links[p.key],
+                }
+                for p in kept
+            ],
+            "weakest_critical_connections": weakest_links(facts),
+        }
+        plan_fields = {
+            "goal": plan.intended_change,
+            "intervention": plan.intervention,
+            "population": plan.target_population,
+            "place": plan.where,
+            "time_horizon": plan.time_horizon,
+            "setting": plan.context,
+        }
+        sense = sense_check.latest(conn, task_id)
+        streams = streams_to_page(conn, task_id=task_id, context=context)
     usage = UsageAccumulator()
     # Can the theory work at all? One overall verdict before the prose, which must agree with it.
     verdict = theory_verdict(
-        conn,
+        sense=sense,
         task_id=task_id,
         plan=plan_fields,
         facts=facts,
@@ -857,7 +873,7 @@ def toc_report_scope(
         return _ask("toc_report", lambda: backend.report(**inputs), usage)
 
     response: ReportResponse | None
-    if streams_to_page(conn, task_id=task_id, context=context):
+    if streams:
         # A first report streams to the page, field by field. The
         # answer is the same as the ordinary call's, and the code below edits
         # it exactly as before.

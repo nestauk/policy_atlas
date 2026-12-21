@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import event, insert, select, update
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.contract import AuthorshipOut
@@ -779,6 +780,9 @@ def test_read_model_goldens_and_owner_scope(tmp_path: Path, engine: Engine) -> N
             assert artefact["references"][0]["authorships"] == [
                 {"name": "Alex Sampleton", "institutions": ["Acme Institute"]}
             ]
+            # In-app feedback: a reference names its document, so that a
+            # citation flag on the reference list has a target.
+            assert artefact["references"][0]["source_id"] == cited_source["source_id"]
             dossier = client.get(
                 f"/api/v1/tasks/{task_id}/sources/{cited_source['source_id']}", headers=owner
             )
@@ -2060,6 +2064,67 @@ def test_findings_profile_and_source_filters(tmp_path: Path, engine: Engine) -> 
                 delete_task_data(conn, task_id)
 
 
+def test_a_findings_page_reads_in_the_same_number_of_statements_whatever_its_size(
+    tmp_path: Path, engine: Engine
+) -> None:
+    """A page of 13 findings costs the database as many statements as a page of 2.
+
+    Both pages hold both kinds of finding: the page reads each kind's rows in
+    one statement.
+    """
+    with api_client(tmp_path) as (client, owner, _other):
+        task_id = uuid.UUID(create_task(client, owner))
+        _seed_findings_filter_fixture(engine, task_id)
+        with engine.begin() as conn:
+            record_id = conn.execute(
+                select(source_extraction_record.c.extraction_record_id)
+                .where(source_extraction_record.c.task_id == task_id)
+                .limit(1)
+            ).scalar_one()
+            conn.execute(
+                insert(intervention_outcome_finding),
+                [
+                    {
+                        "finding_id": uuid.uuid4(),
+                        "task_id": task_id,
+                        "extraction_record_id": record_id,
+                        "intervention": f"Older {index}",
+                        "outcome": "Uptake",
+                        "effect_direction": "increase",
+                        "stratum_qualifiers": [],
+                        "statistics": {},
+                        "field_coverage": {},
+                        "grounding": [],
+                        "created_at": now() - timedelta(days=1, minutes=index),
+                    }
+                    for index in range(10)
+                ],
+            )
+        statements: list[str] = []
+
+        def count(*_args: object) -> None:
+            statements.append("statement")
+
+        def page_cost(page_size: int) -> int:
+            statements.clear()
+            event.listen(Engine, "before_cursor_execute", count)
+            try:
+                response = client.get(
+                    f"/api/v1/tasks/{task_id}/findings?page_size={page_size}", headers=owner
+                )
+            finally:
+                event.remove(Engine, "before_cursor_execute", count)
+            assert response.status_code == 200, response.text
+            assert len(response.json()["data"]) == page_size
+            return len(statements)
+
+        try:
+            assert page_cost(2) == page_cost(13)
+        finally:
+            with engine.begin() as conn:
+                delete_task_data(conn, task_id)
+
+
 def test_findings_group_filters_and_validation(tmp_path: Path, engine: Engine) -> None:
     """`facet`+`group` and `group_id` filter findings; bad combinations 422."""
     with api_client(tmp_path) as (client, owner, other):
@@ -2111,6 +2176,98 @@ def test_findings_group_filters_and_validation(tmp_path: Path, engine: Engine) -
                 headers=owner,
             )
             assert group_id_with_facet.status_code == 422
+        finally:
+            with engine.begin() as conn:
+                delete_task_data(conn, task_id)
+
+
+def test_findings_pages_walk_the_filtered_collection_newest_first_with_ties_by_id(
+    tmp_path: Path, engine: Engine
+) -> None:
+    """Every page is the matching slice of one newest-first order; equal times sort by id."""
+    with api_client(tmp_path) as (client, owner, _other):
+        task_id = uuid.UUID(create_task(client, owner))
+        source1_tss, _source2_tss, _iof1, _iof2, _icf1 = _seed_findings_filter_fixture(
+            engine, task_id
+        )
+        try:
+            with engine.begin() as conn:
+                record_id = conn.execute(
+                    select(source_extraction_record.c.extraction_record_id).where(
+                        source_extraction_record.c.task_source_snapshot_id == source1_tss
+                    )
+                ).scalar_one()
+                tied, later = now(), now()
+                for created_at in (tied, tied, tied, later, later):
+                    conn.execute(
+                        insert(intervention_outcome_finding).values(
+                            finding_id=uuid.uuid4(),
+                            task_id=task_id,
+                            extraction_record_id=record_id,
+                            intervention="Mentoring",
+                            outcome="Retention",
+                            effect_direction="increase",
+                            stratum_qualifiers=[],
+                            statistics={},
+                            field_coverage={},
+                            grounding=[],
+                            created_at=created_at,
+                        )
+                    )
+                for created_at in (tied, tied, later):
+                    conn.execute(
+                        insert(implementation_context_finding).values(
+                            finding_id=uuid.uuid4(),
+                            task_id=task_id,
+                            extraction_record_id=record_id,
+                            context_type="enabler",
+                            claim="Leaders backed the change.",
+                            intervention="Mentoring",
+                            outcome="Retention",
+                            unit="School staff",
+                            setting="Schools",
+                            study_geography="GB",
+                            study_design="Process evaluation",
+                            field_coverage={},
+                            grounding=[],
+                            created_at=created_at,
+                        )
+                    )
+                stored = [
+                    (profile, row.created_at, row.finding_id, row.extraction_record_id)
+                    for profile, table in (
+                        ("iof", intervention_outcome_finding),
+                        ("icf", implementation_context_finding),
+                    )
+                    for row in conn.execute(
+                        select(
+                            table.c.finding_id, table.c.created_at, table.c.extraction_record_id
+                        ).where(table.c.task_id == task_id)
+                    ).all()
+                ]
+            newest_first = sorted(stored, key=lambda row: (row[1], row[2]), reverse=True)
+            cases = {
+                "": [str(row[2]) for row in newest_first],
+                "profile=iof&": [str(row[2]) for row in newest_first if row[0] == "iof"],
+                "profile=icf&": [str(row[2]) for row in newest_first if row[0] == "icf"],
+                f"source_id={source1_tss}&": [
+                    str(row[2]) for row in newest_first if row[3] == record_id
+                ],
+            }
+            for filters, expected in cases.items():
+                whole = client.get(
+                    f"/api/v1/tasks/{task_id}/findings?{filters}page_size=100", headers=owner
+                ).json()
+                assert [row["finding_id"] for row in whole["data"]] == expected, filters
+                pages: list[dict[str, Any]] = []
+                for page in range(1, len(expected) // 3 + 2):
+                    body = client.get(
+                        f"/api/v1/tasks/{task_id}/findings?{filters}page={page}&page_size=3",
+                        headers=owner,
+                    ).json()
+                    assert body["pagination"]["total_items"] == len(expected), filters
+                    pages.extend(body["data"])
+                assert pages == whole["data"], filters
         finally:
             with engine.begin() as conn:
                 delete_task_data(conn, task_id)

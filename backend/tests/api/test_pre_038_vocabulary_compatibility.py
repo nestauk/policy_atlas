@@ -108,6 +108,7 @@ def test_a_decision_stored_by_the_old_actor_word_reads_as_agent(conn: Connection
             "confirmed": True,
         },
     )
+    events.flush(conn)
 
     page = decisions_page(conn, task_id, 1, 50)
     decisions = [item for item in page.data if item.kind == "steering.decision"]
@@ -214,6 +215,7 @@ def test_pre_038_lifecycle_events_still_reach_both_read_paths(conn: Connection) 
         events.append(
             conn, task_id=task_id, run_id=run_id, event_type=event_type, payload=payload
         )
+    events.flush(conn)
 
     summaries = {item.kind: item.summary for item in decisions_page(conn, task_id, 1, 50).data}
     # The bare word ``user`` reads as the task's owner; this seeded task has
@@ -258,6 +260,7 @@ def test_pre_038_screen_reason_events_still_reach_the_source_reasons(conn: Conne
             "reps": [{"decision": "relevant", "reason": "On topic."}],
         },
     )
+    events.flush(conn)
     screen_reasons, classification_reasons = _source_reason_maps(conn, task_id)
     assert screen_reasons == {tss_id: "On topic."}
     assert classification_reasons == {}

@@ -1,4 +1,4 @@
-.PHONY: setup dev dev-ops dev-seed test test-fast typecheck lint build verify verify-fast eval-check okf-validate audit audit-paths rules-check prompt-guard eval-search-recall frontend-install openapi-sync drift-check font-guard frontend-verify frontend-verify-fast fe-api-smoke deploy-build-guard-test deploy-migration-wait-test waf-report-test infra-setup deploy-check deploy-update deploy-bootstrap
+.PHONY: setup dev dev-ops dev-seed test test-fast test-changed typecheck lint build verify verify-fast eval-check okf-validate audit audit-paths rules-check prompt-guard eval-search-recall frontend-install openapi-sync drift-check font-guard frontend-verify frontend-verify-fast fe-api-smoke deploy-build-guard-test deploy-migration-wait-test waf-report-test infra-setup deploy-check deploy-update deploy-bootstrap
 
 # Root Makefile (025 A.2 monorepo hoist): the Python project lives in
 # backend/; this Makefile owns the shared db service + the root-level gates
@@ -149,6 +149,12 @@ test:
 test-fast:
 	$(MAKE) -C backend test-fast
 
+# The backend tests of the areas this branch changed, slow ones too, and the guards the
+# change triggers, then type check and lint (BASE=<git ref>, default origin/dev;
+# FAST=1 for the fast tests only). See backend/Makefile.
+test-changed:
+	$(MAKE) -C backend test-changed
+
 typecheck:
 	$(MAKE) -C backend typecheck
 
@@ -204,6 +210,9 @@ eval-check:
 	uv run --project backend python scripts/evals/screening/tests/test_screening.py
 	uv run --project backend ruff check scripts/evals/screening
 	uv run --project backend ruff format --check scripts/evals/screening
+	uv run --project backend python scripts/evals/post_screening_and_synthesis/tests/test_synthesis.py
+	uv run --project backend ruff check scripts/evals/post_screening_and_synthesis
+	uv run --project backend ruff format --check scripts/evals/post_screening_and_synthesis
 	uv run --project backend python scripts/evals/options_scoping/tests/test_options_scoping_evals.py
 	uv run --project backend ruff check scripts/evals/options_scoping
 	uv run --project backend ruff format --check scripts/evals/options_scoping
@@ -274,8 +283,10 @@ font-guard:
 
 # The frontend gate lane: typecheck · lint · vitest · build.
 # Requires frontend/node_modules (make frontend-install).
+# The build step calls the bundler directly: `pnpm build` would type-check a
+# second time, and the first step already did. Deploys still run `pnpm build`.
 frontend-verify:
-	cd frontend && pnpm typecheck && pnpm lint && pnpm test && pnpm build
+	cd frontend && pnpm typecheck && pnpm lint && pnpm test && pnpm exec vite build
 
 # The quick frontend check for a commit between polish rounds: type check, lint and
 # unit tests, without the production build. `make verify-fast` covers the backend
@@ -337,9 +348,8 @@ verify:
 	$(MAKE) drift-check
 	$(MAKE) frontend-verify
 
-# Intermediate phase-commit gate (011 retro): test-fast + typecheck + lint.
-# Full `make verify` remains mandatory at the build-open baseline, any phase
-# touching schema or ingest-adjacent code, and the step-6 exit.
+# The whole fast backend gate: test-fast + typecheck + lint. `make test-changed` is
+# the quicker gate for a commit; `make verify` is the full one.
 verify-fast:
 	$(MAKE) -C backend verify-fast
 	$(MAKE) eval-check

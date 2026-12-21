@@ -24,7 +24,8 @@ moved to `core/hashing.py`; the dead leg and its tests deleted, including
 `test_fail_annotation_survives_commit`, which had already gone with the echo cut). The
 **flag-don't-drop principle itself is not retired** — it is spec-level
 ([provenance-grounding.md](../specs/system/provenance-grounding.md)) and lives on in the
-extract-side verification chain (`quote_verify.py`, the vetters' persisted verdicts).
+extract-side verification chain (the shared quote matcher `core/quote_match.py`, the
+vetters' persisted verdicts).
 The text below is the historical record of the original mechanism.
 
 # Rule

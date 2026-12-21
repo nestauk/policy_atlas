@@ -13,9 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
-from policy_atlas.api.contract import RunOut
 from policy_atlas.api.deps import get_task_agent_backend
-from policy_atlas.api.routers import runs as runs_router
 from policy_atlas.api.routers import task_agent
 from policy_atlas.api.stage_vocabulary import stage_for_payload
 from policy_atlas.core.schema import (
@@ -130,12 +128,6 @@ class PartTaskAgent(CountingTaskAgent):
         return turn.model_copy(update={"part": self.part})
 
 
-def _reset_turn_locks() -> None:
-    """Reset process-local guards to model an API restart in route tests."""
-    with task_agent._turn_locks_guard:
-        task_agent._turn_locks.clear()
-
-
 def _pending_values(
     task_id: str,
     *,
@@ -240,7 +232,6 @@ def test_task_agent_turn_is_durable_idempotent_and_ready_turn_persists_plan(
     engine: Engine, tmp_path: Path
 ) -> None:
     """Persist both response representations and replay a completed id verbatim."""
-    _reset_turn_locks()
     stub = CountingTaskAgent()
     with api_client(tmp_path, {get_task_agent_backend: lambda: stub}) as (client, owner, _):
         task_id = create_task(client, owner)
@@ -251,14 +242,13 @@ def test_task_agent_turn_is_durable_idempotent_and_ready_turn_persists_plan(
             headers=owner,
             json={"message": "How can cities reduce heat risk?", "client_turn_id": turn_id},
         )
-        _reset_turn_locks()
         duplicate = post_turn(
             client,
             f"/api/v1/tasks/{task_id}/task-agent-turns",
             headers=owner,
             json={"message": "How can cities reduce heat risk?", "client_turn_id": turn_id},
         )
-        assert first.status_code == duplicate.status_code == 200
+        assert first.status_code == duplicate.status_code == 202
         assert first.json() == duplicate.json()
         assert len(stub.calls) == 1
 
@@ -284,7 +274,7 @@ def test_task_agent_turn_is_durable_idempotent_and_ready_turn_persists_plan(
                 "client_turn_id": str(uuid.uuid4()),
             },
         )
-        assert ready.status_code == 200
+        assert ready.status_code == 202
         assert ready.json()["plan"]["ready"] is True
         assert ready.json()["conversation_id"] == conversation_id
         # task 038, V9: session_id groups by task, not by task_agent conversation.
@@ -328,7 +318,6 @@ def test_task_agent_part_round_trips_and_replays_idempotently(
     engine: Engine, tmp_path: Path
 ) -> None:
     """Persist a valid card verbatim in both transcript and replay response shapes."""
-    _reset_turn_locks()
     part = PartProposalWire(
         id="scope",
         step_label="Plan · 2 of 3 · scope",
@@ -364,7 +353,8 @@ def test_task_agent_part_round_trips_and_replays_idempotently(
             json={"message": "How can cities reduce heat risk?", "client_turn_id": turn_id},
         )
         transcript = client.get(f"/api/v1/tasks/{task_id}/task-agent-turns", headers=owner)
-    assert first.status_code == replay.status_code == transcript.status_code == 200
+    assert first.status_code == replay.status_code == 202
+    assert transcript.status_code == 200
     assert replay.json()["part"] == first.json()["part"]
     assert transcript.json()["data"][0]["part"] == first.json()["part"]
     with engine.connect() as conn:
@@ -379,7 +369,6 @@ def test_task_agent_part_round_trips_and_replays_idempotently(
 
 def test_task_agent_part_with_snake_case_option_id_is_kept(tmp_path: Path) -> None:
     """A card whose option id is valid snake_case survives validation intact."""
-    _reset_turn_locks()
     part = PartProposalWire(
         id="question",
         step_label="Plan · 1 of 3",
@@ -404,7 +393,7 @@ def test_task_agent_part_with_snake_case_option_id_is_kept(tmp_path: Path) -> No
                 "client_turn_id": str(uuid.uuid4()),
             },
         )
-    assert response.status_code == 200
+    assert response.status_code == 202
     assert response.json()["part"] is not None
     assert [option["id"] for option in response.json()["part"]["options"]] == [
         "quick_look",
@@ -470,7 +459,6 @@ def test_malformed_task_agent_part_degrades_to_prose_and_logs_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, part: PartProposalWire, reason: str
 ) -> None:
     """Drop invalid cards without failing their otherwise valid task_agent turn."""
-    _reset_turn_locks()
     warnings: list[tuple[tuple[object, ...], dict[str, object]]] = []
     monkeypatch.setattr(
         task_agent.log,
@@ -492,7 +480,7 @@ def test_malformed_task_agent_part_degrades_to_prose_and_logs_once(
                 "client_turn_id": str(uuid.uuid4()),
             },
         )
-    assert response.status_code == 200
+    assert response.status_code == 202
     assert response.json()["part"] is None
     assert warnings == [(("task_agent_part_dropped",), {"reason": reason})]
 
@@ -520,7 +508,6 @@ def test_newer_turn_demotes_approved_plan_and_reapproval_clears_start_fence(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Fence dispatch when a completed task_agent turn supersedes approval."""
-    _reset_turn_locks()
     stub = CountingTaskAgent()
     with api_client(tmp_path, {get_task_agent_backend: lambda: stub}) as (client, owner, _):
         task_id = create_task(client, owner)
@@ -539,7 +526,7 @@ def test_newer_turn_demotes_approved_plan_and_reapproval_clears_start_fence(
             headers=owner,
             json={"message": "Compare intervention options", "client_turn_id": str(uuid.uuid4())},
         )
-        assert first.status_code == approved.status_code == 200
+        assert first.status_code == approved.status_code == 202
         with engine.begin() as conn:
             conn.execute(
                 task_agent_transcript.insert().values(
@@ -590,7 +577,7 @@ def test_newer_turn_demotes_approved_plan_and_reapproval_clears_start_fence(
             headers=owner,
             json={"message": "Ready to proceed", "client_turn_id": str(uuid.uuid4())},
         )
-        assert reapproved.status_code == 200
+        assert reapproved.status_code == 202
         reapproved_plan = client.get(f"/api/v1/tasks/{task_id}/plan", headers=owner)
         assert reapproved_plan.json()["status"] == "approved"
         with engine.connect() as conn:
@@ -601,19 +588,6 @@ def test_newer_turn_demotes_approved_plan_and_reapproval_clears_start_fence(
             ).scalar_one()
         assert refreshed_payload["source_turn_index"] == 3
 
-        monkeypatch.setattr(runs_router, "_dispatch_run", lambda *args, **kwargs: None)
-        monkeypatch.setattr(
-            runs_router,
-            "_await_new_run",
-            lambda _engine, *, task_id, **_kwargs: RunOut(
-                capability_run_id=uuid.uuid4(),
-                task_id=task_id,
-                plan_id=uuid.uuid4(),
-                plan_version=2,
-                status="running",
-                started_at=datetime.now(UTC),
-            ),
-        )
         restarted = client.post(f"/api/v1/tasks/{task_id}/runs", headers=owner, json={})
         assert restarted.status_code == 201
 
@@ -622,7 +596,6 @@ def test_legacy_approved_plan_without_a_source_turn_index_stays_startable(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The stale-plan fence is additive: pre-028 approved payloads retain their behaviour."""
-    _reset_turn_locks()
     stub = CountingTaskAgent()
     with api_client(tmp_path, {get_task_agent_backend: lambda: stub}) as (client, owner, _):
         task_id = create_task(client, owner)
@@ -641,7 +614,7 @@ def test_legacy_approved_plan_without_a_source_turn_index_stays_startable(
             headers=owner,
             json={"message": "Compare intervention options", "client_turn_id": str(uuid.uuid4())},
         )
-        assert first.status_code == approved.status_code == 200
+        assert first.status_code == approved.status_code == 202
         with engine.begin() as conn:
             payload = conn.execute(
                 select(task_plan.c.payload)
@@ -673,19 +646,6 @@ def test_legacy_approved_plan_without_a_source_turn_index_stays_startable(
             )
         plan = client.get(f"/api/v1/tasks/{task_id}/plan", headers=owner).json()
         assert plan["status"] == "approved"
-        monkeypatch.setattr(runs_router, "_dispatch_run", lambda *args, **kwargs: None)
-        monkeypatch.setattr(
-            runs_router,
-            "_await_new_run",
-            lambda _engine, *, task_id, **_kwargs: RunOut(
-                capability_run_id=uuid.uuid4(),
-                task_id=task_id,
-                plan_id=uuid.uuid4(),
-                plan_version=1,
-                status="running",
-                started_at=datetime.now(UTC),
-            ),
-        )
         started = client.post(f"/api/v1/tasks/{task_id}/runs", headers=owner, json={})
         assert started.status_code == 201
 
@@ -694,7 +654,6 @@ def test_task_agent_rehydrates_after_restart_and_get_plan_reads_stored_draft(
     engine: Engine, tmp_path: Path
 ) -> None:
     """Use only completed durable rows for task_agent parity and draft reads."""
-    _reset_turn_locks()
     stub = CountingTaskAgent()
     with api_client(tmp_path, {get_task_agent_backend: lambda: stub}) as (client, owner, _):
         task_id = create_task(client, owner)
@@ -707,8 +666,7 @@ def test_task_agent_rehydrates_after_restart_and_get_plan_reads_stored_draft(
                 "client_turn_id": str(uuid.uuid4()),
             },
         )
-        assert first.status_code == 200
-        _reset_turn_locks()
+        assert first.status_code == 202
         draft_after_restart = client.get(f"/api/v1/tasks/{task_id}/plan", headers=owner)
         assert draft_after_restart.status_code == 200
         assert draft_after_restart.json() == {
@@ -728,7 +686,7 @@ def test_task_agent_rehydrates_after_restart_and_get_plan_reads_stored_draft(
             headers=owner,
             json={"message": second_message, "client_turn_id": str(uuid.uuid4())},
         )
-        assert second.status_code == 200
+        assert second.status_code == 202
     with engine.connect() as conn:
         first_row = (
             conn.execute(
@@ -752,7 +710,6 @@ def test_failed_turn_retries_in_place_and_stale_rules_are_honest(
     engine: Engine, tmp_path: Path
 ) -> None:
     """Keep the phase-one row on task_agent failure and enforce retry boundaries."""
-    _reset_turn_locks()
     stub = FailOnceTaskAgent()
     with api_client(tmp_path, {get_task_agent_backend: lambda: stub}) as (client, owner, _):
         task_id = create_task(client, owner)
@@ -763,14 +720,14 @@ def test_failed_turn_retries_in_place_and_stale_rules_are_honest(
             headers=owner,
             json={"message": "Recoverable task_agent failure", "client_turn_id": turn_id},
         )
-        # Task 058, N9: the failure arrives after the headers, as one failed line.
-        assert failed.status_code == 200
-        assert failed.events[-1] == {
-            "type": "failed",
-            "error": {"code": "task_agent_turn_failed", "message": "Task Agent turn failed"},
+        # The failure arrives after the 202, as one failed frame.
+        assert failed.status_code == 202
+        assert failed.ended == {
+            "client_turn_id": turn_id,
             "turn_index": 0,
+            "code": "task_agent_turn_failed",
+            "message": "Task Agent turn failed",
         }
-        assert [event["type"] for event in failed.events].count("failed") == 1
         listed = client.get(f"/api/v1/tasks/{task_id}/task-agent-turns", headers=owner)
         assert listed.json()["data"] == [
             {
@@ -802,7 +759,7 @@ def test_failed_turn_retries_in_place_and_stale_rules_are_honest(
             headers=owner,
             json={"message": "Recoverable task_agent failure", "client_turn_id": turn_id},
         )
-        assert retried.status_code == 200
+        assert retried.status_code == 202
         mismatch = post_turn(
             client,
             f"/api/v1/tasks/{task_id}/task-agent-turns",
@@ -849,7 +806,6 @@ def test_pending_staleness_fresh_pending_and_transcript_ownership(
     engine: Engine, tmp_path: Path
 ) -> None:
     """Fail old pending rows on read, block fresh ones, and preserve owner 404s."""
-    _reset_turn_locks()
     stub = CountingTaskAgent()
     with api_client(tmp_path, {get_task_agent_backend: lambda: stub}) as (client, owner, other):
         task_id = create_task(client, owner)
@@ -913,7 +869,6 @@ def test_pending_staleness_fresh_pending_and_transcript_ownership(
 
 def test_task_agent_turn_409s_while_walk_active_or_parked(engine: Engine, tmp_path: Path) -> None:
     """409 `run_active` fences replanning while a walk is running or parked."""
-    _reset_turn_locks()
     stub = CountingTaskAgent()
     with api_client(tmp_path, {get_task_agent_backend: lambda: stub}) as (client, owner, _other):
         task_id = create_task(client, owner)
@@ -980,7 +935,7 @@ def test_task_agent_turn_409s_while_walk_active_or_parked(engine: Engine, tmp_pa
                 headers=owner,
                 json={"message": "Replan now", "client_turn_id": str(uuid.uuid4())},
             )
-            assert succeeded.status_code == 200
+            assert succeeded.status_code == 202
         finally:
             with engine.begin() as conn:
                 conn.execute(
@@ -994,7 +949,6 @@ def test_run_starting_mid_task_agent_call_fails_turn_and_persists_no_plan(
     engine: Engine, tmp_path: Path
 ) -> None:
     """Phase two re-checks the run fence: a plan never lands under a live walk."""
-    _reset_turn_locks()
 
     class RunStartsMidTaskAgent(CountingTaskAgent):
         """Task Agent double that models a run starting during the LLM call."""
@@ -1061,7 +1015,7 @@ def test_run_starting_mid_task_agent_call_fails_turn_and_persists_no_plan(
                 "client_turn_id": str(uuid.uuid4()),
             },
         )
-        assert first.status_code == 200
+        assert first.status_code == 202
 
         conflicted = post_turn(
             client,
@@ -1069,10 +1023,9 @@ def test_run_starting_mid_task_agent_call_fails_turn_and_persists_no_plan(
             headers=owner,
             json={"message": "Proceed with the full review.", "client_turn_id": str(uuid.uuid4())},
         )
-        # Task 058, N9: the fence is re-checked after the planner call, so the
-        # refusal is the stream's failed line, not a 409.
-        assert conflicted.status_code == 200
-        assert conflicted.json()["type"] == "failed"
+        # The fence is re-checked after the planner call, so the refusal is
+        # the turn's failed frame, not a 409.
+        assert conflicted.status_code == 202
         assert conflicted.json()["error"]["code"] == "run_active"
 
         with engine.begin() as conn:
@@ -1095,7 +1048,6 @@ def test_closed_task_agent_conversation_creates_seeded_successor(
     engine: Engine, tmp_path: Path
 ) -> None:
     """A successor starts from the approved plan, never the closed transcript."""
-    _reset_turn_locks()
     stub = CountingTaskAgent()
     with api_client(tmp_path, {get_task_agent_backend: lambda: stub}) as (client, owner, _):
         task_id = create_task(client, owner)
@@ -1114,7 +1066,7 @@ def test_closed_task_agent_conversation_creates_seeded_successor(
             headers=owner,
             json={"message": "Compare intervention options", "client_turn_id": str(uuid.uuid4())},
         )
-        assert first.status_code == approved.status_code == 200
+        assert first.status_code == approved.status_code == 202
         predecessor_id = uuid.UUID(approved.json()["conversation_id"])
         with engine.begin() as conn:
             plan_payload = conn.execute(
@@ -1135,7 +1087,7 @@ def test_closed_task_agent_conversation_creates_seeded_successor(
                 "client_turn_id": str(uuid.uuid4()),
             },
         )
-        assert successor.status_code == 200
+        assert successor.status_code == 202
         successor_id = uuid.UUID(successor.json()["conversation_id"])
         assert successor_id != predecessor_id
         assert stub.calls[-1][0] == [
@@ -1156,7 +1108,7 @@ def test_closed_task_agent_conversation_creates_seeded_successor(
                 "client_turn_id": str(uuid.uuid4()),
             },
         )
-        assert follow_up.status_code == 200
+        assert follow_up.status_code == 202
         assert stub.calls[-1][0] == [
             {"role": "user", "text": "Run it again with a narrower scope"},
             {"role": "planner", "text": successor.json()["reply"]},
@@ -1175,7 +1127,7 @@ def _approve_stub_plan(client: TestClient, owner: dict[str, str]) -> str:
         headers=owner,
         json={"message": "How can cities reduce heat risk?", "client_turn_id": str(uuid.uuid4())},
     )
-    assert first.status_code == 200
+    assert first.status_code == 202
     ready = post_turn(
         client,
         f"/api/v1/tasks/{task_id}/task-agent-turns",
@@ -1185,14 +1137,13 @@ def _approve_stub_plan(client: TestClient, owner: dict[str, str]) -> str:
             "client_turn_id": str(uuid.uuid4()),
         },
     )
-    assert ready.status_code == 200
+    assert ready.status_code == 202
     assert ready.json()["plan"]["ready"] is True
     return task_id
 
 
 def test_patch_plan_persists_academic_only_scope(engine: Engine, tmp_path: Path) -> None:
     """Document edits must land on the approved payload, not as a task_agent turn."""
-    _reset_turn_locks()
     with api_client(tmp_path, {get_task_agent_backend: lambda: StubTaskAgentBackend()}) as (
         client,
         owner,
@@ -1234,7 +1185,6 @@ def test_patch_plan_persists_academic_only_scope(engine: Engine, tmp_path: Path)
 
 
 def test_patch_plan_404s_without_a_plan(engine: Engine, tmp_path: Path) -> None:
-    _reset_turn_locks()
     with api_client(tmp_path) as (client, owner, _):
         task_id = create_task(client, owner)
         response = client.patch(
@@ -1246,7 +1196,6 @@ def test_patch_plan_404s_without_a_plan(engine: Engine, tmp_path: Path) -> None:
 
 
 def test_patch_plan_422s_unknown_geography(engine: Engine, tmp_path: Path) -> None:
-    _reset_turn_locks()
     with api_client(tmp_path, {get_task_agent_backend: lambda: StubTaskAgentBackend()}) as (
         client,
         owner,
@@ -1267,7 +1216,6 @@ def test_patch_plan_apo_geography_token_sets_publisher_source(
     """Test mod, task 039: the APO token requires grey_lit_only scope and sets
     publisher_source; the alternate casing/spelled-out form resolves the same
     way."""
-    _reset_turn_locks()
     with api_client(tmp_path, {get_task_agent_backend: lambda: StubTaskAgentBackend()}) as (
         client,
         owner,
@@ -1288,7 +1236,6 @@ def test_patch_plan_apo_geography_token_sets_publisher_source(
 def test_patch_plan_apo_geography_token_accepts_spelled_out_mixed_case(
     engine: Engine, tmp_path: Path,
 ) -> None:
-    _reset_turn_locks()
     with api_client(tmp_path, {get_task_agent_backend: lambda: StubTaskAgentBackend()}) as (
         client,
         owner,
@@ -1312,7 +1259,6 @@ def test_patch_plan_apo_geography_token_accepts_spelled_out_mixed_case(
 def test_patch_plan_apo_geography_token_422s_without_grey_lit_only_scope(
     engine: Engine, tmp_path: Path,
 ) -> None:
-    _reset_turn_locks()
     with api_client(tmp_path, {get_task_agent_backend: lambda: StubTaskAgentBackend()}) as (
         client,
         owner,
@@ -1330,7 +1276,6 @@ def test_patch_plan_apo_geography_token_422s_without_grey_lit_only_scope(
 def test_patch_plan_apo_cleared_by_later_country_geography_edit(
     engine: Engine, tmp_path: Path
 ) -> None:
-    _reset_turn_locks()
     with api_client(tmp_path, {get_task_agent_backend: lambda: StubTaskAgentBackend()}) as (
         client,
         owner,
@@ -1352,7 +1297,6 @@ def test_patch_plan_apo_cleared_by_later_country_geography_edit(
 
 
 def test_patch_plan_apo_cleared_by_later_backend_scope_edit(engine: Engine, tmp_path: Path) -> None:
-    _reset_turn_locks()
     with api_client(tmp_path, {get_task_agent_backend: lambda: StubTaskAgentBackend()}) as (
         client,
         owner,
@@ -1377,7 +1321,6 @@ def test_question_and_suggestions_survive_a_transcript_read(
     engine: Engine, tmp_path: Path
 ) -> None:
     """Task 058, N10: the clarifying question and its chips come back on reload."""
-    _reset_turn_locks()
     with api_client(tmp_path, {get_task_agent_backend: CountingTaskAgent}) as (client, owner, _):
         task_id = create_task(client, owner)
         posted = post_turn(

@@ -83,9 +83,14 @@ def offered_operations() -> list[Operation]:
 
 
 def _function(name: str, description: str, parameters: dict[str, Any]) -> dict[str, Any]:
+    # Not strict: the operation schemas are not written for strict mode (the
+    # chat endpoint this was built on read a missing ``strict`` as false).
     return {
         "type": "function",
-        "function": {"name": name, "description": description, "parameters": parameters},
+        "name": name,
+        "description": description,
+        "parameters": parameters,
+        "strict": False,
     }
 
 
@@ -134,17 +139,12 @@ def _touched(result: dict[str, Any]) -> dict[str, Any] | None:
 def _call_pair(call_id: str, name: str, arguments: Any, result: str) -> list[dict[str, Any]]:
     return [
         {
-            "role": "assistant",
-            "content": None,
-            "tool_calls": [
-                {
-                    "id": call_id,
-                    "type": "function",
-                    "function": {"name": name, "arguments": json.dumps(arguments)},
-                }
-            ],
+            "type": "function_call",
+            "call_id": call_id,
+            "name": name,
+            "arguments": json.dumps(arguments),
         },
-        {"role": "tool", "tool_call_id": call_id, "content": result},
+        {"type": "function_call_output", "call_id": call_id, "output": result},
     ]
 
 
@@ -155,7 +155,7 @@ def history_messages(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         rows: The chat's ``message`` rows, oldest first.
 
     Returns:
-        Chat-style messages: the person's and the agent's text, and each earlier
+        Input items: the person's and the agent's text, and each earlier
         tool call paired with its stored result.
     """
     out: list[dict[str, Any]] = []
@@ -203,7 +203,7 @@ def ask_model(
 
     Args:
         client: The provider client.
-        messages: Chat-style messages: the system prompt, the history, this turn's calls.
+        messages: Input items: the system prompt, the history, this turn's calls.
         tools: Tool definitions (:func:`tool_schemas`).
         force_emit: True on the last turn: the model must answer in text.
 
@@ -218,11 +218,11 @@ def ask_model(
             label="labs agent turn",
             **openai_kwargs(
                 model,
-                reasoning_effort=route().effort_for(STEP),
+                effort=route().effort_for(STEP),
                 prompt_cache=cache_mode_for(STEP),
                 timeout_s=route().timeout_for(STEP),
             ),
-            messages=messages,
+            input=messages,
             tools=tools,
             tool_choice="none" if force_emit else "auto",
         )

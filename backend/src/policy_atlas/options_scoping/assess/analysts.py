@@ -2,17 +2,18 @@
 
 ``status``, ``happened``, ``views`` and ``takes`` run side by side; then
 ``here`` and ``impact`` run side by side, each given the first four papers'
-text under their questions. Each analyst is the shared tool loop
+text under their questions. In each wave, the papers that share a response
+format share a cached start: the first starts at once and the others when its
+first model turn has returned (``happened`` has a format of its own). Each
+analyst is the shared tool loop
 (:func:`~policy_atlas.options_scoping.reads.analyst.run_analyst`) over the
 documents of the option's scope that passed its screen, with the four read
 tools (the catalogue among them).
 
 Each finished paper is stored at once, in a transaction of its own, as a
 ``scoping_paper`` row naming the assessment: its Markdown as ``content``; its
-other emission fields (for ``happened`` the chain: ``boxes``, ``links``,
-``leap``, ``leap_why``; for ``here`` the ``conditions`` and
-``smallest_fair_test``; for ``impact`` the ``judgement`` and
-``could_be_wrong``) and the analyst's counts as ``meta``. A paper of a kind
+other emission fields (for ``happened`` also the chain: ``boxes``,
+``links``, ``leap``, ``leap_why``) and the analyst's counts as ``meta``. A paper of a kind
 stored by any generation of the same option and design version is not
 written again. An analyst that fails after the built retries fails the step,
 and the others' papers stay stored.
@@ -30,7 +31,6 @@ from datetime import date
 from typing import Any
 
 import structlog
-from sqlalchemy.engine import Connection
 
 from policy_atlas.core import tracing
 from policy_atlas.core.embeddings import ConnectFactory
@@ -58,12 +58,18 @@ from policy_atlas.options_scoping.assess.store import (
 )
 from policy_atlas.options_scoping.baseline.analysts import store_paper
 from policy_atlas.options_scoping.baseline.ledger import capability_run_of
-from policy_atlas.options_scoping.baseline.short_form import baseline_full_text
+from policy_atlas.options_scoping.baseline.text import baseline_full_text
 from policy_atlas.options_scoping.context import ScopeContext
-from policy_atlas.options_scoping.reads.analyst import AnalystResult, run_analyst
+from policy_atlas.options_scoping.reads.analyst import (
+    AnalystResult,
+    Gate,
+    leader_gates,
+    run_analyst,
+)
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
 from policy_atlas.options_scoping.reads.tools import DocumentTools
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -112,8 +118,28 @@ def papers_text(papers: Mapping[str, str]) -> str:
     )
 
 
+def core_notes(tools: DocumentTools, option_map: Mapping[str, Any] | None) -> str:
+    """The notes of each core document the option map marks, as the analysts' tool returns them.
+
+    Args:
+        tools: The analysts' read tools.
+        option_map: The stored option map.
+
+    Returns:
+        One line for each core document that is held: its ``document_notes``
+        result as the JSON text a tool result is sent as; empty when the map
+        marks none.
+    """
+    results = [tools.document_notes(entry["id"]) for entry in (option_map or {}).get("core", [])]
+    return "\n".join(
+        json.dumps(result, ensure_ascii=False, sort_keys=True)
+        for result in results
+        if "error" not in result
+    )
+
+
 def option_analysts_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -124,7 +150,8 @@ def option_analysts_scope(
     """Write the option's six working papers, storing each as it is finished.
 
     Args:
-        conn: The step's connection (reads only).
+        io: The step's database access; it
+            only reads, in a short transaction before the analysts start.
         task_id: The task.
         run_id: This component run.
         context: The option walk's intent record; it names the assessment row.
@@ -141,18 +168,21 @@ def option_analysts_scope(
     Raises:
         RuntimeError: If an analyst fails after the built retries.
     """
-    row = assessment_for_step(conn, task_id=task_id, context=context)
-    walk = capability_run_of(conn, run_id)
-    stored = stored_for_option(
-        conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
-    )
-    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    option = option_row(conn, task_id=task_id, option_id=row.option_id)
+    with io.read() as conn:
+        row = assessment_for_step(conn, task_id=task_id, context=context)
+        walk = capability_run_of(conn, run_id)
+        stored = stored_for_option(
+            conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
+        )
+        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        option = option_row(conn, task_id=task_id, option_id=row.option_id)
+        held = frozenset(held_documents(conn, task_id=task_id, scope_id=context.scope_id))
+        baseline = baseline_full_text(conn, task_id, cited=False)
     mechanism, _ = search_plan_parts(row.search_plan)
     tools = DocumentTools(
         db=connect,
         task_id=task_id,
-        held=frozenset(held_documents(conn, task_id=task_id, scope_id=context.scope_id)),
+        held=held,
         purpose="analyst",
         step=OPTION_ANALYST_STEP,
         prompt_version=OPTION_ANALYST_PROMPT_VERSION,
@@ -165,16 +195,17 @@ def option_analysts_scope(
         "option": option_text(option),
         "mechanism": mechanism,
         "status": status_text(option),
-        "baseline": baseline_full_text(conn, task_id, cited=False),
+        "baseline": baseline,
         "counts": counts_line(tools.catalogue()["documents"], row.scheme_ledger),
         "ledger_json": ledger_json(row.scheme_ledger),
         "map_json": json.dumps(row.map or {}, ensure_ascii=False, indent=1),
+        "core_notes": core_notes(tools, row.map),
     }
     texts: dict[str, str] = {kind: paper.content for kind, paper in stored.papers.items()}
     made: dict[str, AnalystResult] = {}
     lock = threading.Lock()
 
-    def analyse(kind: OptionPaperKind, other_papers: str) -> None:
+    def analyse(kind: OptionPaperKind, other_papers: str, gate: Gate) -> None:
         result = run_analyst(
             step=OPTION_ANALYST_STEP,
             brief=build_option_analyst_brief(kind=kind, other_papers=other_papers, **inputs),
@@ -182,6 +213,7 @@ def option_analysts_scope(
             tools=tools,
             backend=backend,
             prompt_version=OPTION_ANALYST_PROMPT_VERSION,
+            gate=gate,
         )
         # Stored the moment it is finished.
         with connect() as db:
@@ -201,11 +233,15 @@ def option_analysts_scope(
         todo = [kind for kind in kinds if kind not in texts]
         if not todo:
             return
+        # Papers of one response format share a cached start: the others wait
+        # for the first one's first turn.
+        gates = leader_gates(todo, option_paper_wire)
         # Leaving the pool waits for every analyst, so each finished paper is
         # stored before the first failure is raised.
         with ThreadPoolExecutor(max_workers=len(todo), thread_name_prefix="analyst") as pool:
             futures = [
-                tracing.submit_with_context(pool, analyse, kind, other_papers) for kind in todo
+                tracing.submit_with_context(pool, analyse, kind, other_papers, gates[kind])
+                for kind in todo
             ]
         for future in futures:
             future.result()

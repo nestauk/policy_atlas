@@ -50,6 +50,7 @@ from policy_atlas.evidence_search.sourcing.search_loop import (
 from policy_atlas.evidence_search.sourcing.search_prompts import SearchQueriesWire
 from policy_atlas.runtime.harness import run_harness
 from policy_atlas.runtime.run_spec import Plan, compile
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import (
     ScriptedGenerationBackend,
     now,
@@ -358,7 +359,7 @@ def test_every_depth_runs_the_same_pass_and_cuts_at_its_caps(
     overton = _overton_with_landmarks()
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id, depth=depth),
@@ -436,7 +437,7 @@ def test_two_variant_country_filter_runs_semantic_once_and_filters_locally(
     )
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(
@@ -474,7 +475,7 @@ def test_call_budget_stops_a_backend(conn: Connection, monkeypatch: pytest.Monke
     openalex = ScriptedBackend(scripts={"search": [[oa_record(f"kw-{i}")] for i in range(15)]})
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -529,7 +530,7 @@ def test_logical_calls_count_pages_and_retries_once(
     openalex = OpenAlexLiveBackend("key", fetch=openalex_fetch)
     overton = OvertonLiveBackend("key", fetch=overton_fetch)
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -569,7 +570,7 @@ def test_semantic_dates_are_fenced_on_the_wire_and_checked_locally(conn: Connect
     openalex = ScriptedBackend(keyed={"search_semantic": {"Test intent": [in_range, too_late]}})
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id, filters={"shared": {"published_before": "2020-06-30"}}),
@@ -628,7 +629,7 @@ def test_overlong_generated_query_is_dropped_at_validation(conn: Connection) -> 
     openalex = ScriptedBackend()
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -652,7 +653,7 @@ def test_overton_cited_papers_never_enter_the_paper_pool(conn: Connection) -> No
     )
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -672,7 +673,7 @@ def test_one_backend_scope_leaves_the_other_pool_empty(conn: Connection, name: s
     backend = _openalex_with_graph() if name == "openalex" else _overton_with_landmarks()
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -692,7 +693,7 @@ def test_fixture_mode_runs_the_single_pass_with_zero_egress(conn: Connection) ->
     scope_id = seed_scope(conn, task_id)
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id, depth="deep"),
@@ -769,7 +770,7 @@ def test_the_two_legs_run_side_by_side_and_record_in_backend_order(conn: Connect
     )
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -795,7 +796,7 @@ def test_seed_calls_run_concurrently_and_are_recorded_in_plan_order(conn: Connec
     )
 
     run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -811,6 +812,32 @@ def test_seed_calls_run_concurrently_and_are_recorded_in_plan_order(conn: Connec
     assert [p["result_count"] for p in payloads[:15]] == [1, 0, 0] * 5
 
 
+def test_overton_searches_run_together_and_are_recorded_in_plan_order(
+    conn: Connection,
+) -> None:
+    task_id, run_id = seed_task_and_run(conn)
+    scope_id = seed_scope(conn, task_id)
+    texts = ["Test intent", *PARAPHRASES]
+    overton = _InFlightCounter(
+        name="overton",
+        keyed={"search": {text: [ov_record(f"r{i}")] for i, text in enumerate(texts)}},
+    )
+
+    run_search(
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
+        task_id=task_id,
+        run_id=run_id,
+        context=_context(scope_id),
+        backends=[overton],
+        generation_backend=_generation(),
+    )
+
+    assert overton.max_in_flight > 1, "the Overton searches did not overlap"
+    payloads = [p for p in _payloads(conn, task_id) if p["verb"] == "search"]
+    assert [p["query"] for p in payloads] == texts
+    assert [p["result_count"] for p in payloads] == [1, 1, 1]
+
+
 def test_budget_under_concurrency_admits_the_first_planned_calls(
     conn: Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -820,7 +847,7 @@ def test_budget_under_concurrency_admits_the_first_planned_calls(
     openalex = _InFlightCounter(scripts={"search": [[oa_record(f"kw-{i}")] for i in range(15)]})
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -849,7 +876,7 @@ def test_an_error_in_one_concurrent_call_is_recorded_at_its_plan_position(
     )
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -865,6 +892,7 @@ def test_an_error_in_one_concurrent_call_is_recorded_at_its_plan_position(
     assert counts["by_backend"]["openalex"]["acquired"] == 4
 
 
+@pytest.mark.slow
 def test_worker_threads_carry_the_task_context(conn: Connection) -> None:
     """Liveness ticks and structlog context reach the threads the pass uses."""
     task_id, run_id = seed_task_and_run(conn)
@@ -883,7 +911,7 @@ def test_worker_threads_carry_the_task_context(conn: Connection) -> None:
     overton = OvertonLiveBackend("key", fetch=fetch)
     with liveness.task_liveness(task_id):
         run_search(
-            conn,
+            StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
             task_id=task_id,
             run_id=run_id,
             context=_context(scope_id),
@@ -915,7 +943,7 @@ def test_fanout_events_failed_variant_isolated(conn: Connection) -> None:
     )
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id, intent=intent),
@@ -923,7 +951,8 @@ def test_fanout_events_failed_variant_isolated(conn: Connection) -> None:
         generation_backend=_generation(),
     )
 
-    assert [call.query for call in overton.calls] == [intent, *PARAPHRASES]
+    # The Overton searches run side by side: sent in any order, recorded in plan order.
+    assert sorted(call.query for call in overton.calls) == sorted([intent, *PARAPHRASES])
     payloads = _payloads(conn, task_id)
     errored = [payload for payload in payloads if payload["status"] == "error"]
     assert len(errored) == 1
@@ -943,7 +972,7 @@ def test_generation_failure_raises_and_harness_records_component_failed(
 
     with pytest.raises(RuntimeError, match="generation failed"):
         run_search(
-            conn,
+            StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
             task_id=task_id,
             run_id=run_id,
             context=_context(scope_id),
@@ -990,7 +1019,7 @@ def test_zero_result_generated_queries_count_and_openalex_fallback(conn: Connect
     )
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id, intent=intent),
@@ -1017,7 +1046,7 @@ def test_keyword_calls_request_a_full_page_each(conn: Connection) -> None:
     openalex = ScriptedBackend(scripts={"search": pages})
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -1040,7 +1069,7 @@ def test_fanout_runs_every_planned_call_with_no_time_budget(conn: Connection) ->
     openalex = ScriptedBackend(scripts={"search": [[oa_record(f"late-{i}")] for i in range(15)]})
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id, depth="standard"),
@@ -1061,7 +1090,7 @@ def test_search_guidance_flows_to_query_generation_and_provenance(conn: Connecti
     generation = _generation()
 
     run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=AcquireContext(
@@ -1083,7 +1112,7 @@ def test_search_guidance_absent_leaves_scope_filters_without_guidance_key(
     generation = _generation()
 
     run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -1141,10 +1170,11 @@ def test_acquire_search_does_not_write_screening_rows(conn: Connection) -> None:
         )
 
     before = screening_rows()
+    step_run_id = seed_run(conn, task_id)
     run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=step_run_id),
         task_id=task_id,
-        run_id=seed_run(conn, task_id),
+        run_id=step_run_id,
         context=_context(scope_id, depth="deep"),
         backends=[
             ScriptedBackend(scripts={"search": [[oa_record("deep-new", title="Deep acquired")]]})
@@ -1189,7 +1219,7 @@ def test_landmark_fetches_apply_the_country_post_filter(conn: Connection) -> Non
     )
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id, filters={"overton": {"source_country_post_filter": ["UK"]}}),
@@ -1242,7 +1272,7 @@ def test_the_search_says_it_writes_queries_then_shows_each_query_out_and_back(
     task_id, run_id = seed_task_and_run(conn)
     scope_id = seed_scope(conn, task_id)
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -1329,7 +1359,7 @@ def test_an_option_search_publishes_no_query_frames(
     task_id, run_id = seed_task_and_run(conn)
     scope_id = seed_scope(conn, task_id, purpose="targeted")
     run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=_context(scope_id),
@@ -1382,7 +1412,7 @@ def test_a_stored_search_plan_runs_its_queries_as_written_with_their_own_limits(
     }
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=AcquireContext(
@@ -1441,7 +1471,7 @@ def test_a_stored_search_plan_runs_every_planned_query_and_nothing_else(
     }
 
     counts = run_search(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=AcquireContext(

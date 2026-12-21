@@ -7,7 +7,7 @@ the IOF and ICF profiles lives here:
 - the fingerprint — no windowing knobs (one call per document, title and
   abstract only) and no vetter;
 - the grounding — each record's single quote is located in the abstract,
-  then the title, by ``quote_verify.locate_unique_span``; a quote that does not
+  then the title, by ``quote_match.locate_unique_span``; a quote that does not
   locate keeps its record with a failed grounding (counted, never dropped);
 - the window adapter — the backend answers one response per document with a
   document-level ``covers_no_intervention`` flag, which the adapter carries
@@ -32,6 +32,7 @@ from typing import Any
 
 from sqlalchemy.engine import Connection
 
+from policy_atlas.core.quote_match import QUOTE_VERIFIER_VERSION, build_basis, locate_unique_span
 from policy_atlas.core.schema import intervention_profile_record
 from policy_atlas.core.usage import UsageResult
 from policy_atlas.evidence_search.extract.extraction_backend import InterventionsBackend
@@ -54,11 +55,6 @@ from policy_atlas.evidence_search.extract.interventions_records import (
 from policy_atlas.evidence_search.extract.iof_records import (
     ABSTRACT_SEGMENT_ID,
     ExtractionWindowPayload,
-)
-from policy_atlas.evidence_search.extract.quote_verify import (
-    QUOTE_VERIFIER_VERSION,
-    build_basis,
-    locate_unique_span,
 )
 
 #: The basis segment name for a document's title (the abstract's is

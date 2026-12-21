@@ -52,6 +52,7 @@ def _definition(conn: Connection, name: str) -> str:
     )
 
 
+@pytest.mark.slow
 def test_the_revision_round_trips(engine: Engine) -> None:
     cfg = _alembic_cfg()
     try:
@@ -69,6 +70,7 @@ def test_the_revision_round_trips(engine: Engine) -> None:
         command.upgrade(cfg, "head")
 
 
+@pytest.mark.slow
 def test_the_downgrade_refuses_while_a_theory_of_change_task_exists(engine: Engine) -> None:
     cfg = _alembic_cfg()
     with engine.begin() as conn:

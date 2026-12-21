@@ -1,30 +1,52 @@
 ---
 type: Live behaviour
-title: The run executor's capacity check counts running walks in the database, not in the process
-description: Two API servers on one database share one RUN_EXECUTOR_MAX, so a second server (another route, a live worktree) steals the first server's slots and its launches get HTTP 409; a 409'd task keeps its approved plan and can be re-posted; a live worktree server shares the dev database and needs alembic upgrade head after a schema slice.
-tags: [runtime, executor, live-check, worktree, "056"]
+title: Runs wait in the database queue; the deployment's run ceiling is counted from database rows
+description: "A start stores a queued run and answers at once; no start is refused for lack of a free worker. RUN_EXECUTOR_MAX caps the runs one worker process holds; RUN_CEILING (by default the same number) caps runs held across every worker on the database, counted from rows at each claim. Two local servers on one database therefore share one queue: a run started on one can be taken and run by the other, with that server's code. A live worktree server shares the dev database and needs alembic upgrade head after a schema slice."
+tags: [runtime, run-queue, worker, live-check, worktree]
 generated:
-  by: process:okf-migrate
-  at: 2026-11-02
+  by: claude-opus/5.5
+  at: 2026-12-12
+sources:
+  - resource: backend/src/policy_atlas/api/run_queue.py
+    title: "`queue_run`, `check_user_capacity`"
+  - resource: backend/src/policy_atlas/runtime/worker.py
+    title: "`_CLAIM`, `Worker.claim`, `WorkerConfig.from_settings`"
+  - resource: backend/src/policy_atlas/core/claims.py
+    title: "`LIVE_RUNS_SQL`, `live_runs`"
+  - resource: backend/src/policy_atlas/api/settings.py
+    title: "`RUN_EXECUTOR_MAX` (2), `RUN_CEILING`, `RUNS_PER_USER`, `WORKER_MODE`"
+  - resource: backend/src/policy_atlas/api/app.py
+    title: "the lifespan builds a worker that runs walks in `in_process` mode"
 ---
 
 # Behaviour
 
-- `RUN_EXECUTOR_MAX` is enforced by counting running walks **in the database**, not in the
-  process. Two servers on one database (one per model route, or a detached live worktree
-  beside `make dev`) share the one budget: the second server's running walks fill the first
-  server's slots and its launches answer HTTP 409 "at capacity".
-- A task whose run got 409 keeps its approved plan; `scripts/fixed_questions.py` posts `{}` to
-  start the run, so re-posting later needs no re-planning. Launch one question at a time as
-  the executor frees up (`--only`).
-- A live worktree's server shares the dev database. A phase that adds a migration needs
+- **A start never waits for a free worker.** Every start surface stores one `queued`
+  parentless run in its own transaction (`api/run_queue.py`, `queue_run`) and answers. A worker
+  takes it later with one claim statement (`runtime/worker.py`, `_CLAIM`).
+- **Two limits on how many runs go at once.** `RUN_EXECUTOR_MAX` (default 2) is how many runs
+  one worker process holds. `RUN_CEILING` (default: that process's `RUN_EXECUTOR_MAX`) is how
+  many runs all live workers on the database hold together. Each claim counts the second from
+  rows: parentless `running` runs whose worker's heartbeat is younger than the lease
+  (`core/claims.py`, `LIVE_RUNS_SQL`). At the ceiling a run stays `queued` until a place frees.
+- **The per-person limit still refuses.** The person's run limit (`RUNS_PER_USER`, default 3,
+  unless `api/routers/common.py`, `effective_limits`, gives them another) counts the person's
+  `queued` and `running` parentless runs in the start's transaction; over it the start is
+  refused with `user_capacity` (HTTP 409).
+- **Two servers on one database share one queue.** In `in_process` mode (`WORKER_MODE`, the
+  local default) each API server runs a worker. The claim statement takes any waiting run, so
+  a run started through one server (say a live worktree on :8001) can be taken by the other
+  (the `make dev` server on :8000) and run with that server's code. For a live check of a
+  branch, stop other servers on the same database first, or give the check its own database.
+- **A live worktree's server shares the dev database.** A slice that adds a migration needs
   `alembic upgrade head` on that database before its live run, or the run reaches the new
-  table mid-way (task 056's final set started one migration behind and was upgraded two
-  minutes in, before any run reached appraisal).
+  table part-way.
 
 # Why
 
-Task 056's final fixed-question set ran `bedrock` on :8000 and `openai-direct` on :8001 from
-two detached worktrees; the three bedrock launches got 409 for this reason and were re-posted
-as slots freed. Related: [gate snapshots](gate-snapshots-commit-from-tree-ids.md) for the
-worktree pattern itself.
+Runs moved to a database queue so that several processes can share the work. The same
+design makes every process on one database one pool of workers; nothing ties a run to the
+process that stored it.
+
+Related: [gate snapshots](gate-snapshots-commit-from-tree-ids.md) for the worktree pattern,
+[measure a commit from a second worktree](measure-a-commit-from-a-second-worktree.md).

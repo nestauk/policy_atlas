@@ -49,14 +49,9 @@ from policy_atlas.api.read_models.repository import (
     clean_text,
 )
 from policy_atlas.api.routers.common import active_parentless_walk
-from policy_atlas.api.routers.runs import (
-    _await_new_run,
-    _dispatch_lock,
-    _dispatching_tasks,
-    _search_reservations,
-)
+from policy_atlas.api.run_queue import RunRefused, check_user_capacity, queue_run
 from policy_atlas.core import events
-from policy_atlas.core.schema import event_log, option
+from policy_atlas.core.schema import event_log, evidence_scope, option
 from policy_atlas.options_scoping.design import OptionDesign
 from policy_atlas.options_scoping.reads.reads_backend import StubReadsBackend
 from policy_atlas.options_scoping.status.status import mark_status
@@ -68,8 +63,9 @@ from policy_atlas.runtime.capability_registry import (
     latest_approved_plan_row,
     validate_plan,
 )
-from policy_atlas.runtime.option_search import _futures, _handles_lock, run_option_search
 from policy_atlas.runtime.runner import RunnerBackends
+from policy_atlas.runtime.scoping_plan import TARGETED_PURPOSE, scoping_scope_context
+from policy_atlas.runtime.worker import wake_local_workers
 
 log = structlog.get_logger()
 
@@ -96,11 +92,7 @@ def admit_longlist_action(conn: Connection, *, task_id: uuid.UUID) -> None:
     """
     if capability_of_task(conn, task_id) != OPTIONS_SCOPING:
         raise LonglistRefused("not_scoping", "options belong to options-scoping tasks only")
-    # Read without ``_dispatch_lock``: the caller holds the task row lock, and
-    # the openers take the dispatch lock *then* the row lock — taking it here
-    # would invert that order. A set-membership read is atomic under the GIL,
-    # and a reservation is only ever held while its walk's row is on the way.
-    if active_parentless_walk(conn, task_id) is not None or task_id in _dispatching_tasks:
+    if active_parentless_walk(conn, task_id) is not None:
         raise LonglistRefused(
             "run_active", "a run is in progress; wait for it to finish, then change the longlist"
         )
@@ -475,37 +467,11 @@ class OptionAdded:
 
     Args:
         option_id: The new option (``origin = "added_by_you"``).
-        capability_run_id: Its option search: a child walk with no parent.
-        run_open: Whether the search's walk row existed when the call
-            returned; ``False`` while the search is still queued on the
-            option-search pool.
+        capability_run_id: Its option search: a parentless ``queued`` run.
     """
 
     option_id: uuid.UUID
     capability_run_id: uuid.UUID
-    run_open: bool = True
-
-
-def _release_search_reservation(task_id: uuid.UUID) -> None:
-    with _dispatch_lock:
-        _dispatching_tasks.discard(task_id)
-        _search_reservations.discard(task_id)
-
-
-def _release_when_search_settles(task_id: uuid.UUID, child_id: uuid.UUID) -> None:
-    """Hold an *add*'s reservation until its queued search has run.
-
-    The search's walk row is written only when the option-search pool starts
-    it; until then the reservation is the task's fence. It is given back when
-    the search's future settles (the row then exists, or the search ended
-    without one) — in process memory, so a restart cannot strand it.
-    """
-    with _handles_lock:
-        future = _futures.get(child_id)
-    if future is None:
-        _release_search_reservation(task_id)
-        return
-    future.add_done_callback(lambda _done: _release_search_reservation(task_id))
 
 
 def _mark_added_status(
@@ -516,17 +482,26 @@ def _mark_added_status(
     plan_row: dict[str, Any],
     backends: RunnerBackends,
 ) -> None:
-    """Mark an added option against the baseline's measures; a failure leaves it unmarked."""
+    """Mark an added option against the baseline's measures; a failure leaves it unmarked.
+
+    No transaction stays open through the model call: the inputs are read on
+    one short connection and the mark is written in one short transaction.
+    """
     try:
         plan = expect_scoping_plan(validate_plan(OPTIONS_SCOPING, plan_row["payload"]))
-        with engine.begin() as conn:
-            mark_status(
-                conn,
-                task_id=task_id,
-                plan=plan,
-                backend=backends.reads or StubReadsBackend(),
-                option_ids=[option_id],
-            )
+
+        def write_once[T](write: Callable[[Connection], T]) -> T:
+            with engine.begin() as conn:
+                return write(conn)
+
+        mark_status(
+            engine.connect,
+            write_once,
+            task_id=task_id,
+            plan=plan,
+            backend=backends.reads or StubReadsBackend(),
+            option_ids=[option_id],
+        )
     except Exception:  # noqa: BLE001 - the option stands without a status
         log.warning("option.status_failed", task_id=str(task_id), option_id=str(option_id))
 
@@ -539,34 +514,31 @@ def add_option(
     design: OptionDesign,
     backends: RunnerBackends,
     user_id: str,
+    user_cap: int | None,
+    start_surface: str = "add_option",
     in_commit: Callable[[Connection, uuid.UUID], None] | None = None,
 ) -> OptionAdded:
-    """Mint an option as *added by you* and open its option search (no parent).
+    """Mint an option as *added by you* and store its option search as a ``queued`` run.
 
-    Called outside any transaction. Under the dispatch lock (the order
-    ``create_run`` and the longlist opener take: the lock, then the task row),
-    one transaction admits the action, mints the option row
-    (``created_by_run_id = None``) and its History event and takes the
-    dispatch reservation; then :func:`run_option_search` opens the child walk
-    with ``parent_capability_run_id = None`` under the current approved plan,
-    and the call waits for the walk's row before releasing the reservation —
-    so no second walk can race in between. The records the search finds are
+    Called outside any transaction. One transaction under the task row's
+    lock admits the action and the limit for each person (the search counts
+    like any run), mints the option row (``created_by_run_id = None``;
+    ``shortlist_state = "added_by_you"``, so it holds a place at once and no
+    pick moves) and its History event, the search's targeted intent record
+    and the ``queued`` parentless run. The records the search finds are
     assigned against the existing options by the next build's seeded
     clustering.
-
-    Once the option has committed, the call does not fail for a slow pool: if
-    the walk's row has not appeared within the wait, it returns the option
-    with ``run_open = False`` and keeps the reservation until the search
-    settles.
 
     Args:
         engine: Database engine.
         task_id: The options-scoping task.
         words: The option, in the user's words (recorded in the History event).
         design: The design ``option_design_v1`` proposed back.
-        backends: The runner backend bundle the option search runs with.
+        backends: The runner backend bundle (for the option's status marks).
         user_id: The user (token subject): the History event's actor and the
-            trace attribution.
+            run's starter.
+        user_cap: The task owner's resolved run limit; ``None`` is no limit.
+        start_surface: Where it was started.
         in_commit: Called with the transaction and the new option's id just
             before the option commits — the chat verb consumes its pending
             action there, so a retried turn cannot mint a second option.
@@ -575,78 +547,81 @@ def add_option(
         The option and its option search.
 
     Raises:
-        LonglistRefused: ``not_scoping``, ``run_active`` or ``no_plan``.
+        LonglistRefused: ``not_scoping``, ``run_active``, ``user_capacity`` or
+            ``no_plan``.
     """
     option_id = uuid.uuid4()
-    with _dispatch_lock:
-        with engine.begin() as conn:
-            task_lock(conn, task_id)
-            admit_longlist_action(conn, task_id=task_id)
-            plan_row = current_plan_row(conn, task_id=task_id)
-            now = datetime.now(UTC)
-            conn.execute(
-                option.insert().values(
-                    option_id=option_id,
-                    task_id=task_id,
-                    name=design.name,
-                    description=design.description,
-                    design=design.model_dump(mode="json"),
-                    design_version=design.version,
-                    outcomes=list(design.outcomes_served),
-                    origin="added_by_you",
-                    state="included",
-                    secondary_lever_types=[],
-                    created_by_run_id=None,
-                    created_at=now,
-                    updated_at=now,
-                )
+    with engine.begin() as conn:
+        task_row = task_lock(conn, task_id)
+        admit_longlist_action(conn, task_id=task_id)
+        try:
+            check_user_capacity(conn, owner_user_id=task_row["owner_user_id"], cap=user_cap)
+        except RunRefused as exc:
+            raise LonglistRefused(exc.reason, exc.message) from None
+        plan_row = current_plan_row(conn, task_id=task_id)
+        now = datetime.now(UTC)
+        conn.execute(
+            option.insert().values(
+                option_id=option_id,
+                task_id=task_id,
+                name=design.name,
+                description=design.description,
+                design=design.model_dump(mode="json"),
+                design_version=design.version,
+                outcomes=list(design.outcomes_served),
+                origin="added_by_you",
+                state="included",
+                # A user's added option holds its place at once; no pick moves.
+                shortlist_state="added_by_you",
+                secondary_lever_types=[],
+                created_by_run_id=None,
+                created_at=now,
+                updated_at=now,
             )
-            row = conn.execute(
-                select(option.c.option_id, option.c.name).where(option.c.option_id == option_id)
-            ).one()
-            _event(
+        )
+        row = conn.execute(
+            select(option.c.option_id, option.c.name).where(option.c.option_id == option_id)
+        ).one()
+        _event(
+            conn,
+            task_id=task_id,
+            event_type=OPTION_ADDED,
+            actor=user_id,
+            row=row,
+            verb="add",
+            reason=None,
+            extra={"words": words, "design_version": design.version},
+        )
+        scope_id = uuid.uuid4()
+        conn.execute(
+            evidence_scope.insert().values(
+                evidence_scope_id=scope_id,
+                task_id=task_id,
+                intent=design.as_intent(),
+                context=scoping_scope_context(
+                    {"capability": OPTIONS_SCOPING, "option_id": str(option_id)}
+                ),
+                created_at=now,
+                purpose=TARGETED_PURPOSE,
+                plan_id=plan_row["plan_id"],
+            )
+        )
+        if in_commit is not None:
+            in_commit(conn, option_id)
+        try:
+            child_id = queue_run(
                 conn,
                 task_id=task_id,
-                event_type=OPTION_ADDED,
-                actor=user_id,
-                row=row,
-                verb="add",
-                reason=None,
-                extra={"words": words, "design_version": design.version},
-            )
-            if in_commit is not None:
-                in_commit(conn, option_id)
-            _dispatching_tasks.add(task_id)
-            _search_reservations.add(task_id)
-        try:
-            child_id = run_option_search(
-                engine,
-                task_id=task_id,
+                evidence_scope_id=scope_id,
                 plan_row=plan_row,
-                design=design,
-                option_id=option_id,
-                parent_capability_run_id=None,
-                backends=backends,
-                user_id=user_id,
+                started_by=user_id,
+                start_surface=start_surface,
+                # An option search does not pause.
+                unattended=True,
             )
-        except BaseException:
-            _dispatching_tasks.discard(task_id)
-            _search_reservations.discard(task_id)
-            log.exception("option.add_search_failed", task_id=str(task_id))
-            raise
-    try:
-        _await_new_run(engine, task_id=task_id, existing_ids=set(), capability_run_id=child_id)
-    except RuntimeError:
-        # The option has committed: answer with it, its search still queued.
-        log.warning(
-            "option.add_search_queued", task_id=str(task_id), capability_run_id=str(child_id)
-        )
-        _release_when_search_settles(task_id, child_id)
-        run_open = False
-    else:
-        # Once the walk's row exists the database's `running` row is the fence.
-        _release_search_reservation(task_id)
-        run_open = True
+        except RunRefused as exc:
+            raise LonglistRefused(exc.reason, exc.message) from None
+    wake_local_workers()
     _mark_added_status(
         engine, task_id=task_id, option_id=option_id, plan_row=plan_row, backends=backends
     )
@@ -656,4 +631,4 @@ def add_option(
         option_id=str(option_id),
         capability_run_id=str(child_id),
     )
-    return OptionAdded(option_id=option_id, capability_run_id=child_id, run_open=run_open)
+    return OptionAdded(option_id=option_id, capability_run_id=child_id)

@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from datetime import date
 from typing import Any
 
@@ -31,7 +32,7 @@ from policy_atlas.core.prompt_fields import scrub_nul
 from policy_atlas.core.schema import baseline_power, option
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.options_scoping.baseline.ledger import ids_of_labels, load_ledger, parse_date
-from policy_atlas.options_scoping.baseline.short_form import (
+from policy_atlas.options_scoping.baseline.text import (
     measure_changed_by_user,
     stored_baseline,
 )
@@ -46,8 +47,12 @@ from policy_atlas.options_scoping.status.longlist_status_prompt import (
 )
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import ScopingPlan
+from policy_atlas.runtime.step_io import ItemWrite, StepIO
 
 log = structlog.get_logger()
+
+#: Opens a short connection: a read, or one write transaction committed when it closes.
+Connect = Callable[[], AbstractContextManager[Connection]]
 
 #: The route step of the status call.
 LONGLIST_STATUS_STEP = "longlist_status"
@@ -58,8 +63,41 @@ def _optional(text: str | None) -> str | None:
     return cleaned or None
 
 
-def mark_status(
+def _status_inputs(
     conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    walk_id: uuid.UUID,
+    option_ids: Sequence[uuid.UUID] | None,
+) -> tuple[list[Any], list[Any], list[Any]]:
+    """The options with no status, the baseline's measures and its powers."""
+    query = (
+        select(option.c.option_id, option.c.name, option.c.description)
+        .where(option.c.task_id == task_id)
+        .where(option.c.merged_into_option_id.is_(None))
+        .where(option.c.status.is_(None))
+        .order_by(option.c.created_at, option.c.option_id)
+    )
+    if option_ids is not None:
+        query = query.where(option.c.option_id.in_(list(option_ids)))
+    rows = list(conn.execute(query).all())
+    if not rows:
+        return rows, [], []
+    entries = list(load_ledger(conn, task_id=task_id, capability_run_id=walk_id))
+    powers = list(
+        conn.execute(
+            select(baseline_power.c.level, baseline_power.c.body, baseline_power.c.powers)
+            .where(baseline_power.c.task_id == task_id)
+            .where(baseline_power.c.capability_run_id == walk_id)
+            .order_by(baseline_power.c.position)
+        ).all()
+    )
+    return rows, entries, powers
+
+
+def mark_status(
+    read: Connect,
+    write: ItemWrite,
     *,
     task_id: uuid.UUID,
     plan: ScopingPlan,
@@ -68,8 +106,14 @@ def mark_status(
 ) -> dict[str, Any]:
     """Mark the task's options that have no status, against the stored baseline.
 
+    Reads in one short transaction, makes the call holding no database
+    connection, then writes every mark in one short transaction. A mark is
+    written only where the option still has no status, so running it again
+    after a stop marks nothing twice.
+
     Args:
-        conn: Open connection; the marks are written on it.
+        read: Opens a short read connection.
+        write: Runs one write in a short transaction of its own.
         task_id: The scoping task.
         plan: The plan the question and the place are read from.
         backend: The reads model seam.
@@ -85,31 +129,18 @@ def mark_status(
     counts: dict[str, Any] = {
         "options": 0, "marked": 0, "unmarked": 0, "dropped": 0, "failed": 0, "no_baseline": 0
     }
-    baseline = stored_baseline(conn, task_id)
-    if baseline is None:
-        log.warning("longlist_status.no_baseline", task_id=str(task_id))
-        return {**counts, "no_baseline": 1}
-    query = (
-        select(option.c.option_id, option.c.name, option.c.description)
-        .where(option.c.task_id == task_id)
-        .where(option.c.merged_into_option_id.is_(None))
-        .where(option.c.status.is_(None))
-        .order_by(option.c.created_at, option.c.option_id)
-    )
-    if option_ids is not None:
-        query = query.where(option.c.option_id.in_(list(option_ids)))
-    rows = conn.execute(query).all()
+    with read() as conn:
+        baseline = stored_baseline(conn, task_id)
+        if baseline is None:
+            log.warning("longlist_status.no_baseline", task_id=str(task_id))
+            return {**counts, "no_baseline": 1}
+        rows, entries, powers = _status_inputs(
+            conn, task_id=task_id, walk_id=baseline.walk_id, option_ids=option_ids
+        )
     if not rows:
         return counts
     labels = {f"O{index:03d}": row.option_id for index, row in enumerate(rows, start=1)}
-    entries = load_ledger(conn, task_id=task_id, capability_run_id=baseline.walk_id)
     measure_ids = {entry.label: str(entry.row.baseline_measure_id) for entry in entries}
-    powers = conn.execute(
-        select(baseline_power.c.level, baseline_power.c.body, baseline_power.c.powers)
-        .where(baseline_power.c.task_id == task_id)
-        .where(baseline_power.c.capability_run_id == baseline.walk_id)
-        .order_by(baseline_power.c.position)
-    ).all()
     messages = build_longlist_status_messages(
         question=plan.question,
         where=plan.where.text,
@@ -170,6 +201,7 @@ def mark_status(
         log.warning("longlist_status.failed", task_id=str(task_id), options=len(rows))
         return {**counts, "failed": 1, "unmarked": len(rows)}
     seen: set[str] = set()
+    marks: list[tuple[uuid.UUID, dict[str, Any]]] = []
     for item in outcome.value.options:
         label = item.id.strip().upper()
         if label not in labels or label in seen:
@@ -184,20 +216,33 @@ def mark_status(
             "home_government": scrub_nul(item.home_government).strip(),
             "measures": ids_of_labels(measure_ids, item.matched_measures),
         }
-        conn.execute(
-            option.update()
-            .where(option.c.option_id == labels[label])
-            .where(option.c.status.is_(None))
-            .values(
-                status=item.status,
-                status_also_in=[
-                    scrub_nul(place).strip() for place in item.also_in_place_in if place.strip()
-                ],
-                would_be_new=scrub_nul(item.would_be_new).strip(),
-                status_basis=basis,
+        marks.append(
+            (
+                labels[label],
+                {
+                    "status": item.status,
+                    "status_also_in": [
+                        scrub_nul(place).strip() for place in item.also_in_place_in
+                        if place.strip()
+                    ],
+                    "would_be_new": scrub_nul(item.would_be_new).strip(),
+                    "status_basis": basis,
+                },
             )
         )
         counts["marked"] += 1
+    if marks:
+
+        def save_marks(conn: Connection) -> None:
+            for option_id, values in marks:
+                conn.execute(
+                    option.update()
+                    .where(option.c.option_id == option_id)
+                    .where(option.c.status.is_(None))
+                    .values(**values)
+                )
+
+        write(save_marks)
     counts["unmarked"] = len(rows) - counts["marked"]
     log.info(
         "longlist_status.marked",
@@ -207,7 +252,7 @@ def mark_status(
 
 
 def longlist_status_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -217,7 +262,7 @@ def longlist_status_scope(
     """Mark every option of the longlist that has no status (a non-spine step).
 
     Args:
-        conn: The component's connection.
+        io: The step's database access.
         task_id: The scoping task.
         run_id: This component run.
         context: The walk's intent record.
@@ -226,5 +271,6 @@ def longlist_status_scope(
     Returns:
         The counts of :func:`mark_status`.
     """
-    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    return mark_status(conn, task_id=task_id, plan=plan, backend=backend)
+    with io.read() as conn:
+        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+    return mark_status(io.read, io.write_item, task_id=task_id, plan=plan, backend=backend)

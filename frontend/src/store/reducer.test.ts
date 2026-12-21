@@ -100,6 +100,7 @@ function sampleFrames(): SseFrame[] {
     },
     {
       type: "plan.updated",
+      job_id: null,
       scoping: null,
       toc: null,
       plan: planDraft(),
@@ -134,7 +135,6 @@ function tick(overrides: Partial<TickFrame> = {}): TickFrame {
     unit: null,
     section: null,
     heartbeat: false,
-    dropped: 0,
     capability_run_id: null,
     occurred_at: "2026-07-21T10:02:00Z",
     ephemeral: true,
@@ -150,6 +150,8 @@ function delta(index: number, text: string, mode: "append" | "replace" = "append
     mode,
     occurred_at: "2026-07-28T10:01:05Z",
     ephemeral: true,
+    attempt: null,
+    start: null,
   };
 }
 
@@ -199,6 +201,7 @@ describe("reduceRunStreamFrame — equal-sequence distinct-type frames", () => {
       },
       {
         type: "plan.updated",
+        job_id: null,
       scoping: null,
       toc: null,
         plan: planDraft(),
@@ -1131,14 +1134,13 @@ describe("reduceRunStreamFrame — tick transience", () => {
     expect(withTick.liveness.screen).toEqual({
       activity: "Screening abstracts",
       heartbeat: false,
-      dropped: 0,
       occurredAt: "2026-07-21T10:02:00Z",
     });
     expect(withTick.lastSequence).toBe(base.lastSequence);
     expect({ ...withTick, liveness: {} }).toEqual({ ...base, liveness: {} });
   });
 
-  it("keeps a tick's counts, unit, section line, heartbeat and dropped counter (task 058, N5)", () => {
+  it("keeps a tick's counts, unit, section line and heartbeat", () => {
     const state = reduceRunStreamFrame(
       createInitialRunStreamState(),
       tick({
@@ -1149,7 +1151,6 @@ describe("reduceRunStreamFrame — tick transience", () => {
         unit: "sections",
         section: "Section 3 of 7 · Costs",
         heartbeat: true,
-        dropped: 2,
       }),
     );
     expect(state.liveness.synthesise).toEqual({
@@ -1159,7 +1160,6 @@ describe("reduceRunStreamFrame — tick transience", () => {
       unit: "sections",
       section: "Section 3 of 7 · Costs",
       heartbeat: true,
-      dropped: 2,
       occurredAt: "2026-07-21T10:02:00Z",
     });
   });
@@ -1184,7 +1184,6 @@ describe("reduceRunStreamFrame — tick transience", () => {
     expect(withTick.liveness._global).toEqual({
       activity: "Warming up",
       heartbeat: false,
-      dropped: 0,
       occurredAt: "2026-07-21T10:00:00Z",
     });
   });
@@ -1444,6 +1443,20 @@ describe("reduceRunStreamFrame — child walks", () => {
     expect(unnamed.stages.map((entry) => entry.stage)).toEqual(["inherit", "suggest", "option_searches"]);
   });
 
+  it("keeps a walk that waits to start again as the tracked run when a child's frame arrives", () => {
+    const WALK = "fe6cd29c-e072-4e52-b518-f80c6476ffe2";
+    const CHILD = "74e8be1a-0000-4000-8000-000000000001";
+    const at = "2026-11-06T09:10:00Z";
+    const state = fold(createInitialRunStreamState(), [
+      { type: "run.status", capability_run_id: WALK, status: "running", occurred_at: at, sequence: 1 },
+      { type: "run.status", capability_run_id: WALK, status: "queued", occurred_at: at, sequence: 2 },
+      { type: "run.status", capability_run_id: CHILD, status: "running", occurred_at: at, sequence: 3 },
+    ]);
+    expect(state.run?.id).toBe(WALK);
+    expect(state.run?.status).toBe("queued");
+    expect(state.childRunIds).toEqual([CHILD]);
+  });
+
   // Round 11: a child's tick names the child; it never lands on the walk's
   // own Searching row or the run status bar.
   it("drops a tick that names a different run than the tracked one", () => {
@@ -1458,7 +1471,6 @@ describe("reduceRunStreamFrame — child walks", () => {
       unit: null,
       section: null,
       heartbeat: false,
-      dropped: 0,
       capability_run_id: runId,
       occurred_at: "2026-09-22T10:00:02Z",
     });
@@ -1505,7 +1517,6 @@ describe("a tick with no run (round 15)", () => {
       unit: null,
       section: null,
       heartbeat: false,
-      dropped: 0,
       capability_run_id: null,
       occurred_at: "2026-11-09T10:00:00Z",
     } as unknown as SseFrame;
@@ -1548,5 +1559,142 @@ describe("reduceRunStreamFrame — the timer leaves out time paused at a check-i
     ].reduce(reduceRunStreamFrame, state);
     expect(state.run?.pausedMs).toBe(4 * 60 * 60 * 1000);
     expect(elapsedSeconds(state.run?.startedAt, state.run?.endedAt, oneMinuteOn, state.run?.pausedMs)).toBe(420);
+  });
+});
+
+describe("reduceRunStreamFrame — section text that says where it sits", () => {
+  const RUN = "aaaaaaaa-0000-0000-0000-000000000001";
+  function writing(): RunStreamState {
+    return fold(createInitialRunStreamState(), [
+      { type: "run.status", capability_run_id: RUN, status: "running", occurred_at: "2026-07-28T10:00:00Z", sequence: 1 },
+      {
+        type: "artefact.skeleton",
+        sections: [{ index: 3, title: "Conclusion", focus: "What the evidence means.", role: "body" }],
+        occurred_at: "2026-07-28T10:01:00Z",
+        sequence: 2,
+      },
+      { type: "artefact.section_started", index: 3, occurred_at: "2026-07-28T10:01:01Z", sequence: 3 },
+    ]);
+  }
+  const at = (text: string, attempt: number, start: number) =>
+    ({ ...delta(3, text), attempt, start }) as unknown as SseFrame;
+  const draftOf = (frames: SseFrame[]) => fold(writing(), frames).liveSections[3].draft;
+
+  it("does not add text twice: a snapshot then a delta already in it, or the same delta twice", () => {
+    expect(draftOf([at("The evidence ", 1, 0), at("The evidence supports", 1, 0), at("supports", 1, 13), at(" it.", 1, 21)])).toBe(
+      "The evidence supports it.",
+    );
+    expect(draftOf([at("The evidence ", 1, 0), at("supports", 1, 13), at("supports", 1, 13)])).toBe("The evidence supports");
+  });
+
+  it("replaces the draft on a higher attempt that starts at 0", () => {
+    expect(draftOf([at("Old text", 1, 0), at("", 2, 0), at("Fresh start.", 2, 0)])).toBe("Fresh start.");
+  });
+
+  it("drops a cut attempt's late text", () => {
+    expect(draftOf([at("Old text", 1, 0), at("Fresh ", 2, 0), at(" more old", 1, 8), at("start.", 2, 6)])).toBe("Fresh start.");
+  });
+
+  it("drops text that starts past the end of the draft, as a gap", () => {
+    expect(draftOf([at("The evidence ", 1, 0), at(", at low cost.", 1, 40)])).toBe("The evidence ");
+  });
+
+  it("folds by mode, as before, when the frame does not say where its text sits", () => {
+    expect(draftOf([delta(3, "The evidence "), delta(3, "supports")])).toBe("The evidence supports");
+  });
+});
+
+describe("reduceRunStreamFrame — a new run that starts queued", () => {
+  it("starts an empty timeline at its queued frame, and keeps it when it starts running", () => {
+    const first = "bbbbbbbb-0000-0000-0000-000000000001";
+    const second = "bbbbbbbb-0000-0000-0000-000000000002";
+    const after = fold(createInitialRunStreamState(), [
+      { type: "run.status", capability_run_id: first, status: "running", occurred_at: "2026-07-28T10:00:00Z", sequence: 1 },
+      { type: "stage.started", capability_run_id: first, stage: "acquire", label: "Searching", blurb: "", occurred_at: "2026-07-28T10:00:01Z", sequence: 2 },
+      { type: "run.status", capability_run_id: first, status: "interrupted", occurred_at: "2026-07-28T10:00:02Z", sequence: 3 },
+      { type: "run.status", capability_run_id: second, status: "queued", occurred_at: "2026-07-28T10:01:00Z", sequence: 4 },
+    ]);
+    expect(after.run).toMatchObject({ id: second, status: "queued" });
+    expect(after.stages).toEqual([]);
+    const running = fold(after, [
+      { type: "stage.started", capability_run_id: second, stage: "acquire", label: "Searching", blurb: "", occurred_at: "2026-07-28T10:01:02Z", sequence: 5 },
+      { type: "run.status", capability_run_id: second, status: "running", occurred_at: "2026-07-28T10:01:03Z", sequence: 6 },
+    ]);
+    expect(running.stages).toHaveLength(1);
+  });
+});
+
+describe("reduceRunStreamFrame — a run that lost its worker", () => {
+  const RUN = "cccccccc-0000-0000-0000-000000000001";
+
+  it("a resumed run is running again, with no end time", () => {
+    const after = fold(createInitialRunStreamState(), [
+      { type: "run.status", capability_run_id: RUN, status: "running", occurred_at: "2026-07-28T10:00:00Z", sequence: 1 },
+      { type: "run.status", capability_run_id: RUN, status: "interrupted", occurred_at: "2026-07-28T10:00:05Z", sequence: 2 },
+      { type: "run.resumed", capability_run_id: RUN, stage: "screen", label: "Screening", occurred_at: "2026-07-28T10:00:09Z", sequence: 3 },
+    ]);
+    expect(after.run).toMatchObject({ id: RUN, status: "running", startedAt: "2026-07-28T10:00:00Z" });
+    expect(after.run?.endedAt).toBeUndefined();
+    expect(after.runs[RUN]).toBe("running");
+    expect(after.run?.resumes).toEqual([{ stage: "screen", label: "Screening" }]);
+  });
+
+  it("keeps where a resumed run continued from when the run then pauses and ends", () => {
+    const after = fold(createInitialRunStreamState(), [
+      { type: "run.status", capability_run_id: RUN, status: "running", occurred_at: "2026-07-28T10:00:00Z", sequence: 1 },
+      { type: "run.resumed", capability_run_id: RUN, stage: "screen", label: "Screening", occurred_at: "2026-07-28T10:00:09Z", sequence: 2 },
+      { type: "run.status", capability_run_id: RUN, status: "paused", occurred_at: "2026-07-28T10:00:20Z", sequence: 3 },
+      { type: "run.status", capability_run_id: RUN, status: "succeeded", occurred_at: "2026-07-28T10:01:00Z", sequence: 4 },
+    ]);
+    expect(after.run?.resumes).toEqual([{ stage: "screen", label: "Screening" }]);
+  });
+
+  it("a restarted stage drops its live progress and shows once, fresh, when it starts again", () => {
+    const cut = fold(createInitialRunStreamState(), [
+      { type: "run.status", capability_run_id: RUN, status: "running", occurred_at: "2026-07-28T10:00:00Z", sequence: 1 },
+      { type: "stage.started", capability_run_id: RUN, stage: "synthesise", label: "Writing", blurb: "", occurred_at: "2026-07-28T10:00:01Z", sequence: 2 },
+      tick({ stage: "synthesise", done: 2, total: 5, capability_run_id: RUN }),
+      {
+        type: "artefact.skeleton",
+        sections: [{ index: 3, title: "Conclusion", focus: "What the evidence means.", role: "body" }],
+        occurred_at: "2026-07-28T10:00:02Z",
+        sequence: 3,
+      },
+      { type: "artefact.section_started", index: 3, occurred_at: "2026-07-28T10:00:03Z", sequence: 4 },
+      delta(3, "The evidence "),
+      { type: "stage.restarted", capability_run_id: RUN, stage: "synthesise", occurred_at: "2026-07-28T10:00:10Z", sequence: 5 },
+    ]);
+    expect(cut.stages).toEqual([]);
+    expect(cut.liveness.synthesise).toBeUndefined();
+    expect(cut.liveSections[3].draft).toBeUndefined();
+    expect(cut.liveSections[3].title).toBe("Conclusion");
+
+    const again = reduceRunStreamFrame(cut, {
+      type: "stage.started",
+      capability_run_id: RUN,
+      stage: "synthesise",
+      label: "Writing",
+      blurb: "",
+      occurred_at: "2026-07-28T10:00:11Z",
+      sequence: 6,
+    });
+    expect(again.stages).toEqual([
+      { stage: "synthesise", label: "Writing", status: "started", blurb: "", startedAt: "2026-07-28T10:00:11Z" },
+    ]);
+  });
+});
+
+describe("reduceRunStreamFrame — when a run began to wait", () => {
+  it("keeps the time a run went back to waiting, and drops it once the run starts", () => {
+    const frames = [
+      { type: "run.status", capability_run_id: "r1", status: "running", occurred_at: "2026-07-28T10:00:00Z", sequence: 1 },
+      { type: "run.status", capability_run_id: "r1", status: "queued", occurred_at: "2026-07-28T10:05:00Z", sequence: 2 },
+      { type: "run.status", capability_run_id: "r1", status: "queued", occurred_at: "2026-07-28T10:06:00Z", sequence: 3 },
+    ] as const;
+    let state = createInitialRunStreamState();
+    for (const frame of frames) state = reduceRunStreamFrame(state, frame);
+    expect(state.run).toMatchObject({ startedAt: "2026-07-28T10:00:00Z", queuedAt: "2026-07-28T10:05:00Z" });
+    state = reduceRunStreamFrame(state, { type: "run.status", capability_run_id: "r1", status: "running", occurred_at: "2026-07-28T10:07:00Z", sequence: 4 });
+    expect(state.run?.queuedAt).toBeUndefined();
   });
 });

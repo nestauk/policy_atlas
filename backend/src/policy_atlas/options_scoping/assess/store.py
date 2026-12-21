@@ -110,6 +110,25 @@ def set_state(
     )
 
 
+def set_assessment(
+    conn: Connection, *, task_id: uuid.UUID, option_assessment_id: uuid.UUID, **values: Any
+) -> None:
+    """Write columns of one assessment row on an open connection.
+
+    Args:
+        conn: Open connection; the write joins its transaction.
+        task_id: The task.
+        option_assessment_id: The row.
+        **values: The columns and their values.
+    """
+    conn.execute(
+        option_assessment.update()
+        .where(option_assessment.c.task_id == task_id)
+        .where(option_assessment.c.option_assessment_id == option_assessment_id)
+        .values(**values)
+    )
+
+
 def move_state(
     connect: ConnectFactory, *, task_id: uuid.UUID, option_assessment_id: uuid.UUID, state: str
 ) -> None:

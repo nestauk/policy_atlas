@@ -1,5 +1,6 @@
 import type { components } from "../api/gen/types";
-import { hasResult } from "./lifecycle";
+import { runInProgress } from "../ui/brand/taskStatus";
+import { hasResult } from "../ui/brand/taskStatus";
 
 /**
  * What exists and what is active (ADR 0039 decision 5).
@@ -15,7 +16,6 @@ import { hasResult } from "./lifecycle";
  */
 
 type LatestRun = components["schemas"]["LatestRun"];
-type RunStatus = LatestRun["status"];
 
 /** The `TaskOut` fields these helpers read. All optional so a list row or a
  *  test fixture assembled by hand still type-checks. */
@@ -25,8 +25,6 @@ export interface TaskActivity {
   active_run?: LatestRun | null;
   has_longlist?: boolean | null;
 }
-
-const ACTIVE_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>(["running", "paused"]);
 
 /** Whether this is a theory-of-change task. */
 export function isToc(task: TaskActivity | null | undefined): boolean {
@@ -49,7 +47,7 @@ export function activeRun(task: TaskActivity | null | undefined): LatestRun | nu
   if (task == null) return null;
   if (isScoping(task)) return task.active_run ?? null;
   const latest = task.latest_run ?? null;
-  return latest !== null && ACTIVE_STATUSES.has(latest.status) ? latest : null;
+  return latest !== null && runInProgress(latest.status) ? latest : null;
 }
 
 /** Whether any walk of the task is running or paused. */
@@ -80,7 +78,7 @@ export function statusRun(task: TaskActivity | null | undefined): LatestRun | nu
  * starting or finishing never opens or locks a tab; the results that exist
  * (`hasBaseline`, `hasLonglist`) open Result on top of it.
  */
-export function tabRunStatus(task: TaskActivity | null | undefined): RunStatus | undefined {
+export function tabRunStatus(task: TaskActivity | null | undefined): LatestRun["status"] | undefined {
   return task?.latest_run?.status;
 }
 

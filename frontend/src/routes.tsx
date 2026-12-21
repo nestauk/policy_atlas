@@ -1,8 +1,9 @@
 import { lazy, Suspense } from "react";
-import { createBrowserRouter } from "react-router";
+import { createBrowserRouter, Outlet } from "react-router";
 
 import { AppShell } from "./views/AppShell";
 import { ArtefactView } from "./views/ArtefactView";
+import { ProfileView } from "./views/feedback/ProfileView";
 import { FindingsView } from "./views/FindingsView";
 import { HistoryView } from "./views/HistoryView";
 import { ChatView } from "./views/labs/agent/ChatView";
@@ -17,14 +18,20 @@ import { SourcesIndex, SourcesLayout } from "./views/SourcesLayout";
 import { SourcesView } from "./views/SourcesView";
 import { TasksListView } from "./views/TasksListView";
 import { WorkspaceView } from "./views/WorkspaceView";
-import { PrivacyView } from "./views/legal/PrivacyView";
-import { TermsView } from "./views/legal/TermsView";
 import { UnsubscribeView } from "./views/unsubscribe/UnsubscribeView";
 import { PublicTaskShell } from "./views/PublicTaskShell";
+import { AppFooter } from "./views/AppFooter";
+import { SplashHeader } from "./views/splash/SplashHeader";
 import { SplashView } from "./views/splash/SplashView";
 import { NotFoundView } from "./ui/feedback/NotFoundView";
 import { RequireAuth } from "./routes/RequireAuth";
 import { StashAndSplashRedirect } from "./routes/StashAndSplashRedirect";
+
+// The legal and information pages load when opened.
+const PrivacyView = lazy(() => import("./views/legal/PrivacyView").then((module) => ({ default: module.PrivacyView })));
+const TermsView = lazy(() => import("./views/legal/TermsView").then((module) => ({ default: module.TermsView })));
+const FaqView = lazy(() => import("./views/info/FaqView").then((module) => ({ default: module.FaqView })));
+const WhatsNewView = lazy(() => import("./views/info/WhatsNewView").then((module) => ({ default: module.WhatsNewView })));
 
 const LandscapeView = lazy(() =>
   import("./views/LandscapeView").then((module) => ({ default: module.LandscapeView })),
@@ -56,6 +63,18 @@ const sourcesChildren = [
   { path: "findings", element: <FindingsView /> },
 ];
 
+/** The signed-out information pages, between the splash page's header and
+ *  the site footer. */
+function PublicPageLayout() {
+  return (
+    <div className="flex min-h-screen flex-col bg-ground">
+      <SplashHeader />
+      <Outlet />
+      <AppFooter />
+    </div>
+  );
+}
+
 /** Logged-out marketing + legal routes (no AppShell), plus the public task
  *  view: the same `/tasks/…` URLs render Result and Sources
  *  for a public Task; anything else under the task redirects to Result,
@@ -63,8 +82,15 @@ const sourcesChildren = [
  *  `PublicTaskShell`. */
 export const publicRouter = createBrowserRouter([
   { path: "/", element: <SplashView /> },
-  { path: "/privacy", element: <PrivacyView /> },
-  { path: "/terms", element: <TermsView /> },
+  {
+    element: <PublicPageLayout />,
+    children: [
+      { path: "/privacy", element: <Suspense fallback={null}><PrivacyView /></Suspense> },
+      { path: "/terms", element: <Suspense fallback={null}><TermsView /></Suspense> },
+      { path: "/whats-new", element: <Suspense fallback={null}><WhatsNewView /></Suspense> },
+      { path: "/faq", element: <Suspense fallback={null}><FaqView /></Suspense> },
+    ],
+  },
   { path: "/unsubscribe", element: <UnsubscribeView /> },
   {
     path: "/tasks/:taskId",
@@ -103,8 +129,12 @@ export const authenticatedRouter = createBrowserRouter([
           { path: "/chats/:chatId", element: <ChatView /> },
           { path: "/projects", element: <ProjectsView /> },
           { path: "/projects/:projectId", element: <ProjectDetailView /> },
-          { path: "/privacy", element: <PrivacyView /> },
-          { path: "/terms", element: <TermsView /> },
+          { path: "/privacy", element: <Suspense fallback={null}><PrivacyView /></Suspense> },
+          { path: "/terms", element: <Suspense fallback={null}><TermsView /></Suspense> },
+          // In-app feedback, element F: edit the onboarding answers.
+          { path: "/profile", element: <ProfileView /> },
+          { path: "/whats-new", element: <Suspense fallback={null}><WhatsNewView /></Suspense> },
+          { path: "/faq", element: <Suspense fallback={null}><FaqView /></Suspense> },
 
           {
             path: "/tasks/:taskId",

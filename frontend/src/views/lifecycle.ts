@@ -1,6 +1,7 @@
 import { LIFECYCLE_LABELS } from "../lib/vocabulary";
 import type { components } from "../api/gen/types";
 import { rememberedChoice } from "../lib/remembered";
+import { endedWithoutResult, hasResult, runInProgress } from "../ui/brand/taskStatus";
 
 /** The generated contract inlines the run-status union rather than naming it. */
 type RunStatus = components["schemas"]["LatestRun"]["status"];
@@ -69,24 +70,8 @@ const LABS_TABS: readonly LifecycleTab[] = LIFECYCLE_TABS.filter((tab) => tab !=
 
 function baseTabs(status: RunStatus | null | undefined): readonly LifecycleTab[] {
   if (status === null || status === undefined) return ["agent", "share"];
-  switch (status) {
-    case "running":
-    case "paused":
-    case "succeeded":
-    case "degraded":
-      return LIFECYCLE_TABS;
-    case "failed":
-    case "aborted":
-    case "interrupted":
-      return ["agent", "sources", "share", "history"];
-  }
-}
-
-/** Whether the task has a result to ask about: the run finished with a
- *  report (chats are offered only then; a run still writing is not
- *  a result yet, even though the Result tab already opens for it). */
-export function hasResult(status: RunStatus | null | undefined): boolean {
-  return status === "succeeded" || status === "degraded";
+  // A run that ended with no report has no Result tab; any other has every tab.
+  return endedWithoutResult(status) ? ["agent", "sources", "share", "history"] : LIFECYCLE_TABS;
 }
 
 /** Whether one lifecycle tab can be opened at this run state. */
@@ -138,7 +123,7 @@ export function sourcesLanding(
   stages: readonly { stage: string; status: string }[],
   evidenceSearch: boolean,
 ): "" | "/all" | "/landscape" {
-  if (!evidenceSearch || (status !== "running" && status !== "paused")) return "";
+  if (!evidenceSearch || !runInProgress(status)) return "";
   const done = (stage: string) => stages.some((entry) => entry.stage === stage && entry.status === "completed");
   if (done("characterise")) return "";
   // Classifying is one step of two stages (classify, then appraise): it has

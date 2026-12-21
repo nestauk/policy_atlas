@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from openai.types.chat import ChatCompletionContentPartParam, ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam, ResponseInputContentParam
 from pydantic import BaseModel, ConfigDict, Field
 
 TOC_IMPORT_PROMPT_VERSION = "toc_import_v1"
@@ -153,22 +153,22 @@ text in it and transcribe it as words.
 """
 
 
-def build_import_messages(pages: list[str]) -> list[ChatCompletionMessageParam]:
+def build_import_messages(pages: list[str]) -> list[EasyInputMessageParam]:
     """Assemble the import call's messages.
 
     Args:
         pages: Each page as a ``data:image/png;base64,...`` URL, in order.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
-    intro: ChatCompletionContentPartParam = {
-        "type": "text",
+    intro: ResponseInputContentParam = {
+        "type": "input_text",
         "text": "Transcribe this theory of change"
         + (f" ({len(pages)} pages, one diagram)." if len(pages) > 1 else "."),
     }
-    images: list[ChatCompletionContentPartParam] = [
-        {"type": "image_url", "image_url": {"url": page}} for page in pages
+    images: list[ResponseInputContentParam] = [
+        {"type": "input_image", "image_url": page, "detail": "auto"} for page in pages
     ]
     return [
         {"role": "system", "content": TOC_IMPORT_SYSTEM_PROMPT},

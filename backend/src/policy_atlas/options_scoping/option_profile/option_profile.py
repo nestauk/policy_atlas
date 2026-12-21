@@ -16,7 +16,7 @@ task's options that are not merged, included or not, in the order
   with the place-stripped plan and the baseline. An invalid or failed typing
   leaves the option's columns as they are and carries its runner-up and its
   lever reason forward from the latest earlier result.
-- **The ten profile calls**, each over the WHOLE list, in a
+- **The eleven profile calls**, each over the WHOLE list, in a
   thread pool of :data:`OPTION_PROFILE_MAX_CONCURRENT`: one per line of
   "What it would take" (:data:`~policy_atlas.runtime.scoping_plan.PROFILE_LINE_KEYS`),
   the ambition and the delivery setting. Each reads the same option list:
@@ -57,7 +57,7 @@ into the row's ``coverage``.
 after the first pool has returned and before any write: per option on the
 stored coverage that has evaluating documents, one call on the mini model
 (:meth:`~policy_atlas.options_scoping.scoping_backend.LonglistBackend.place_sentences`),
-the calls in a pool of :data:`OPTION_PROFILE_MAX_CONCURRENT`, each tried once
+the calls in a pool of :data:`PLACE_SENTENCES_MAX_CONCURRENT`, each tried once
 more. The input, the template and the trace check are code
 (:mod:`.place_sentences`). A failed call, a sentence over the ceiling or one
 that fails the trace check falls back to the template; nothing in the wave
@@ -75,6 +75,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -97,7 +98,7 @@ from policy_atlas.core.schema import (
     task_source_snapshot,
 )
 from policy_atlas.core.usage import UsageAccumulator, UsageResult
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.longlist.coverage import (
     FOLD_FIELDS,
@@ -165,14 +166,17 @@ from policy_atlas.options_scoping.scoping_backend import (
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.options_scoping.text import clean_text, fold_text
 from policy_atlas.runtime.scoping_plan import PROFILE_LINE_KEYS
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
 #: Typing batches in flight at once.
 TYPING_MAX_CONCURRENT = 4
-#: The ten profile calls and the two folding calls in flight at once: all
+#: The eleven profile calls and the two folding calls in flight at once: all
 #: of them.
-OPTION_PROFILE_MAX_CONCURRENT = 12
+OPTION_PROFILE_MAX_CONCURRENT = 13
+#: Place-sentence calls (one per option) in flight at once.
+PLACE_SENTENCES_MAX_CONCURRENT = 24
 #: Member records each option carries into the profile calls.
 OPTION_PROFILE_RECORDS_MAX = 5
 #: Design features each of those records carries.
@@ -959,7 +963,7 @@ def _folding_calls(
 
 
 def option_profile_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -968,14 +972,14 @@ def option_profile_scope(
 ) -> dict[str, Any]:
     """Write what is said about each option of the walk's list.
 
-    The typing batches and the ten profile calls run at one time; every
-    model call ends before the first write. The writes — the lever columns
-    of every option typed validly, the ambition of every option, the
-    ``option_profile`` column and the typing keys of the walk's latest
-    ``longlist_result`` — share the component transaction.
+    The typing batches and the ten profile calls run at one time, holding no
+    database connection; every model call ends before the first write. The
+    writes — the lever columns of every option typed validly, the ambition of
+    every option, the ``option_profile`` column and the typing keys of the
+    walk's latest ``longlist_result`` — commit with the step's end.
 
     Args:
-        conn: Open connection inside the component transaction.
+        io: The step's database access.
         task_id: The scoping task.
         run_id: This ``option_profile`` run.
         context: The walk's intent record.
@@ -991,24 +995,27 @@ def option_profile_scope(
         OptionProfileFailure: If the walk has no ``longlist_result``, or a
             profile call or a folding call failed twice (nothing is written).
     """
-    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    result_row = latest_longlist(conn, task_id=task_id, scope_id=context.scope_id)
-    if result_row is None:
-        raise OptionProfileFailure("option_profile: no longlist exists for this walk")
+    with io.read() as conn:
+        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        result_row = latest_longlist(conn, task_id=task_id, scope_id=context.scope_id)
+        if result_row is None:
+            raise OptionProfileFailure("option_profile: no longlist exists for this walk")
+        baseline = baseline_short_form(conn, task_id)
+        options = _profiled_options(conn, task_id=task_id)
+        records = _evidence_records(
+            conn, task_id=task_id, option_ids=[o.option_id for o in options]
+        )
+        # The folding calls read the distinct words of every member.
+        membership = read_membership(
+            conn,
+            task_id=task_id,
+            scope_id=context.scope_id,
+            option_ids=[o.option_id for o in options],
+        )
     plan_data = longlist_plan_data(plan)
-    baseline = baseline_short_form(conn, task_id)
-    options = _profiled_options(conn, task_id=task_id)
-    records = _evidence_records(conn, task_id=task_id, option_ids=[o.option_id for o in options])
     payload, short_ids = _profile_payload(options, records)
     impact_payload = _potential_impact_payload(payload, short_ids, result_row.coverage)
     impact_plan = {**plan_data, "where": plan.where.text}
-    # The folding calls read the distinct words of every member.
-    membership = read_membership(
-        conn,
-        task_id=task_id,
-        scope_id=context.scope_id,
-        option_ids=[o.option_id for o in options],
-    )
     words = _folding_words(membership)
     plan_outcomes = [outcome.text for outcome in plan.outcomes]
     target_unit = plan.target_unit.text
@@ -1031,7 +1038,7 @@ def option_profile_scope(
         else []
     )
 
-    # The ten profile calls, the two folding calls and the typing batches,
+    # The eleven profile calls, the two folding calls and the typing batches,
     # at one time.
     usage = UsageAccumulator()
     with ThreadPoolExecutor(max_workers=OPTION_PROFILE_MAX_CONCURRENT) as pool:
@@ -1086,7 +1093,7 @@ def option_profile_scope(
     where_country = resolved_where[1] if resolved_where is not None else None
     stored_coverage = result_row.coverage if isinstance(result_row.coverage, Mapping) else {}
     place_sentences, place_stats = _place_sentence_wave(
-        conn,
+        io.read,
         backend,
         task_id=task_id,
         options=[o for o in options if isinstance(stored_coverage.get(str(o.option_id)), Mapping)],
@@ -1103,9 +1110,10 @@ def option_profile_scope(
         for option_id, t in typings.items()
         if t.runner_up is not None
     }
-    earlier_runner_ups, earlier_reasons = _earlier_typing_entries(
-        conn, task_id=task_id, option_ids=kept_typings
-    )
+    with io.read() as conn:
+        earlier_runner_ups, earlier_reasons = _earlier_typing_entries(
+            conn, task_id=task_id, option_ids=kept_typings
+        )
     runner_ups.update(earlier_runner_ups)
     lever_reasons: dict[str, str] = {
         str(option_id): t.lever_reason
@@ -1114,9 +1122,10 @@ def option_profile_scope(
     }
     lever_reasons.update(earlier_reasons)
 
-    # Writes, all after every model call.
+    # Writes, all after every model call, with the step's end.
     now = datetime.now(UTC)
     ambitions: Mapping[str, _Line] = answers.get(_AMBITION_CALL) or {}
+    option_values: list[tuple[uuid.UUID, dict[str, Any]]] = []
     for short_id, o in zip(short_ids, options, strict=True):
         values: dict[str, Any] = {
             "ambition": ambitions[short_id].mark,
@@ -1131,11 +1140,7 @@ def option_profile_scope(
                 lever_none_fits_reason=typing.none_fits_reason,
                 taxonomy_version=TAXONOMY_VERSION,
             )
-        conn.execute(
-            option.update()
-            .where(option.c.option_id == o.option_id, option.c.task_id == task_id)
-            .values(**values)
-        )
+        option_values.append((o.option_id, values))
     profile = _profile_column(options, short_ids, answers)
     coverage = _folded_coverage(
         result_row.coverage,
@@ -1197,19 +1202,28 @@ def option_profile_scope(
             },
         },
     )
-    conn.execute(
-        longlist_result.update()
-        .where(
-            longlist_result.c.longlist_result_id == result_row.longlist_result_id,
-            longlist_result.c.task_id == task_id,
+    def save(conn: Connection) -> None:
+        for option_id, values in option_values:
+            conn.execute(
+                option.update()
+                .where(option.c.option_id == option_id, option.c.task_id == task_id)
+                .values(**values)
+            )
+        conn.execute(
+            longlist_result.update()
+            .where(
+                longlist_result.c.longlist_result_id == result_row.longlist_result_id,
+                longlist_result.c.task_id == task_id,
+            )
+            .values(
+                counts=counts,
+                provenance=provenance,
+                option_profile={**profile, "folds": folds},
+                coverage=coverage,
+            )
         )
-        .values(
-            counts=counts,
-            provenance=provenance,
-            option_profile={**profile, "folds": folds},
-            coverage=coverage,
-        )
-    )
+
+    io.at_end(save)
     kept_ids = set(kept_typings)
     summary = {
         "options": len(options),
@@ -1325,7 +1339,7 @@ def _checked_places_within_ceiling(
 
 
 def _place_sentence_wave(
-    conn: Connection,
+    read: Callable[[], AbstractContextManager[Connection]],
     backend: LonglistBackend,
     *,
     task_id: uuid.UUID,
@@ -1342,7 +1356,7 @@ def _place_sentence_wave(
     Per option, its evaluating documents grouped by place
     (:func:`~.place_sentences.group_places`, the Where country first); one call
     per option with at least one, in a pool of
-    :data:`OPTION_PROFILE_MAX_CONCURRENT`, each tried once more. Per place:
+    :data:`PLACE_SENTENCES_MAX_CONCURRENT`, each tried once more. Per place:
     the answer's sentence, stripped, when it is within
     :data:`~.place_sentences_prompt.PLACE_SENTENCE_MAX_CHARS` and passes the
     trace check; else the template. A place the answer leaves out (or answers
@@ -1357,9 +1371,10 @@ def _place_sentence_wave(
     started = time.monotonic()
     vocabulary = vocabulary_from_folds(folds)
     members = [m for o in options for m in membership.members.get(o.option_id, [])]
-    years, titles = _document_meta(
-        conn, task_id=task_id, tss_ids={m.tss_id for m in members if m.tss_id is not None}
-    )
+    with read() as conn:
+        years, titles = _document_meta(
+            conn, task_id=task_id, tss_ids={m.tss_id for m in members if m.tss_id is not None}
+        )
     groups: dict[str, list[PlaceGroup]] = {}
     for o in options:
         option_members = membership.members.get(o.option_id, [])
@@ -1415,7 +1430,7 @@ def _place_sentence_wave(
     if places_total:
         publish_places(None)
 
-    with ThreadPoolExecutor(max_workers=OPTION_PROFILE_MAX_CONCURRENT) as pool:
+    with ThreadPoolExecutor(max_workers=PLACE_SENTENCES_MAX_CONCURRENT) as pool:
         futures = {}
         for o in called:
             future = tracing.submit_with_context(

@@ -7,10 +7,11 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.engine import Connection
 
+from policy_atlas.api.analytics import capture_event
 from policy_atlas.api.app import ApiConflict, ApiUnprocessable
 from policy_atlas.api.auth import AuthenticatedUser
 from policy_atlas.api.contract import (
@@ -42,10 +43,11 @@ from policy_atlas.api.routers.common import (
     links_for_tasks,
     memberships_for_tasks,
     task_out,
+    task_outs,
     tasks_created_since,
 )
 from policy_atlas.api.settings import Settings
-from policy_atlas.core import events
+from policy_atlas.core import events, run_status
 from policy_atlas.core.schema import (
     app_user,
     capability_run,
@@ -157,22 +159,18 @@ def list_tasks(
         total_items=int(total),
     )
     page_task_ids = [row["task_id"] for row in rows]
-    memberships = memberships_for_tasks(conn, page_task_ids)
-    links = links_for_tasks(conn, page_task_ids, user_id=user.user_id)
     return Page(
-        data=[
-            task_out(
-                conn,
-                row,
-                user_id=user.user_id,
-                owner_display=owner_display_for(
-                    row["owner_user_id"], row["owner_display_name"]
-                ),
-                project_ids=memberships[row["task_id"]],
-                links=links[row["task_id"]],
-            )
-            for row in rows
-        ],
+        data=task_outs(
+            conn,
+            rows,
+            user_id=user.user_id,
+            owner_displays={
+                row["task_id"]: owner_display_for(row["owner_user_id"], row["owner_display_name"])
+                for row in rows
+            },
+            project_ids=memberships_for_tasks(conn, page_task_ids),
+            links=links_for_tasks(conn, page_task_ids, user_id=user.user_id),
+        ),
         pagination=PageMeta(page=page, page_size=page_size, total_items=int(total)),
     )
 
@@ -380,7 +378,7 @@ def _write_task_links(
             )
             .limit(1)
         ).mappings().one_or_none()
-        if latest is None or latest["status"] not in ("succeeded", "degraded"):
+        if latest is None or latest["status"] not in run_status.WITH_RESULT:
             raise ApiConflict(
                 "link_source_unfinished",
                 "a task can only start from a task whose latest run has "
@@ -401,6 +399,7 @@ def _write_task_links(
 @router.post("", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
 def create_task(
     payload: TaskCreate,
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
     settings: Annotated[Settings, Depends(get_settings)],
@@ -485,6 +484,15 @@ def create_task(
         capability=payload.capability,
     )
     row = conn.execute(select(task).where(task.c.task_id == task_id)).mappings().one()
+    capture_event(
+        request,
+        "task_created",
+        properties={
+            "capability": payload.capability,
+            "has_source_tasks": bool(payload.from_task_ids),
+            "project_count": len(assigned_ids),
+        },
+    )
     return task_out(conn, row, user_id=user.user_id, project_ids=assigned_ids)
 
 
@@ -509,6 +517,7 @@ def get_task(
 def update_task(
     task_id: uuid.UUID,
     payload: TaskUpdate,
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TaskOut:
@@ -619,12 +628,27 @@ def update_task(
             user_id=user.user_id,
         )
     row = conn.execute(select(task).where(task.c.task_id == task_id)).mappings().one()
+    # Product analytics for the Share page's two controls. Captured last, so a
+    # refusal above sends nothing, and only for a real change of value.
+    if "visibility" in changes and row["visibility"] != access.row["visibility"]:
+        capture_event(
+            request,
+            "task_shared" if row["visibility"] == "org" else "task_unshared",
+            properties={"audience": "organisation"},
+        )
+    if row["is_public"] != access.row["is_public"]:
+        capture_event(
+            request,
+            "task_shared" if row["is_public"] else "task_unshared",
+            properties={"audience": "public"},
+        )
     return task_out(conn, row, user_id=user.user_id, project_ids=assigned_ids)
 
 
 @router.post("/{task_id}/archive", response_model=TaskOut)
 def archive_task_route(
     task_id: uuid.UUID,
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TaskOut:
@@ -643,17 +667,12 @@ def archive_task_route(
         .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())
         .limit(1)
     ).scalar_one_or_none()
-    if latest in {"running", "paused"}:
+    if latest in run_status.ACTIVE:
         raise ApiConflict("run_active", "the latest run is still active")
-    # A run admitted but not yet inserted is invisible to the row check above —
-    # consult the in-process dispatch reservation or archive can win that window
-    # and the run executes against a hidden task.
-    from policy_atlas.api.routers.runs import dispatch_reserved
-
-    if dispatch_reserved(task_id):
-        raise ApiConflict("run_active", "the latest run is still active")
-    archive_task(conn, task_id, user.user_id)
+    archived = archive_task(conn, task_id, user.user_id)
     refreshed = conn.execute(
         select(task).where(task.c.task_id == task_id)
     ).mappings().one()
+    if archived:
+        capture_event(request, "task_archived", properties={"capability": refreshed["capability"]})
     return task_out(conn, refreshed, user_id=user.user_id)

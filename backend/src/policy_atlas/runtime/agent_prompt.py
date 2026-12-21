@@ -27,7 +27,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.core.prompt_fields import sanitize_prompt_field
@@ -776,7 +776,7 @@ def _bounded_json(value: Any, max_chars: int) -> str:
 def build_router_messages(
     utterance: str,
     pause_context: dict[str, Any],
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the router moment's two-message prompt.
 
     Args:
@@ -785,7 +785,7 @@ def build_router_messages(
             options, not-yet-run components, re-run surface.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     utterance_json = json.dumps(
         {"utterance": sanitize_prompt_field(utterance, max_chars=ROUTER_UTTERANCE_MAX)},
@@ -810,7 +810,7 @@ def build_watch_messages(
     header: dict[str, Any],
     payload: dict[str, Any],
     digest: dict[str, Any],
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble a watch-moment prompt in one of its three framings.
 
     Args:
@@ -824,7 +824,7 @@ def build_watch_messages(
         digest: Run-so-far digest incl. prior steering decisions.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     system = {
         "triage": WATCH_TRIAGE_SYSTEM_PROMPT,

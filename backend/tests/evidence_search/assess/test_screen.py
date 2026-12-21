@@ -57,6 +57,7 @@ from policy_atlas.evidence_search.corpus.characterise import (
 )
 from policy_atlas.runtime.harness import run_harness
 from policy_atlas.runtime.run_spec import Plan, compile
+from policy_atlas.runtime.step_io import StepIO
 from tests import progress_recorder
 from tests.helpers import (
     now,
@@ -81,8 +82,12 @@ def test_screen_table_count(conn: Connection) -> None:
     # The ops and cohort tables, the three announcement tables, the five
     # options-scoping read and baseline tables, then the option assessment
     # and the scoping report, then the feature settings and defaults,
-    # then the two invite-link tables.
-    assert len(metadata.tables) == 71
+    # then the two invite-link tables, then the worker, live-tick, model-job,
+    # token-day and deploy-state tables.
+    # Labs adds `labs_object`.
+    # In-app feedback adds `feedback_event`, `follow_up_shown`,
+    # `missing_paper_resolution` and `user_profile`.
+    assert len(metadata.tables) == 81
 
 
 def test_tss_has_composite_unique(conn: Connection) -> None:
@@ -357,7 +362,9 @@ def test_screen_sources_relevant_with_abstract(conn: Connection) -> None:
     seed_source(conn, pid, meta={"abstract": "Some policy text."})
     ctx = ScreenContext(scope_id=scope_id, intent="Test", context={})
 
-    screen_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     row = conn.execute(
         select(source_screening_result).where(source_screening_result.c.task_id == pid)
@@ -373,7 +380,9 @@ def test_screen_sources_fail_open(conn: Connection) -> None:
     seed_source(conn, pid, meta={})
     ctx = ScreenContext(scope_id=scope_id, intent="Test", context={})
 
-    screen_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     row = conn.execute(
         select(source_screening_result).where(source_screening_result.c.task_id == pid)
@@ -388,7 +397,9 @@ def test_screen_sources_not_relevant(conn: Connection) -> None:
     seed_source(conn, pid, meta={"_stub_not_relevant": True, "abstract": "X"})
     ctx = ScreenContext(scope_id=scope_id, intent="Test", context={})
 
-    screen_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     row = conn.execute(
         select(source_screening_result).where(source_screening_result.c.task_id == pid)
@@ -402,7 +413,9 @@ def test_screen_sources_failed(conn: Connection) -> None:
     seed_source(conn, pid, meta={"_stub_failed": True})
     ctx = ScreenContext(scope_id=scope_id, intent="Test", context={})
 
-    screen_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     row = conn.execute(
         select(source_screening_result).where(source_screening_result.c.task_id == pid)
@@ -420,7 +433,9 @@ def test_screen_sources_mixed_counts(conn: Connection) -> None:
     seed_source(conn, pid, meta={"_stub_failed": True})  # failed
     ctx = ScreenContext(scope_id=scope_id, intent="Test", context={})
 
-    counts = screen_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    counts = screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     assert counts["screened"] == 3
     assert counts["relevant"] == 1
@@ -437,7 +452,9 @@ def test_screen_sources_unsure_relevant_at_half_confidence(conn: Connection) -> 
     seed_source(conn, pid, meta={"_stub_unsure": True, "abstract": "Ambiguous evidence."})
     ctx = ScreenContext(scope_id=scope_id, intent="Test", context={})
 
-    counts = screen_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    counts = screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     row = conn.execute(
         select(source_screening_result).where(source_screening_result.c.task_id == pid)
@@ -463,11 +480,19 @@ def test_screen_sources_retry_after_failure_preserves_failed_rows_and_adds_new(
     snap_id, tss_id = seed_source(conn, pid, meta={"_stub_failed": True})
     ctx = ScreenContext(scope_id=scope_id, intent="Test", context={})
 
-    first = screen_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    first = screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
     assert first["screened"] == 1
     assert first["failed"] == 1
 
-    second = screen_sources(conn, task_id=pid, run_id=seed_run(conn, pid), context=ctx)
+    step_run_id = seed_run(conn, pid)
+    second = screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=step_run_id),
+        task_id=pid,
+        run_id=step_run_id,
+        context=ctx,
+    )
     assert second["screened"] == 1
     assert second["failed"] == 1
 
@@ -477,7 +502,13 @@ def test_screen_sources_retry_after_failure_preserves_failed_rows_and_adds_new(
         .values(metadata={"abstract": "Now screenable evidence text."})
     )
 
-    third = screen_sources(conn, task_id=pid, run_id=seed_run(conn, pid), context=ctx)
+    step_run_id = seed_run(conn, pid)
+    third = screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=step_run_id),
+        task_id=pid,
+        run_id=step_run_id,
+        context=ctx,
+    )
     assert third["screened"] == 1
     assert third["relevant"] == 1
     assert third["failed"] == 0
@@ -501,10 +532,14 @@ def test_screen_sources_idempotent_rerun(conn: Connection) -> None:
     seed_source(conn, pid, meta={"abstract": "Some text."})
     ctx = ScreenContext(scope_id=scope_id, intent="Test", context={})
 
-    first = screen_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    first = screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
     assert first["screened"] == 1
 
-    second = screen_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    second = screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
     assert second["screened"] == 0
 
     rows = conn.execute(
@@ -542,7 +577,7 @@ def test_screen_sources_doc_exception_isolated(conn: Connection) -> None:
     ctx = ScreenContext(scope_id=scope_id, intent="Test", context={})
 
     counts = screen_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=pid, run_id=rid),
         task_id=pid,
         run_id=rid,
         context=ctx,
@@ -581,7 +616,9 @@ def test_source_screened_event_payload(conn: Connection) -> None:
     snap_id, tss_id = seed_source(conn, pid, meta={"abstract": "Policy doc."})
     ctx = ScreenContext(scope_id=scope_id, intent="Test", context={})
 
-    screen_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     log_entries = events.read(conn, pid)
     screened_events = [e for e in log_entries if e["event_type"] == "source.screened"]
@@ -611,7 +648,9 @@ def test_unique_constraint_scope_source(conn: Connection) -> None:
     _, tss_id = seed_source(conn, pid, meta={"abstract": "X"})
     ctx = ScreenContext(scope_id=scope_id, intent="Test", context={})
 
-    screen_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     with pytest.raises(IntegrityError):
         _ssr_insert(conn, pid, rid, scope_id, tss_id)
@@ -696,7 +735,13 @@ def test_screen_sources_excludes_retracted_doc_without_backend_call(conn: Connec
     ctx = ScreenContext(scope_id=scope_id, intent="Test", context={})
     backend = _CallCountingBackend()
 
-    counts = screen_sources(conn, task_id=pid, run_id=rid, context=ctx, screening_backend=backend)
+    counts = screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid),
+        task_id=pid,
+        run_id=rid,
+        context=ctx,
+        screening_backend=backend,
+    )
 
     assert str(retracted_tss) not in backend.envelope_tss_ids
     assert str(clean_tss) in backend.envelope_tss_ids
@@ -731,7 +776,9 @@ def test_screen_sources_excluded_retracted_event_payload(conn: Connection) -> No
     _seed_retracted_source(conn, pid)
     ctx = ScreenContext(scope_id=scope_id, intent="Test", context={})
 
-    screen_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
 
     screened_events = [
         e["payload"] for e in events.read(conn, pid) if e["event_type"] == "source.screened"
@@ -750,10 +797,18 @@ def test_excluded_retracted_effective_row_has_no_stage2_row(conn: Connection) ->
     retracted_tss = _seed_retracted_source(conn, pid)
     seed_ingested_full_text(conn, tss_id=retracted_tss, chunks=["Full text, if it mattered."])
     ctx1 = ScreenContext(scope_id=scope_id, intent="Test", context={})
-    screen_sources(conn, task_id=pid, run_id=rid, context=ctx1)
+    screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx1
+    )
 
     ctx2 = ScreenContext(scope_id=scope_id, intent="Test", context={"screening": {"stage": 2}})
-    stage2_counts = screen_sources(conn, task_id=pid, run_id=seed_run(conn, pid), context=ctx2)
+    step_run_id = seed_run(conn, pid)
+    stage2_counts = screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=step_run_id),
+        task_id=pid,
+        run_id=step_run_id,
+        context=ctx2,
+    )
     assert stage2_counts["stage2_screened"] == 0
 
     rows = conn.execute(
@@ -775,10 +830,18 @@ def test_screen_sources_excluded_retracted_idempotent_rerun(conn: Connection) ->
     retracted_tss = _seed_retracted_source(conn, pid)
     ctx = ScreenContext(scope_id=scope_id, intent="Test", context={})
 
-    first = screen_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    first = screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
     assert first["excluded_retracted"] == 1
 
-    second = screen_sources(conn, task_id=pid, run_id=seed_run(conn, pid), context=ctx)
+    step_run_id = seed_run(conn, pid)
+    second = screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=step_run_id),
+        task_id=pid,
+        run_id=step_run_id,
+        context=ctx,
+    )
     assert second["screened"] == 0
     assert second["excluded_retracted"] == 0
 
@@ -1107,7 +1170,13 @@ def test_screen_criteria_compose_into_stage1_intent(conn: Connection) -> None:
     )
     backend = _RecordingScreeningBackend()
 
-    screen_sources(conn, task_id=pid, run_id=rid, context=ctx, screening_backend=backend)
+    screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid),
+        task_id=pid,
+        run_id=rid,
+        context=ctx,
+        screening_backend=backend,
+    )
 
     assert backend.envelope_intents  # one call per screening rep
     for intent in backend.envelope_intents:
@@ -1123,7 +1192,13 @@ def test_screen_no_criteria_stage1_intent_unchanged(conn: Connection) -> None:
     ctx = ScreenContext(scope_id=scope_id, intent="Housing policy scope intent.", context={})
     backend = _RecordingScreeningBackend()
 
-    screen_sources(conn, task_id=pid, run_id=rid, context=ctx, screening_backend=backend)
+    screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid),
+        task_id=pid,
+        run_id=rid,
+        context=ctx,
+        screening_backend=backend,
+    )
 
     assert backend.envelope_intents
     assert set(backend.envelope_intents) == {"Housing policy scope intent."}
@@ -1142,7 +1217,13 @@ def test_screen_criteria_compose_into_stage2_intent(conn: Connection) -> None:
     )
     backend = _RecordingScreeningBackend()
 
-    screen_sources(conn, task_id=pid, run_id=rid, context=ctx, screening_backend=backend)
+    screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid),
+        task_id=pid,
+        run_id=rid,
+        context=ctx,
+        screening_backend=backend,
+    )
 
     assert len(backend.fulltext_intents) == 1
     intent = backend.fulltext_intents[0]
@@ -1164,7 +1245,13 @@ def test_screen_no_criteria_stage2_intent_unchanged(conn: Connection) -> None:
     )
     backend = _RecordingScreeningBackend()
 
-    screen_sources(conn, task_id=pid, run_id=rid, context=ctx, screening_backend=backend)
+    screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid),
+        task_id=pid,
+        run_id=rid,
+        context=ctx,
+        screening_backend=backend,
+    )
 
     assert backend.fulltext_intents == ["Housing policy scope intent."]
 
@@ -1221,7 +1308,13 @@ def test_screen_sources_criteria_over_cap_refused_before_screening(
     backend = _RecordingScreeningBackend()
 
     with pytest.raises(ScreenDirectiveError, match="too long to apply faithfully"):
-        screen_sources(conn, task_id=pid, run_id=rid, context=ctx, screening_backend=backend)
+        screen_sources(
+            StepIO.over_connection(conn, task_id=pid, run_id=rid),
+            task_id=pid,
+            run_id=rid,
+            context=ctx,
+            screening_backend=backend,
+        )
 
     assert backend.envelope_intents == []
 
@@ -1355,7 +1448,7 @@ def test_rescreen_writes_next_generation_bypasses_skip_and_leaves_old_rows_ident
     _, tss_id = seed_source(conn, pid, meta={"abstract": "Policy text."})
 
     first = screen_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=pid, run_id=rid),
         task_id=pid,
         run_id=rid,
         context=ScreenContext(scope_id=scope_id, intent="Test", context={}),
@@ -1368,7 +1461,7 @@ def test_rescreen_writes_next_generation_bypasses_skip_and_leaves_old_rows_ident
 
     rescreen_run = seed_run(conn, pid)
     summary = screen_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=pid, run_id=rescreen_run),
         task_id=pid,
         run_id=rescreen_run,
         context=ScreenContext(
@@ -1402,12 +1495,20 @@ def test_absent_rescreen_matches_as_built_skip_and_generation_zero(conn: Connect
     _, tss_id = seed_source(conn, pid, meta={"abstract": "x"})
     ctx = ScreenContext(scope_id=scope_id, intent="Test", context={})
 
-    first = screen_sources(conn, task_id=pid, run_id=rid, context=ctx)
+    first = screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid, context=ctx
+    )
     assert first["screen_generation"] == 0
     assert first["rescreen"] is False
     assert [r["screen_generation"] for r in _rows_for(conn, tss_id)] == [0]
 
-    second = screen_sources(conn, task_id=pid, run_id=seed_run(conn, pid), context=ctx)
+    step_run_id = seed_run(conn, pid)
+    second = screen_sources(
+        StepIO.over_connection(conn, task_id=pid, run_id=step_run_id),
+        task_id=pid,
+        run_id=step_run_id,
+        context=ctx,
+    )
     assert second["screened"] == 0
     assert len(_rows_for(conn, tss_id)) == 1
 
@@ -1434,7 +1535,7 @@ def test_stage2_inherits_stage1_generation_and_demote_only_within_generation(
     seed_ingested_full_text(conn, tss_id=demote, chunks=["demote full text evidence."])
 
     summary = screen_sources(
-        conn,
+        StepIO.over_connection(conn, task_id=pid, run_id=rid),
         task_id=pid,
         run_id=rid,
         context=ScreenContext(
@@ -1484,10 +1585,11 @@ def test_stage2_rescreen_same_generation_collision_is_loud_and_reason_coded(
     seed_ingested_full_text(conn, tss_id=tss_id, chunks=["full text evidence."])
 
     with pytest.raises(ScreenSupersessionError) as excinfo:
+        step_run_id = seed_run(conn, pid)
         screen_sources(
-            conn,
+            StepIO.over_connection(conn, task_id=pid, run_id=step_run_id),
             task_id=pid,
-            run_id=seed_run(conn, pid),
+            run_id=step_run_id,
             context=ScreenContext(
                 scope_id=scope_id,
                 intent="Test",

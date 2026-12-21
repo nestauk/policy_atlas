@@ -57,6 +57,32 @@ describe("finish alerts", () => {
     expect(shown).toHaveLength(1);
   });
 
+  it("stays quiet for a run the person stopped, once the list read says so", () => {
+    const stopped = (ended_at: string | null, end_reason: string | null) => ({
+      ...task("aborted"),
+      latest_run: { capability_run_id: "r1", status: "aborted", started_at: "", ended_at, end_reason },
+    });
+    setTasks(task("running"));
+    const { rerender } = renderHook(() => useFinishAlerts(), { wrapper });
+    // The user stream's status lands first; the read after it names the reason.
+    setTasks(stopped(null, null));
+    rerender();
+    setTasks(stopped("2026-12-01T10:05:00Z", "cancelled"));
+    rerender();
+    expect(shown).toHaveLength(0);
+  });
+
+  it("still alerts for a run that stopped for another reason", () => {
+    setTasks(task("running"));
+    const { rerender } = renderHook(() => useFinishAlerts(), { wrapper });
+    setTasks({
+      ...task("aborted"),
+      latest_run: { capability_run_id: "r1", status: "aborted", started_at: "", ended_at: "2026-12-01T10:05:00Z", end_reason: null },
+    } as ReturnType<typeof task>);
+    rerender();
+    expect(shown[0]?.body).toBe("The run stopped before finishing.");
+  });
+
   it("watches the user's own tasks only", () => {
     setTasks();
     renderHook(() => useFinishAlerts(), { wrapper });

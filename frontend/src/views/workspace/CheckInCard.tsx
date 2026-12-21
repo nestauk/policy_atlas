@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 
 import { useAnswerCheckIn } from "../../api/mutations";
-import { conflictSentences, isConflictCode } from "../../lib/errors";
+import { actionFailedNotice } from "../../lib/errors";
 import { scrub } from "../../lib/scrub";
 import type { CheckInOut, StageEntry } from "../../store/types";
 import { Button } from "../../ui/brand/Button";
@@ -202,10 +202,10 @@ function CheckInCardBody({
   // inline copy is load-bearing right where the user is looking, the toast
   // makes the failure visible even if they've scrolled away from the card.
   const conflictNotice = (error: unknown) => {
-    const code = (error as { code?: string }).code;
-    const message = isConflictCode(code)
-      ? conflictSentences[code]
-      : "That couldn't be applied. The check-in is still waiting.";
+    // A free-text answer whose compile was lost asks for the answer again.
+    const message = actionFailedNotice(error, "That couldn't be applied. The check-in is still waiting.", {
+      lost: "Your answer could not be prepared. Send it again.",
+    });
     setNotice(message);
     onFailed();
     toast.toast({ title: "Check-in update failed", description: message, tone: "error" });

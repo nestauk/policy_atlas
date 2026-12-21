@@ -29,6 +29,7 @@ from __future__ import annotations
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
@@ -42,6 +43,8 @@ from tests.runtime.test_runner import (
     _runner_backends,
     _seed_task,
 )
+
+pytestmark = pytest.mark.slow
 
 
 def _run_walk(engine: Engine, task_id: uuid.UUID, scope_id: uuid.UUID) -> RunPlanOutcome:

@@ -61,7 +61,7 @@ class _Backend:
         del units, min_labels, max_labels
         return (
             self.discovery_outputs.pop(0),
-            TokenUsage(prompt=1, completion=2, total=3, cached=0),
+            TokenUsage(input=1, output=2, total=3, cached=0),
         )
 
     def assign(
@@ -73,7 +73,7 @@ class _Backend:
         del batch, labels
         return (
             self.assignment_outputs.pop(0),
-            TokenUsage(prompt=4, completion=5, total=9, cached=1),
+            TokenUsage(input=4, output=5, total=9, cached=1),
         )
 
 

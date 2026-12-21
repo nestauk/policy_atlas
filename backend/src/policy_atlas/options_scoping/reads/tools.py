@@ -232,10 +232,11 @@ class DocumentTools:
 
         Returns:
             With a first read: ``document``, ``text`` (what the read was made
-            from), ``card``, ``notes`` (each with quote and lines) and
-            ``outline``. Without one: ``document``, ``text`` and
-            ``abstract``: the numbered lines when only the abstract is held
-            (so the numbers match :meth:`read_lines`; for chat with ``chunks``), else the abstract
+            from), ``card`` (for chat only: an analyst has it from the
+            catalogue), ``notes`` (each with quote and lines) and ``outline``.
+            Without one: ``document``, ``text`` and ``abstract``: the numbered
+            lines when only the abstract is held (so the numbers match
+            :meth:`read_lines`; for chat with ``chunks``), else the abstract
             unnumbered with ``lines`` (the full text's line count) to read.
             ``{"error": ...}`` for an unknown document.
         """
@@ -246,10 +247,12 @@ class DocumentTools:
             handle = document_handle(tss_id)
             read = self._first_reads(conn, [tss_id]).get(tss_id)
             if read is not None:
+                # An analyst already has the card from the catalogue.
+                card = {} if self.purpose == "analyst" else {"card": read.get("card")}
                 return {
                     "document": handle,
                     "text": read.get("text_kind"),
-                    "card": read.get("card"),
+                    **card,
                     "notes": read.get("notes", []),
                     "outline": read.get("outline", []),
                 }
@@ -289,7 +292,8 @@ class DocumentTools:
         Returns:
             ``words``, ``hits`` (each ``document``, ``line`` and ``lines``: the
             hit with :data:`SEARCH_CONTEXT_LINES` lines each side, numbered; for
-            chat also ``chunks``),
+            chat also ``chunks``; for an analyst, hits whose windows overlap or
+            touch are one window, with the later hit lines as ``also_at``),
             ``total`` and, when more than :data:`SEARCH_HIT_LIMIT` were found,
             ``note`` saying the list was cut.
         """
@@ -322,28 +326,40 @@ class DocumentTools:
             too_many = len(ids) > SEARCH_DOCUMENT_LIMIT
             ids = ids[:SEARCH_DOCUMENT_LIMIT]
             documents = load_documents(conn, task_id=self.task_id, task_source_snapshot_ids=ids)
-        hits: list[dict[str, Any]] = []
-        for tss_id in sorted(documents, key=document_handle):
-            text = documents[tss_id]
-            for line_number in _hit_lines(text, pattern):
-                lo = max(1, line_number - SEARCH_CONTEXT_LINES)
-                hi = min(len(text.lines), line_number + SEARCH_CONTEXT_LINES)
-                hits.append({
-                    "document": document_handle(tss_id),
-                    "line": line_number,
-                    **self._numbered(text.lines[lo - 1 : hi]),
-                })
-        result: dict[str, Any] = {
-            "words": words, "hits": hits[:SEARCH_HIT_LIMIT], "total": len(hits)
-        }
+        found = [
+            (tss_id, line_number)
+            for tss_id in sorted(documents, key=document_handle)
+            for line_number in sorted(_hit_lines(documents[tss_id], pattern))
+        ]
+        # Each window: document, the hit lines in it, its first and last line.
+        windows: list[tuple[uuid.UUID, list[int], int, int]] = []
+        for tss_id, line_number in found[:SEARCH_HIT_LIMIT]:
+            lo = max(1, line_number - SEARCH_CONTEXT_LINES)
+            hi = min(len(documents[tss_id].lines), line_number + SEARCH_CONTEXT_LINES)
+            last = windows[-1] if windows else None
+            # For an analyst, windows that overlap or touch are one, so no line repeats.
+            if self.purpose == "analyst" and last and last[0] == tss_id and lo <= last[3] + 1:
+                windows[-1] = (tss_id, [*last[1], line_number], last[2], hi)
+            else:
+                windows.append((tss_id, [line_number], lo, hi))
+        hits = [
+            {
+                "document": document_handle(tss_id),
+                "line": at[0],
+                **({"also_at": at[1:]} if len(at) > 1 else {}),
+                **self._numbered(documents[tss_id].lines[lo - 1 : hi]),
+            }
+            for tss_id, at, lo, hi in windows
+        ]
+        result: dict[str, Any] = {"words": words, "hits": hits, "total": len(found)}
         if too_many:
             result["note"] = (
                 f"More than {SEARCH_DOCUMENT_LIMIT} documents contain these words; "
                 "only some were searched. Search for more particular words."
             )
-        elif len(hits) > SEARCH_HIT_LIMIT:
+        elif len(found) > SEARCH_HIT_LIMIT:
             result["note"] = (
-                f"Showing the first {SEARCH_HIT_LIMIT} of {len(hits)} hits. "
+                f"Showing the first {SEARCH_HIT_LIMIT} of {len(found)} hits. "
                 "Search for more particular words to see the others."
             )
         return result

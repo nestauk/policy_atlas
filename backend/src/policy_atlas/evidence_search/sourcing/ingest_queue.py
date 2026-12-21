@@ -25,9 +25,8 @@ import functools
 import json
 import os
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol, TypedDict, cast
 
@@ -35,8 +34,10 @@ import boto3
 import structlog
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
+from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
+from policy_atlas.core import limits
 from policy_atlas.evidence_search.sourcing.ingest_document import (
     DocumentOutcome,
     ingest_document,
@@ -113,11 +114,15 @@ class SendResult:
 class QueueClient(Protocol):
     """Where the full-text stage sends its messages."""
 
-    def send(self, messages: Sequence[IngestMessage]) -> SendResult:
+    def send(
+        self, messages: Sequence[IngestMessage], *, group_id: str | None = None
+    ) -> SendResult:
         """Hand the messages over.
 
         Args:
             messages: One message per document, in eligible-set order.
+            group_id: The run the documents are for (the parentless walk's
+                id), so one run's backlog does not hold up another's.
 
         Returns:
             Which messages were sent and which failed.
@@ -166,13 +171,6 @@ def make_ingest_handler(
     return handle
 
 
-#: Threads for the in-process client:
-#: 10, not the parse worker count (4 on
-#: the 2-vCPU production task). Each thread fetches, parses and writes one
-#: document; the parse step is still bounded by ``INGEST_SLOTS`` (the parse
-#: worker count), so only fetching and writing run wider than the cores.
-IN_PROCESS_INGEST_THREADS = 10
-
 
 class LocalQueueClient:
     """The in-process queue: ``send`` ingests the documents itself.
@@ -184,8 +182,7 @@ class LocalQueueClient:
     if any handler raised, the first error is raised after the rest have finished.
 
     With ``workers == 0`` (inline mode) each document runs on the caller's thread,
-    one after another; used with ``inline_connect`` on a test's rolled-back
-    connection.
+    one after another.
 
     Args:
         handler: The per-document handler (``make_ingest_handler``).
@@ -210,11 +207,14 @@ class LocalQueueClient:
         """The number of threads (0 when inline)."""
         return self._workers
 
-    def send(self, messages: Sequence[IngestMessage]) -> SendResult:
+    def send(
+        self, messages: Sequence[IngestMessage], *, group_id: str | None = None
+    ) -> SendResult:
         """Ingest every message's document, then return.
 
         Args:
             messages: One message per document.
+            group_id: Not used in process.
 
         Returns:
             Every message as sent, with the outcomes in message order.
@@ -305,11 +305,15 @@ class SqsQueueClient:
         self.queue_url = queue_url
         self._client = client if client is not None else sqs_client()
 
-    def send(self, messages: Sequence[IngestMessage]) -> SendResult:
+    def send(
+        self, messages: Sequence[IngestMessage], *, group_id: str | None = None
+    ) -> SendResult:
         """Put the messages on the queue, 10 per call.
 
         Args:
             messages: One message per document.
+            group_id: The message group (``MessageGroupId``): the id of the
+                run the documents are for, so the queue serves runs fairly.
 
         Returns:
             The link row ids the queue accepted, and the refused ones with the
@@ -328,6 +332,7 @@ class SqsQueueClient:
                 {
                     "Id": str(i),
                     "MessageBody": json.dumps(dict(message), separators=(",", ":")),
+                    **({"MessageGroupId": group_id} if group_id is not None else {}),
                 }
                 for i, message in enumerate(group)
             ]
@@ -360,34 +365,12 @@ class SqsQueueClient:
         return SendResult(sent=sent, failed=failed)
 
 
-@contextmanager
-def _savepoint(conn: Connection) -> Iterator[Connection]:
-    with conn.begin_nested():
-        yield conn
-
-
-def inline_connect(conn: Connection) -> ConnectFactory:
-    """A connection factory that hands back ``conn`` inside a savepoint.
-
-    Pairs with the inline local client: "a short transaction that commits" is a
-    savepoint released on the caller's connection, so a test's rolled-back
-    connection still rolls everything back.
-
-    Args:
-        conn: The caller's open connection.
-
-    Returns:
-        The factory.
-    """
-    return lambda: _savepoint(conn)
-
-
 def build_queue_client(
     mode: str,
     *,
     connect: ConnectFactory,
     fetcher: DocumentFetcher,
-    workers: int = IN_PROCESS_INGEST_THREADS,
+    workers: int | None = None,
     queue_url: str | None = None,
     sqs: SqsClient | None = None,
 ) -> QueueClient:
@@ -397,7 +380,8 @@ def build_queue_client(
         mode: ``in_process`` or ``queued``.
         connect: Opens one short transaction that commits on exit (``engine.begin``).
         fetcher: The ``DocumentFetcher`` seam the in-process handler fetches with.
-        workers: Threads for the in-process client.
+        workers: Threads for the in-process client; ``None`` takes the
+            ``ingest_threads`` limit.
         queue_url: The SQS queue URL; required for ``queued``.
         sqs: The SQS client for ``queued`` (a test seam); None builds one.
 
@@ -409,7 +393,11 @@ def build_queue_client(
         ValueError: An unknown mode.
     """
     if mode == "in_process":
-        return LocalQueueClient(make_ingest_handler(fetcher), connect, workers)
+        return LocalQueueClient(
+            make_ingest_handler(fetcher),
+            connect,
+            limits.current().ingest_threads if workers is None else workers,
+        )
     if mode == "queued":
         if not queue_url:
             raise RuntimeError(
@@ -417,3 +405,30 @@ def build_queue_client(
             )
         return SqsQueueClient(queue_url, client=sqs)
     raise ValueError(f"unknown ingest mode {mode!r}")
+
+
+def run_group_id(conn: Connection, run_id: uuid.UUID) -> str | None:
+    """The id of the run (the parentless walk) a step belongs to, as a message group.
+
+    Args:
+        conn: Open database connection.
+        run_id: The step's ``runs.run_id``.
+
+    Returns:
+        The parentless walk's id as text, or ``None`` when the step has no walk.
+    """
+    from policy_atlas.core.schema import capability_run, runs
+
+    walk_id = conn.execute(
+        select(runs.c.capability_run_id).where(runs.c.run_id == run_id)
+    ).scalar_one_or_none()
+    while walk_id is not None:
+        parent = conn.execute(
+            select(capability_run.c.parent_capability_run_id).where(
+                capability_run.c.capability_run_id == walk_id
+            )
+        ).scalar_one_or_none()
+        if parent is None:
+            return str(walk_id)
+        walk_id = parent
+    return None

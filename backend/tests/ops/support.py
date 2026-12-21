@@ -31,8 +31,9 @@ from typing import Any
 import boto3
 from botocore.stub import ANY, Stubber
 from mypy_boto3_cognito_idp.client import CognitoIdentityProviderClient
-from sqlalchemy import insert
-from sqlalchemy.engine import Connection
+from sqlalchemy import create_engine, insert, text
+from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.pool import NullPool
 
 from policy_atlas.core.schema import app_user, cohort, cohort_member, organisation
 from policy_atlas.ops.announcements import Audience
@@ -253,6 +254,8 @@ def expect_resend(stubber: Stubber, *, username: str) -> None:
     ``MessageAction: RESEND`` and ``DesiredDeliveryMediums: ["EMAIL"]`` are
     exact-matched, and so is the ABSENCE of ``UserAttributes`` and of any
     password parameter: a resend that re-created the account fails here.
+    ``username`` is the person's email: the real pool signs in by email and
+    refuses any other username on this call, which the stub cannot check.
     """
     stubber.add_response(
         "admin_create_user",
@@ -380,3 +383,34 @@ def announcement_example(conn: Connection) -> AnnouncementExample:
         deactivated=staff[3],
         people=tuple(staff + pilot[:-1] + [tomas]),
     )
+
+
+#: The advisory lock key that guards the ``pa_ops`` role (any fixed number).
+_PA_OPS_LOCK = 652_065
+
+
+@contextmanager
+def pa_ops_role_held(engine: Engine) -> Iterator[None]:
+    """Hold the one ``pa_ops`` role of the database server while a test changes its login.
+
+    A role belongs to the whole server, but each test worker has its own
+    database, and an advisory lock only counts within one database. So the
+    lock is taken in the server's ``postgres`` database, which every worker
+    shares: two tests that switch the role's login wait for each other.
+
+    Args:
+        engine: The test database's engine (its server and login are used).
+
+    Yields:
+        Nothing; the lock is held for the block.
+    """
+    lock_engine = create_engine(engine.url.set(database="postgres"), poolclass=NullPool)
+    try:
+        with lock_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": _PA_OPS_LOCK})
+            try:
+                yield
+            finally:
+                conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": _PA_OPS_LOCK})
+    finally:
+        lock_engine.dispose()

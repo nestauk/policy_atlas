@@ -78,6 +78,24 @@ export const GROWING_RULE_CLASS =
 export const GROWING_RULE_ACTIVE_CLASS =
   "after:scale-x-100 hover:after:scale-x-100 focus-visible:after:scale-x-100";
 
+/**
+ * An icon button of the global bar (report a problem, account), built as a
+ * nav link is: the same line box, the same transparent 3 px border and the
+ * same growing rule on hover and focus, so the glyph stands on the baseline
+ * of the link words and answers the pointer as they do. The rule is as wide
+ * as the glyph; the 6 px at each side only widen the place to click.
+ */
+export const NAV_ICON_BUTTON_CLASS = cn(
+  "pressable inline-block cursor-pointer border-b-[3px] border-transparent px-1.5 pb-1 text-lead text-navy",
+  GROWING_RULE_CLASS,
+  "after:inset-x-1.5",
+);
+
+/** The glyph inside `NAV_ICON_BUTTON_CLASS`: in the line of text, moved down
+ *  by the empty margin of the icon grid so its ink, not its box, meets the
+ *  baseline. */
+export const NAV_ICON_GLYPH_CLASS = "inline align-baseline translate-y-[2px]";
+
 /** Growing-underline nav link: active item gets a 3px Nesta-blue rule. */
 export function NavItem({
   to,

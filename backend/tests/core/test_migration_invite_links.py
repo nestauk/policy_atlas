@@ -56,6 +56,7 @@ def _assert_partial_waitlist_indexes(conn: Connection) -> None:
         assert definition.endswith(f"WHERE ({column} IS NOT NULL)")
 
 
+@pytest.mark.slow
 def test_invite_link_round_trip_restores_the_fresh_upgrade_schema(engine: Engine) -> None:
     """Downgrade removes the tables, columns, indexes and grants; upgrade restores them."""
     cfg = _alembic_cfg()

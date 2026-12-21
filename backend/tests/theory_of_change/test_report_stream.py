@@ -8,7 +8,6 @@ the equality of the streamed and non-streamed paths.
 
 from __future__ import annotations
 
-import asyncio
 import time
 import uuid
 from collections.abc import Iterator
@@ -23,6 +22,7 @@ from policy_atlas.core.liveness import SectionCard, SectionDelta, SectionSources
 from policy_atlas.core.schema import event_log
 from policy_atlas.core.usage import TokenUsage, UsageAccumulator
 from policy_atlas.options_scoping.context import ScopeContext
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.theory_of_change import backend as toc_backend
 from policy_atlas.theory_of_change import report_stream
 from policy_atlas.theory_of_change.backend import OpenAITocBackend, StubTocBackend
@@ -48,7 +48,9 @@ from tests.helpers import (
     text_response,
     text_stream_events,
 )
-from tests.theory_of_change.test_check_steps import _run, _summary
+from tests.liveness_support import Store
+from tests.theory_of_change.conftest import FinishedWalk
+from tests.theory_of_change.test_check_steps import _summary
 from tests.theory_of_change.test_walks import _walks, seed_toc
 
 TASK = uuid.UUID(int=54)
@@ -113,6 +115,8 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> Iterator[TickHub]:
     monkeypatch.setattr(fresh, "_fan_out", record)
     monkeypatch.setattr(liveness, "tick_hub", fresh)
     fresh.sent = sent  # type: ignore[attr-defined]
+    fresh.store = Store(fresh)  # type: ignore[attr-defined]
+    fresh.begin_run(TASK, uuid.uuid4())
     with liveness.task_liveness(TASK, stage="toc_report"):
         yield fresh
 
@@ -136,12 +140,7 @@ def _pieces(text: str, size: int = 7) -> list[str]:
 
 
 def _snapshot(hub: TickHub) -> list[Any]:
-    async def take() -> list[Any]:
-        queue, snapshot = await hub.subscribe_with_snapshot(TASK)
-        await hub.unsubscribe(TASK, queue)
-        return snapshot
-
-    return asyncio.run(take())
+    return hub.store.snapshot(TASK)  # type: ignore[attr-defined,no-any-return]
 
 
 def _fallback(backend: StubTocBackend) -> Any:
@@ -345,7 +344,7 @@ def test_the_stream_usage_is_recorded(hub: TickHub) -> None:
 
 
 def report_stream_usage() -> Any:
-    return TokenUsage(prompt=11, completion=7, total=18)
+    return TokenUsage(input=11, output=7, total=18)
 
 
 # --- A12: the streamed request and payload equal today's ------------------------------
@@ -376,11 +375,10 @@ def test_the_streamed_request_is_todays_request_streamed(
     streamed, usage = backend.report_stream(**INPUTS, on_text=pieces.append, first_content_s=None)
     assert streamed == parsed == RESPONSE
     assert "".join(pieces) == RESPONSE.model_dump_json()
-    assert usage is not None and usage.completion == 40
-    # The site asks for usage on the stream; the module drops the option, as the
-    # Responses endpoint always sends usage on its last event.
+    assert usage is not None and usage.output == 40
+    # No option asks for usage: the Responses endpoint always sends it on its last event.
     [streamed_request] = stream_calls
-    assert streamed_request["stream_options"] == {"include_usage": True}
+    assert "stream_options" not in streamed_request
     today, sent = (dict(request) for request in client.calls)
     assert sent.pop("stream") is True
     assert sent == today
@@ -406,11 +404,10 @@ def _report_context(engine: Engine, task_id: uuid.UUID) -> tuple[uuid.UUID, Scop
 
 
 def test_a_streamed_report_is_stored_as_the_same_answer_unstreamed(
-    engine: Engine, cleanup: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch
+    engine: Engine, stub_walk: FinishedWalk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The first report streams (the stub sends its answer in pieces) and saves its frames.
-    backend = StubTocBackend()
-    task_id = _run(engine, cleanup, backend)
+    task_id, backend = stub_walk
     assert backend.calls["report_stream"] == 1
     stored = _summary(engine, task_id, "toc_report")
     with engine.connect() as conn:
@@ -435,7 +432,7 @@ def test_a_streamed_report_is_stored_as_the_same_answer_unstreamed(
     with engine.connect() as conn:
         assert not streams_to_page(conn, task_id=task_id, context=context)
         again = toc_report_scope(
-            conn,
+            StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
             task_id=task_id,
             run_id=run_id,
             context=context,

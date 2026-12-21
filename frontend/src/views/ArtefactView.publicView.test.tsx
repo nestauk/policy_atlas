@@ -123,6 +123,9 @@ describe("ArtefactView — public view issues only public-surface requests (task
 
 describe("ArtefactView — a public theory of change (task 054, C17)", () => {
   it("renders the theory from the public reads only", async () => {
+    // The theory's view is loaded on demand and makes the reads: load it first,
+    // so the wait below is for the reads, not for the module.
+    await import("./toc/TocResult");
     const { requestedPaths } = renderPublicArtefact({ ...PROJECT, capability: "theory_of_change" });
 
     await waitFor(() => expect(requestedPaths).toContain(`/api/v1/tasks/${TASK_ID}/toc`));

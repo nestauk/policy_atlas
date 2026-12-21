@@ -36,6 +36,7 @@ from policy_atlas.evidence_search.extract.finding_vetter import (
     build_judge_messages,
     validate_verdict_coverage,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import (
     FakeResponsesClient,
     profile_counts,
@@ -96,7 +97,7 @@ def _run_with_judge(
     """Seed a fresh extract run and execute extract_scope with both backends."""
     run_id = seed_run(conn, task_id)
     summary = extract_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=ExtractContext(
@@ -489,7 +490,7 @@ def test_parallel_vetter_multi_doc_outcomes_and_usage(conn: Connection) -> None:
     })
     judge = _ParallelScriptedJudgeBackend(
         flag_interventions={"this Plan"},
-        usage=TokenUsage(prompt=5, completion=3, total=8, cached=1),
+        usage=TokenUsage(input=5, output=3, total=8, cached=1),
         barrier_parties=2,
     )
 
@@ -578,7 +579,7 @@ def test_parallel_vetter_failure_isolates_to_one_doc(conn: Connection) -> None:
     })
     judge = _ParallelScriptedJudgeBackend(
         fail_interventions={"failing intervention"},
-        usage=TokenUsage(prompt=5, completion=3, total=8, cached=1),
+        usage=TokenUsage(input=5, output=3, total=8, cached=1),
     )
 
     summary, _ = _run_with_judge(
@@ -767,8 +768,8 @@ def test_openai_junk_judge_backend_passes_model_and_reasoning_effort(
     )
 
     assert result.verdicts[0].verdict == "sound"
-    assert usage == TokenUsage(prompt=10, completion=5, total=15, cached=0, reasoning=0)
+    assert usage == TokenUsage(input=10, output=5, total=15, cached=0, reasoning=0)
     [kwargs] = calls
     assert kwargs["model"] == FINDING_VETTER_MODEL
-    assert kwargs["reasoning_effort"] == "medium"  # task 056 P5: medium
-    assert kwargs["reasoning_effort"] == FINDING_VETTER_EFFORT
+    assert kwargs["effort"] == "medium"  # task 056 P5: medium
+    assert kwargs["effort"] == FINDING_VETTER_EFFORT

@@ -16,9 +16,11 @@ from types import TracebackType
 from typing import Any, Literal, cast
 
 import pytest
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from sqlalchemy.engine import Engine
 
-from policy_atlas.core import tracing
+from policy_atlas.core import otel, tracing
 from policy_atlas.runtime.continuation_state import ResumeDecision, build
 from policy_atlas.runtime.runner import NullIO, RunnerBackends, run_plan
 from policy_atlas.runtime.task_agent import OpenAITaskAgentBackend
@@ -137,27 +139,41 @@ def test_chat_component_span_session_is_task_id_and_metadata_carries_conversatio
     session_events: list[str] = []
     _patch_propagate_attributes(monkeypatch, session_events)
 
-    updates: list[dict[str, Any]] = []
-    fake_langfuse = _RecordingLangfuse(updates)
-
-    with tracing.component_span(
-        cast("Any", fake_langfuse),
-        run_id=run_id,
-        task_id=task_id,
-        component="chat_v1",
-        session_id=task_id,
-        conversation_id=conversation_id,
-    ):
-        pass
+    monkeypatch.setattr(otel, "_tracing", None)
+    assert otel.configure(langfuse=True)
+    provider = otel.provider()
+    assert provider is not None
+    exporter = InMemorySpanExporter()  # the spans as made, as Langfuse's exporter gets them
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    try:
+        with tracing.component_span(
+            None,
+            run_id=run_id,
+            task_id=task_id,
+            component="chat_v1",
+            session_id=task_id,
+            conversation_id=conversation_id,
+        ):
+            pass
+    finally:
+        otel.shutdown(1.0)
 
     assert session_events == [str(task_id)]
-    assert updates[0]["metadata"] == {
+    (root,) = exporter.get_finished_spans()
+    assert root.name == "run:chat_v1"
+    assert root.attributes is not None
+    assert {
+        key.removeprefix("langfuse.observation.metadata."): value
+        for key, value in root.attributes.items()
+        if key.startswith("langfuse.observation.metadata.")
+    } == {
         "task_id": str(task_id),
         "run_id": str(run_id),
         "conversation_id": str(conversation_id),
     }
 
 
+@pytest.mark.slow
 def test_run_start_and_steering_continuation_session_is_task_id(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

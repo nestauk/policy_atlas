@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
 from alembic import command
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
 
 from tests.conftest import _alembic_cfg
+
+pytestmark = pytest.mark.slow
 
 PRE_REVISION = "a3c9e1f7b2d4"
 REVISION = "6727acd9234c"

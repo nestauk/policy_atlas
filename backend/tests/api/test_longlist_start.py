@@ -1,24 +1,21 @@
-"""Opening the longlist walk from its three start surfaces (task 045, S3).
+"""Opening the longlist walk from its three start surfaces.
 
-The contract's "start (D1, A2, A23)" checks: the gate's ``confirm_plan`` records
-the decision, ends the baseline walk and opens a longlist walk whose intent
-record has ``purpose = longlist``, the confirmed ``plan_id`` and the PICO text;
-the confirm-baseline route does the same on its new version and returns the
-walk in an optional field; both hold the dispatch lock and the reservation, so
-a race with ``POST /runs`` yields one walk; a second confirm while the walk
-runs is ``run_active`` and a second decision is ``already_answered``;
-unattended records and flags the standing default and opens the second walk;
-an Evidence search task has no opener path.
+The gate's ``confirm_plan`` records the decision, ends the baseline walk and
+stores a longlist walk whose intent record has ``purpose = longlist``, the
+confirmed ``plan_id`` and the PICO text; the confirm-baseline route does the
+same on its new version and returns the walk in an optional field. Every start
+stores one ``queued`` row and the database allows one active parentless walk
+for each task, so a race with ``POST /runs`` yields one walk; a second confirm
+while the walk waits or runs is ``run_active`` and a second decision is
+``already_answered``; unattended records and flags the standing default and the
+worker queues the second walk; an Evidence search task has no opener path.
 """
 
 from __future__ import annotations
 
 import threading
-import time
 import uuid
 from collections.abc import Callable
-from concurrent.futures import Future
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,8 +26,7 @@ from sqlalchemy.engine import Engine
 
 from policy_atlas.api import longlist_start
 from policy_atlas.api.continuation import answer_check_in
-from policy_atlas.api.deps import get_executor, get_runner_backends
-from policy_atlas.api.routers import runs as runs_router
+from policy_atlas.api.deps import get_runner_backends
 from policy_atlas.core import events
 from policy_atlas.core.schema import (
     artefact,
@@ -49,7 +45,7 @@ from policy_atlas.runtime.scoping_plan import ScopingPlan
 from tests.api.org_support import make_task, seeded
 from tests.api.resource_support import api_client, create_task
 from tests.api.test_baseline_gate_checkin import _option, _own, _park_at_gate
-from tests.helpers import now, seed_scope, seed_walk
+from tests.helpers import now, run_queued, seed_scope, seed_walk, start_and_run
 from tests.runtime.test_baseline_gate import (
     insert_scoping_plan_row,
     scoping_plan,
@@ -58,48 +54,67 @@ from tests.runtime.test_baseline_gate import (
 from tests.runtime.test_runner import _cleanup, _runner_backends
 
 
-class RecordingExecutor:
-    """A walk executor that opens each submitted walk's row and runs nothing.
+def started_runs(engine: Engine, task_id: uuid.UUID, status: str | None = None) -> list[Any]:
+    """The runs a start surface stored for a task (any status), oldest first.
 
-    The row is what the admission and ``_await_new_run`` read, so the start
-    surfaces behave exactly as with a real worker up to the walk itself.
+    Rows a test seeds directly carry no ``start_surface`` and are left out.
 
     Args:
-        status: The status each opened row is written with.
+        engine: Database engine.
+        task_id: The task.
+        status: Only rows in this status; ``None`` for every status.
+
+    Returns:
+        Rows with ``capability_run_id``, ``status``, ``evidence_scope_id``,
+        ``plan_id``, ``plan_version``, ``start_surface``, ``started_by`` and
+        ``queue_payload``.
     """
-
-    _max_workers = 2
-
-    def __init__(self, status: str = "running") -> None:
-        self.status = status
-        self.submitted: list[dict[str, Any]] = []
-        self._lock = threading.Lock()
-
-    def submit(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Future[None]:
-        """Record the dispatch and write its walk row."""
-        engine: Engine = args[0]
-        plan_row = kwargs["plan_row"]
-        run_id = kwargs.get("capability_run_id") or uuid.uuid4()
-        with self._lock:
-            self.submitted.append({"capability_run_id": run_id, **kwargs})
-        with engine.begin() as conn:
-            seed_walk(
-                conn,
-                kwargs["task_id"],
-                walk_id=run_id,
-                scope_id=kwargs.get("evidence_scope_id") or plan_row["evidence_scope_id"],
-                capability=kwargs["capability"],
-                plan_id=plan_row["plan_id"],
-                plan_version=plan_row["version"],
-                status=self.status,
-            )
-        future: Future[None] = Future()
-        future.set_result(None)
-        return future
+    query = (
+        select(
+            capability_run.c.capability_run_id,
+            capability_run.c.status,
+            capability_run.c.evidence_scope_id,
+            capability_run.c.plan_id,
+            capability_run.c.plan_version,
+            capability_run.c.start_surface,
+            capability_run.c.started_by,
+            capability_run.c.queue_payload,
+        )
+        .where(capability_run.c.task_id == task_id)
+        .where(capability_run.c.start_surface.is_not(None))
+        .order_by(capability_run.c.started_at)
+    )
+    if status is not None:
+        query = query.where(capability_run.c.status == status)
+    with engine.connect() as conn:
+        return list(conn.execute(query))
 
 
-def _overrides(executor: RecordingExecutor) -> dict[Callable[..., object], Callable[..., object]]:
-    return {get_executor: lambda: executor, get_runner_backends: _runner_backends}
+def queued_runs(engine: Engine, task_id: uuid.UUID) -> list[Any]:
+    """The task's stored ``queued`` runs, oldest first (see :func:`started_runs`)."""
+    return started_runs(engine, task_id, status="queued")
+
+
+def end_queued(engine: Engine, task_id: uuid.UUID, status: str = "succeeded") -> None:
+    """End the task's ``queued`` runs in ``status`` without running them."""
+    with engine.begin() as conn:
+        conn.execute(
+            update(capability_run)
+            .where(capability_run.c.task_id == task_id)
+            .where(capability_run.c.status == "queued")
+            .values(status=status, ended_at=now())
+        )
+
+
+def _overrides() -> dict[Callable[..., object], Callable[..., object]]:
+    return {get_runner_backends: _runner_backends}
+
+
+def _owner_of(engine: Engine, task_id: uuid.UUID) -> str:
+    with engine.connect() as conn:
+        return str(
+            conn.execute(select(task.c.owner_user_id).where(task.c.task_id == task_id)).scalar_one()
+        )
 
 
 def _scope_of(engine: Engine, capability_run_id: uuid.UUID) -> Any:
@@ -181,11 +196,11 @@ def _walks(engine: Engine, task_id: uuid.UUID) -> list[Any]:
 def test_confirm_baseline_opens_the_longlist_walk_on_the_new_version(
     engine: Engine, tmp_path: Path
 ) -> None:
-    """The record: ``purpose = longlist``, the confirmed ``plan_id``, the PICO text."""
+    """The record: ``purpose = longlist``, the confirmed ``plan_id``, the PICO text;
+    the walk is stored ``queued``, started by the person who confirmed."""
     task_id: uuid.UUID | None = None
-    executor = RecordingExecutor()
     try:
-        with api_client(tmp_path, _overrides(executor)) as (client, owner, _other):
+        with api_client(tmp_path, _overrides()) as (client, owner, _other):
             task_id, artefact_id = _seed_confirmable(engine, owner)
             response = _confirm(client, owner, task_id, artefact_id)
         assert response.status_code == 200, response.text
@@ -193,7 +208,7 @@ def test_confirm_baseline_opens_the_longlist_walk_on_the_new_version(
         assert body["version"] == 2
         opened = body["opened_run"]
         assert opened is not None
-        assert opened["status"] == "running"
+        assert opened["status"] == "queued"
         run_id = uuid.UUID(opened["capability_run_id"])
         confirmed = _approved(engine, task_id)
         record = _scope_of(engine, run_id)
@@ -202,10 +217,12 @@ def test_confirm_baseline_opens_the_longlist_walk_on_the_new_version(
         plan = validate_plan(OPTIONS_SCOPING, confirmed["payload"])
         assert isinstance(plan, ScopingPlan)
         assert record["intent"] == compile_longlist_intent(plan)
-        assert [call["evidence_scope_id"] for call in executor.submitted] == [
-            record["evidence_scope_id"]
-        ]
-        assert runs_router._dispatching_tasks.isdisjoint({task_id})
+        stored = queued_runs(engine, task_id)
+        assert [row.capability_run_id for row in stored] == [run_id]
+        assert stored[0].evidence_scope_id == record["evidence_scope_id"]
+        assert stored[0].plan_id == confirmed["plan_id"]
+        assert stored[0].start_surface == "confirm_baseline"
+        assert stored[0].started_by == _owner_of(engine, task_id)
     finally:
         _cleanup(engine, task_id)
 
@@ -223,9 +240,8 @@ def test_an_administrator_with_no_run_cap_confirms_a_baseline(
     from policy_atlas.core.schema import app_user
 
     task_id: uuid.UUID | None = None
-    executor = RecordingExecutor()
     try:
-        with api_client(tmp_path, _overrides(executor)) as (client, owner, _other):
+        with api_client(tmp_path, _overrides()) as (client, owner, _other):
             task_id, artefact_id = _seed_confirmable(engine, owner)
             with engine.begin() as conn:
                 owner_sub = conn.execute(
@@ -240,7 +256,7 @@ def test_an_administrator_with_no_run_cap_confirms_a_baseline(
                 )
             response = _confirm(client, owner, task_id, artefact_id)
         assert response.status_code == 200, response.text
-        assert response.json()["opened_run"]["status"] == "running"
+        assert response.json()["opened_run"]["status"] == "queued"
     finally:
         _cleanup(engine, task_id)
 
@@ -250,7 +266,7 @@ def test_a_second_confirm_while_the_longlist_walk_runs_is_run_active(
 ) -> None:
     task_id: uuid.UUID | None = None
     try:
-        with api_client(tmp_path, _overrides(RecordingExecutor())) as (client, owner, _other):
+        with api_client(tmp_path, _overrides()) as (client, owner, _other):
             task_id, artefact_id = _seed_confirmable(engine, owner)
             first = _confirm(client, owner, task_id, artefact_id)
             second = _confirm(client, owner, task_id, artefact_id, version=2)
@@ -302,30 +318,25 @@ def test_the_idempotent_confirm_reopens_a_failed_walk(engine: Engine, tmp_path: 
     """F2: a version whose walk failed with no result opens a new one; a built
     longlist, or a walk still queued, leaves it unchanged."""
     task_id: uuid.UUID | None = None
-    executor = RecordingExecutor(status="succeeded")
     try:
-        with api_client(tmp_path, _overrides(executor)) as (client, owner, _other):
+        with api_client(tmp_path, _overrides()) as (client, owner, _other):
             task_id, artefact_id = _seed_confirmable(engine, owner)
             first = _confirm(client, owner, task_id, artefact_id)
             assert first.status_code == 200, first.text
             # The walk fails before writing a longlist: the version stays confirmed.
-            with engine.begin() as conn:
-                conn.execute(
-                    capability_run.update()
-                    .where(capability_run.c.task_id == task_id)
-                    .values(status="failed")
-                )
+            end_queued(engine, task_id, "failed")
             reopened = _confirm(client, owner, task_id, artefact_id, version=2)
             assert reopened.status_code == 200, reopened.text
             _write_longlist_result(
                 engine, task_id, uuid.UUID(reopened.json()["opened_run"]["capability_run_id"])
             )
+            end_queued(engine, task_id)
             again = _confirm(client, owner, task_id, artefact_id, version=2)
         assert reopened.json()["version"] == 2
         assert reopened.json()["opened_run"] is not None
         assert again.status_code == 200, again.text
         assert again.json()["opened_run"] is None
-        assert len(executor.submitted) == 2
+        assert len(started_runs(engine, task_id)) == 2
         with engine.connect() as conn:
             versions = conn.execute(
                 select(task_plan.c.version).where(task_plan.c.task_id == task_id)
@@ -336,28 +347,26 @@ def test_the_idempotent_confirm_reopens_a_failed_walk(engine: Engine, tmp_path: 
 
 
 def test_a_retried_confirm_never_mints_a_second_walk_beside_a_queued_one(
-    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    engine: Engine, tmp_path: Path
 ) -> None:
-    """B3: the walk is queued (its record minted, no walk row yet) and the
-    reservation gone; the retry finds the record and opens nothing. A record
-    left by an earlier process (no queue survives a restart) does not count."""
+    """The stored ``queued`` row is the fence: a retry while the walk waits is
+    ``run_active`` and stores nothing. A record left without its walk row does
+    not count: nothing is held in memory, so the retry opens a new walk."""
     task_id: uuid.UUID | None = None
-    executor = RecordingExecutor(status="succeeded")
     try:
-        with api_client(tmp_path, _overrides(executor)) as (client, owner, _other):
+        with api_client(tmp_path, _overrides()) as (client, owner, _other):
             task_id, artefact_id = _seed_confirmable(engine, owner)
             assert _confirm(client, owner, task_id, artefact_id).status_code == 200
+            retried = _confirm(client, owner, task_id, artefact_id, version=2)
+            assert retried.status_code == 409, retried.text
+            assert retried.json()["error"]["code"] == "run_active"
+            assert len(started_runs(engine, task_id)) == 1
             with engine.begin() as conn:
                 conn.execute(capability_run.delete().where(capability_run.c.task_id == task_id))
-            retried = _confirm(client, owner, task_id, artefact_id, version=2)
-            assert retried.status_code == 200, retried.text
-            assert retried.json()["opened_run"] is None
-            assert len(executor.submitted) == 1
-            monkeypatch.setattr(longlist_start, "_PROCESS_STARTED", datetime.now(UTC))
-            after_restart = _confirm(client, owner, task_id, artefact_id, version=2)
-        assert after_restart.status_code == 200, after_restart.text
-        assert after_restart.json()["opened_run"] is not None
-        assert len(executor.submitted) == 2
+            after_loss = _confirm(client, owner, task_id, artefact_id, version=2)
+        assert after_loss.status_code == 200, after_loss.text
+        assert after_loss.json()["opened_run"] is not None
+        assert len(queued_runs(engine, task_id)) == 1
     finally:
         _cleanup(engine, task_id)
 
@@ -370,7 +379,6 @@ def test_the_route_opens_exactly_the_version_it_confirmed(engine: Engine) -> Non
     from policy_atlas.api.routers.task_agent import _open_confirmed_longlist
 
     task_id: uuid.UUID | None = None
-    executor = RecordingExecutor()
     try:
         task_id, scope_id = seed_scoping_task(engine)
         insert_scoping_plan_row(engine, task_id=task_id, scope_id=scope_id, plan=scoping_plan())
@@ -395,13 +403,11 @@ def test_the_route_opens_exactly_the_version_it_confirmed(engine: Engine) -> Non
                 engine,
                 task_id=task_id,
                 out=out,
-                executor=executor,  # type: ignore[arg-type]
-                backends=_runner_backends(),
                 user=AuthenticatedUser(user_id="user-1"),
                 user_cap=99,
             )
         assert caught.value.code == "plan_stale"
-        assert executor.submitted == []
+        assert started_runs(engine, task_id) == []
     finally:
         _cleanup(engine, task_id)
 
@@ -409,11 +415,11 @@ def test_the_route_opens_exactly_the_version_it_confirmed(engine: Engine) -> Non
 def test_a_confirm_on_a_newer_version_opens_a_rebuild(engine: Engine, tmp_path: Path) -> None:
     """D14: a confirm on a version newer than the last longlist's opens another walk."""
     task_id: uuid.UUID | None = None
-    executor = RecordingExecutor(status="succeeded")
     try:
-        with api_client(tmp_path, _overrides(executor)) as (client, owner, _other):
+        with api_client(tmp_path, _overrides()) as (client, owner, _other):
             task_id, artefact_id = _seed_confirmable(engine, owner)
             assert _confirm(client, owner, task_id, artefact_id).status_code == 200
+            end_queued(engine, task_id)
             edited = client.patch(
                 f"/api/v1/tasks/{task_id}/plan",
                 headers=owner,
@@ -423,7 +429,7 @@ def test_a_confirm_on_a_newer_version_opens_a_rebuild(engine: Engine, tmp_path: 
             rebuilt = _confirm(client, owner, task_id, artefact_id, version=3)
         assert rebuilt.status_code == 200, rebuilt.text
         assert rebuilt.json()["version"] == 4
-        assert len(executor.submitted) == 2
+        assert len(started_runs(engine, task_id)) == 2
         latest = _approved(engine, task_id)
         record = _scope_of(engine, uuid.UUID(rebuilt.json()["opened_run"]["capability_run_id"]))
         assert record["plan_id"] == latest["plan_id"]
@@ -434,13 +440,13 @@ def test_a_confirm_on_a_newer_version_opens_a_rebuild(engine: Engine, tmp_path: 
 def test_an_evidence_search_task_has_no_opener_path(engine: Engine, tmp_path: Path) -> None:
     task_id: uuid.UUID | None = None
     try:
-        with api_client(tmp_path, _overrides(RecordingExecutor())) as (client, owner, _other):
+        with api_client(tmp_path, _overrides()) as (client, owner, _other):
             task_id = uuid.UUID(create_task(client, owner))
             refused = _confirm(client, owner, task_id, uuid.uuid4())
         assert refused.status_code == 422, refused.text
         with pytest.raises(longlist_start.LonglistRefused) as caught:
             longlist_start.admit_and_mint(
-                engine, task_id=task_id, capacity=99, user_cap=99, user_id="dev-user"
+                engine, task_id=task_id, user_cap=99, started_by="dev-user"
             )
         assert caught.value.reason == "not_scoping"
         error = longlist_start.http_error(caught.value)
@@ -463,7 +469,7 @@ def test_a_plan_too_long_to_screen_is_refused_before_anything_is_minted(
         monkeypatch.setattr(longlist_start, "compose_longlist_screen_intent", too_long)
         with pytest.raises(longlist_start.LonglistRefused) as caught:
             longlist_start.admit_and_mint(
-                engine, task_id=task_id, capacity=99, user_cap=99, user_id="dev-user"
+                engine, task_id=task_id, user_cap=99, started_by="dev-user"
             )
         assert caught.value.reason == "plan_too_long"
         with engine.connect() as conn:
@@ -471,7 +477,7 @@ def test_a_plan_too_long_to_screen_is_refused_before_anything_is_minted(
                 select(evidence_scope.c.purpose).where(evidence_scope.c.task_id == task_id)
             ).scalars().all()
         assert "longlist" not in purposes
-        assert task_id not in runs_router._dispatching_tasks
+        assert _walks(engine, task_id) == []
     finally:
         _cleanup(engine, task_id)
 
@@ -479,9 +485,8 @@ def test_a_plan_too_long_to_screen_is_refused_before_anything_is_minted(
 def test_the_screen_input_keeps_its_place_when_the_walk_opens(
     engine: Engine,
 ) -> None:
-    """Task 046, R74: the target unit reaches the intent as the plan holds it;
-    the scope's context records no removed place (the strip was deleted on the
-    owner's ruling, 2026-10-12)."""
+    """The target unit reaches the intent as the plan holds it; the scope's
+    context records no removed place."""
     task_id: uuid.UUID | None = None
     plan = scoping_plan(
         target_unit={
@@ -494,10 +499,8 @@ def test_the_screen_input_keeps_its_place_when_the_walk_opens(
         task_id, scope_id = seed_scoping_task(engine)
         insert_scoping_plan_row(engine, task_id=task_id, scope_id=scope_id, plan=plan)
         admitted = longlist_start.admit_and_mint(
-            engine, task_id=task_id, capacity=99, user_cap=99, user_id="dev-user"
+            engine, task_id=task_id, user_cap=99, started_by="dev-user"
         )
-        with runs_router._dispatch_lock:
-            runs_router._dispatching_tasks.discard(task_id)
         with engine.connect() as conn:
             record = conn.execute(
                 select(evidence_scope).where(
@@ -510,79 +513,48 @@ def test_the_screen_input_keeps_its_place_when_the_walk_opens(
         _cleanup(engine, task_id)
 
 
-def test_the_capacity_rule_counts_parentless_walks_only(engine: Engine) -> None:
-    """Children never count against the executor: they run on their own pool."""
+def test_a_start_past_the_deployment_ceiling_is_stored_and_waits(engine: Engine) -> None:
+    """No start is refused for the deployment's load: however many walks run
+    elsewhere, the longlist walk is stored ``queued`` and waits its turn."""
     task_id: uuid.UUID | None = None
-    other_id: uuid.UUID | None = None
+    others: list[uuid.UUID] = []
     try:
         task_id, scope_id = seed_scoping_task(engine)
         plan_id = insert_scoping_plan_row(
             engine, task_id=task_id, scope_id=scope_id, plan=scoping_plan()
         )
-        other_id, other_scope = seed_scoping_task(engine)
-        other_plan = insert_scoping_plan_row(
-            engine, task_id=other_id, scope_id=other_scope, plan=scoping_plan()
-        )
-        with engine.connect() as conn:
-            running = len(
-                conn.execute(
-                    select(capability_run.c.capability_run_id)
-                    .where(capability_run.c.status == "running")
-                    .where(capability_run.c.parent_capability_run_id.is_(None))
-                ).all()
-            )
-        capacity = running + len(runs_router._dispatching_tasks) + 1
-        with engine.begin() as conn:
-            parent = seed_walk(conn, other_id, scope_id=other_scope, plan_id=other_plan).walk_id
-            for _ in range(4):
-                seed_walk(
-                    conn,
-                    other_id,
-                    scope_id=other_scope,
-                    plan_id=other_plan,
-                    status="running",
-                    parent=parent,
-                )
+        with seeded(engine) as conn:
+            for _ in range(5):
+                other = make_task(conn, owner_user_id=f"user-{uuid.uuid4()}")
+                seed_walk(conn, other, capability="evidence_search", status="running")
+                others.append(other)
         admitted = longlist_start.admit_and_mint(
-            engine, task_id=task_id, capacity=capacity, user_cap=99, user_id="dev-user"
+            engine, task_id=task_id, user_cap=99, started_by="dev-user"
         )
-        with runs_router._dispatch_lock:
-            runs_router._dispatching_tasks.discard(task_id)
         assert admitted.plan_row["plan_id"] == plan_id
-
-        with engine.begin() as conn:
-            seed_walk(conn, other_id, scope_id=other_scope, plan_id=other_plan, status="running")
-        with pytest.raises(longlist_start.LonglistRefused) as caught:
-            longlist_start.admit_and_mint(
-                engine, task_id=task_id, capacity=capacity, user_cap=99, user_id="dev-user"
-            )
-        assert caught.value.reason == "capacity"
+        assert [row.capability_run_id for row in queued_runs(engine, task_id)] == [
+            admitted.capability_run_id
+        ]
     finally:
-        _cleanup(engine, other_id)
+        for other in others:
+            _cleanup(engine, other)
         _cleanup(engine, task_id)
 
 
-def test_the_capacity_rule_leaves_out_an_added_option_search(engine: Engine) -> None:
-    """A12: an *add*'s option search (parentless, targeted) runs on the option-search
-    pool, so it never counts against the executor."""
+def test_an_added_option_search_fences_its_task_and_counts_for_its_owner(
+    engine: Engine,
+) -> None:
+    """An *add*'s option search is a parentless (targeted) walk: it fences its
+    own task and counts under its owner's limit, not anybody else's."""
+    owner = f"user-{uuid.uuid4()}"
     task_id: uuid.UUID | None = None
     other_id: uuid.UUID | None = None
+    third_id: uuid.UUID | None = None
     try:
-        task_id, scope_id = seed_scoping_task(engine)
-        insert_scoping_plan_row(engine, task_id=task_id, scope_id=scope_id, plan=scoping_plan())
-        other_id, other_scope = seed_scoping_task(engine)
-        other_plan = insert_scoping_plan_row(
-            engine, task_id=other_id, scope_id=other_scope, plan=scoping_plan()
-        )
-        with engine.connect() as conn:
-            running = len(
-                conn.execute(
-                    select(capability_run.c.capability_run_id)
-                    .where(capability_run.c.status == "running")
-                    .where(capability_run.c.parent_capability_run_id.is_(None))
-                ).all()
-            )
-        capacity = running + runs_router.executor_reservations() + 1
+        task_id = _owned_scoping_task(engine, f"user-{uuid.uuid4()}")
+        other_id = _owned_scoping_task(engine, owner)
+        third_id = _owned_scoping_task(engine, owner)
+        other_plan = _approved(engine, other_id)["plan_id"]
         with engine.begin() as conn:
             targeted = seed_scope(
                 conn,
@@ -594,18 +566,19 @@ def test_the_capacity_rule_leaves_out_an_added_option_search(engine: Engine) -> 
             )
             seed_walk(conn, other_id, scope_id=targeted, plan_id=other_plan, status="running")
         admitted = longlist_start.admit_and_mint(
-            engine, task_id=task_id, capacity=capacity, user_cap=99, user_id="dev-user"
+            engine, task_id=task_id, user_cap=1, started_by="dev-user"
         )
-        with runs_router._dispatch_lock:
-            runs_router._dispatching_tasks.discard(task_id)
         assert admitted.plan_row["version"] == 1
-        # It still fences its own task.
         with pytest.raises(longlist_start.LonglistRefused) as caught:
             longlist_start.admit_and_mint(
-                engine, task_id=other_id, capacity=99, user_cap=99, user_id="dev-user"
+                engine, task_id=other_id, user_cap=99, started_by=owner
             )
         assert caught.value.reason == "run_active"
+        with pytest.raises(longlist_start.LonglistRefused) as limited:
+            longlist_start.admit_and_mint(engine, task_id=third_id, user_cap=1, started_by=owner)
+        assert limited.value.reason == "user_capacity"
     finally:
+        _cleanup(engine, third_id)
         _cleanup(engine, other_id)
         _cleanup(engine, task_id)
 
@@ -665,20 +638,15 @@ def test_the_confirm_branch_ends_the_walk_and_closes_the_conversation(engine: En
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_the_card_opens_the_walk_without_waiting_and_stays_204(
     engine: Engine, tmp_path: Path
 ) -> None:
-    """An executor that never opens the row cannot hold the card's response."""
+    """The card stores the walk ``queued`` and answers at once: no worker has
+    to take the run before the response."""
     task_id: uuid.UUID | None = None
-
-    class _NeverStarts(RecordingExecutor):
-        def submit(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Future[None]:
-            self.submitted.append(kwargs)
-            return Future()
-
-    executor = _NeverStarts()
     try:
-        with api_client(tmp_path, _overrides(executor)) as (client, owner, _other):
+        with api_client(tmp_path, _overrides()) as (client, owner, _other):
             task_id, walk_id, check_in_id, plan_id = _park_at_gate(engine)
             _own(engine, task_id, owner)
             response = client.post(
@@ -694,35 +662,36 @@ def test_the_card_opens_the_walk_without_waiting_and_stays_204(
         assert response.status_code == 204, response.text
         assert second.status_code == 409, second.text
         assert second.json()["error"]["code"] == "already_answered"
-        assert len(executor.submitted) == 1
-        call = executor.submitted[0]
+        stored = queued_runs(engine, task_id)
+        assert len(stored) == 1
+        call = stored[0]
         record = _approved(engine, task_id)
-        assert call["plan_row"]["plan_id"] == record["plan_id"] == plan_id
+        assert call.plan_id == record["plan_id"] == plan_id
         with engine.connect() as conn:
             scope = conn.execute(
                 select(evidence_scope).where(
-                    evidence_scope.c.evidence_scope_id == call["evidence_scope_id"]
+                    evidence_scope.c.evidence_scope_id == call.evidence_scope_id
                 )
             ).mappings().one()
         assert scope["purpose"] == "longlist"
         assert scope["plan_id"] == plan_id
-        assert _walks(engine, task_id) == [(walk_id, "succeeded")]
+        assert _walks(engine, task_id) == [
+            (walk_id, "succeeded"),
+            (call.capability_run_id, "queued"),
+        ]
     finally:
-        with runs_router._dispatch_lock:
-            if task_id is not None:
-                runs_router._dispatching_tasks.discard(task_id)
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_the_card_opens_on_the_version_the_gate_confirmed(
     engine: Engine, tmp_path: Path
 ) -> None:
     """A10: the gate confirms the version its walk ran; a newer version minted
     meanwhile refuses the opener rather than building from a plan nobody confirmed."""
     task_id: uuid.UUID | None = None
-    executor = RecordingExecutor()
     try:
-        with api_client(tmp_path, _overrides(executor)) as (client, owner, _other):
+        with api_client(tmp_path, _overrides()) as (client, owner, _other):
             task_id, _walk_id, check_in_id, _plan_id = _park_at_gate(engine)
             _own(engine, task_id, owner)
             current = dict(_approved(engine, task_id))
@@ -746,22 +715,19 @@ def test_the_card_opens_on_the_version_the_gate_confirmed(
                 json={"kind": "option", "option_id": "confirm_plan"},
             )
         assert response.status_code == 204, response.text
-        assert executor.submitted == []
+        assert started_runs(engine, task_id) == []
     finally:
-        with runs_router._dispatch_lock:
-            if task_id is not None:
-                runs_router._dispatching_tasks.discard(task_id)
         _cleanup(engine, task_id)
 
 
 def test_the_gate_the_route_and_post_runs_racing_yield_one_walk(
     engine: Engine, tmp_path: Path
 ) -> None:
-    """A23: the pre-insert window is held by the reservation on every start path."""
+    """Every start path stores one ``queued`` row, and the database allows one
+    active parentless walk for each task."""
     task_id: uuid.UUID | None = None
-    executor = RecordingExecutor()
     try:
-        with api_client(tmp_path, _overrides(executor)) as (client, owner, _other):
+        with api_client(tmp_path, _overrides()) as (client, owner, _other):
             task_id, walk_id, check_in_id, _plan_id = _park_at_gate(engine)
             _own(engine, task_id, owner)
             with engine.begin() as conn:
@@ -804,22 +770,20 @@ def test_the_gate_the_route_and_post_runs_racing_yield_one_walk(
         assert results["card"].status_code == 204, results["card"].text
         new_walks = [row for row in _walks(engine, task_id) if row.capability_run_id != walk_id]
         assert len(new_walks) == 1
-        assert len(executor.submitted) == 1
+        assert len(started_runs(engine, task_id)) == 1
     finally:
-        with runs_router._dispatch_lock:
-            if task_id is not None:
-                runs_router._dispatching_tasks.discard(task_id)
         _cleanup(engine, task_id)
 
 
 # --- unattended -------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_unattended_records_the_standing_default_and_opens_the_second_walk(
     engine: Engine,
 ) -> None:
-    """A2: the gate records and flags the standing default; the worker that ran the
-    baseline opens the longlist walk inline once the baseline has ended."""
+    """The gate records and flags the standing default; once the baseline has
+    ended, the worker that ran it queues the longlist walk, which then runs."""
     task_id: uuid.UUID | None = None
     try:
         task_id, scope_id = seed_scoping_task(engine)
@@ -829,10 +793,9 @@ def test_unattended_records_the_standing_default_and_opens_the_second_walk(
         )
         insert_scoping_plan_row(engine, task_id=task_id, scope_id=scope_id, plan=plan)
         plan_row = dict(_approved(engine, task_id))
-        runs_router._dispatch_run(
+        start_and_run(
             engine,
             task_id=task_id,
-            capability=OPTIONS_SCOPING,
             plan_row=plan_row,
             backends=_runner_backends(),
             user_id="user-1",
@@ -860,8 +823,9 @@ def test_unattended_records_the_standing_default_and_opens_the_second_walk(
                 )
             )
             log = events.read(conn, task_id)
-        assert [walk.purpose for walk in walks] == [None, "longlist"]
-        baseline, longlist = walks
+        # The unattended assessment follows the longlist in its turn.
+        assert [walk.purpose for walk in walks] == [None, "longlist", "assessment"]
+        baseline, longlist, _assessment = walks
         assert baseline.status in {"succeeded", "degraded"}
         assert longlist.plan_id == plan_row["plan_id"]
         assert longlist.status in {"succeeded", "degraded", "failed"}
@@ -890,7 +854,6 @@ def test_unattended_records_the_standing_default_and_opens_the_second_walk(
             and e["payload"].get("capability_run_id") == str(baseline.capability_run_id)
         )
         assert finished_at < sequence[str(longlist.capability_run_id)]
-        assert task_id not in runs_router._dispatching_tasks
     finally:
         _cleanup(engine, task_id)
 
@@ -936,14 +899,14 @@ def test_the_follow_on_is_asked_for_only_by_a_standing_default(
 def test_a_task_row_is_required(engine: Engine) -> None:
     with pytest.raises(LookupError):
         longlist_start.admit_and_mint(
-            engine, task_id=uuid.uuid4(), capacity=99, user_cap=99, user_id="dev-user"
+            engine, task_id=uuid.uuid4(), user_cap=99, started_by="dev-user"
         )
-
 
 
 # --- the longlist walk does not pause (D1) ------------------------------------
 
 
+@pytest.mark.slow
 def test_a_longlist_walk_never_parks_even_under_frequent(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -999,17 +962,7 @@ def test_a_longlist_walk_never_parks_even_under_frequent(
             response = _confirm(client, owner, task_id, artefact_id)
             assert response.status_code == 200, response.text
             run_id = uuid.UUID(response.json()["opened_run"]["capability_run_id"])
-            deadline = time.monotonic() + 60
-            while time.monotonic() < deadline:
-                with engine.connect() as conn:
-                    active = conn.execute(
-                        select(capability_run.c.capability_run_id)
-                        .where(capability_run.c.task_id == task_id)
-                        .where(capability_run.c.status == "running")
-                    ).first()
-                if active is None:
-                    break
-                time.sleep(0.05)
+            run_queued(client.app, task_id, backends=_runner_backends())
         with engine.connect() as conn:
             walks = {
                 row.capability_run_id: row.status
@@ -1039,7 +992,7 @@ def test_a_longlist_walk_never_parks_even_under_frequent(
         _cleanup(engine, task_id)
 
 
-# --- task 064a (Q7): the per-person run cap at the third admission site ------------
+# --- the per-person run cap at the longlist opener ---------------------------------
 
 
 def _owned_scoping_task(engine: Engine, owner: str) -> uuid.UUID:
@@ -1063,11 +1016,7 @@ def _walks_for(engine: Engine, owner: str, statuses: list[str]) -> list[uuid.UUI
 
 
 def _admit(engine: Engine, task_id: uuid.UUID, user_id: str) -> None:
-    longlist_start.admit_and_mint(
-        engine, task_id=task_id, capacity=1000, user_cap=3, user_id=user_id
-    )
-    with runs_router._dispatch_lock:
-        runs_router._dispatching_tasks.discard(task_id)
+    longlist_start.admit_and_mint(engine, task_id=task_id, user_cap=3, started_by=user_id)
 
 
 def _refused_reason(engine: Engine, task_id: uuid.UUID, user_id: str) -> str:
@@ -1104,20 +1053,13 @@ def test_the_opener_leaves_a_paused_walk_out_of_the_cap(engine: Engine) -> None:
             _cleanup(engine, task_id)
 
 
-def test_the_opener_counts_reservations_against_the_cap(engine: Engine) -> None:
+def test_the_opener_counts_waiting_walks_against_the_cap(engine: Engine) -> None:
     a = f"user-{uuid.uuid4()}"
-    created = _walks_for(engine, a, ["running"])
-    with seeded(engine) as conn:
-        reserved = [make_task(conn, owner_user_id=a), make_task(conn, owner_user_id=a)]
-    created += reserved
+    created = _walks_for(engine, a, ["running", "queued", "queued"])
     try:
-        with runs_router._dispatch_lock:
-            runs_router._dispatching_tasks.update(reserved)
         created.append(fourth := _owned_scoping_task(engine, a))
         assert _refused_reason(engine, fourth, a) == "user_capacity"
     finally:
-        with runs_router._dispatch_lock:
-            runs_router._dispatching_tasks.difference_update(reserved)
         for task_id in created:
             _cleanup(engine, task_id)
 

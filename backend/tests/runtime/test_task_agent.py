@@ -618,24 +618,25 @@ def test_streamed_turn_sends_a_strict_schema_stream_and_deltas_join_to_the_reply
     (sent,) = client.calls
     assert sent["stream"] is True
     (request,) = stream_calls
-    assert request["stream_options"] == {"include_usage": True}
-    schema = request["response_format"]
+    assert "stream_options" not in request
+    schema = request["text"]["format"]
     assert schema["type"] == "json_schema"
-    assert schema["json_schema"]["name"] == "turn"
-    assert schema["json_schema"]["strict"] is True
-    assert list(schema["json_schema"]["schema"]["properties"])[0] == "reply"
-    assert "timeout" in request and "reasoning_effort" in request
+    assert schema["name"] == "turn"
+    assert schema["strict"] is True
+    assert list(schema["schema"]["properties"])[0] == "reply"
+    assert "timeout" in request and "reasoning" in request
 
 
 def test_streamed_turn_retries_once_on_a_connection_error_before_the_first_piece(
     monkeypatch: pytest.MonkeyPatch, retry_waits: list[float]
 ) -> None:
-    from policy_atlas.runtime import task_agent as task_agent_module
+    from policy_atlas.core import tracing
     from policy_atlas.runtime.task_agent import EVIDENCE_SEARCH_TASK_AGENT
 
     warnings: list[tuple[str, dict[str, Any]]] = []
+    # The retry's line is written by the one retry helper.
     monkeypatch.setattr(
-        task_agent_module.log,
+        tracing.log,
         "warning",
         lambda event, **kwargs: warnings.append((event, kwargs)),
     )
@@ -683,17 +684,20 @@ def test_streamed_turn_cut_off_logs_its_tokens_and_fails() -> None:
     assert logged["prompt_tokens"] == 30
 
 
-def test_streamed_turn_retries_at_most_once(retry_waits: list[float]) -> None:
+def test_streamed_turn_tries_a_dropped_connection_at_most_three_times(
+    retry_waits: list[float],
+) -> None:
+    from policy_atlas.core import tracing
     from policy_atlas.runtime.task_agent import EVIDENCE_SEARCH_TASK_AGENT
 
     backend, client = _streaming_backend(
-        [_connection_error(), _connection_error(), _pieces(_wire_json())]
+        [_connection_error(), _connection_error(), _connection_error(), _pieces(_wire_json())]
     )
     import openai
 
     with pytest.raises(openai.APIConnectionError):
         backend.turn(EVIDENCE_SEARCH_TASK_AGENT, [_turn("Q?")], None, on_delta=lambda _t: None)
-    assert len(client.calls) == 2
+    assert len(client.calls) == tracing.MODEL_CALL_ATTEMPTS
 
 
 @pytest.mark.parametrize("code", [429, 503], ids=["rate-limited", "server-error"])
@@ -709,7 +713,8 @@ def test_streamed_turn_retries_a_passing_status_error_before_the_first_piece(
 
     assert len(client.calls) == 2
     assert "".join(deltas) == turn.reply
-    assert retry_waits == [1.0]
+    [wait] = retry_waits
+    assert 0 <= wait <= 2.0
 
 
 def test_streamed_turn_does_not_retry_a_bad_request(retry_waits: list[float]) -> None:

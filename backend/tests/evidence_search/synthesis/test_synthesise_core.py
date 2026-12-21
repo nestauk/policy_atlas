@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from contextlib import nullcontext
 from typing import Any
 
 import pytest
@@ -53,6 +54,7 @@ from policy_atlas.evidence_search.synthesis.synthesise import (
     SynthesiseFailure,
     synthesise_scope,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import (
     now,
     run_select,
@@ -137,7 +139,7 @@ def _run_synthesise(
     grounding_judge_backend: Any | None = None,
 ) -> dict[str, Any]:
     return synthesise_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=SynthesiseContext(
@@ -738,7 +740,6 @@ def test_text_basis_matches_across_both_retrieval_paths(conn: Connection) -> Non
         ChunkRetriever,
         PassThroughChunkReranker,
         SynthesisDirective,
-        borrowed_connection,
         build_retrieval_scope,
     )
     from policy_atlas.evidence_search.synthesis.synthesise import _load_screened_chunks
@@ -800,7 +801,7 @@ def test_text_basis_matches_across_both_retrieval_paths(conn: Connection) -> Non
         task_id=task_id,
         scope_id=scope_id,
         selected_tss_ids=set(),
-        connect=borrowed_connection(conn),
+        connect=lambda: nullcontext(conn),
     )
     # Every chunk here carries the word "chunk", so one search returns them all
     # (task 057: the search is the only way the retrieval path reads chunks).

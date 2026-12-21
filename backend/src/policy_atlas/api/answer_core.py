@@ -33,17 +33,14 @@ from policy_atlas.api.chat_scope import (
 )
 from policy_atlas.core import tracing
 from policy_atlas.core.embeddings import EmbeddingBackend
+from policy_atlas.core.quote_match import BasisText, build_basis, locate_unique_span
 from policy_atlas.core.usage import usage_metadata
-from policy_atlas.evidence_search.extract.quote_verify import (
-    BasisText,
-    build_basis,
-    locate_unique_span,
-)
 from policy_atlas.evidence_search.synthesis.section_prompt import (
     LOOKUP_TOOL_SCHEMA,
     QUERY_FINDINGS_TOOL_SCHEMA,
 )
 from policy_atlas.evidence_search.synthesis.synthesis_tools import (
+    CHAT_CHUNK_CHAR_BUDGET,
     SECTION_TURN_CAP,
     CarriedHistory,
     ChunkRetriever,
@@ -134,6 +131,8 @@ class AnswerPayload:
         stopped_before_evidence_check: Always false here — a stop never
             reaches this payload, it is written by the caller's cancel path.
         enrichment: Downstream enrichment status for the citations.
+        trace_observation_id: The ``run:chat`` span's id in ``trace_id``, so a
+            rating lands on the answer when it ran inside a Task Agent turn.
     """
 
     claims: list[dict[str, Any]]
@@ -148,6 +147,7 @@ class AnswerPayload:
     trace_id: str | None
     stopped_before_evidence_check: bool = False
     enrichment: dict[str, Any] = field(default_factory=dict)
+    trace_observation_id: str | None = None
 
     def as_payload(self) -> dict[str, Any]:
         """Return the durable JSON payload shape, key order included."""
@@ -201,9 +201,9 @@ def apply_appraisal_labels(citations: list[dict[str, Any]]) -> list[dict[str, An
 
 
 def _snapped_chunk_quote(basis: BasisText, quote: str) -> tuple[str, bool] | None:
-    """Locate ``quote`` uniquely in a chunk's ``quote_verify`` basis.
+    """Locate ``quote`` uniquely in a chunk's ``quote_match`` basis.
 
-    Reuses ``quote_verify.locate_unique_span`` (qv_v2) — the canonical
+    Reuses ``quote_match.locate_unique_span`` (qv_v2) — the canonical
     overlap-aware, word-boundary-guarded, case-fold-round-tripped locator —
     instead of a third parallel matcher. Returns the verbatim raw source text
     of the located span and whether it differs from the model's emitted
@@ -251,7 +251,7 @@ def _resolve_citation_sources(
     persists here (``evidence_search.assess.appraise``'s read-time-copy pin —
     ``apply_appraisal_labels`` derives ``appraisal_label`` fresh on every read
     instead). At persist time this also snaps a chunk citation's
-    model-emitted ``quote`` to the verbatim source text when ``quote_verify``
+    model-emitted ``quote`` to the verbatim source text when ``quote_match``
     locates it uniquely in that chunk's content (marking ``quote_snapped:
     true`` only when the text actually changed).
     """
@@ -522,6 +522,7 @@ def answer_over_scope(
         retriever=retriever,
         findings_reader=findings_reader,
         lookup_reader=lookup_reader,
+        char_budget=CHAT_CHUNK_CHAR_BUDGET,
     )
     messages = build_chat_messages(
         frame_text=frame.text,
@@ -657,6 +658,7 @@ def answer_over_scope(
                 metadata={"prompt_version": CHAT_PROMPT_VERSION, "model": CHAT_MODEL},
             )
         trace_id = _trace_id(root_span)
+        observation_id = getattr(root_span, "id", None) if trace_id is not None else None
     payload = AnswerPayload(
         claims=floored.claims,
         citations=_resolve_citation_sources(engine, floored.citations, task_id=task_id),
@@ -674,6 +676,7 @@ def answer_over_scope(
         trace_id=trace_id,
         stopped_before_evidence_check=False,
         enrichment={"status": "pending" if floored.citations else "not_applicable"},
+        trace_observation_id=observation_id,
     )
     if not emitted:
         _emit_delta(floored.prose)

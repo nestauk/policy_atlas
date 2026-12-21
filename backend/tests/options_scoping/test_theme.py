@@ -35,6 +35,7 @@ from policy_atlas.runtime.harness import build_graph
 from policy_atlas.runtime.run_spec import COMPONENT_REGISTRY, Plan, compile
 from policy_atlas.runtime.runner import LLM_BEARING_COMPONENTS, NullIO, run_plan
 from policy_atlas.runtime.scoping_plan import LONGLIST_CHAIN
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.runtime.task_plan import OPTIONS_SCOPING_STEPS, registry_component_for
 from tests.options_scoping.test_longlist import _Scripted, _Walk
 from tests.runtime.test_baseline_gate import (
@@ -62,7 +63,7 @@ class _RaisingThemes(_Scripted):
 def _theme(walk: _Walk, backend: Any) -> tuple[uuid.UUID, dict[str, Any]]:
     run_id = walk.run()
     summary = theme_scope(
-        walk.conn,
+        StepIO.over_connection(walk.conn, task_id=walk.task_id, run_id=run_id),
         task_id=walk.task_id,
         run_id=run_id,
         context=ScopeContext(scope_id=walk.scope_id, intent="longlist intent", context={}),
@@ -227,6 +228,7 @@ def _longlist_walk(engine: Engine) -> tuple[uuid.UUID, Any]:
     return task_id, outcome
 
 
+@pytest.mark.slow
 def test_option_profile_then_constrain_then_theme_run_last_and_the_stream_carries_them(
     engine: Engine,
 ) -> None:
@@ -266,6 +268,7 @@ def test_option_profile_then_constrain_then_theme_run_last_and_the_stream_carrie
         _cleanup(engine, task_id)
 
 
+@pytest.mark.slow
 def test_a_failed_theme_step_degrades_the_walk_and_keeps_the_verdicts(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -64,7 +64,7 @@ from policy_atlas.evidence_search.assess.screen import (
     _compose_screen_intent,
 )
 from policy_atlas.evidence_search.sourcing.country_filters import TIER1_GROUPS
-from policy_atlas.options_scoping.assess.limits import OPTION_DOCUMENT_LIMIT
+from policy_atlas.options_scoping.assess.limits import OPTION_SOURCE_CAP
 from policy_atlas.options_scoping.assess.store import OPTION_ASSESSMENT_KEY, REPORT_ONLY_KEY
 from policy_atlas.options_scoping.design import OptionDesign
 from policy_atlas.options_scoping.longlist_intent import (
@@ -174,11 +174,6 @@ OPTION_SEARCH_TARGET = 10
 #: At most this many option searches per longlist walk: the user's own
 #: options and the report-derived ones always run, suggestions fill the rest.
 OPTION_SEARCH_CAP = 15
-
-#: How many option searches run at once (the cross-walk bound's width).
-#: Each child walk holds one database connection, so the width is part of
-#: the connection budget.
-OPTION_SEARCH_WIDTH = 10
 
 #: The suggest step proposes at most this many options, within the cap.
 #: The prompt module's constant is the value; re-exported here beside the
@@ -331,9 +326,9 @@ TARGETED_CHAIN: tuple[str, ...] = (
 #: its parent.
 ACQUIRE_ONLY_CHAIN: tuple[str, ...] = ("acquire",)
 
-#: The intent-record context key that marks a longlist walk's option search
-#: . Written by ``option_search.run_option_search`` when the
-#: walk has a parent; read by :func:`compose_scoping`.
+#: The intent-record context key that marks a longlist walk's option search.
+#: Written by ``option_search.dispatch_option_searches``; read by
+#: :func:`compose_scoping`.
 ACQUIRE_ONLY_KEY = "acquire_only"
 
 #: The three steps the plan document shows. Code-supplied, never authored by
@@ -1488,11 +1483,11 @@ def _option_directive_delta(component: str, plan: ScopingPlan) -> dict[str, Any]
     """Return one option-walk step's directive delta.
 
     The acquire runs the queries the option's search plan stored on its intent
-    record, each source asked for as many documents as the first read covers.
+    record, each source asked for :data:`OPTION_SOURCE_CAP` documents.
     """
     if component == "acquire":
         return {
-            "search": {**_search_directive(plan, OPTION_DOCUMENT_LIMIT), "planned_queries": True}
+            "search": {**_search_directive(plan, OPTION_SOURCE_CAP), "planned_queries": True}
         }
     return {}
 

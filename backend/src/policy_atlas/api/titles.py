@@ -31,8 +31,9 @@ from sqlalchemy import select, update
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.lifecycle import both_generations, rename_task
+from policy_atlas.api.locks import task_for_update
 from policy_atlas.core import background
-from policy_atlas.core.schema import conversation, event_log, task
+from policy_atlas.core.schema import conversation, event_log
 from policy_atlas.runtime.title_prompt import TASK_TITLE_PROMPT_VERSION, clean_title
 
 log = structlog.get_logger()
@@ -126,9 +127,8 @@ def name_task_from_question(
         return None
     name = clean_title(line, fallback=text)
     with engine.begin() as conn:
-        current = conn.execute(
-            select(task.c.name).where(task.c.task_id == task_id).with_for_update()
-        ).scalar_one_or_none()
+        locked = task_for_update(conn, task_id)
+        current = locked["name"] if locked is not None else None
         # Checked again under the row lock: the user may have renamed it
         # while the call ran.
         if current is None or user_renamed(conn, task_id) or current == name:

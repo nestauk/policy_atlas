@@ -25,6 +25,10 @@ Use the default factory when the web app must cope with an answer that does not 
 field, for example a new web app that talks to the previous server for a few minutes during
 a deploy. The optional type then makes the compiler ask for that case.
 
+Because a plain default makes the property required, a new field on a read model (for example
+`awaiting_shortlist_review: bool = False` on the task read) breaks the frontend's mock fixtures
+and test data until each of them carries the field. Budget for that edit when you add one.
+
 # Evidence
 
 - `MeOut.features` in `backend/src/policy_atlas/api/contract/tenancy.py` and its type in

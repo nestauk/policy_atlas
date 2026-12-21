@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
-import queue
 import re
-import threading
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -16,12 +13,12 @@ from typing import Annotated, Any, cast
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.engine import Connection, Engine, RowMapping
 
-from policy_atlas.api import continuation, gate_turns, transcript_rows
+from policy_atlas.api import gate_turns, model_jobs, transcript_rows, turn_lock, turn_text
 from policy_atlas.api.answer_core import apply_appraisal_labels
 from policy_atlas.api.app import ApiCapacity, ApiConflict
 from policy_atlas.api.auth import AuthenticatedUser
@@ -38,12 +35,6 @@ from policy_atlas.api.contract import (
     PlanOut,
     PlanPatchIn,
     ScopingPlanDraft,
-    TaskAgentCompletedEvent,
-    TaskAgentDeltaEvent,
-    TaskAgentFailedEvent,
-    TaskAgentFailedEventError,
-    TaskAgentProgressEvent,
-    TaskAgentStreamEvent,
     TaskAgentTranscriptTurnOut,
     TaskAgentTurnCreate,
     TaskAgentTurnOut,
@@ -51,6 +42,8 @@ from policy_atlas.api.contract import (
     TocPlanPatch,
     TurnDecisionOut,
 )
+from policy_atlas.api.contract.check_ins import JobAcceptedOut
+from policy_atlas.api.contract.task_agent import TaskAgentTurnAcceptedOut
 from policy_atlas.api.contract.tasks import LatestRun
 from policy_atlas.api.deps import (
     get_agent_backend,
@@ -58,7 +51,8 @@ from policy_atlas.api.deps import (
     get_chat_embedding_backend,
     get_current_user,
     get_engine,
-    get_executor,
+    get_job_executor,
+    get_process_id,
     get_runner_backends,
     get_settings,
     get_task_agent_backend,
@@ -82,16 +76,15 @@ from policy_atlas.api.longlist_turns import (
     read_longlist_surface,
 )
 from policy_atlas.api.routers.access import accessible_task
-from policy_atlas.api.routers.check_ins import execute_claimed
 from policy_atlas.api.routers.common import (
     active_parentless_walk,
     effective_limits,
 )
 from policy_atlas.api.settings import Settings
-from policy_atlas.api.stage_vocabulary import STAGE_PRESENTATION, STAGE_ROW, STEP_VERBS
+from policy_atlas.api.stage_vocabulary import STAGE_PRESENTATION, STAGE_ROW
 from policy_atlas.api.titles import TitleWriter, in_background, name_task_from_question
 from policy_atlas.api.toc_start import walk_kind as toc_walk_kind
-from policy_atlas.core import tracing
+from policy_atlas.core import events, otel, run_status, tracing
 from policy_atlas.core.embeddings import EmbeddingBackend
 from policy_atlas.core.schema import (
     artefact,
@@ -149,6 +142,7 @@ from policy_atlas.runtime.task_agent_scoping import (
 )
 from policy_atlas.runtime.task_plan import TaskPlan, _enabled_components
 from policy_atlas.runtime.toc_plan import DEFAULT_PUBLISHED_AFTER, TOC_WALK_CHECK
+from policy_atlas.runtime.worker import wake_local_workers
 
 log = structlog.get_logger()
 
@@ -172,23 +166,6 @@ router = APIRouter(
 )
 
 _PENDING_TTL = timedelta(minutes=10)
-_turn_locks_guard = threading.Lock()
-_turn_locks: dict[uuid.UUID, threading.Lock] = {}
-# The registry is keyed by caller-supplied task ids BEFORE authz resolves,
-# so it must stay bounded. Evicting an
-# unheld lock is safe: correctness rests on the phase-1 task row lock and
-# the transcript unique constraints, this lock only single-flights the
-# task_agent spend.
-_TURN_LOCKS_MAX = 256
-
-
-def _turn_lock(task_id: uuid.UUID) -> threading.Lock:
-    """Return the process-local concurrency guard for one task's Task Agent turn."""
-    with _turn_locks_guard:
-        if task_id not in _turn_locks and len(_turn_locks) >= _TURN_LOCKS_MAX:
-            for key in [k for k, v in _turn_locks.items() if not v.locked()]:
-                del _turn_locks[key]
-        return _turn_locks.setdefault(task_id, threading.Lock())
 
 
 def _now() -> datetime:
@@ -204,7 +181,7 @@ def _expire_stale_pending_turns(conn: Connection, task_id: uuid.UUID) -> None:
         .where(task_agent_transcript.c.task_id == task_id)
         .where(task_agent_transcript.c.status == "pending")
         .where(task_agent_transcript.c.created_at < now - _PENDING_TTL)
-        .values(status="failed", completed_at=now)
+        .values(status="failed", completed_at=now, reply=None)
     )
 
 
@@ -352,7 +329,7 @@ def _apply_scoping_patch(
 
 
 def _labelled_answer(payload: AnswerPayloadOut | None) -> AnswerPayloadOut | None:
-    """Apply the read-time appraisal labels to one turn's citations (C2).
+    """Apply the read-time appraisal labels to one turn's citations.
 
     ``appraise`` pins its labels as read-time copy and never persists them —
     a stored label could drift from its score — so a citation persists the
@@ -505,7 +482,7 @@ def _with_current_steps(stored: dict[str, Any]) -> dict[str, Any]:
 
     A stored response carries the plan steps as they were projected when the
     turn landed. Their label, blurb and row key are presentation the server
-    owns (task 058, N17): every read shows today's words, and a turn stored
+    owns: every read shows today's words, and a turn stored
     before the row key existed still validates.
     """
     plan = stored.get("plan")
@@ -537,7 +514,8 @@ def _transcript_out(row: RowMapping, capability: str) -> TaskAgentTranscriptTurn
         conversation_id=row["conversation_id"],
         client_turn_id=row["client_turn_id"],
         user_message=row["user_message"],
-        reply=row["reply"],
+        # A pending row's reply is the text so far, for its caller's stream only.
+        reply=row["reply"] if row["status"] != "pending" else None,
         # The planner's clarifying question lives only on the stored
         # response; the chips answer it.
         question=projected.question if projected is not None else None,
@@ -571,7 +549,7 @@ class _Reserved:
             (X6), so the only case worth a query to look.
         longlist: The longlist this turn is sorted against, when the task is
             an options-scoping task with a longlist and no parentless walk is
-            active (task 045, S11); ``None`` for every other turn.
+            active; ``None`` for every other turn.
     """
 
     transcript_id: uuid.UUID
@@ -806,7 +784,6 @@ def _dispatch_gate_turn(
     agent: AgentBackend,
     chat_backend: ChatBackend,
     embedding_backend: EmbeddingBackend,
-    executor: ThreadPoolExecutor,
     runner_backends: RunnerBackends,
     user_cap: int | None,
 ) -> TaskAgentTurnOut | _ContinuedTurn:
@@ -823,7 +800,6 @@ def _dispatch_gate_turn(
         agent: Backend carrying the gate sort.
         chat_backend: Chat writer seam for an answer.
         embedding_backend: Retrieval embedder seam for an answer.
-        executor: Walk executor, for a decision that resumes the walk.
         runner_backends: Runner bundle for that resumed walk.
         user_cap: The per-person run limit for a longlist walk the decision opens.
 
@@ -911,8 +887,6 @@ def _dispatch_gate_turn(
                         engine,
                         task_id=task_id,
                         gate_run_id=gate.capability_run_id,
-                        executor=executor,
-                        runner_backends=runner_backends,
                         user_id=user_id,
                         user_cap=user_cap,
                     )
@@ -953,15 +927,9 @@ def _dispatch_gate_turn(
                 )
             )
             if outcome.continue_walk is not None:
-                _resume_walk(
-                    engine,
-                    task_id=task_id,
-                    capability_run_id=outcome.continue_walk,
-                    executor=executor,
-                    runner_backends=runner_backends,
-                    agent=agent,
-                    user_id=user_id,
-                )
+                # The decision put the paused walk back in the queue, as the
+                # same decision taken on the card does; a worker continues it.
+                wake_local_workers()
             return result
 
         return finish(
@@ -986,8 +954,6 @@ def _open_follow_on_longlist(
     *,
     task_id: uuid.UUID,
     gate_run_id: uuid.UUID,
-    executor: ThreadPoolExecutor,
-    runner_backends: RunnerBackends,
     user_id: str,
     user_cap: int | None,
 ) -> LatestRun | None:
@@ -995,7 +961,7 @@ def _open_follow_on_longlist(
 
     After the decision's commit and outside any transaction, on the version
     the gate's walk ran — the one the decision confirmed (A10). A refusal (the
-    executor at capacity, a plan too long to screen against, a newer version
+    person's run limit, a plan too long to screen against, a newer version
     minted meanwhile) does not undo
     the decision, which is durable, nor fail the turn: the turn records the
     decision without an opened walk, and the plan document's confirm action
@@ -1009,10 +975,9 @@ def _open_follow_on_longlist(
             engine,
             task_id=task_id,
             plan_row=plan_row_of_walk(engine, task_id=task_id, capability_run_id=gate_run_id),
-            backends=runner_backends,
-            executor=executor,
             user_id=user_id,
             user_cap=user_cap,
+            start_surface="chat",
         )
     except LonglistRefused as exc:
         log.warning("gate_turn_longlist_refused", task_id=str(task_id), reason=exc.reason)
@@ -1020,65 +985,10 @@ def _open_follow_on_longlist(
     return opened_run(engine, task_id=task_id, capability_run_id=run_id)
 
 
-def _resume_walk(
-    engine: Engine,
-    *,
-    task_id: uuid.UUID,
-    capability_run_id: uuid.UUID,
-    executor: ThreadPoolExecutor,
-    runner_backends: RunnerBackends,
-    agent: AgentBackend,
-    user_id: str,
-) -> None:
-    """Claim and dispatch the walk a gate decision asked to continue.
-
-    The same claim-then-execute the card route runs (``check_ins``): a decision
-    taken in words must move the walk exactly as the same decision taken on the
-    card does, or a confirmed walk would sit paused forever.
-    """
-    claim = continuation.claim_continuation(
-        engine, task_id=task_id, capability_run_id=capability_run_id
-    )
-    if claim is None:
-        return
-    executor.submit(
-        execute_claimed,
-        engine,
-        task_id=claim.task_id,
-        capability_run_id=claim.capability_run_id,
-        backends=runner_backends,
-        agent=agent,
-        user_id=user_id,
-    )
-
-
-def _line(event: BaseModel) -> bytes:
-    """Encode exactly one complete NDJSON event line."""
-    return (json.dumps(event.model_dump(mode="json"), separators=(",", ":")) + "\n").encode()
-
-
-def _one_line_stream(turn: TaskAgentTurnOut) -> StreamingResponse:
-    """A stream of one ``completed`` line, for a turn already settled before the headers."""
-
-    async def lines() -> AsyncIterator[bytes]:
-        yield _line(TaskAgentCompletedEvent(turn=turn))
-
-    return StreamingResponse(lines(), media_type="application/x-ndjson")
-
-
 @router.post(
     "/{task_id}/task-agent-turns",
-    response_model=TaskAgentStreamEvent,
-    response_class=StreamingResponse,
-    responses={
-        200: {
-            "description": (
-                "`application/x-ndjson`: progress/delta events followed by exactly one "
-                "completed or failed terminal event."
-            ),
-            "content": {"application/x-ndjson": {"schema": {"type": "string"}}},
-        }
-    },
+    response_model=TaskAgentTurnAcceptedOut,
+    status_code=202,
 )
 def create_task_agent_turn(
     task_id: uuid.UUID,
@@ -1089,11 +999,12 @@ def create_task_agent_turn(
     agent: Annotated[AgentBackend, Depends(get_agent_backend)],
     chat_backend: Annotated[ChatBackend, Depends(get_chat_backend)],
     embedding_backend: Annotated[EmbeddingBackend, Depends(get_chat_embedding_backend)],
-    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
+    job_executor: Annotated[ThreadPoolExecutor, Depends(get_job_executor)],
+    process_id: Annotated[uuid.UUID, Depends(get_process_id)],
     runner_backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
     titles: Annotated[TitleWriter, Depends(get_title_backend)],
     settings: Annotated[Settings, Depends(get_settings)],
-) -> StreamingResponse:
+) -> TaskAgentTurnAcceptedOut:
     """Advance one task's durable task_agent conversation once per client turn id.
 
     Two capabilities share this route, and everything durable about it — the
@@ -1101,32 +1012,30 @@ def create_task_agent_turn(
     that joins the turn to the plan it approved — is shared with them. What the
     capability picks is which Task Agent is called, which plan model validates
     what it returns, and which of the two draft projections the turn carries
-    back (task 044, C9).
+    back.
 
     A turn that arrives while an options-scoping walk is paused on its baseline
     gate is admitted, sorted, and dispatched to an answer or a decision before
-    any planner call (task 044, S5). One shape crosses back into the ordinary
+    any planner call. One shape crosses back into the ordinary
     path: "change the plan" carrying an instruction commits the decision and
     then continues, on the *same* reserved row, as an ordinary planning turn.
 
-    The response is a stream of NDJSON lines with the chat route's rules
-    (task 058, N9). Everything up to the planner call happens before the
-    response headers are sent, so a refusal (an unknown task, a turn already
-    running, a run in progress) is the usual JSON error. A turn settled there
-    (a replay, a gate answer or decision, a longlist action) is one
-    ``completed`` line. A planner turn runs in its own thread: one
-    ``progress`` line, the reply as ``delta`` lines while it is written, then
-    exactly one ``completed`` or ``failed`` line. The thread finishes and
-    stores the turn even if the caller stops reading, and it holds the task's
-    turn lock until it ends.
+    The route reserves the turn's row (refusals — an unknown task, a turn
+    already running, a run in progress — are the usual JSON errors) and
+    answers 202. The rest runs in this process's job pool: the gate, the
+    longlist verbs or the planner. The planner's reply is kept on the row as it
+    is written, for the caller's streams (``agent_turn.delta``); the end is one
+    ``agent_turn.completed`` or ``agent_turn.failed`` event on the task's log. A
+    replay of a settled turn sends its ``agent_turn.completed`` again. The
+    task's turn lock is held, in the database, until the turn ends.
     """
-    lock = _turn_lock(task_id)
-    if not lock.acquire(blocking=False):
+    lock = turn_lock.try_hold(engine, task_id)
+    if lock is None:
         raise ApiConflict("task_agent_turn_in_progress", "a Task Agent turn is already running")
-    # Set once the worker thread owns the lock; until then it is released here.
+    # Set once the job owns the lock; until then it is released here.
     handed_off = False
     try:
-        # Phase 1 is deliberately short. The task_agent call below must remain
+        # Phase 1 is deliberately short. The task_agent call must remain
         # OUTSIDE any transaction: holding the task row lock (and a pool
         # connection) across a live LLM call blocked every mutation on the
         # task — and via the global dispatch lock, run creation process-wide.
@@ -1137,112 +1046,40 @@ def create_task_agent_turn(
                 user_id=user.user_id,
                 payload=payload,
             )
-        if isinstance(phase_one, TaskAgentTurnOut):
-            return _one_line_stream(phase_one)
-        transcript_id = phase_one.transcript_id
-
-        with engine.connect() as conn:
-            conversation_id, reserved_turn_index = conn.execute(
-                select(
-                    task_agent_transcript.c.conversation_id,
-                    task_agent_transcript.c.turn_index,
-                ).where(task_agent_transcript.c.id == transcript_id)
+            row = conn.execute(
+                update(task_agent_transcript)
+                .where(task_agent_transcript.c.task_id == task_id)
+                .where(task_agent_transcript.c.client_turn_id == payload.client_turn_id)
+                .values(caller=user.user_id, owner_process=process_id)
+                .returning(task_agent_transcript.c.id, task_agent_transcript.c.turn_index)
             ).one()
-        if conversation_id is None:
-            raise RuntimeError("task_agent transcript turn has no conversation")
+            if isinstance(phase_one, TaskAgentTurnOut):
+                _turn_ended(conn, task_id, payload.client_turn_id, row.turn_index, turn=phase_one)
+        if isinstance(phase_one, TaskAgentTurnOut):
+            return TaskAgentTurnAcceptedOut(job_id=row.id, client_turn_id=payload.client_turn_id)
 
-        planner_message = payload.message
-        carried_decision: TurnDecisionOut | None = None
-        if phase_one.gate is not None:
-            # The gate sort and the answer core trace under the user too.
-            with tracing.trace_scope(user_id=user.user_id):
-                sorted_turn = _dispatch_gate_turn(
-                    engine,
-                    task_id=task_id,
-                    transcript_id=transcript_id,
-                    conversation_id=conversation_id,
-                    gate=phase_one.gate,
-                    utterance=payload.message,
-                    user_id=user.user_id,
-                    agent=agent,
-                    chat_backend=chat_backend,
-                    embedding_backend=embedding_backend,
-                    executor=executor,
-                    runner_backends=runner_backends,
-                    user_cap=_task_owner_run_limit(engine, task_id=task_id, settings=settings),
-                )
-            if isinstance(sorted_turn, TaskAgentTurnOut):
-                return _one_line_stream(sorted_turn)
-            # "Change the plan" with an instruction: the decision is already
-            # durable, the walk has ended, and this same row now continues as
-            # an ordinary planning turn on the user's own words.
-            planner_message = sorted_turn.carried_text
-            carried_decision = sorted_turn.decision
-        elif phase_one.longlist is not None:
-            # While a longlist exists and no walk is active, the turn is
-            # sorted into the longlist verbs and never reaches the planner:
-            # a verb is proposed back and applied on a confirming turn
-            # . Stored raw, returned labelled.
-            with tracing.trace_scope(user_id=user.user_id):
-                return _one_line_stream(
-                    _labelled(
-                        dispatch_longlist_turn(
-                            engine,
-                            task_id=task_id,
-                            transcript_id=transcript_id,
-                            conversation_id=conversation_id,
-                            surface=phase_one.longlist,
-                            utterance=payload.message,
-                            user_id=user.user_id,
-                            agent=agent,
-                            chat_backend=chat_backend,
-                            embedding_backend=embedding_backend,
-                            runner_backends=runner_backends,
-                        )
-                    )
-                )
-        elif phase_one.retried:
-            # A retry of the *second* half of such a turn: the walk is already
-            # gone, so there is no gate to sort against and the decision lives
-            # only on the row. Read it back, or the thread would render this
-            # turn as an ordinary reply and lose the decision that ended the
-            # run.
-            with engine.connect() as conn:
-                carried_decision = _stored_decision(conn, transcript_id)
-
-        with engine.connect() as conn:
-            capability = capability_of_task(conn, task_id)
-            profile = spec_for(capability).task_agent
-            turns, previous_draft = _task_agent_inputs(conn, task_id, conversation_id, capability)
-            inputs = profile.load_inputs(conn, task_id)
-        turns.append({"role": "user", "text": planner_message})
-
-        events: queue.Queue[BaseModel | None] = queue.Queue()
-
-        def worker() -> None:
-            """Run the planner turn to its stored end, whether or not anyone reads."""
-            terminal: BaseModel
+        def run_turn() -> None:
             try:
-                events.put(TaskAgentProgressEvent(label=STEP_VERBS[profile.step]))
-                result = _planner_turn(
-                    engine,
-                    task_id=task_id,
-                    user_id=user.user_id,
-                    transcript_id=transcript_id,
-                    conversation_id=conversation_id,
-                    reserved_turn_index=int(reserved_turn_index),
-                    capability=capability,
-                    profile=profile,
-                    turns=turns,
-                    previous_draft=previous_draft,
-                    inputs=inputs,
-                    carried_decision=carried_decision,
-                    task_agent=task_agent,
-                    agent=agent,
-                    titles=titles,
-                    on_delta=lambda text: events.put(TaskAgentDeltaEvent(text=text)),
-                )
-                terminal = TaskAgentCompletedEvent(turn=result)
+                # One trace for the turn, opened in the thread that runs it:
+                # its model calls (the streamed one too) sit under it.
+                with otel.turn_span(
+                    "turn:task_agent",
+                    {"policy_atlas.task_id": str(task_id), "session.id": str(task_id)},
+                ):
+                    turn = _settle_turn(
+                        engine,
+                        task_id=task_id,
+                        payload=payload,
+                        phase_one=phase_one,
+                        user_id=user.user_id,
+                        task_agent=task_agent,
+                        agent=agent,
+                        chat_backend=chat_backend,
+                        embedding_backend=embedding_backend,
+                        runner_backends=runner_backends,
+                        titles=titles,
+                        settings=settings,
+                    )
             except Exception as exc:
                 code = (
                     exc.code
@@ -1250,44 +1087,183 @@ def create_task_agent_turn(
                     else "task_agent_turn_failed"
                 )
                 log.warning(
-                    "task_agent.turn.stream_failed",
+                    "task_agent.turn.failed",
                     task_id=str(task_id),
                     code=code,
                     error=type(exc).__name__,
                 )
                 try:
-                    transcript_rows.fail(engine, task_id=task_id, transcript_id=transcript_id)
+                    transcript_rows.fail(
+                        engine, task_id=task_id, transcript_id=phase_one.transcript_id
+                    )
+                    with engine.begin() as conn:
+                        # A turn the lost-job sweep ended keeps that end: no second frame.
+                        if not transcript_rows.swept(conn, phase_one.transcript_id):
+                            _turn_ended(
+                                conn, task_id, payload.client_turn_id, row.turn_index, code=code
+                            )
                 except Exception:
                     log.exception("task_agent.turn.fail_write_failed", task_id=str(task_id))
-                terminal = TaskAgentFailedEvent(
-                    error=TaskAgentFailedEventError(code=code, message="Task Agent turn failed"),
-                    turn_index=int(reserved_turn_index),
-                )
+            else:
+                with engine.begin() as conn:
+                    _turn_ended(conn, task_id, payload.client_turn_id, row.turn_index, turn=turn)
             finally:
-                # Released before the last line is sent, so a client that
-                # reads the end of the stream can post its next turn at once.
                 lock.release()
-            events.put(terminal)
-            events.put(None)
 
-        threading.Thread(
-            target=worker, name=f"policy-atlas-task-agent-{transcript_id}", daemon=True
-        ).start()
+        job_executor.submit(run_turn)
         handed_off = True
     finally:
         if not handed_off:
             lock.release()
+    return TaskAgentTurnAcceptedOut(job_id=row.id, client_turn_id=payload.client_turn_id)
 
-    async def stream() -> AsyncIterator[bytes]:
-        # Cancelling this generator (the client closing its fetch stream)
-        # never reaches the worker above; it keeps its database commit.
-        while True:
-            item = await asyncio.get_running_loop().run_in_executor(None, events.get)
-            if item is None:
-                return
-            yield _line(item)
 
-    return StreamingResponse(stream(), media_type="application/x-ndjson")
+#: The message a failed turn carries, as the turn's reply stream sent it before.
+TURN_FAILED_MESSAGE = "Task Agent turn failed"
+
+
+def _turn_ended(
+    conn: Connection,
+    task_id: uuid.UUID,
+    client_turn_id: uuid.UUID,
+    turn_index: int,
+    *,
+    turn: TaskAgentTurnOut | None = None,
+    code: str | None = None,
+) -> None:
+    """Write the event that ends a turn: its result, or its failure code and message."""
+    payload: dict[str, Any] = {"client_turn_id": str(client_turn_id), "turn_index": turn_index}
+    if turn is not None:
+        payload["turn"] = turn.model_dump(mode="json")
+    else:
+        payload["code"] = code
+        payload["message"] = TURN_FAILED_MESSAGE
+    events.append(
+        conn,
+        task_id=task_id,
+        run_id=None,
+        event_type=(
+            model_jobs.AGENT_TURN_COMPLETED if turn is not None else model_jobs.AGENT_TURN_FAILED
+        ),
+        payload=payload,
+    )
+
+
+def _settle_turn(
+    engine: Engine,
+    *,
+    task_id: uuid.UUID,
+    payload: TaskAgentTurnCreate,
+    phase_one: _Reserved,
+    user_id: str,
+    task_agent: TaskAgentTurnBackend,
+    agent: AgentBackend,
+    chat_backend: ChatBackend,
+    embedding_backend: EmbeddingBackend,
+    runner_backends: RunnerBackends,
+    titles: TitleWriter,
+    settings: Settings,
+) -> TaskAgentTurnOut:
+    """Run a reserved turn to its stored end: the gate, the longlist verbs or the planner."""
+    transcript_id = phase_one.transcript_id
+    with engine.connect() as conn:
+        conversation_id, reserved_turn_index = conn.execute(
+            select(
+                task_agent_transcript.c.conversation_id,
+                task_agent_transcript.c.turn_index,
+            ).where(task_agent_transcript.c.id == transcript_id)
+        ).one()
+    if conversation_id is None:
+        raise RuntimeError("task_agent transcript turn has no conversation")
+
+    planner_message = payload.message
+    carried_decision: TurnDecisionOut | None = None
+    if phase_one.gate is not None:
+        # The gate sort and the answer core trace under the user too.
+        with tracing.trace_scope(user_id=user_id):
+            sorted_turn = _dispatch_gate_turn(
+                engine,
+                task_id=task_id,
+                transcript_id=transcript_id,
+                conversation_id=conversation_id,
+                gate=phase_one.gate,
+                utterance=payload.message,
+                user_id=user_id,
+                agent=agent,
+                chat_backend=chat_backend,
+                embedding_backend=embedding_backend,
+                runner_backends=runner_backends,
+                user_cap=_task_owner_run_limit(engine, task_id=task_id, settings=settings),
+            )
+        if isinstance(sorted_turn, TaskAgentTurnOut):
+            return sorted_turn
+        # "Change the plan" with an instruction: the decision is already
+        # durable, the walk has ended, and this same row now continues as
+        # an ordinary planning turn on the user's own words.
+        planner_message = sorted_turn.carried_text
+        carried_decision = sorted_turn.decision
+    elif phase_one.longlist is not None:
+        # While a longlist exists and no walk is active, the turn is
+        # sorted into the longlist verbs and never reaches the planner:
+        # a verb is proposed back and applied on a confirming turn.
+        # Stored raw, returned labelled.
+        with tracing.trace_scope(user_id=user_id):
+            return _labelled(
+                dispatch_longlist_turn(
+                    engine,
+                    task_id=task_id,
+                    transcript_id=transcript_id,
+                    conversation_id=conversation_id,
+                    surface=phase_one.longlist,
+                    utterance=payload.message,
+                    user_id=user_id,
+                    agent=agent,
+                    chat_backend=chat_backend,
+                    embedding_backend=embedding_backend,
+                    runner_backends=runner_backends,
+                    user_cap=_task_owner_run_limit(engine, task_id=task_id, settings=settings),
+                )
+            )
+    elif phase_one.retried:
+        # A retry of the *second* half of such a turn: the walk is already
+        # gone, so there is no gate to sort against and the decision lives
+        # only on the row. Read it back, or this turn would render as an
+        # ordinary reply and lose the decision that ended the run.
+        with engine.connect() as conn:
+            carried_decision = _stored_decision(conn, transcript_id)
+
+    with engine.connect() as conn:
+        capability = capability_of_task(conn, task_id)
+        profile = spec_for(capability).task_agent
+        turns, previous_draft = _task_agent_inputs(conn, task_id, conversation_id, capability)
+        inputs = profile.load_inputs(conn, task_id)
+    turns.append({"role": "user", "text": planner_message})
+    live = turn_text.LiveReply(
+        engine,
+        task_id=task_id,
+        transcript_id=transcript_id,
+        caller=user_id,
+        client_turn_id=payload.client_turn_id,
+    )
+    live.start()
+    return _planner_turn(
+        engine,
+        task_id=task_id,
+        user_id=user_id,
+        transcript_id=transcript_id,
+        conversation_id=conversation_id,
+        reserved_turn_index=int(reserved_turn_index),
+        capability=capability,
+        profile=profile,
+        turns=turns,
+        previous_draft=previous_draft,
+        inputs=inputs,
+        carried_decision=carried_decision,
+        task_agent=task_agent,
+        agent=agent,
+        titles=titles,
+        on_delta=live,
+    )
 
 
 def _planner_turn(
@@ -1311,7 +1287,7 @@ def _planner_turn(
 ) -> TaskAgentTurnOut:
     """Call the planner, then store the turn and any plan it approved.
 
-    Runs in the stream's worker thread (task 058, N9); the body is the
+    Runs in the stream's worker thread; the body is the
     planner half of the turn route as it was before streaming.
 
     Raises:
@@ -1321,7 +1297,7 @@ def _planner_turn(
     # The Task Agent's own session scope nests under this user scope (ADR
     # 0038). Opened inside the worker thread: context variables do not cross
     # a thread start.
-    with tracing.trace_scope(user_id=user_id):
+    with tracing.trace_scope(session_id=task_id, user_id=user_id):
         turn = task_agent.turn(
             profile,
             turns,
@@ -1397,7 +1373,7 @@ def _planner_turn(
         if run_started_meanwhile:
             conn.execute(
                 transcript_rows.open_row(task_id, transcript_id).values(
-                    status="failed", completed_at=_now()
+                    status="failed", completed_at=_now(), reply=None
                 )
             )
         else:
@@ -1595,7 +1571,11 @@ def _latest_completed_turn(conn: Connection, task_id: uuid.UUID) -> int | None:
 
 
 def _persist_version(
-    conn: Connection, task_id: uuid.UUID, plan: AnyPlan, conversation_id: uuid.UUID | None
+    conn: Connection,
+    task_id: uuid.UUID,
+    plan: AnyPlan,
+    conversation_id: uuid.UUID | None,
+    job_id: uuid.UUID | None = None,
 ) -> RowMapping:
     """Persist ``plan`` as the next approved version, stamped with the latest turn.
 
@@ -1607,7 +1587,9 @@ def _persist_version(
         plan.source_turn_index = latest_turn
     if conversation_id is None:
         conversation_id = ensure_active_task_agent_conversation(conn, task_id=task_id, now=_now())
-    persist_approved_plan(conn, task_id=task_id, plan=plan, conversation_id=conversation_id)
+    persist_approved_plan(
+        conn, task_id=task_id, plan=plan, conversation_id=conversation_id, job_id=job_id
+    )
     return cast(RowMapping, latest_approved_plan_row(conn, task_id))
 
 
@@ -1791,32 +1773,90 @@ def _load_editable_plan(
         raise HTTPException(status_code=422, detail="plan is not ready to edit") from exc
 
 
-@router.patch("/{task_id}/plan", response_model=PlanOut)
+@router.patch(
+    "/{task_id}/plan",
+    response_model=PlanOut,
+    responses={
+        202: {
+            "model": JobAcceptedOut,
+            "description": (
+                "The patch adds or rewords options, whose designs a model proposes "
+                "after the answer: the new version arrives as `plan.updated`, a "
+                "failure as `plan.patch_failed`."
+            ),
+        }
+    },
+)
 def patch_plan(
     task_id: uuid.UUID,
     payload: PlanPatchIn,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
     agent: Annotated[AgentBackend, Depends(get_agent_backend)],
-    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
-    backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
     titles: Annotated[TitleWriter, Depends(get_title_backend)],
     settings: Annotated[Settings, Depends(get_settings)],
-) -> PlanOut:
+    executor: Annotated[ThreadPoolExecutor, Depends(get_job_executor)],
+    process_id: Annotated[uuid.UUID, Depends(get_process_id)],
+) -> PlanOut | JSONResponse:
     """Apply typed edits to the current plan and persist a new approved version.
 
     On an options-scoping task whose risk appetite changed, once the new
     version has committed the route opens a shortlist walk that proposes the
     places again (task 055, P10; :func:`_open_shortlist_after_patch`) and
     names it in ``opened_run``.
+
+    A patch that adds or rewords options needs a model to propose their
+    designs. That one answers 202 with a job id at once; the edit is applied
+    after the model call, and its result arrives on the task's stream.
     """
-    designs: dict[str, OptionDesign] = {}
+    propose = None
+    if payload.scoping is not None and payload.scoping.your_options is not None:
+        propose = _patch_design_call(engine, task_id, user.user_id, payload.scoping, agent)
+    if propose is None:
+        return _apply_patch(engine, task_id, payload, user, {}, titles, settings)
+    job_id = uuid.uuid4()
+
+    def designed_patch() -> dict[str, Any]:
+        # The model call stays outside the locked transaction of the edit.
+        designs = propose()
+        out = _apply_patch(
+            engine, task_id, payload, user, designs, titles, settings, job_id=job_id
+        )
+        return out.model_dump(mode="json")
+
+    model_jobs.start(
+        engine,
+        executor,
+        kind="plan_patch",
+        task_id=task_id,
+        user_id=user.user_id,
+        process_id=process_id,
+        work=designed_patch,
+        job_id=job_id,
+    )
+    return JSONResponse(
+        status_code=202, content=JobAcceptedOut(job_id=job_id).model_dump(mode="json")
+    )
+
+
+def _apply_patch(
+    engine: Engine,
+    task_id: uuid.UUID,
+    payload: PlanPatchIn,
+    user: AuthenticatedUser,
+    designs: dict[str, OptionDesign],
+    titles: TitleWriter,
+    settings: Settings,
+    *,
+    job_id: uuid.UUID | None = None,
+) -> PlanOut:
+    """Apply the edits under the task row lock, with option designs already proposed.
+
+    ``job_id`` names the stored job of an edit answered with 202; the new
+    version's ``plan.updated`` frame carries it.
+    """
     scoped: tuple[ScopingPlan, ScopingPlan] | None = None
     edited_question: str | None = None
-    if payload.scoping is not None and payload.scoping.your_options is not None:
-        # Model calls stay outside the locked transaction below:
-        # propose designs for the new or reworded options first.
-        designs = _propose_patch_designs(engine, task_id, user.user_id, payload.scoping, agent)
     with engine.begin() as conn:
         # The task row lock, for the reason ``POST /runs`` and the turn route
         # take it: the "no running/paused walk" check below and the new
@@ -1831,7 +1871,7 @@ def patch_plan(
             conn.execute(
                 select(capability_run.c.status)
                 .where(capability_run.c.task_id == task_id)
-                .where(capability_run.c.status.in_(("running", "paused")))
+                .where(capability_run.c.status.in_(run_status.ACTIVE))
                 .limit(1)
             ).scalar_one_or_none()
             is not None
@@ -1863,7 +1903,7 @@ def patch_plan(
             if payload.scoping is None:
                 raise HTTPException(status_code=422, detail="scoping edits are required")
             previous, current_scoping, out = _patch_scoping_plan(
-                conn, task_id, payload.scoping, designs=designs
+                conn, task_id, payload.scoping, designs=designs, job_id=job_id
             )
             scoped = (previous, current_scoping)
         else:
@@ -1896,8 +1936,6 @@ def patch_plan(
         engine,
         task_id=task_id,
         user=user,
-        executor=executor,
-        backends=backends,
         user_cap=_task_owner_run_limit(engine, task_id=task_id, settings=settings),
         previous=scoped[0],
         current=scoped[1],
@@ -1910,14 +1948,12 @@ def _open_shortlist_after_patch(
     *,
     task_id: uuid.UUID,
     user: AuthenticatedUser,
-    executor: ThreadPoolExecutor,
-    backends: RunnerBackends,
     user_cap: int | None,
     previous: ScopingPlan,
     current: ScopingPlan,
     out: PlanOut,
 ) -> PlanOut:
-    """Re-propose the shortlist after an appetite change (task 055, P10).
+    """Re-propose the shortlist after an appetite change.
 
     Called outside any transaction, after the new version has committed. It
     opens a shortlist walk (Policy Atlas's picks are released and proposed
@@ -1927,7 +1963,7 @@ def _open_shortlist_after_patch(
     When those fields differ, a Rebuild is due and its chain proposes again,
     so nothing opens here.
 
-    A refused opener (``run_active``, ``capacity``, …) opens nothing and is
+    A refused opener (``run_active``, ``user_capacity``, …) opens nothing and is
     not an error: the version has already been saved, and the longlist read
     model's ``shortlist.stale`` tells the user to press Suggest more.
 
@@ -1935,8 +1971,6 @@ def _open_shortlist_after_patch(
         engine: Database engine.
         task_id: The options-scoping task.
         user: The user traces are attributed to.
-        executor: The walk executor.
-        backends: The runner backend bundle.
         user_cap: The resolved per-person run limit.
         previous: The approved plan before the patch.
         current: The plan the patch saved.
@@ -1957,8 +1991,6 @@ def _open_shortlist_after_patch(
         run_id = open_shortlist_walk(
             engine,
             task_id=task_id,
-            backends=backends,
-            executor=executor,
             user_id=user.user_id,
             user_cap=user_cap,
             suggest=False,
@@ -2026,13 +2058,13 @@ def _patch_toc_plan(conn: Connection, task_id: uuid.UUID, patch: TocPlanPatch) -
 
 
 def _persist_new_scoping_version(
-    conn: Connection, task_id: uuid.UUID, plan: ScopingPlan
+    conn: Connection, task_id: uuid.UUID, plan: ScopingPlan, job_id: uuid.UUID | None = None
 ) -> PlanOut:
     """Write one new approved scoping plan version and return it.
 
     The version is minted through ``persist_approved_plan``, which for a
     scoping plan inserts a **new** scope row carrying ``purpose='baseline'``
-    and the new ``plan_id`` (C3) — never a copy of the previous version's
+    and the new ``plan_id`` — never a copy of the previous version's
     scope id, so "which plan version was this baseline built from" keeps one
     answer per version.
     """
@@ -2042,30 +2074,36 @@ def _persist_new_scoping_version(
         .order_by(task_plan.c.version.desc())
         .limit(1)
     ).scalar_one_or_none()
-    return _plan_out(OPTIONS_SCOPING, plan, _persist_version(conn, task_id, plan, conversation_id))
+    return _plan_out(
+        OPTIONS_SCOPING, plan, _persist_version(conn, task_id, plan, conversation_id, job_id)
+    )
 
 
-def _propose_patch_designs(
+def _patch_design_call(
     engine: Engine,
     task_id: uuid.UUID,
     user_id: str,
     patch: Any,
     agent: AgentBackend,
-) -> dict[str, OptionDesign]:
-    """Propose designs for a patch's new or reworded options, before its transaction.
+) -> Callable[[], dict[str, OptionDesign]] | None:
+    """The model call that proposes designs for a patch's new or reworded options.
 
-    Keyed by the options' words; the transaction applies them to whichever
-    options still lack a design (task 045, D19). Returns nothing when the
-    caller may not write the task or it has no approved scoping plan — the
-    locked transaction then refuses the patch as it always has.
+    Keyed by the options' words; the edit's transaction applies them to
+    whichever options still lack a design.
+
+    Returns:
+        The call to make before the edit, or ``None`` when no option needs a
+        design (also when the caller may not write the task or it has no
+        approved scoping plan: the locked transaction then refuses the patch as
+        it always has).
     """
     with engine.connect() as conn:
         accessible_task(conn, task_id=task_id, user_id=user_id, write=True)
         if capability_of_task(conn, task_id) != OPTIONS_SCOPING:
-            return {}
+            return None
         current = latest_approved_scoping_plan(conn, task_id)
     if current is None:
-        return {}
+        return None
     texts = [o.text for o in patch.your_options]
     missing = [
         o.text
@@ -2073,18 +2111,22 @@ def _propose_patch_designs(
         if o.design is None
     ]
     if not missing:
-        return {}
+        return None
     target_unit = patch.target_unit.text if patch.target_unit is not None else None
     outcomes = [o.text for o in patch.outcomes] if patch.outcomes is not None else None
-    with tracing.trace_scope(user_id=user_id):
-        return propose_option_designs(
-            missing,
-            question=current.question,
-            target_unit=target_unit or current.target_unit.text,
-            outcomes=outcomes or [o.text for o in current.outcomes],
-            backend=agent,
-            session_id=task_id,
-        )
+
+    def propose() -> dict[str, OptionDesign]:
+        with tracing.trace_scope(user_id=user_id):
+            return propose_option_designs(
+                missing,
+                question=current.question,
+                target_unit=target_unit or current.target_unit.text,
+                outcomes=outcomes or [o.text for o in current.outcomes],
+                backend=agent,
+                session_id=task_id,
+            )
+
+    return propose
 
 
 def _patch_scoping_plan(
@@ -2093,6 +2135,7 @@ def _patch_scoping_plan(
     patch: Any,
     *,
     designs: dict[str, OptionDesign] | None = None,
+    job_id: uuid.UUID | None = None,
 ) -> tuple[ScopingPlan, ScopingPlan, PlanOut]:
     """Apply typed scoping edits and persist a new approved version.
 
@@ -2110,7 +2153,7 @@ def _patch_scoping_plan(
         )
     except (ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return current, patched, _persist_new_scoping_version(conn, task_id, patched)
+    return current, patched, _persist_new_scoping_version(conn, task_id, patched, job_id)
 
 
 @router.post("/{task_id}/plan/confirm-baseline", response_model=PlanOut)
@@ -2119,8 +2162,6 @@ def confirm_baseline(
     payload: ConfirmBaselineIn,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
-    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
-    backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> PlanOut:
     """Record that a plan version was confirmed, and open the longlist walk.
@@ -2137,7 +2178,7 @@ def confirm_baseline(
     version unchanged rather than minting an identical one, so a double-tap
     does not fill the plan's history with duplicates.
 
-    **The longlist walk** (task 045, S3): once the confirmed version has
+    **The longlist walk**: once the confirmed version has
     committed, the route re-reads it and opens the longlist walk on it outside
     any transaction (P6: the task-row transaction is closed before the opener
     takes the dispatch lock, the order ``create_run`` uses), returning the walk
@@ -2232,8 +2273,6 @@ def confirm_baseline(
         engine,
         task_id=task_id,
         out=out,
-        executor=executor,
-        backends=backends,
         user=user,
         user_cap=_task_owner_run_limit(engine, task_id=task_id, settings=settings),
     )
@@ -2244,8 +2283,6 @@ def _open_confirmed_longlist(
     *,
     task_id: uuid.UUID,
     out: PlanOut,
-    executor: ThreadPoolExecutor,
-    backends: RunnerBackends,
     user: AuthenticatedUser,
     user_cap: int | None,
 ) -> PlanOut:
@@ -2259,8 +2296,8 @@ def _open_confirmed_longlist(
         ``out`` with ``opened_run`` set.
 
     Raises:
-        ApiConflict: The opener's ``run_active``, ``capacity``,
-            ``user_capacity`` or ``plan_stale``.
+        ApiConflict: The opener's ``run_active``, ``user_capacity`` or
+            ``plan_stale``.
         HTTPException: 422 when the plan cannot be screened against.
     """
     with engine.connect() as conn:
@@ -2278,8 +2315,6 @@ def _open_confirmed_longlist(
             engine,
             task_id=task_id,
             plan_row=dict(plan_row),
-            backends=backends,
-            executor=executor,
             user_id=user.user_id,
             user_cap=user_cap,
         )

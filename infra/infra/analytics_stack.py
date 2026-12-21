@@ -19,6 +19,7 @@ from aws_cdk import (
 from constructs import Construct
 
 from infra.components.shared_alb import import_shared_alb
+from infra.naming import prefixed
 from infra.allowlist import CIDRS_PER_LISTENER_RULE, MAX_ALLOWLIST_ENTRIES
 
 
@@ -46,6 +47,7 @@ class PaV3AnalyticsStack(Stack):
         metabase_config: dict,
         env_name: str,
         allowlist_size: int,
+        name_prefix: str = "",
         **kwargs,
     ) -> None:
         """Initialize the Metabase resources.
@@ -58,6 +60,7 @@ class PaV3AnalyticsStack(Stack):
             allowlist_size: Number of CIDRs in the SSM allowlist (one to
                 ``MAX_ALLOWLIST_ENTRIES``), which sets how many listener rules
                 carry it.
+            name_prefix: The environment's name prefix (infra/naming.py).
             **kwargs: Additional CDK stack properties.
 
         Raises:
@@ -91,7 +94,7 @@ class PaV3AnalyticsStack(Stack):
             self,
             "VPC",
             region=metabase_config["aws_region"],
-            vpc_name=f"policy-atlas-v3-vpc-{env_name}",
+            vpc_name=prefixed(name_prefix, f"policy-atlas-v3-vpc-{env_name}"),
         )
         hosted_zone = r53.HostedZone.from_lookup(
             self,
@@ -99,7 +102,7 @@ class PaV3AnalyticsStack(Stack):
             domain_name=domain_name,
         )
 
-        shared_alb = import_shared_alb(self)
+        shared_alb = import_shared_alb(self, name_prefix)
 
         metabase_security_group = ec2.SecurityGroup(
             self,
@@ -130,7 +133,7 @@ class PaV3AnalyticsStack(Stack):
         policy_atlas_db_sg_id = (
             ssm.StringParameter.value_for_string_parameter(
                 self,
-                parameter_name="/policy_atlas_v3/db/security_group_id",
+                parameter_name=prefixed(name_prefix, "/policy_atlas_v3/db/security_group_id"),
             )
         )
         policy_atlas_db_security_group = (
@@ -154,7 +157,7 @@ class PaV3AnalyticsStack(Stack):
                 version=rds.PostgresEngineVersion.VER_17_7,
             ),
             instance_type=ec2.InstanceType(database_config["instance_size"]),
-            instance_identifier=f"policy-atlas-v3-metabase-{env_name}",
+            instance_identifier=prefixed(name_prefix, f"policy-atlas-v3-metabase-{env_name}"),
             database_name="metabase",
             credentials=rds.Credentials.from_generated_secret("metabase"),
             allocated_storage=database_config["allocated_storage"],
@@ -209,7 +212,7 @@ class PaV3AnalyticsStack(Stack):
         log_group = logs.LogGroup(
             self,
             "MetabaseLogGroup",
-            log_group_name=f"/policy_atlas_v3/metabase/{env_name}",
+            log_group_name=prefixed(name_prefix, f"/policy_atlas_v3/metabase/{env_name}"),
             retention=logs.RetentionDays.ONE_MONTH,
             removal_policy=RemovalPolicy.DESTROY,
         )
@@ -217,14 +220,14 @@ class PaV3AnalyticsStack(Stack):
             self,
             "MetabaseCluster",
             vpc=vpc,
-            cluster_name=f"policy-atlas-v3-metabase-{env_name}",
+            cluster_name=prefixed(name_prefix, f"policy-atlas-v3-metabase-{env_name}"),
         )
         task_definition = ecs.FargateTaskDefinition(
             self,
             "MetabaseTaskDefinition",
             cpu=container_config["cpu"],
             memory_limit_mib=container_config["memory_limit_mib"],
-            family=f"policy-atlas-v3-metabase-{env_name}",
+            family=prefixed(name_prefix, f"policy-atlas-v3-metabase-{env_name}"),
         )
         metabase_image = ecs.ContainerImage.from_asset(
             "metabase",
@@ -291,7 +294,7 @@ class PaV3AnalyticsStack(Stack):
             "MetabaseService",
             cluster=cluster,
             task_definition=task_definition,
-            service_name=f"policy-atlas-v3-metabase-{env_name}",
+            service_name=prefixed(name_prefix, f"policy-atlas-v3-metabase-{env_name}"),
             desired_count=container_config["desired_count"],
             min_healthy_percent=0,
             max_healthy_percent=100,
@@ -314,7 +317,7 @@ class PaV3AnalyticsStack(Stack):
         metabase_target_group = elbv2.ApplicationTargetGroup(
             self,
             "MetabaseTargetGroup",
-            target_group_name=f"pa-v3-metabase-{env_name}",
+            target_group_name=prefixed(name_prefix, f"pa-v3-metabase-{env_name}"),
             vpc=vpc,
             port=container_port,
             protocol=elbv2.ApplicationProtocol.HTTP,

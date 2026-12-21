@@ -164,7 +164,20 @@ organisation_domain = Table(
     Column("domain", Text, primary_key=True),
     Column("org_id", UUID(as_uuid=True), ForeignKey("organisation.org_id"), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
+    # Off: the domain stays listed, and the sweep gives its addresses no account.
+    Column("enabled", Boolean, nullable=False, server_default=text("true")),
     CheckConstraint("domain = lower(domain)", name="ck_organisation_domain_lower"),
+)
+
+# An operator's on or off for the whole self-signup sweep. One row at most; no
+# row means the configured value (`Settings.self_signup_enabled`) applies.
+self_signup_setting = Table(
+    "self_signup_setting",
+    metadata,
+    Column("only_row", Boolean, primary_key=True, server_default=text("true")),
+    Column("enabled", Boolean, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint("only_row", name="ck_self_signup_setting_only_row"),
 )
 
 # Named groups of people for pilots and research.
@@ -476,6 +489,8 @@ task = Table(
     ),
     CheckConstraint("visibility IN ('org', 'private')", name="ck_task_visibility"),
     Index("ix_task_org_visibility_status", "org_id", "visibility", "status"),
+    # The stream of a person's run statuses finds that person's tasks by it.
+    Index("ix_task_owner", "owner_user_id"),
 )
 
 artefact = Table(
@@ -499,6 +514,7 @@ artefact = Table(
         name="fk_artefact_capability_run_task",
         match="SIMPLE",
     ),
+    Index("ix_artefact_task_created", "task_id", "created_at"),
 )
 
 conversation = Table(
@@ -603,6 +619,14 @@ runs = Table(
     # the composite FK below binds only once it's set (MATCH SIMPLE, per
     # synthesis_result's optional-reference precedent).
     Column("capability_run_id", UUID(as_uuid=True), nullable=True),
+    # The step this attempt ran, and its slot: the walk's n-th planned run of that
+    # step. Empty on attempts written before steps recorded them.
+    Column("component", Text, nullable=True),
+    Column("slot", Integer, nullable=True),
+    # The Langfuse trace of this component run, written when its span opens, so
+    # that a feedback event can join to the trace. NULL for a run made with
+    # tracing off, and for every run made before this column existed.
+    Column("trace_id", Text, nullable=True),
     # Composite unique so event_log can FK on (run_id, task_id) and prevent cross-task events.
     UniqueConstraint("run_id", "task_id", name="uq_runs_run_task"),
     # Cross-task FK guard, per the synthesis-result/task-plan
@@ -614,6 +638,21 @@ runs = Table(
         name="fk_runs_capability_run_task",
     ),
     # Deferred: persisting plan/config on the run (compiled config travels in plan.compiled event)
+    Index("ix_runs_capability_run", "capability_run_id"),
+)
+
+#: The event types a person's stream of run statuses reads: every event that
+#: sets a run's status, and ``run.resumed`` (a run a deploy handed back runs
+#: again). The partial index ``ix_event_log_run_status`` holds exactly these
+#: rows, so that stream's read uses it (``events.USER_STATUS_EVENTS``).
+USER_STATUS_EVENT_TYPES = (
+    "run.queued",
+    "run.opened",
+    "run.parked",
+    "run.interrupted",
+    "run.finished",
+    "continuation.claimed",
+    "run.resumed",
 )
 
 event_log = Table(
@@ -637,6 +676,16 @@ event_log = Table(
     ),
     # Ordering key: (task_id, sequence) — not occurred_at (ties/clock skew)
     UniqueConstraint("task_id", "sequence", name="uq_event_log_task_sequence"),
+    # The stream of a person's run statuses reads each task's recent run status
+    # events; the types are ``USER_STATUS_EVENT_TYPES``.
+    Index(
+        "ix_event_log_run_status",
+        "task_id",
+        "occurred_at",
+        postgresql_where=text(
+            "event_type IN (" + ", ".join(f"'{kind}'" for kind in USER_STATUS_EVENT_TYPES) + ")"
+        ),
+    ),
 )
 
 # --- Corpus / source model ---
@@ -1017,6 +1066,7 @@ source_appraisal_result = Table(
         name="ck_sar_unrated_consistent",
     ),
     Index("ix_sar_scope_score", "evidence_scope_id", "quality_score"),
+    Index("ix_sar_task_source", "task_id", "task_source_snapshot_id"),
 )
 
 # --- Acquisition model ---
@@ -1071,6 +1121,7 @@ search_coverage_record = Table(
     ),
     CheckConstraint("jsonb_typeof(backends) = 'array'", name="ck_scov_backends_array"),
     CheckConstraint("jsonb_typeof(scope_filters) = 'object'", name="ck_scov_filters_object"),
+    Index("ix_scov_task_scope", "task_id", "evidence_scope_id"),
 )
 
 # --- Characterise model ---
@@ -1126,6 +1177,7 @@ characterisation_result = Table(
         name="fk_char_run_task",
     ),
     UniqueConstraint("evidence_scope_id", "run_id", name="uq_char_scope_run"),
+    Index("ix_char_task_run", "task_id", "run_id"),
 )
 
 # --- Select model ---
@@ -1216,6 +1268,7 @@ source_tag = Table(
         f"tag_type IN ('{TOPIC_THEME}', '{METHODOLOGICAL_STRUCTURAL}')",
         name="ck_stag_tag_type",
     ),
+    Index("ix_stag_task_theme", "task_id", "theme_id"),
 )
 
 # Shared bound for untrusted scope-context directive strings (select's selection
@@ -1393,6 +1446,8 @@ intervention_outcome_finding = Table(
     CheckConstraint("jsonb_typeof(stratum_qualifiers) = 'array'", name="ck_iof_strata_array"),
     CheckConstraint("jsonb_typeof(grounding) = 'array'", name="ck_iof_grounding_array"),
     Index("ix_iof_record", "extraction_record_id"),
+    Index("ix_iof_task_record", "task_id", "extraction_record_id"),
+    Index("ix_iof_task_created", "task_id", "created_at", "finding_id"),
 )
 
 implementation_context_finding = Table(
@@ -1445,6 +1500,8 @@ implementation_context_finding = Table(
     ),
     CheckConstraint("jsonb_typeof(grounding) = 'array'", name="ck_icf_grounding_array"),
     Index("ix_icf_record", "extraction_record_id"),
+    Index("ix_icf_task_record", "task_id", "extraction_record_id"),
+    Index("ix_icf_task_created", "task_id", "created_at", "finding_id"),
 )
 
 # --- The options-scoping intervention profile (ADR 0039 decision 6) ---
@@ -1532,6 +1589,7 @@ intervention_profile_record = Table(
     CheckConstraint("jsonb_typeof(components) = 'array'", name="ck_ipr_components_array"),
     CheckConstraint("jsonb_typeof(grounding) = 'array'", name="ck_ipr_grounding_array"),
     Index("ix_ipr_record", "extraction_record_id"),
+    Index("ix_ipr_task_record", "task_id", "extraction_record_id"),
 )
 
 #: The union view of the three finding tables: the alembic
@@ -1591,6 +1649,7 @@ extraction_result = Table(
     ),
     # Run-local roll-up: same-run re-execution is a loud error, retry = new run.
     UniqueConstraint("evidence_scope_id", "run_id", name="uq_exr_scope_run"),
+    Index("ix_exr_task_run", "task_id", "run_id"),
 )
 
 # --- Group / facet-level theming ---
@@ -1783,6 +1842,9 @@ task_agent_transcript = Table(
     Column("status", Text, nullable=False),  # pending|completed|failed
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("completed_at", DateTime(timezone=True), nullable=True),
+    # Who asked for the turn (a user id), and the process that runs it.
+    Column("caller", Text, nullable=True),
+    Column("owner_process", UUID(as_uuid=True), nullable=True),
     UniqueConstraint("task_id", "client_turn_id", name="uq_tat_task_client_turn"),
     UniqueConstraint("task_id", "turn_index", name="uq_tat_task_turn_index"),
     CheckConstraint(
@@ -1824,6 +1886,24 @@ capability_run = Table(
     # chat verb *add*. Composite with ``task_id``: a parent is always a walk
     # of the same task.
     Column("parent_capability_run_id", UUID(as_uuid=True), nullable=True),
+    # Who caused the start (a user id), and from where.
+    Column("started_by", Text, nullable=True),
+    Column("start_surface", Text, nullable=True),
+    # What a worker needs to take the run that the row lacks; JSON with its own
+    # version number under the key ``v``.
+    Column("queue_payload", JSONB, nullable=True),
+    # When a worker first took the run; empty while it waits.
+    Column("first_claimed_at", DateTime(timezone=True), nullable=True),
+    # The worker that holds the run (no foreign key: worker rows are deleted), and
+    # the fencing number that rises at every claim.
+    Column("claimed_by", UUID(as_uuid=True), nullable=True),
+    Column("fence", BigInteger, nullable=False, server_default=text("0")),
+    # Rises only when a claim follows a worker whose lease ran out.
+    Column("crash_resumes", Integer, nullable=False, server_default=text("0")),
+    # Why the run was asked to stop: ``cancel`` or ``deploy``; empty otherwise.
+    Column("stop_reason", Text, nullable=True),
+    # The state a worker needs to carry the run on; JSON with its version under ``v``.
+    Column("run_state", JSONB, nullable=True),
     # Cross-task FK guard, per the selection-result precedent.
     ForeignKeyConstraint(
         ["evidence_scope_id", "task_id"],
@@ -1844,12 +1924,131 @@ capability_run = Table(
         name="ck_capr_capability",
     ),
     CheckConstraint(
-        "status IN ('running', 'paused', 'succeeded', 'degraded', 'failed', "
+        "status IN ('queued', 'running', 'paused', 'succeeded', 'degraded', 'failed', "
         "'aborted', 'interrupted')",
         name="ck_capr_status",
     ),
+    CheckConstraint(
+        "stop_reason IS NULL OR stop_reason IN ('cancel', 'deploy')",
+        name="ck_capr_stop_reason",
+    ),
     Index("ix_capr_parent", "parent_capability_run_id"),
+    Index("ix_capr_task_status", "task_id", "status"),
+    # One active parentless walk for each task: a second start is refused here.
+    Index(
+        "uq_capr_one_active",
+        "task_id",
+        unique=True,
+        postgresql_where=text(
+            "parent_capability_run_id IS NULL AND status IN ('queued', 'running', 'paused')"
+        ),
+    ),
+    # The claim scan: parentless walks that wait or run, oldest first.
+    Index(
+        "ix_capr_claim_scan",
+        "started_at",
+        postgresql_where=text(
+            "parent_capability_run_id IS NULL AND status IN ('queued', 'running')"
+        ),
+    ),
 )
+
+# --- Workers, live ticks, jobs, tokens and deploys ---
+
+#: One row for each live process: its heartbeat is the lease on the runs it holds.
+worker = Table(
+    "worker",
+    metadata,
+    Column("worker_id", UUID(as_uuid=True), primary_key=True),
+    Column("kind", Text, nullable=False),
+    Column("runs_walks", Boolean, nullable=False),
+    # The release number of the image the process runs; only grows.
+    Column("release", BigInteger, nullable=False),
+    Column("heartbeat_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
+    Column("draining", Boolean, nullable=False, server_default=text("false")),
+    Column("started_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
+    CheckConstraint("kind IN ('api', 'worker')", name="ck_worker_kind"),
+)
+
+#: The latest live progress of a walk, one row for each (kind, key); a late reader
+#: catches up from here. Rows go when the walk ends.
+live_tick = Table(
+    "live_tick",
+    metadata,
+    Column("capability_run_id", UUID(as_uuid=True), primary_key=True),
+    Column("kind", Text, primary_key=True),
+    Column("key", Text, primary_key=True),
+    Column("task_id", UUID(as_uuid=True), nullable=False),
+    Column("attempt", Integer, nullable=False, server_default=text("0")),
+    Column("payload", JSONB, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
+    # Cascade: the scripts that remove a task's rows delete its walks and do not
+    # know this table.
+    ForeignKeyConstraint(
+        ["capability_run_id", "task_id"],
+        ["capability_run.capability_run_id", "capability_run.task_id"],
+        name="fk_live_tick_capr_task",
+        ondelete="CASCADE",
+    ),
+    Index("ix_live_tick_task", "task_id"),
+)
+
+#: A model call a route answered with 202 and runs in the API process.
+model_job = Table(
+    "model_job",
+    metadata,
+    Column("job_id", UUID(as_uuid=True), primary_key=True),
+    Column(
+        "task_id",
+        UUID(as_uuid=True),
+        ForeignKey("task.task_id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("kind", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("caller", Text, nullable=False),  # the user id that asked
+    Column("owner_process", UUID(as_uuid=True), nullable=True),
+    # A compile's check-in, an upload's upload, or a paper lookup's feedback record.
+    Column("subject_id", UUID(as_uuid=True), nullable=True),
+    Column("result", JSONB, nullable=True),
+    Column("error_code", Text, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
+    Column("finished_at", DateTime(timezone=True), nullable=True),
+    CheckConstraint(
+        "kind IN ('compile', 'plan_patch', 'review', 'option_design', 'upload',"
+        " 'paper_lookup', 'shortlist_note')",
+        name="ck_model_job_kind",
+    ),
+    CheckConstraint(
+        "status IN ('pending', 'completed', 'failed')", name="ck_model_job_status"
+    ),
+    Index("ix_model_job_task_kind_status", "task_id", "kind", "status"),
+)
+
+#: The account's weighted model tokens for one UTC day, as last read from AWS.
+token_day = Table(
+    "token_day",
+    metadata,
+    Column("day", Date, primary_key=True),
+    Column("weighted_tokens", BigInteger, nullable=False),
+    Column("read_at", DateTime(timezone=True), nullable=False),
+)
+
+#: One row: whether workers may take runs (cleared after a full-stop deploy).
+#: The first deploy's take-over writes the row; no row means it has not run.
+deploy_state = Table(
+    "deploy_state",
+    metadata,
+    Column("id", SmallInteger, primary_key=True),
+    Column("no_claims", Boolean, nullable=False, server_default=text("false")),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
+    CheckConstraint("id = 1", name="ck_deploy_state_one_row"),
+)
+
+# Two triggers (made by migration, not by this metadata) send ``pg_notify`` on
+# channel ``policy_atlas_access`` with the ids only, when a column that decides
+# who may read a task changes: ``trg_task_access_notify`` on ``task``
+# ({"task_id"}) and ``trg_app_user_access_notify`` on ``app_user`` ({"user_id"}).
 
 # --- Links between tasks (ADR 0037 decision 2) -------------------
 #
@@ -2690,6 +2889,7 @@ toc_item_evidence = Table(
         "relevance_override IS NULL OR relevance_override BETWEEN 0 AND 3",
         name="ck_toc_item_evidence_relevance_override",
     ),
+    Index("ix_toc_evidence_task_link_hash", "task_id", "link_id", "item_hash"),
 )
 
 #: Edits Policy Atlas suggests (the review after edits, the Task Agent's chat), each
@@ -2814,4 +3014,295 @@ labs_object = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     Index("ix_labs_object_task_kind", "task_id", "kind"),
+)
+
+
+# --- In-app feedback -------------------------------------------------------
+#
+# Postgres is the system of record for feedback. Each row of `feedback_event`
+# joins to a pipeline artefact (`target_type`, `target_id`), to the user-facing
+# run (`capability_run_id`), to that run's Langfuse trace (`trace_id`) and to
+# the user (`user_id`, then `user_profile` for department and job).
+#
+# Closed vocabularies are Text columns with a CHECK, as in the rest of this
+# file: a CHECK can be dropped and re-created by a migration, a Postgres enum
+# value cannot be removed.
+
+FEEDBACK_KINDS: tuple[str, ...] = (
+    "citation_flag",
+    "missing_paper",
+    "screening_override",
+    "use_intent",
+    "claim_flag",
+    "problem_report",
+    "rating",
+    "use_outcome",
+    "strength_flag",
+)
+#: Kinds where a second submit changes or retracts the first. One active row
+#: per (user, target, kind): `uq_feedback_event_active_toggle`.
+FEEDBACK_TOGGLE_KINDS: tuple[str, ...] = (
+    "citation_flag",
+    "screening_override",
+    "use_intent",
+    "claim_flag",
+    "rating",
+    "use_outcome",
+    "strength_flag",
+)
+FEEDBACK_SURFACES: tuple[str, ...] = (
+    "report_references",
+    "sources_all",
+    "report_foot",
+    "sources_tab",
+    "screened_out_row",
+    "report_key_findings",
+    "report_claim_sidebar",
+    "app_header",
+    "toc_result",
+    "scoping_report",
+    "tasks_list_follow_up",
+    "output_follow_up",
+    # The action row (a rating) on the five smaller outputs.
+    "chat_answer",
+    "report_section",
+    "findings_row",
+    "toc_link_panel",
+    "scoping_assessment",
+    # The action row on a source's pane.
+    "source_dossier",
+)
+FEEDBACK_TARGET_TYPES: tuple[str, ...] = (
+    "document",
+    "run",
+    "report",
+    "claim",
+    "task",
+    # The five smaller outputs that take a rating.
+    "chat_answer",
+    "section",
+    "finding",
+    "toc_link",
+    "assessment",
+    # A source as its pane shows it. ``document`` is a citation or strength flag's.
+    "source",
+    # A section of a theory-of-change report, which takes a rating.
+    "toc_section",
+)
+#: What a follow-up ("Did you use this in your work?") can be about: a report,
+#: or the task for a theory of change, which has no report row.
+FOLLOW_UP_TARGET_TYPES: tuple[str, ...] = ("report", "task")
+MISSING_PAPER_FAILURE_STAGES: tuple[str, ...] = (
+    "unresolved",
+    "cited",
+    "not_cited",
+    "not_selected",
+    "screened_out_s2",
+    "screened_out_s1",
+    "acquired_only",
+    "not_retrieved",
+)
+#: Stable codes for the "main use" answers. The labels (J1 to J7) will change
+#: after user testing; they live in one frontend file and are not stored.
+PROFILE_JOBS: tuple[str, ...] = (
+    "j1",
+    "j2",
+    "j3",
+    "j4",
+    "j5",
+    "j6",
+    "j7",
+    "other",
+    "not_sure",
+)
+PROFILE_SOURCES: tuple[str, ...] = ("signup", "migration", "waitlist")
+#: Stable codes for the government professions, from the four types on GOV.UK
+#: ("Government professions", updated 30 September 2026): operational delivery,
+#: policy, the functional professions, then the specialist professions. The
+#: labels live in one frontend file and are not stored. ``none`` is the answer
+#: "No profession": NULL means that the user gave no answer.
+PROFILE_PROFESSIONS: tuple[str, ...] = (
+    "none",
+    "operational_delivery",
+    "policy",
+    # Functional professions.
+    "actuary",
+    "commercial",
+    "communications",
+    "counter_fraud",
+    "cyber",
+    "debt",
+    "digital_and_data",
+    "economics",
+    "finance",
+    "geography",
+    "grants",
+    "human_resources",
+    "internal_audit",
+    "legal",
+    "project_delivery",
+    "property",
+    "operational_research",
+    "risk_management",
+    "security",
+    "social_research",
+    "statistics",
+    # Specialist professions.
+    "corporate_finance",
+    "intelligence_analysis",
+    "knowledge_and_information_management",
+    "clinical",
+    "occupational_psychology",
+    "planning",
+    "planning_inspection",
+    "science_and_engineering",
+    "tax",
+    "veterinary",
+)
+
+
+def _in_list(column: str, values: tuple[str, ...]) -> str:
+    """Return the SQL text of a CHECK that limits a column to a closed list.
+
+    Args:
+        column: The column name.
+        values: The permitted values. They are constants in this module, never
+            user input, so they are safe to put in the SQL text.
+
+    Returns:
+        SQL such as ``kind IN ('a', 'b')``.
+    """
+    return f"{column} IN ({', '.join(repr(value) for value in values)})"
+
+
+feedback_event = Table(
+    "feedback_event",
+    metadata,
+    # Also the id of the mirrored Langfuse score, so the two records reconcile.
+    Column("feedback_event_id", UUID(as_uuid=True), primary_key=True),
+    # The token `sub` of the person who gives the feedback (not always the
+    # owner of the run).
+    Column("user_id", Text, ForeignKey("app_user.user_id"), nullable=False),
+    # The user-facing run. NULL only for a problem report made before a run exists.
+    Column(
+        "capability_run_id",
+        UUID(as_uuid=True),
+        ForeignKey("capability_run.capability_run_id"),
+        nullable=True,
+    ),
+    # Copied from `runs.trace_id` of the component that the kind is about.
+    Column("trace_id", Text, nullable=True),
+    Column("surface", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("target_type", Text, nullable=False),
+    # An internal id as text: `task_source_snapshot_id` for a document,
+    # `capability_run_id` for a run, `artefact_id` for a report, `unit_id` for a
+    # claim, `task_id` for a task (a theory of change).
+    Column("target_id", Text, nullable=True),
+    Column("payload", JSONB, nullable=False),
+    Column("pa_version", Text, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    # A toggle or an undo sets this. Rows are never deleted.
+    Column("retracted_at", DateTime(timezone=True), nullable=True),
+    CheckConstraint(_in_list("kind", FEEDBACK_KINDS), name="ck_feedback_event_kind"),
+    CheckConstraint(_in_list("surface", FEEDBACK_SURFACES), name="ck_feedback_event_surface"),
+    CheckConstraint(
+        _in_list("target_type", FEEDBACK_TARGET_TYPES), name="ck_feedback_event_target_type"
+    ),
+    CheckConstraint("jsonb_typeof(payload) = 'object'", name="ck_feedback_event_payload_object"),
+    Index("ix_feedback_event_run", "capability_run_id"),
+    Index("ix_feedback_event_user", "user_id"),
+    Index("ix_feedback_event_kind_created", "kind", "created_at"),
+    Index("ix_feedback_event_target", "target_type", "target_id"),
+    # Toggle idempotency: at most one active row per (user, target, kind).
+    Index(
+        "uq_feedback_event_active_toggle",
+        "user_id",
+        "target_type",
+        "target_id",
+        "kind",
+        unique=True,
+        postgresql_where=text(
+            f"retracted_at IS NULL AND {_in_list('kind', FEEDBACK_TOGGLE_KINDS)}"
+        ),
+    ),
+)
+
+# The first time a follow-up was shown to a user, once per user and target. The
+# response rate of the follow-up is answered over shown over eligible: this
+# table is "shown". The browser's storage cannot give it to SQL.
+follow_up_shown = Table(
+    "follow_up_shown",
+    metadata,
+    Column("user_id", Text, ForeignKey("app_user.user_id"), primary_key=True),
+    # The same target as the `feedback_event` row of the answer.
+    Column("target_type", Text, primary_key=True),
+    Column("target_id", Text, primary_key=True),
+    Column("shown_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint(
+        _in_list("target_type", FOLLOW_UP_TARGET_TYPES), name="ck_follow_up_shown_target_type"
+    ),
+)
+
+# One row per `missing_paper` event. `failure_stage` is NULL while the
+# resolver is still at work (the pending state).
+missing_paper_resolution = Table(
+    "missing_paper_resolution",
+    metadata,
+    Column(
+        "feedback_event_id",
+        UUID(as_uuid=True),
+        ForeignKey("feedback_event.feedback_event_id"),
+        primary_key=True,
+    ),
+    # The matched document: a `task_source_snapshot_id` when the paper is in
+    # the task, else the external id that the resolver found (OpenAlex id or DOI).
+    Column("resolved_id", Text, nullable=True),
+    Column("failure_stage", Text, nullable=True),
+    Column("resolver_confidence", Float, nullable=True),
+    Column("resolved_at", DateTime(timezone=True), nullable=True),
+    CheckConstraint(
+        _in_list("failure_stage", MISSING_PAPER_FAILURE_STAGES),
+        name="ck_missing_paper_resolution_failure_stage",
+    ),
+)
+
+# The onboarding profile. A profile, not a feedback event. A row exists from
+# the first "Skip for now" or the first completed form. The answers are NULL
+# until `completed_at` is set.
+user_profile = Table(
+    "user_profile",
+    metadata,
+    Column("user_id", Text, ForeignKey("app_user.user_id"), primary_key=True),
+    # Where the user works: the name of an organisation that the user picked,
+    # or the text that the user typed for "Other". The role: free text.
+    Column("department", Text, nullable=True),
+    Column("role", Text, nullable=True),
+    # Optional: one code from PROFILE_PROFESSIONS.
+    Column("profession", Text, nullable=True),
+    # The uses that the user picked: one or more codes from PROFILE_JOBS.
+    Column("jobs", ARRAY(Text), nullable=True),
+    # Optional: what the user typed for the use ``other`` ("Something else").
+    Column("jobs_other", Text, nullable=True),
+    Column("panel_opt_in", Boolean, nullable=True),
+    # How the user arrived. Nothing in the app knows this; ops supply it.
+    Column("source", Text, nullable=True),
+    Column("completed_at", DateTime(timezone=True), nullable=True),
+    Column("skipped_once_at", DateTime(timezone=True), nullable=True),
+    CheckConstraint(
+        f"jobs <@ ARRAY[{', '.join(repr(job) for job in PROFILE_JOBS)}]::text[]",
+        name="ck_user_profile_jobs",
+    ),
+    CheckConstraint(
+        _in_list("profession", PROFILE_PROFESSIONS), name="ck_user_profile_profession"
+    ),
+    CheckConstraint(_in_list("source", PROFILE_SOURCES), name="ck_user_profile_source"),
+    # The first three questions are required to complete the profile. A CHECK
+    # passes on NULL, so `jobs IS NOT NULL` is necessary: cardinality(NULL)
+    # is NULL, not 0.
+    CheckConstraint(
+        "completed_at IS NULL OR (department IS NOT NULL AND role IS NOT NULL "
+        "AND jobs IS NOT NULL AND cardinality(jobs) > 0)",
+        name="ck_user_profile_completed_has_answers",
+    ),
 )

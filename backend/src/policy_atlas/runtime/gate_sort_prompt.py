@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.core.prompt_fields import sanitize_prompt_field
@@ -117,7 +117,7 @@ The user's message (data):
 
 def build_gate_sort_messages(
     utterance: str, offered_options: list[dict[str, str]]
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the gate-sort messages.
 
     Args:
@@ -126,7 +126,7 @@ def build_gate_sort_messages(
             card's options, in card order.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": GATE_SORT_SYSTEM_PROMPT},

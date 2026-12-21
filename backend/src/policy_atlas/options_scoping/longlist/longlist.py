@@ -79,11 +79,11 @@ from typing import Any, Literal
 
 import structlog
 from pydantic import ValidationError
-from sqlalchemy import and_, select
+from sqlalchemy import and_, exists, select
 from sqlalchemy.engine import Connection
 
 from policy_atlas.api.stage_vocabulary import activity
-from policy_atlas.core import liveness
+from policy_atlas.core import liveness, run_status
 from policy_atlas.core.clustering_engine import (
     AssignmentOutput,
     ClusterAssignment,
@@ -95,6 +95,7 @@ from policy_atlas.core.clustering_engine import (
     ClusterUnit,
     cluster_units,
 )
+from policy_atlas.core.run_status import parentless_walk
 from policy_atlas.core.schema import (
     capability_run,
     evidence_scope,
@@ -126,7 +127,7 @@ from policy_atlas.evidence_search.extract.interventions_records import (
     PROFILE_ID as INTERVENTIONS_PROFILE_ID,
 )
 from policy_atlas.evidence_search.extract.iof_records import PROFILE_ID as IOF_PROFILE_ID
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.design import OptionDesign
 from policy_atlas.options_scoping.labels import DocumentLabels, labels_for_snapshots
@@ -157,6 +158,7 @@ from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.options_scoping.text import fold_text
 from policy_atlas.runtime.capability_registry import OPTIONS_SCOPING, validate_plan
 from policy_atlas.runtime.scoping_plan import TARGETED_PURPOSE, ScopingPlan
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -172,7 +174,7 @@ _RESERVED_LABELS = frozenset(
 ASSIGNMENT_BATCH_SIZE = 30
 DISCOVERY_RETRY_CAP = 1
 ASSIGNMENT_REPAIR_CAP = 1
-MAX_CONCURRENT_BATCHES = 4
+MAX_CONCURRENT_BATCHES = 12
 
 #: The list's target size and hard ceiling, seeds included.
 LONGLIST_TARGET_SIZE = 20
@@ -1344,8 +1346,8 @@ def _option_search_scopes(conn: Connection, *, task_id: uuid.UUID) -> list[uuid.
         )
         .where(capability_run.c.task_id == task_id)
         .where(evidence_scope.c.purpose == TARGETED_PURPOSE)
-        .where(capability_run.c.parent_capability_run_id.is_(None))
-        .where(capability_run.c.status.in_(("succeeded", "degraded")))
+        .where(parentless_walk())
+        .where(capability_run.c.status.in_(run_status.WITH_RESULT))
         .order_by(capability_run.c.started_at.desc(), capability_run.c.capability_run_id.desc())
     ).all()
     latest: dict[str, uuid.UUID] = {}
@@ -1551,6 +1553,36 @@ def latest_longlist(
     ).one_or_none()
 
 
+def saved_by_this_slot(conn: Connection, io: StepIO, record: Any, key: str) -> bool:
+    """Whether ``record[key]["run_id"]`` names an attempt of this step's slot.
+
+    How a step that writes into the walk's ``longlist_result`` finds, after a
+    stop between its write and its end, that it already saved its work.
+
+    Args:
+        conn: Open connection.
+        io: The step's database access (its walk, step and slot).
+        record: A JSON column of the row (``provenance``, ``shortlist``).
+        key: The step's entry in it.
+
+    Returns:
+        ``True`` when this slot wrote that entry.
+    """
+    entry = record.get(key) if isinstance(record, Mapping) else None
+    run_id = entry.get("run_id") if isinstance(entry, Mapping) else None
+    if run_id is None:
+        return False
+    return bool(
+        conn.execute(
+            select(
+                exists().where(
+                    runs.c.run_id == uuid.UUID(str(run_id)), runs.c.run_id.in_(io.slot_runs())
+                )
+            )
+        ).scalar()
+    )
+
+
 def _title_only(conn: Connection, *, task_id: uuid.UUID, scope_id: uuid.UUID) -> int:
     """The title-only documents the scope's latest extraction left unprofiled."""
     counts = conn.execute(
@@ -1628,8 +1660,12 @@ def _unclustered(placement: tuple[str, _Answer | None]) -> bool:
     return final == RESIDUAL_LABEL and not (answer is not None and answer.kind == "not_an_option")
 
 
+#: The counts the step's summary carries, as stored on its ``longlist_result``.
+_SUMMARY_KEYS = ("options", "unclustered", "not_an_option", "units")
+
+
 def longlist_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -1639,13 +1675,14 @@ def longlist_scope(
     """Build the longlist for one longlist walk.
 
     Every model call (discovery, assignment, the residual pass) happens
-    before the first write; the writes — new option rows, the folds' merges,
-    the task's memberships replaced, and ``longlist_result`` last — share the
-    component transaction. No typing: ``option_profile`` types the options
-    after this step.
+    before the first write, holding no database connection; the writes — new
+    option rows, the folds' merges, the task's memberships replaced, and
+    ``longlist_result`` last — share one short transaction. A rerun of the
+    same step slot that finds that transaction saved makes no call again. No
+    typing: ``option_profile`` types the options after this step.
 
     Args:
-        conn: Open connection inside the component transaction.
+        io: The step's database access.
         task_id: The scoping task.
         run_id: This ``longlist`` run.
         context: The walk's intent record.
@@ -1662,24 +1699,29 @@ def longlist_scope(
     # The stage line while the discovery call runs: the
     # loop's own words, which the wrapper's verb never overwrites.
     liveness.publish_progress(activity=activity("longlist.clustering"))
-    plan, plan_version = walk_plan(
-        conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id
-    )
+    with io.read() as conn:
+        if io.saved(conn, longlist_result.c.run_id):
+            saved = latest_longlist(conn, task_id=task_id, scope_id=context.scope_id)
+            stored = saved.counts if saved is not None else {}
+            return {key: stored.get(key, 0) for key in _SUMMARY_KEYS}
+        plan, plan_version = walk_plan(
+            conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id
+        )
+        baseline = baseline_short_form(conn, task_id)
+        search_scopes = _option_search_scopes(conn, task_id=task_id)
+        own = _own_units(
+            conn,
+            task_id=task_id,
+            scope_ids=[context.scope_id, *search_scopes],
+            current_fingerprints=current_profile_fingerprints(
+                conn, task_id=task_id, scope_id=context.scope_id
+            ),
+        )
+        linked, link_provenance = _linked_units(conn, task_id=task_id)
+        seeds = _seeds(conn, task_id=task_id)
+        retired = _merged_names(conn, task_id=task_id)
     plan_data = longlist_plan_data(plan)
-    baseline = baseline_short_form(conn, task_id)
-    search_scopes = _option_search_scopes(conn, task_id=task_id)
-    own = _own_units(
-        conn,
-        task_id=task_id,
-        scope_ids=[context.scope_id, *search_scopes],
-        current_fingerprints=current_profile_fingerprints(
-            conn, task_id=task_id, scope_id=context.scope_id
-        ),
-    )
-    linked, link_provenance = _linked_units(conn, task_id=task_id)
     units = own.units + linked
-    seeds = _seeds(conn, task_id=task_id)
-    retired = _merged_names(conn, task_id=task_id)
 
     # 1. Seeded option clustering, the engine untouched.
     max_new, max_labels = discovery_bounds(len(seeds))
@@ -1824,17 +1866,19 @@ def longlist_scope(
 
     # 6. Coverage (deterministic).
     label_ids = {u.label_tss_id for u in units if u.label_tss_id is not None}
-    labels = labels_for_snapshots(conn, task_id=task_id, tss_ids=label_ids)
     # A folded seed's own documents are this build's: its earlier memberships
     # are replaced by this build's writes. This build's folds are not written
     # yet; they join the ones already stored, with no documents of their own.
     target_ids = {o.label: o.option_id for o in options}
-    folded = _folded_seeds(
-        conn,
-        task_id=task_id,
-        option_ids=[o.option_id for o in options],
-        documents_of={o.option_id: {u.doc_key for u in o.members} for o in options},
-    )
+    with io.read() as conn:
+        labels = labels_for_snapshots(conn, task_id=task_id, tss_ids=label_ids)
+        folded = _folded_seeds(
+            conn,
+            task_id=task_id,
+            option_ids=[o.option_id for o in options],
+            documents_of={o.option_id: {u.doc_key for u in o.members} for o in options},
+        )
+        title_only = _title_only(conn, task_id=task_id, scope_id=context.scope_id)
     fold_rows: list[tuple[uuid.UUID, uuid.UUID]] = []
     for fold in folds.values():
         into = target_ids[fold.into_label]
@@ -1854,8 +1898,8 @@ def longlist_scope(
         for o in options
     }
 
-    # 7. Writes, all after every model call. New option rows first, then the
-    # folds' merges (which may name them).
+    # 7. Writes, all after every model call, in one short transaction. New
+    # option rows first, then the folds' merges (which may name them).
     option_rows = [
         {
             "option_id": o.option_id,
@@ -1875,65 +1919,6 @@ def longlist_scope(
         for o in options
         if not o.seed and (minted := o.design) is not None
     ]
-    if option_rows:
-        conn.execute(option.insert(), option_rows)
-    for seed_id, into in fold_rows:
-        # A duplicate merged into the folded seed follows it, so a merge
-        # always names an option on the list.
-        conn.execute(
-            option.update()
-            .where(option.c.task_id == task_id)
-            .where(
-                (option.c.option_id == seed_id) | (option.c.merged_into_option_id == seed_id)
-            )
-            .values(merged_into_option_id=into, updated_at=now)
-        )
-    conn.execute(option_membership.delete().where(option_membership.c.task_id == task_id))
-    membership_rows = [
-        {
-            "membership_id": uuid.uuid4(),
-            "option_id": o.option_id,
-            "task_id": task_id,
-            "unit_kind": u.kind,
-            "unit_id": u.record_id,
-            "unit_task_id": u.unit_task_id,
-            "task_source_snapshot_id": u.member_tss_id,
-            "assignment_reason": _reason(answers, u, o.label),
-            "design_feature_not_stated": _flagged(answers, u, o.label),
-            "assigned_by_run_id": run_id,
-        }
-        for o in options
-        for u in o.members
-    ]
-    if membership_rows:
-        conn.execute(option_membership.insert(), membership_rows)
-
-    states = [
-        row.state
-        for row in conn.execute(
-            select(option.c.state)
-            .where(option.c.task_id == task_id)
-            .where(option.c.merged_into_option_id.is_(None))
-        )
-    ]
-    documents = {u.doc_key for u in units}
-    counts = {
-        "options": len(options),
-        "included": sum(1 for s in states if s == "included"),
-        "excluded": sum(1 for s in states if s == "excluded"),
-        "no_in_scope_evidence": 0,
-        "unclustered": len(unclustered),
-        "not_an_option": len(not_an_option),
-        "units": len(units),
-        "members": member_count,
-        "documents": len(documents),
-        "comparator_records": own.comparators,
-        "title_only": _title_only(conn, task_id=task_id, scope_id=context.scope_id),
-        "seeds": len(seeds),
-        "folded": len(folds),
-        "discovered": sum(1 for o in options if not o.seed),
-        "seeds_without_members": sum(1 for o in options if o.seed and not o.members),
-    }
     rejected_folds = clustering_backend.rejected_folds
     rejected_by_reason: dict[str, int] = {}
     for rejection in rejected_folds:
@@ -1988,23 +1973,87 @@ def longlist_scope(
         },
         "usage_totals": usage.payload(),
     }
-    conn.execute(
-        longlist_result.insert().values(
-            longlist_result_id=uuid.uuid4(),
-            task_id=task_id,
-            evidence_scope_id=context.scope_id,
-            run_id=run_id,
-            plan_version=plan_version,
-            themes=[],
-            coverage=coverage,
-            judgements={},
-            guesses={},
-            option_profile={},
-            counts=counts,
-            provenance=provenance,
-            created_at=now,
+    membership_rows = [
+        {
+            "membership_id": uuid.uuid4(),
+            "option_id": o.option_id,
+            "task_id": task_id,
+            "unit_kind": u.kind,
+            "unit_id": u.record_id,
+            "unit_task_id": u.unit_task_id,
+            "task_source_snapshot_id": u.member_tss_id,
+            "assignment_reason": _reason(answers, u, o.label),
+            "design_feature_not_stated": _flagged(answers, u, o.label),
+            "assigned_by_run_id": run_id,
+        }
+        for o in options
+        for u in o.members
+    ]
+    result_id = uuid.uuid4()
+
+    def save_longlist(conn: Connection) -> None:
+        if option_rows:
+            conn.execute(option.insert(), option_rows)
+        for seed_id, into in fold_rows:
+            # A duplicate merged into the folded seed follows it, so a merge
+            # always names an option on the list.
+            conn.execute(
+                option.update()
+                .where(option.c.task_id == task_id)
+                .where(
+                    (option.c.option_id == seed_id) | (option.c.merged_into_option_id == seed_id)
+                )
+                .values(merged_into_option_id=into, updated_at=now)
+            )
+        conn.execute(option_membership.delete().where(option_membership.c.task_id == task_id))
+        if membership_rows:
+            conn.execute(option_membership.insert(), membership_rows)
+
+        states = [
+            row.state
+            for row in conn.execute(
+                select(option.c.state)
+                .where(option.c.task_id == task_id)
+                .where(option.c.merged_into_option_id.is_(None))
+            )
+        ]
+        documents = {u.doc_key for u in units}
+        counts = {
+            "options": len(options),
+            "included": sum(1 for s in states if s == "included"),
+            "excluded": sum(1 for s in states if s == "excluded"),
+            "no_in_scope_evidence": 0,
+            "unclustered": len(unclustered),
+            "not_an_option": len(not_an_option),
+            "units": len(units),
+            "members": member_count,
+            "documents": len(documents),
+            "comparator_records": own.comparators,
+            "title_only": title_only,
+            "seeds": len(seeds),
+            "folded": len(folds),
+            "discovered": sum(1 for o in options if not o.seed),
+            "seeds_without_members": sum(1 for o in options if o.seed and not o.members),
+        }
+        conn.execute(
+            longlist_result.insert().values(
+                longlist_result_id=result_id,
+                task_id=task_id,
+                evidence_scope_id=context.scope_id,
+                run_id=run_id,
+                plan_version=plan_version,
+                themes=[],
+                coverage=coverage,
+                judgements={},
+                guesses={},
+                option_profile={},
+                counts=counts,
+                provenance=provenance,
+                created_at=now,
+            )
         )
-    )
+
+    io.write_item(save_longlist)
     log.info(
         "longlist.built",
         units=len(units),

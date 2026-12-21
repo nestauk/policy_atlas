@@ -64,12 +64,23 @@ from policy_atlas.options_scoping.assess.store import (
     move_state,
     stored_for_option,
 )
-from policy_atlas.options_scoping.baseline.short_form import baseline_full_text
+from policy_atlas.options_scoping.baseline.text import (
+    baseline_full_text,
+    block_ids,
+    clean_text,
+    stored_baseline,
+)
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.reads.reads_backend import ReadsBackend
-from policy_atlas.options_scoping.reads.write import SummaryJudge, resolve_cites, write_sections
+from policy_atlas.options_scoping.reads.write import (
+    SummaryJudge,
+    flagged_sentences,
+    resolve_cites,
+    write_sections,
+)
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import ScopingPlan
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -162,7 +173,7 @@ def papers_text(papers: dict[str, Row[Any]]) -> str:
 
 
 def _write_page(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     row: Row[Any],
@@ -173,31 +184,41 @@ def _write_page(
     judge: GroundingJudgeBackend,
     summary_judge: SummaryJudge,
 ) -> dict[str, Any]:
-    """Write the page of one assessment row from what is stored, and store it on the row."""
+    """Write the page of one assessment row from what is stored; it is stored with the step's end.
+
+    Reads on short connections and calls holding none, so no connection is
+    held through the writer's calls.
+    """
     missing = sorted(set(OPTION_PAPER_QUESTIONS) - set(stored.papers))
     if missing or stored.chain is None:
         raise RuntimeError(f"the page needs every paper and the chain; missing papers {missing}")
     chain = stored.chain
-    option_record = option_row(conn, task_id=task_id, option_id=row.option_id)
-    held = held_documents(conn, task_id=task_id, scope_id=scope_id)
     where = plan.where.text
     sections = [
         (key, heading.replace("{where}", country_with_article(where)))
         for key, heading in OPTION_PAGE_SECTIONS
     ]
+    with io.read() as conn:
+        option_record = option_row(conn, task_id=task_id, option_id=row.option_id)
+        held = held_documents(conn, task_id=task_id, scope_id=scope_id)
+        baseline = stored_baseline(conn, task_id)
+        baseline_blocks = block_ids(baseline.blocks if baseline else [])
+        baseline_text = baseline_full_text(conn, task_id, cited=False)
+        flagged = [clean_text(text) for text in flagged_sentences(conn, baseline_blocks)]
     messages = build_option_page_messages(
         question=plan.question,
         where=where,
         today=date.today().isoformat(),
         option=option_text(option_record),
         status=status_text(option_record),
-        baseline=baseline_full_text(conn, task_id, cited=False),
+        baseline=baseline_text,
         ledger_json=ledger_json(stored.scheme_ledger),
         chain_json=json.dumps(page_chain(chain), ensure_ascii=False, indent=1),
         papers=papers_text(stored.papers),
+        flagged=flagged,
     )
     result = write_sections(
-        conn,
+        io,
         task_id=task_id,
         capability_run_id=row.capability_run_id,
         title=option_record.name,
@@ -218,16 +239,17 @@ def _write_page(
         headline_of=lambda reply: reply.headline,
     )
     emission = result.emission
-    tables = {
-        key: [
-            {
-                **scrub_nul_deep(item.model_dump(mode="json", exclude={"cites"})),
-                "cites": resolve_cites(conn, task_id=task_id, cites=item.cites, held=held),
-            }
-            for item in getattr(emission, name)
-        ]
-        for name, key in TABLE_SECTIONS.items()
-    }
+    with io.read() as conn:
+        tables = {
+            key: [
+                {
+                    **scrub_nul_deep(item.model_dump(mode="json", exclude={"cites"})),
+                    "cites": resolve_cites(conn, task_id=task_id, cites=item.cites, held=held),
+                }
+                for item in getattr(emission, name)
+            ]
+            for name, key in TABLE_SECTIONS.items()
+        }
     stored_sections: list[dict[str, Any]] = []
     for section in result.sections:
         heading = section.heading
@@ -247,16 +269,16 @@ def _write_page(
         if section.key in tables:
             entry["table"] = tables[section.key]
         stored_sections.append(entry)
-    conn.execute(
-        option_assessment.update()
-        .where(option_assessment.c.task_id == task_id)
-        .where(option_assessment.c.option_assessment_id == row.option_assessment_id)
-        .values(
-            # Judged as a summary of the key findings; one that failed is not shown.
-            headline=result.headline,
-            ratings=scrub_nul_deep(emission.ratings.model_dump(mode="json")),
-            artefact_id=result.artefact_id,
-            sections=stored_sections,
+    page = {
+        # Judged as a summary of the key findings; one that failed is not shown.
+        "headline": result.headline,
+        "ratings": scrub_nul_deep(emission.ratings.model_dump(mode="json")),
+        "artefact_id": result.artefact_id,
+        "sections": stored_sections,
+    }
+    io.at_end(
+        lambda conn: _set_page(
+            conn, task_id=task_id, option_assessment_id=row.option_assessment_id, page=page
         )
     )
     summary = {
@@ -274,8 +296,23 @@ def _write_page(
     return summary
 
 
-def page_write_scope(
+def _set_page(
     conn: Connection,
+    *,
+    task_id: uuid.UUID,
+    option_assessment_id: uuid.UUID,
+    page: dict[str, Any],
+) -> None:
+    conn.execute(
+        option_assessment.update()
+        .where(option_assessment.c.task_id == task_id)
+        .where(option_assessment.c.option_assessment_id == option_assessment_id)
+        .values(**page)
+    )
+
+
+def page_write_scope(
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -288,7 +325,9 @@ def page_write_scope(
     """Move the assessment to ``writing``, then write and store the option's page.
 
     Args:
-        conn: The step's connection; every write happens on it.
+        io: The step's database access. The page
+            and its artefact are written with the step's end, so a failed or
+            stopped step leaves no artefact behind.
         task_id: The task.
         run_id: This component run.
         context: The option walk's intent record; it names the assessment row.
@@ -306,34 +345,40 @@ def page_write_scope(
         WriteFailed: If no writer reply held the page's sections in order with
             a paragraph for every step of the chain.
     """
-    row = assessment_for_step(conn, task_id=task_id, context=context)
+    with io.read() as conn:
+        row = assessment_for_step(conn, task_id=task_id, context=context)
     move_state(
         connect, task_id=task_id, option_assessment_id=row.option_assessment_id, state="writing"
     )
-    stored = stored_for_option(
-        conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
-    )
-    if stored.artefact_id is not None:
-        earlier = conn.execute(
-            select(*(option_assessment.c[name] for name in _PAGE_FIELDS))
-            .where(option_assessment.c.task_id == task_id)
-            .where(option_assessment.c.artefact_id == stored.artefact_id)
-            .limit(1)
-        ).one()
-        conn.execute(
-            option_assessment.update()
-            .where(option_assessment.c.task_id == task_id)
-            .where(option_assessment.c.option_assessment_id == row.option_assessment_id)
-            .values(**earlier._asdict())
+    with io.read() as conn:
+        stored = stored_for_option(
+            conn, task_id=task_id, option_id=row.option_id, design_version=row.design_version
+        )
+        earlier = (
+            conn.execute(
+                select(*(option_assessment.c[name] for name in _PAGE_FIELDS))
+                .where(option_assessment.c.task_id == task_id)
+                .where(option_assessment.c.artefact_id == stored.artefact_id)
+                .limit(1)
+            ).one()
+            if stored.artefact_id is not None
+            else None
+        )
+        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+    if earlier is not None:
+        page = earlier._asdict()
+        io.at_end(
+            lambda conn: _set_page(
+                conn, task_id=task_id, option_assessment_id=row.option_assessment_id, page=page
+            )
         )
         return {
             "artefact_id": str(stored.artefact_id),
             "section_count": len(earlier.sections or []),
             "made": 0,
         }
-    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
     return _write_page(
-        conn,
+        io,
         task_id=task_id,
         row=row,
         stored=stored,
@@ -361,7 +406,8 @@ def rewrite_page(
     page's artefact stays stored, unreferenced by the row.
 
     Args:
-        conn: Open connection; every write joins its transaction.
+        conn: Open connection; every write joins its transaction (it is held
+            through the writer's calls: this is not a walk step).
         task_id: The task.
         option_id: The option.
         backend: The reads model seam (writer and repair).
@@ -391,7 +437,7 @@ def rewrite_page(
         conn, task_id=task_id, run_id=uuid.UUID(int=0), scope_id=row.evidence_scope_id
     )
     return _write_page(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=uuid.UUID(int=0)),
         task_id=task_id,
         row=row,
         stored=stored_for_option(

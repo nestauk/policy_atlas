@@ -14,6 +14,8 @@ import ast
 from collections import Counter
 from pathlib import Path
 
+import pytest
+
 _SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "policy_atlas"
 
 #: Names and literals whose comparison is a branch on the kind of task or walk.
@@ -27,23 +29,23 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
     ("runtime/runner.py", "_finish_run"): (
         1, "done 1.2: a toc walk abandons its item-search children, as a longlist walk"
     ),
-    ("api/routers/common.py", "_latest_run_row"): (
-        1, "done 1.2: a ToC task's latest run leaves out child walks, as OS"
-    ),
     ("runtime/agent.py", "persist_approved_plan"): (
         1, "done 1.2: a TocPlan writes purpose='toc', context.toc_walk='draft'"
     ),
     # Done in 054 steps 1.3 and 1.4.
+    ("runtime/runner.py", "_child_walk_trace"): (
+        1, "names a child walk's trace by its plan's kind; a toc item search is covered"
+    ),
     ("runtime/runner.py", "_run_plan_impl"): (
         1, "done 1.4: toc item searches dispatch and join in their own branch beside it"
     ),
-    ("api/routers/runs.py", "_dispatch_run"): (
+    ("api/run_queue.py", "_after_walk"): (
         2,
         "done 1.3: the draft → check follow-on (S4); the longlist and assessment "
         "follow-ons stay OS-only",
     ),
     ("api/routers/task_agent.py", "get_plan"): (1, "done 1.3: a ToC branch before it"),
-    ("api/routers/task_agent.py", "patch_plan"): (
+    ("api/routers/task_agent.py", "_apply_patch"): (
         1, "done 1.3: ToC refused 422 before it (the plan is set through the Task Agent)"
     ),
     # Left for later steps.
@@ -63,12 +65,12 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
         1, "right for ToC: a source must be an Evidence search; increment 7 adds options"
     ),
     # Right for a theory of change as they stand.
-    ("api/routers/common.py", "task_out"): (1, "OS-only: has_longlist"),
+    ("api/routers/common.py", "task_outs"): (1, "OS-only: has_longlist"),
     ("api/longlist_actions.py", "admit_longlist_action"): (1, "OS-only route: ToC refused"),
-    ("api/longlist_start.py", "admit_and_mint"): (1, "OS-only route: ToC refused"),
+    ("api/longlist_start.py", "admit_and_mint_in"): (1, "OS-only route: ToC refused"),
     ("api/longlist_start.py", "longlist_walk_exists"): (1, "OS-only: longlist walks"),
-    ("api/assessment_start.py", "_admit"): (1, "OS-only: ToC refused (not_scoping)"),
-    ("api/assessment_start.py", "follow_on_assessment"): (
+    ("api/assessment_start.py", "_admit_in"): (1, "OS-only: ToC refused (not_scoping)"),
+    ("api/assessment_start.py", "queue_follow_on_assessment"): (
         1, "OS-only: only a longlist or shortlist walk is followed by an assessment"
     ),
     ("api/longlist_turns.py", "read_longlist_surface"): (1, "OS-only: ToC has no longlist"),
@@ -77,7 +79,7 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
     ),
     ("api/routers/check_ins.py", "respond_to_check_in"): (1, "OS-only: a toc walk never pauses"),
     ("api/routers/task_agent.py", "_dispatch_gate_turn"): (2, "OS-only: the baseline gate"),
-    ("api/routers/task_agent.py", "_propose_patch_designs"): (1, "OS-only: option designs"),
+    ("api/routers/task_agent.py", "_patch_design_call"): (1, "OS-only: option designs"),
     ("api/routers/task_agent.py", "confirm_baseline"): (1, "OS-only: ToC refused 422"),
     ("options_scoping/longlist/longlist.py", "current_profile_fingerprints"): (1, "OS module"),
     ("options_scoping/suggest/suggest.py", "walk_plan"): (1, "OS module"),
@@ -93,6 +95,14 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
     ("runtime/scoping_plan.py", "compose_scoping"): (1, "OS composer"),
     ("runtime/task_agent_scoping.py", "read_baseline_state"): (3, "OS module"),
     ("runtime/task_agent_scoping.py", "baseline_built_from"): (1, "OS module"),
+    ("api/routers/feedback.py", "_use_target"): (
+        1, "use-intent: OS takes the comparison report only; ToC has its own branch (the task)"
+    ),
+    ("api/rated_outputs.py", "rated_section"): (
+        2,
+        "a rating of a report section: ES and the OS comparison report have sections; a ToC "
+        "has none and is 404 (its rated output is the link, rated_toc_link)",
+    ),
 }
 
 
@@ -132,6 +142,7 @@ def _sites(source: str) -> Counter[str]:
     return found
 
 
+@pytest.mark.slow
 def test_every_capability_branch_has_a_reviewed_theory_of_change_decision() -> None:
     found: dict[tuple[str, str], int] = {}
     for path in sorted(_SRC_ROOT.rglob("*.py")):

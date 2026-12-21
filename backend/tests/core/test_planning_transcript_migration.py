@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
+import pytest
 from alembic import command
 from sqlalchemy import inspect
 from sqlalchemy.engine import Engine
@@ -20,6 +21,8 @@ from tests.conftest import _alembic_cfg
 PRE_MIGRATION_REVISION = "c6e2b4f8a1d3"
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_planning_transcript_migration_downgrade_roundtrip(engine: Engine) -> None:
     """Drop a populated transcript cleanly, then restore its exact table shape."""
     cfg = _alembic_cfg()
@@ -69,6 +72,8 @@ def test_planning_transcript_migration_downgrade_roundtrip(engine: Engine) -> No
             # 029: the unified conversation model additively attaches turns to
             # their Task Agent conversation (approved schema gate, strand 1).
             "conversation_id",
+            # The caller of a turn and the process that runs it.
+            "caller", "owner_process",
         }
     finally:
         command.upgrade(cfg, "head")

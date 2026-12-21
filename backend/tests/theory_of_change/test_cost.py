@@ -2,31 +2,29 @@
 
 from __future__ import annotations
 
-import uuid
-
 from sqlalchemy import bindparam, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Engine
 
 from policy_atlas.core.schema import event_log, runs
-from policy_atlas.theory_of_change.backend import StubTocBackend
 from policy_atlas.theory_of_change.cost import usd, walk_cost
-from tests.theory_of_change.test_check_steps import _run
+from tests.theory_of_change.conftest import FinishedWalk
 
 STEPS = ("toc_select", "toc_search_new", "toc_figures")
 
 
 def test_the_pick_and_figures_steps_have_a_known_model(
-    engine: Engine, cleanup: list[uuid.UUID]
+    engine: Engine, stub_walk: FinishedWalk
 ) -> None:
-    task_id = _run(engine, cleanup, StubTocBackend())
+    task_id = stub_walk.task_id
     usage = {"prompt": 1000, "cached": 0, "completion": 100, "total": 1100}
     completed = (
         (event_log.c.task_id == task_id)
         & (event_log.c.event_type == "component.completed")
         & (event_log.c.payload["component"].astext.in_(STEPS))
     )
-    with engine.begin() as conn:
+    # The walk is shared: the tokens given here are rolled back.
+    with engine.connect() as conn, conn.begin() as transaction:
         # The stub reports no tokens; give these steps some, as live calls would.
         conn.execute(
             update(event_log)
@@ -44,6 +42,7 @@ def test_the_pick_and_figures_steps_have_a_known_model(
             .limit(1)
         ).scalar_one()
         cost = walk_cost(conn, task_id=task_id, walk_id=walk)
+        transaction.rollback()
     assert set(cost["steps"]) == set(STEPS)
     assert all(step["model"] != "unknown" for step in cost["steps"].values())
     assert cost["unpriced"] == [] and cost["usd"] > 0

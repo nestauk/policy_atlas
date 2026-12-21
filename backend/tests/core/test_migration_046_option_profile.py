@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
 from alembic import command
 from sqlalchemy import inspect, select, text
 from sqlalchemy.engine import Connection, Engine
@@ -59,6 +60,8 @@ def _insert_pre_revision_row(conn: Connection, task_id: uuid.UUID, run_id: uuid.
     return row_id
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_the_revision_round_trips(engine: Engine) -> None:
     cfg = _alembic_cfg()
     task_id: uuid.UUID | None = None

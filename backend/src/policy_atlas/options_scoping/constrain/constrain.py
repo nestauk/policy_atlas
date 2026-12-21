@@ -115,7 +115,7 @@ from policy_atlas.core import liveness, tracing
 from policy_atlas.core.done_callbacks import add_done_callback_in_context
 from policy_atlas.core.schema import longlist_result, option, option_membership, option_relation
 from policy_atlas.core.usage import TokenUsage, UsageAccumulator
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.constrain.constrain_prompt import (
     CONSTRAIN_BATCH_SIZE,
     CONSTRAIN_PROMPT_VERSION,
@@ -135,6 +135,7 @@ from policy_atlas.options_scoping.longlist.longlist import (
     ORIGIN_WORDS,
     latest_longlist,
     read_membership,
+    saved_by_this_slot,
 )
 from policy_atlas.options_scoping.longlist.where_tried import resolve_country
 from policy_atlas.options_scoping.longlist_intent import who_decides_considerations
@@ -145,6 +146,7 @@ from policy_atlas.options_scoping.scoping_backend import (
 )
 from policy_atlas.options_scoping.suggest.suggest import walk_plan
 from policy_atlas.runtime.scoping_plan import TRANSFERABILITY_DEFAULT, ScopingPlan
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
@@ -228,22 +230,23 @@ def merge_protected(row: Any) -> bool:
 def _plan_data(plan: ScopingPlan) -> dict[str, object]:
     """The plan fields the per-option prompt reads.
 
-    The question, the target unit, the intended change and the outcomes as
-    the plan holds them (R4, AM7): the exact target unit, never the screen's
+    The question, the target unit, the intended change, the outcomes and
+    the assumptions as the plan holds them: the exact target unit, never the screen's
     widened sentence. Where itself is not included; the place rule is words
-    in the prompt (R74).
+    in the prompt.
 
     Args:
         plan: The validated scoping plan.
 
     Returns:
-        ``{"question", "target_unit", "intended_change", "outcomes"}``.
+        ``{"question", "target_unit", "intended_change", "outcomes", "assumptions"}``.
     """
     return {
         "question": plan.question,
         "target_unit": plan.target_unit.text,
         "intended_change": plan.intended_change.text,
         "outcomes": [outcome.text for outcome in plan.outcomes],
+        "assumptions": list(plan.assumptions),
     }
 
 
@@ -260,12 +263,14 @@ def _checks(requirements: list[dict[str, str]]) -> list[dict[str, str]]:
 
 
 def _constraint_lists(
-    plan: ScopingPlan,
+    plan: ScopingPlan, *, with_transferability: bool = False
 ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
-    """``(requirements + default screens, preferences minus transferability)``.
+    """``(requirements + default screens, preferences)``.
 
     The requirements are the plan's boundaries. A consideration is in
-    neither list: it never excludes an option (R34).
+    neither list: it never excludes an option. The default
+    transferability preference is left out unless ``with_transferability``:
+    ``constrain`` makes no guess on it, and the assessment checks it.
     """
     requirements = [
         {"id": f"req-{i}", "text": c.text}
@@ -278,7 +283,8 @@ def _constraint_lists(
             (
                 c
                 for c in plan.constraints
-                if c.kind == "preference" and c.default != TRANSFERABILITY_DEFAULT
+                if c.kind == "preference"
+                and (with_transferability or c.default != TRANSFERABILITY_DEFAULT)
             ),
             start=1,
         )
@@ -781,8 +787,20 @@ def _authority(
     )
 
 
+def _saved_summary(counts: Any) -> dict[str, Any]:
+    """The step's summary from the counts it stored on the longlist row."""
+    stored = counts if isinstance(counts, Mapping) else {}
+    return {
+        "options": stored.get("options", 0) + stored.get("merged", 0),
+        "excluded": stored.get("excluded", 0),
+        "no_in_scope": stored.get("no_in_scope_evidence", 0),
+        "cannot_check": stored.get("cannot_check", 0),
+        "guesses": stored.get("guesses", 0),
+    }
+
+
 def constrain_scope(
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     run_id: uuid.UUID,
@@ -792,7 +810,10 @@ def constrain_scope(
     """Judge every option of the walk's longlist and write the verdicts.
 
     Args:
-        conn: Open connection inside the component transaction.
+        io: The step's database access. Every
+            model call runs holding no connection; the verdicts, merges and
+            the longlist row are written in one short transaction, which a
+            rerun of the same step slot finds and does not make again.
         task_id: The scoping task.
         run_id: This ``constrain`` run.
         context: The walk's intent record.
@@ -809,20 +830,24 @@ def constrain_scope(
     Raises:
         ConstrainFailure: If the walk has no ``longlist_result``.
     """
-    plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
-    result_row = latest_longlist(conn, task_id=task_id, scope_id=context.scope_id)
-    if result_row is None:
-        raise ConstrainFailure("constrain: no longlist exists for this walk")
-    rows = list(
-        conn.execute(
-            select(option)
-            .where(option.c.task_id == task_id)
-            .where(option.c.merged_into_option_id.is_(None))  # merged: off the list
-            .order_by(option.c.created_at, option.c.option_id)
+    with io.read() as conn:
+        plan, _ = walk_plan(conn, task_id=task_id, run_id=run_id, scope_id=context.scope_id)
+        result_row = latest_longlist(conn, task_id=task_id, scope_id=context.scope_id)
+        if result_row is None:
+            raise ConstrainFailure("constrain: no longlist exists for this walk")
+        if saved_by_this_slot(conn, io, result_row.provenance, "constrain"):
+            return _saved_summary(result_row.counts)
+        rows = list(
+            conn.execute(
+                select(option)
+                .where(option.c.task_id == task_id)
+                .where(option.c.merged_into_option_id.is_(None))  # merged: off the list
+                .order_by(option.c.created_at, option.c.option_id)
+            )
         )
-    )
-    labels = {row.option_id: row.name for row in rows}
-    relations = _relations(conn, task_id=task_id, labels=labels)
+        labels = {row.option_id: row.name for row in rows}
+        relations = _relations(conn, task_id=task_id, labels=labels)
+        baseline = baseline_short_form(conn, task_id)
     coverage = dict(result_row.coverage or {})
     provenance = dict(result_row.provenance or {})
     requirements, preferences = _constraint_lists(plan)
@@ -860,7 +885,7 @@ def constrain_scope(
         judged, stats, failed = _judge(
             backend,
             plan=plan_data,
-            baseline=baseline_short_form(conn, task_id),
+            baseline=baseline,
             requirements=requirements,
             preferences=preferences,
             options=[
@@ -935,140 +960,144 @@ def constrain_scope(
         final_state[row.option_id] = state
         decided.append((row, verdicts, state, values))
 
-    # 3. The merges' writes: memberships to the kept option, its coverage
-    # recomputed; then the deterministic in-scope check (no model call) over
-    # the options on the list, reading the moved memberships.
-    for duplicate, kept_id in merged_into.items():
-        _move_memberships(conn, task_id=task_id, duplicate=duplicate, kept=kept_id)
-    where_country = resolve_country(plan.where.text)
-    coverage_updates = (
-        read_membership(
+    def save_judgements(conn: Connection) -> tuple[Counter[str], int, int, int, Counter[str]]:
+        # 3. The merges' writes: memberships to the kept option, its coverage
+        # recomputed; then the deterministic in-scope check (no model call) over
+        # the options on the list, reading the moved memberships.
+        for duplicate, kept_id in merged_into.items():
+            _move_memberships(conn, task_id=task_id, duplicate=duplicate, kept=kept_id)
+        where_country = resolve_country(plan.where.text)
+        coverage_updates = (
+            read_membership(
+                conn,
+                task_id=task_id,
+                scope_id=context.scope_id,
+                option_ids=sorted(set(merged_into.values()), key=str),
+            ).coverage(
+                plan_outcomes=[outcome.text for outcome in plan.outcomes],
+                # The list's folding maps, applied again to the merged members.
+                folds=stored_folds(profile),
+                where_country=where_country[1] if where_country is not None else None,
+            )
+            if merged_into
+            else {}
+        )
+        # The kept option's stored place sentences describe the documents before
+        # the merge, so they do not ride through the recompute: the merged option
+        # reads template sentences until the profile runs again (ADR 0040
+        # decision 23).
+        in_scope = in_scope_evidence(
             conn,
             task_id=task_id,
-            scope_id=context.scope_id,
-            option_ids=sorted(set(merged_into.values()), key=str),
-        ).coverage(
-            plan_outcomes=[outcome.text for outcome in plan.outcomes],
-            # The list's folding maps, applied again to the merged members.
-            folds=stored_folds(profile),
-            where_country=where_country[1] if where_country is not None else None,
+            plan=plan,
+            option_ids=[row.option_id for row in rows if row.option_id not in merged_into],
         )
-        if merged_into
-        else {}
-    )
-    # The kept option's stored place sentences describe the documents before
-    # the merge, so they do not ride through the recompute: the merged option
-    # reads template sentences until the profile runs again (ADR 0040
-    # decision 23).
-    in_scope = in_scope_evidence(
-        conn,
-        task_id=task_id,
-        plan=plan,
-        option_ids=[row.option_id for row in rows if row.option_id not in merged_into],
-    )
 
-    # 4. Judgements, guesses and the option rows.
-    now = datetime.now(UTC)
-    judgements: dict[str, dict[str, dict[str, Any]]] = {}
-    guesses: dict[str, dict[str, dict[str, Any]]] = {}
-    states: Counter[str] = Counter()
-    cannot_check = 0
-    guess_count = 0
-    no_in_scope = 0
-    labelled: Counter[str] = Counter()
-    consideration_text = CONSIDERATION_JOIN.join(considerations)
-    for row, verdicts, state, values in decided:
-        oid = str(row.option_id)
-        version = str(row.design_version)
-        entry = judged[oid]
-        record: dict[str, Any] = {
-            cid: {
-                "verdict": verdicts[cid].verdict,
-                "reason": verdicts[cid].reason,
-                "constraint_text": texts[cid],
+        # 4. Judgements, guesses and the option rows.
+        now = datetime.now(UTC)
+        judgements: dict[str, dict[str, dict[str, Any]]] = {}
+        guesses: dict[str, dict[str, dict[str, Any]]] = {}
+        states: Counter[str] = Counter()
+        cannot_check = 0
+        guess_count = 0
+        no_in_scope = 0
+        labelled: Counter[str] = Counter()
+        consideration_text = CONSIDERATION_JOIN.join(considerations)
+        for row, verdicts, state, values in decided:
+            oid = str(row.option_id)
+            version = str(row.design_version)
+            entry = judged[oid]
+            record: dict[str, Any] = {
+                cid: {
+                    "verdict": verdicts[cid].verdict,
+                    "reason": verdicts[cid].reason,
+                    "constraint_text": texts[cid],
+                }
+                for cid in (r["id"] for r in checks)
             }
-            for cid in (r["id"] for r in checks)
+            if entry.guesses:
+                guesses[oid] = {
+                    version: {
+                        cid: {"guess": guess, "leaning": leaning, "constraint_text": texts[cid]}
+                        for cid, (guess, leaning) in entry.guesses.items()
+                    }
+                }
+                guess_count += len(entry.guesses)
+            if any(v.verdict == "cannot_check" for v in verdicts.values()):
+                cannot_check += 1
+            values["updated_at"] = now
+            if row.option_id not in merged_into:
+                check = in_scope.get(row.option_id)
+                marked = bool(check and check["no_in_scope_evidence"])
+                if check is not None:
+                    record[IN_SCOPE_EVIDENCE_KEY] = {
+                        "restriction": check["restriction"],
+                        "in_scope_documents": check["in_scope_documents"],
+                        "documents": check["documents"],
+                    }
+                no_in_scope += int(marked)
+                values["no_in_scope_evidence"] = marked
+                states[state] += 1
+                label = authority.labels.get(oid) if authority is not None else None
+                if label is not None:
+                    # No verdict: never a check, never an exclusion.
+                    record[AUTHORITY_KEY] = {**label, "consideration_text": consideration_text}
+                    labelled[label["label"]] += 1
+            judgements[oid] = {version: record}
+            conn.execute(
+                option.update()
+                .where(option.c.option_id == row.option_id, option.c.task_id == task_id)
+                .values(**values)
+            )
+
+        # 5. The walk's longlist row.
+        counts = dict(result_row.counts or {})
+        counts.update(
+            options=len(rows) - len(merged_into),
+            merged=len(merged_into),
+            included=states["included"],
+            excluded=states["excluded"],
+            no_in_scope_evidence=no_in_scope,
+            cannot_check=cannot_check,
+            guesses=guess_count,
+            authority_labelled=sum(labelled.values()),
+        )
+        live = backend.mode == "live"
+        provenance["constrain"] = {
+            "run_id": str(run_id),
+            "backend_mode": backend.mode,
+            "prompt_version": CONSTRAIN_PROMPT_VERSION,
+            "model": LONGLIST_JUDGMENT_MODEL if live else "stub",
+            "batch_size": CONSTRAIN_BATCH_SIZE,
+            "max_concurrent": CONSTRAIN_MAX_CONCURRENT,
+            **stats,
+            "distinct": distinct.stats,
+            "requirements": len(requirements) - len(DEFAULT_SCREENS),
+            "preferences": len(preferences),
+            "authority": (
+                {**authority.stats, "labels": {key: labelled[key] for key in AUTHORITY_LABELS}}
+                if authority is not None
+                else {"calls": 0}
+            ),
+            "usage_totals": usage.payload(),
         }
-        if entry.guesses:
-            guesses[oid] = {
-                version: {
-                    cid: {"guess": guess, "leaning": leaning, "constraint_text": texts[cid]}
-                    for cid, (guess, leaning) in entry.guesses.items()
-                }
-            }
-            guess_count += len(entry.guesses)
-        if any(v.verdict == "cannot_check" for v in verdicts.values()):
-            cannot_check += 1
-        values["updated_at"] = now
-        if row.option_id not in merged_into:
-            check = in_scope.get(row.option_id)
-            marked = bool(check and check["no_in_scope_evidence"])
-            if check is not None:
-                record[IN_SCOPE_EVIDENCE_KEY] = {
-                    "restriction": check["restriction"],
-                    "in_scope_documents": check["in_scope_documents"],
-                    "documents": check["documents"],
-                }
-            no_in_scope += int(marked)
-            values["no_in_scope_evidence"] = marked
-            states[state] += 1
-            label = authority.labels.get(oid) if authority is not None else None
-            if label is not None:
-                # No verdict: never a check, never an exclusion.
-                record[AUTHORITY_KEY] = {**label, "consideration_text": consideration_text}
-                labelled[label["label"]] += 1
-        judgements[oid] = {version: record}
         conn.execute(
-            option.update()
-            .where(option.c.option_id == row.option_id, option.c.task_id == task_id)
-            .values(**values)
+            longlist_result.update()
+            .where(
+                longlist_result.c.longlist_result_id == result_row.longlist_result_id,
+                longlist_result.c.task_id == task_id,
+            )
+            .values(
+                judgements=judgements,
+                guesses=guesses,
+                counts=counts,
+                provenance=provenance,
+                coverage={**coverage, **coverage_updates},
+            )
         )
+        return states, cannot_check, guess_count, no_in_scope, labelled
 
-    # 5. The walk's longlist row.
-    counts = dict(result_row.counts or {})
-    counts.update(
-        options=len(rows) - len(merged_into),
-        merged=len(merged_into),
-        included=states["included"],
-        excluded=states["excluded"],
-        no_in_scope_evidence=no_in_scope,
-        cannot_check=cannot_check,
-        guesses=guess_count,
-        authority_labelled=sum(labelled.values()),
-    )
-    live = backend.mode == "live"
-    provenance["constrain"] = {
-        "run_id": str(run_id),
-        "backend_mode": backend.mode,
-        "prompt_version": CONSTRAIN_PROMPT_VERSION,
-        "model": LONGLIST_JUDGMENT_MODEL if live else "stub",
-        "batch_size": CONSTRAIN_BATCH_SIZE,
-        "max_concurrent": CONSTRAIN_MAX_CONCURRENT,
-        **stats,
-        "distinct": distinct.stats,
-        "requirements": len(requirements) - len(DEFAULT_SCREENS),
-        "preferences": len(preferences),
-        "authority": (
-            {**authority.stats, "labels": {key: labelled[key] for key in AUTHORITY_LABELS}}
-            if authority is not None
-            else {"calls": 0}
-        ),
-        "usage_totals": usage.payload(),
-    }
-    conn.execute(
-        longlist_result.update()
-        .where(
-            longlist_result.c.longlist_result_id == result_row.longlist_result_id,
-            longlist_result.c.task_id == task_id,
-        )
-        .values(
-            judgements=judgements,
-            guesses=guesses,
-            counts=counts,
-            provenance=provenance,
-            coverage={**coverage, **coverage_updates},
-        )
-    )
+    states, cannot_check, guess_count, no_in_scope, labelled = io.write_item(save_judgements)
     summary = {
         "options": len(rows),
         "excluded": states["excluded"],

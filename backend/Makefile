@@ -1,4 +1,4 @@
-.PHONY: setup dev reset-test-db test test-fast typecheck lint build verify verify-fast okf-validate audit openapi
+.PHONY: setup dev reset-test-db test test-fast test-changed typecheck lint build verify verify-fast okf-validate audit openapi
 
 # Tests run against a dedicated database on the same local container, so committing
 # tests can't pollute the dev DB. Override for a different host/DB.
@@ -49,20 +49,36 @@ reset-test-db:
 	docker compose -f ../docker-compose.yml exec -T db \
 		dropdb --force --if-exists -U policy_atlas $(TEST_DB_NAME); \
 	docker compose -f ../docker-compose.yml exec -T db \
+		dropdb --force --if-exists -U policy_atlas $(TEST_DB_NAME)_template; \
+	docker compose -f ../docker-compose.yml exec -T db \
 		createdb -U policy_atlas $(TEST_DB_NAME)
 	@# The tests need the pgvector extension (vector search) in the fresh database.
 	@docker compose -f ../docker-compose.yml exec -T db \
 		psql -U policy_atlas -d $(TEST_DB_NAME) -X -c "CREATE EXTENSION IF NOT EXISTS vector"
 
-# -n auto: one pytest-xdist worker per core, each on its own copy of the test database
-# (tests/conftest.py makes the copies).
+# -n auto: one pytest-xdist worker per core, each on its own copy of the test database.
+# tests/conftest.py migrates one template database (`<name>_template`) and copies it for
+# each worker; dropping the template above makes every `make test` migrate it afresh.
 test: reset-test-db
 	DATABASE_URL="$(TEST_DATABASE_URL)" uv run pytest -n auto
 
-# Inner-loop convenience: everything except the ingest integration tests (~11 real
-# document-ingest runs, minutes). Full `make test` / `make verify` remain the gate.
+# Inner-loop convenience: everything except the tests marked "slow" (1 second or more
+# on CI, or an old migration's round trip; scripts/mark_slow_tests.py picks them).
+# Full `make test` / `make verify` remain the gate.
 test-fast: reset-test-db
-	DATABASE_URL="$(TEST_DATABASE_URL)" uv run pytest -n auto --ignore=tests/evidence_search/sourcing/test_ingest_full_text.py
+	DATABASE_URL="$(TEST_DATABASE_URL)" uv run pytest -n auto -m "not slow"
+
+# The gate for a commit between full gates: every test (slow ones too) of the areas this
+# branch changed since BASE (default origin/dev, plus uncommitted and new files), the
+# cross-cutting guards the change triggers (scripts/test_guards.tsv), then type check
+# and lint. It prints what it chose and why. An unlisted or shared path runs the whole
+# fast suite plus the slow tests of the folders it touched. FAST=1 leaves out the slow
+# tests, for a quick check while working; before a pull request use the default mode or
+# `make verify`. See scripts/test_changed.py and scripts/test_areas.tsv.
+BASE ?= origin/dev
+FAST ?=
+test-changed:
+	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" python3 ../scripts/test_changed.py --base $(BASE) $(if $(FAST),--fast)
 
 typecheck:
 	uv run mypy src tests
@@ -89,9 +105,20 @@ openapi:
 # ensurepip, which SIGABRTs under uv-managed CPython on macOS — environment mode
 # audits the same pinned set with no venv, identically local and CI.
 # Ignore-list policy: an accepted advisory is an explicit `--ignore-vuln <ID>`
-# argument here, each carrying an adjacent comment justifying it. Currently none.
+# argument here, each carrying an adjacent comment justifying it.
+#
+# Accepted: three memory-safety advisories against orjson (a fast JSON library).
+# No fixed release exists: the newest orjson is also affected, so an upgrade
+# does not help. Our own code does not call orjson; it comes in through
+# langgraph and langsmith. Remove each line when a fixed orjson is in uv.lock.
+#   PYSEC-2026-4403: two JSON keys with the same hash can swap values on read.
+#   PYSEC-2026-4405: a read from a memory buffer that was already released.
+#   PYSEC-2026-4406: nested arrays can write past the output buffer on write.
 audit:
-	uv run --with pip-audit pip-audit --skip-editable --progress-spinner=off
+	uv run --with pip-audit pip-audit --skip-editable --progress-spinner=off \
+	  --ignore-vuln PYSEC-2026-4403 \
+	  --ignore-vuln PYSEC-2026-4405 \
+	  --ignore-vuln PYSEC-2026-4406
 
 # DB pre-check: CWD is backend/ here, so `docker compose` must resolve the root
 # compose file from the parent dir. Compose v2 walks up looking for
@@ -108,9 +135,8 @@ verify:
 	$(MAKE) lint
 	$(MAKE) build
 
-# Intermediate phase-commit gate (011 retro): test-fast + typecheck + lint.
-# Full `make verify` remains mandatory at the build-open baseline, any phase
-# touching schema or ingest-adjacent code, and the step-6 exit.
+# The whole fast backend gate: test-fast + typecheck + lint. `make test-changed` is
+# the quicker gate for a commit; `make verify` is the full one.
 verify-fast:
 	@if ! docker compose exec db pg_isready -U policy_atlas -q 2>/dev/null; then \
 		if ! docker compose -f ../docker-compose.yml exec db pg_isready -U policy_atlas -q 2>/dev/null; then \

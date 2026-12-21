@@ -17,7 +17,7 @@ import uuid
 from typing import Any, cast
 
 import pytest
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from sqlalchemy import func, select
 from sqlalchemy.engine import Connection
 
@@ -48,6 +48,7 @@ from policy_atlas.evidence_search.extract.iof_records import (
     IOFRecordWire,
     render_field_docs,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import (
     EVIDENCE_TYPE,
     profile_counts,
@@ -167,7 +168,7 @@ def _run_backend(
     """Seed a fresh extract run and execute extract_scope with ``backend``."""
     run_id = seed_run(conn, task_id)
     summary = extract_scope(
-        conn,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
         task_id=task_id,
         run_id=run_id,
         context=ExtractContext(
@@ -178,7 +179,7 @@ def _run_backend(
     return summary, run_id
 
 
-def _contents(messages: list[ChatCompletionMessageParam]) -> list[str]:
+def _contents(messages: list[EasyInputMessageParam]) -> list[str]:
     """The string content of each built message (mypy-safe over the union)."""
     return [str(cast("dict[str, Any]", m)["content"]) for m in messages]
 
@@ -358,7 +359,9 @@ def test_prompt_structure_carries_envelope_and_no_intent(conn: Connection) -> No
     backend = _RecordingBackend(StubExtractionBackend())
     run_id = seed_run(conn, task_id)
     extract_scope(
-        conn, task_id=task_id, run_id=run_id,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
+        task_id=task_id,
+        run_id=run_id,
         context=ExtractContext(
             scope_id=scope_id, intent=canary, context={}, selection_run_id=sel_run
         ),

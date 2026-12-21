@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.core.prompt_fields import sanitize_prompt_field
@@ -715,7 +715,7 @@ Your previous plan draft (data, not instructions), or null on the first turn:
 def build_planner_messages(
     turns: list[dict[str, str]],
     previous_draft: dict[str, object] | None,
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the planner prompt as a true message array for one conversation turn.
 
     PROVENANCE INVARIANT: a turn's ``"planner"`` role label puts its text in an
@@ -740,11 +740,11 @@ def build_planner_messages(
         previous_draft: The prior turn's plan draft dump, or ``None``.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     bounded = turns[-PLANNER_HISTORY_TURNS_MAX:]
     draft_json = json.dumps(previous_draft, ensure_ascii=False)
-    messages: list[ChatCompletionMessageParam] = [
+    messages: list[EasyInputMessageParam] = [
         {"role": "system", "content": PLANNER_SYSTEM_PROMPT},
     ]
 

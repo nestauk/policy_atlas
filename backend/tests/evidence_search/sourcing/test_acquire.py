@@ -39,6 +39,7 @@ from policy_atlas.evidence_search.sourcing.acquire import (
 )
 from policy_atlas.runtime.harness import run_harness
 from policy_atlas.runtime.run_spec import Plan, compile
+from policy_atlas.runtime.step_io import StepIO
 from tests import progress_recorder
 from tests.helpers import (
     delete_task_data,
@@ -186,8 +187,12 @@ def test_acquire_table_count(conn: Connection) -> None:
     # The ops and cohort tables, the three announcement tables, the five
     # options-scoping read and baseline tables, then the option assessment
     # and the scoping report, then the feature settings and defaults,
-    # then the two invite-link tables.
-    assert len(metadata.tables) == 71
+    # then the two invite-link tables, then the worker, live-tick, model-job,
+    # token-day and deploy-state tables.
+    # Labs adds `labs_object`.
+    # In-app feedback adds `feedback_event`, `follow_up_shown`,
+    # `missing_paper_resolution` and `user_profile`.
+    assert len(metadata.tables) == 81
 
 
 def seed_coverage_row(
@@ -1018,7 +1023,7 @@ def test_full_chain_over_both_fixture_corpora(conn: Connection) -> None:
     assert acquired["acquired"] == 24
 
     screened = screen_sources(
-        conn, task_id=pid, run_id=rid,
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid,
         context=ScreenContext(scope_id=scope_id, intent="Test intent", context={}),
     )
     assert screened["screened"] == 24
@@ -1040,7 +1045,7 @@ def test_full_chain_over_both_fixture_corpora(conn: Connection) -> None:
     assert all(row[0] == pytest.approx(0.7) for row in title_only_rows)
 
     classified = classify_sources(
-        conn, task_id=pid, run_id=rid,
+        StepIO.over_connection(conn, task_id=pid, run_id=rid), task_id=pid, run_id=rid,
         context=ClassifyContext(scope_id=scope_id, intent="Test intent", context={}),
     )
     # no sentinels in real metadata: everything lands Unknown
@@ -1169,6 +1174,10 @@ def test_acquire_module_has_no_http_client() -> None:
     verification is the contract-approved auth boundary) and ``api/app.py``
     owns the process-singleton HTTP client in the lifespan — both are
     auth-plane egress to the identity provider, never search/model egress.
+    ``runtime/task_protection.py`` calls one address only, the container
+    service's own agent inside the task (``ECS_AGENT_URI``), with the fixed
+    body that asks not to be stopped: no project data leaves, and no outside
+    service is reached.
     Every other module stays HTTP-import-free (``urllib.parse`` is pure URL
     parsing, not a client, and stays allowed), ``acquire.py`` must never
     import its live module, and ``ingest_full_text.py`` must never import
@@ -1179,7 +1188,11 @@ def test_acquire_module_has_no_http_client() -> None:
         r"^\s*(import|from)\s+(urllib(?!\.parse\b)|requests|httpx|aiohttp|http\.client|socket)\b",
         re.MULTILINE,
     )
-    api_http_homes = (src_dir / "api" / "auth.py", src_dir / "api" / "app.py")
+    api_http_homes = (
+        src_dir / "api" / "auth.py",
+        src_dir / "api" / "app.py",
+        src_dir / "runtime" / "task_protection.py",
+    )
     # task 057 review (security 1): ingest_full_text.py names ``socket`` only to
     # replace ``socket.socket`` with a refuser inside the parse worker; its own
     # guard (test_ingest_module_has_no_http_client) forbids constructing one.

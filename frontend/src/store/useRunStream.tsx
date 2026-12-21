@@ -5,13 +5,17 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type Query } from "@tanstack/react-query";
 
+import { FrameBusContext, type SubscribeFrames } from "../api/frameBus";
 import { queryKeys } from "../api/queries";
 import { connectEventStream } from "../api/sse";
 import { useAuth } from "../auth";
+import { runInProgress } from "../ui/brand/taskStatus";
 import { createInitialRunStreamState } from "./types";
 import { isOtherRunsStage, reduceRunStreamFrame } from "./reducer";
+import { keyId, staleKeysOf, TOC_GRAPH, type TaskKey } from "./staleKeys";
+import { keepStreamWhileNeeded, setTaskStreamConnected } from "./streamPresence";
 import type { RunStreamState } from "./types";
 
 /**
@@ -22,11 +26,33 @@ import type { RunStreamState } from "./types";
 export const RUN_STREAM_INVALIDATE_DEBOUNCE_MS = 300;
 
 /**
- * Trailing window for refreshing the Sources list and the Landscape while
- * the full texts are read: at most one refresh per window, however many
- * `ingest` ticks arrive.
+ * Trailing window for refreshing what a stage writes as it goes (the
+ * Sources list and the Landscape while sources are found, screened and
+ * read; the theory's evidence while its links are judged): at most one
+ * refresh per window, however many of the stage's ticks arrive.
  */
 export const INGEST_REFRESH_THROTTLE_MS = 5_000;
+
+/** The stages whose rows land on the Sources tab as they run, and the
+ *  theory of change stages that judge links one at a time. */
+const TICK_REFRESH: Record<string, TaskKey[]> = {
+  ...Object.fromEntries(
+    ["acquire", "screen", "classify", "appraise", "ingest", "characterise", "extract", "group"].map((stage) => [
+      stage,
+      [["evidence"], ["landscape"], ["funnel"]],
+    ]),
+  ),
+  toc_judge: [["toc", "evidence"]],
+  toc_search_again: [["toc", "evidence"]],
+};
+
+/**
+ * How long after a connection is accepted its frames count as the backlog
+ * when the server sends no end-of-backlog comment (a server from before it).
+ */
+export const BACKLOG_WAIT_MS = 2_000;
+
+export { HIDDEN_STREAM_CLOSE_MS } from "./streamPresence";
 
 interface RunStreamContextValue {
   taskId: string;
@@ -60,10 +86,18 @@ export function RunStreamProvider({
   connect?: boolean;
   children: ReactNode;
 }) {
-  const state = useRunStreamConnection(taskId, connect);
+  const [listeners] = useState(() => new Set<Parameters<SubscribeFrames>[0]>());
+  const [subscribe] = useState(() => {
+    const add: SubscribeFrames = (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    };
+    return add;
+  });
+  const state = useRunStreamConnection(taskId, connect, listeners);
   return (
     <RunStreamContext.Provider value={{ taskId, state }}>
-      {children}
+      <FrameBusContext.Provider value={subscribe}>{children}</FrameBusContext.Provider>
     </RunStreamContext.Provider>
   );
 }
@@ -95,24 +129,33 @@ export function useRunStream(taskId: string): RunStreamState {
 
 /**
  * Open one authed SSE connection, fold frames through the pure reducer, and
- * refresh the read models the frames make stale:
+ * refresh the read models the frames make stale (`staleKeysOf`):
  *
- * - the tracked run's `stage.completed` / `run.status`: every query under the
- *   task, debounced so a cold full-history replay is one refresh;
- * - a child walk's (an option search's or an option assessment's)
- *   `stage.completed` / `run.status`: the options queries and the longlist
- *   (whose rows carry each assessment's state), in the same debounce window;
- * - a `task.updated` frame (a rename, by the user or by Policy Atlas): the
- *   task and the task lists, debounced the same way, so a model-written
- *   name shows as it lands rather than at the next refresh;
- * - an `ingest` tick: the Sources list and the Landscape, at most once per
- *   `INGEST_REFRESH_THROTTLE_MS`. No other tick refreshes
- *   anything.
+ * - each stored frame names the queries its stage or event changes; a child
+ *   walk's (an option search's or an option assessment's) frames change the
+ *   options queries and the longlist only. Live frames are folded into one
+ *   refresh per `RUN_STREAM_INVALIDATE_DEBOUNCE_MS` window;
+ * - the frames of a connection's backlog (its history, before the server's
+ *   end-of-backlog comment) do not each refresh: when the backlog is done,
+ *   what they touched is read again once, and only where the data on hand
+ *   is older than the connection, so opening a task reads each query once;
+ * - a `task.updated` frame (a rename) changes the task and the task lists;
+ * - a tick of a stage that writes as it goes (`TICK_REFRESH`): what it
+ *   writes, at most once per `INGEST_REFRESH_THROTTLE_MS`. No other tick
+ *   refreshes anything.
+ *
+ * In a hidden tab the stale data is only marked, and read when the tab
+ * shows again. The connection's state is published (`streamPresence`), so
+ * the views' timers run only while it is not connected.
  *
  * A fresh mount always starts from `cursor=0` — the reducer's replay
  * idempotence is what makes that safe.
  */
-function useRunStreamConnection(taskId: string, connect: boolean): RunStreamState {
+function useRunStreamConnection(
+  taskId: string,
+  connect: boolean,
+  listeners: ReadonlySet<Parameters<SubscribeFrames>[0]>,
+): RunStreamState {
   const auth = useAuth();
   const queryClient = useQueryClient();
 
@@ -137,95 +180,189 @@ function useRunStreamConnection(taskId: string, connect: boolean): RunStreamStat
     let closed = false;
     let invalidateTimer: ReturnType<typeof setTimeout> | null = null;
     let ingestTimer: ReturnType<typeof setTimeout> | null = null;
-    let renameTimer: ReturnType<typeof setTimeout> | null = null;
+    let backlogTimer: ReturnType<typeof setTimeout> | null = null;
     // This connection's frames folded on their own, so a frame can be told
     // apart as a child walk's (a longlist's option search) as it lands.
     let folded = createInitialRunStreamState();
-    // What the pending debounce window has seen: a tracked-run frame
-    // refreshes everything; child frames alone refresh the options only.
-    let parentPending = false;
+    // What the frames touched, live (the debounce window) and in the backlog.
+    const live = new Map<string, TaskKey>();
+    const backlog = new Map<string, TaskKey>();
+    let liveListsStale = false;
+    let backlogListsStale = false;
+    let inBacklog = false;
+    // Data read since the first request of this mount already holds the
+    // backlog's events; on a reconnect, data read since the reconnect does.
+    // shortcut: an event committed between a query's read and the stream's
+    // backlog read, within one round trip, waits for the next frame of its stage.
+    let connectionStart = Date.now();
+    let firstConnection = true;
+    // The first connection's backlog is the task's past. Its frames go to the
+    // listeners marked as history: a request still takes its own result (a
+    // job's frames carry the job's own id), and a listener for what happens
+    // now ignores them. A Task Agent turn's failure there may be an earlier
+    // attempt's: a Retry reuses the turn's id, so that one goes to no one.
+    let firstBacklog = false;
 
-    const flushInvalidate = () => {
+    const invalidate = (keys: Iterable<TaskKey>, lists: boolean, olderThan?: number) => {
+      const predicate =
+        olderThan === undefined ? undefined : (query: Query) => query.state.dataUpdatedAt < olderThan;
+      // A hidden tab reads nothing: the marked data is read when it shows.
+      const refetchType = document.visibilityState === "hidden" ? "none" : "active";
+      for (const key of keys) {
+        void queryClient.invalidateQueries({
+          queryKey: [...queryKeys.taskRoot(taskId), ...key],
+          exact: key.length === 1 && key[0] === TOC_GRAPH[0],
+          predicate,
+          refetchType,
+        });
+      }
+      if (lists) void queryClient.invalidateQueries({ queryKey: ["tasks", "list"], predicate, refetchType });
+    };
+
+    const flushLive = () => {
       invalidateTimer = null;
-      const everything = parentPending;
-      parentPending = false;
-      if (everything) {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.taskRoot(taskId) });
+      invalidate([...live.values()], liveListsStale);
+      live.clear();
+      liveListsStale = false;
+    };
+
+    const endBacklog = () => {
+      if (backlogTimer !== null) clearTimeout(backlogTimer);
+      backlogTimer = null;
+      firstBacklog = false;
+      if (!inBacklog) return;
+      inBacklog = false;
+      invalidate([...backlog.values()], backlogListsStale, connectionStart);
+      backlog.clear();
+      backlogListsStale = false;
+    };
+
+    const note = (keys: readonly TaskKey[], lists = false) => {
+      if (keys.length === 0 && !lists) return;
+      const into = inBacklog ? backlog : live;
+      for (const key of keys) into.set(keyId(key), key);
+      if (inBacklog) {
+        backlogListsStale ||= lists;
         return;
       }
-      void queryClient.invalidateQueries({ queryKey: [...queryKeys.taskRoot(taskId), "options"] });
-      // An option's assessment walk moves its state on the longlist's rows.
-      void queryClient.invalidateQueries({ queryKey: [...queryKeys.taskRoot(taskId), "longlist"] });
-    };
-
-    const scheduleInvalidate = (fromChild: boolean) => {
-      if (!fromChild) parentPending = true;
+      liveListsStale ||= lists;
       if (invalidateTimer !== null) clearTimeout(invalidateTimer);
-      invalidateTimer = setTimeout(flushInvalidate, RUN_STREAM_INVALIDATE_DEBOUNCE_MS);
+      invalidateTimer = setTimeout(flushLive, RUN_STREAM_INVALIDATE_DEBOUNCE_MS);
     };
 
-    const flushRename = () => {
-      renameTimer = null;
-      void queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) });
-      void queryClient.invalidateQueries({ queryKey: ["tasks", "list"] });
-    };
-
-    // Debounced: a cold full-history replay carries every past rename.
-    const scheduleRename = () => {
-      if (renameTimer !== null) clearTimeout(renameTimer);
-      renameTimer = setTimeout(flushRename, RUN_STREAM_INVALIDATE_DEBOUNCE_MS);
-    };
-
-    const flushIngestRefresh = () => {
+    const ticked = new Map<string, TaskKey>();
+    const flushTickRefresh = () => {
       ingestTimer = null;
-      void queryClient.invalidateQueries({ queryKey: [...queryKeys.taskRoot(taskId), "evidence"] });
-      void queryClient.invalidateQueries({ queryKey: [...queryKeys.taskRoot(taskId), "landscape"] });
+      invalidate([...ticked.values()], false);
+      ticked.clear();
     };
 
-    // Trailing throttle: the first ingest tick opens a window; later ticks
-    // inside it are folded into the one refresh at its end.
-    const scheduleIngestRefresh = () => {
-      if (ingestTimer === null) ingestTimer = setTimeout(flushIngestRefresh, INGEST_REFRESH_THROTTLE_MS);
+    // Trailing throttle: the first tick opens a window; later ticks inside
+    // it are folded into the one refresh at its end.
+    const scheduleTickRefresh = (keys: readonly TaskKey[]) => {
+      for (const key of keys) ticked.set(keyId(key), key);
+      if (ingestTimer === null) ingestTimer = setTimeout(flushTickRefresh, INGEST_REFRESH_THROTTLE_MS);
     };
 
-    const connection = connectEventStream({
+    // The place in the task's history, kept so a stream closed while the tab
+    // was hidden reopens where it stopped.
+    let cursor = 0;
+    // Over the user's stream limit the tab reads on its timers and says
+    // nothing: the stream is not reconnecting, it waits its turn.
+    let limited = false;
+    const open = () => connectEventStream({
       taskId,
+      cursor,
+      onCursor: (next) => {
+        cursor = next;
+      },
       getAccessToken: (forceRefresh) => auth.getAccessToken(forceRefresh),
       onUnauthenticated: () => auth.onUnauthenticated(),
+      // The task is gone or no longer shared: its read answers so, and the
+      // page shows what a reload would.
+      onAccessEnded: () => {
+        if (closed) return;
+        void queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) });
+      },
+      onReplayDone: () => {
+        if (closed) return;
+        endBacklog();
+        setState((previous) => (previous.backlogDone ? previous : { ...previous, backlogDone: true }));
+      },
+      onStreamLimit: () => {
+        limited = true;
+      },
       onConnected: () => {
         if (closed) return;
+        limited = false;
+        if (!firstConnection) connectionStart = Date.now();
+        firstBacklog = firstConnection;
+        firstConnection = false;
+        inBacklog = true;
+        // A server that sends no end-of-backlog comment sends its backlog at once.
+        backlogTimer = setTimeout(endBacklog, BACKLOG_WAIT_MS);
+        setTaskStreamConnected(taskId, true);
         setState((previous) => ({ ...previous, connectionStatus: "connected" }));
       },
       onDisconnected: () => {
         if (closed) return;
+        endBacklog();
+        setTaskStreamConnected(taskId, false);
         setState((previous) => ({ ...previous, connectionStatus: "reconnecting" }));
       },
       onError: () => {
         if (closed) return;
-        setState((previous) => ({ ...previous, connectionStatus: "reconnecting" }));
+        endBacklog();
+        setTaskStreamConnected(taskId, false);
+        setState((previous) => ({ ...previous, connectionStatus: limited ? "connecting" : "reconnecting" }));
       },
       onFrame: (frame) => {
         if (closed) return;
+        // A stored frame this connection already folded is a replay: the
+        // requests waiting on the stream have had it.
+        const replayed =
+          "sequence" in frame &&
+          (frame.sequence < folded.lastSequence ||
+            (frame.sequence === folded.lastSequence && folded.appliedTypesAtLastSequence.includes(frame.type)));
         folded = reduceRunStreamFrame(folded, frame);
         setState((previous) => reduceRunStreamFrame(previous, frame));
+        const pastFailure = firstBacklog && frame.type === "agent_turn.failed";
+        if (!replayed && !pastFailure) for (const listener of listeners) listener(frame, firstBacklog);
         if (frame.type === "stage.completed" || frame.type === "run.status") {
-          scheduleInvalidate(isOtherRunsStage(folded, frame.capability_run_id));
+          note(staleKeysOf(frame, isOtherRunsStage(folded, frame.capability_run_id)));
+          if (frame.type === "run.status") stream.closeIfIdle();
         } else if (frame.type === "task.updated") {
-          scheduleRename();
-        } else if (frame.type === "tick" && frame.stage === "ingest") {
-          scheduleIngestRefresh();
+          note([["detail"]], true);
+        } else if (frame.type === "tick") {
+          const keys = frame.stage === null ? undefined : TICK_REFRESH[frame.stage];
+          if (keys !== undefined) scheduleTickRefresh(keys);
+        } else {
+          note(staleKeysOf(frame, false));
         }
       },
     });
 
+    // A tab hidden for a while with no run in progress needs no stream: it
+    // closes, and reopens at its place when the tab shows again.
+    const stream = keepStreamWhileNeeded(
+      open,
+      () => runInProgress(folded.run?.status),
+      () => {
+        endBacklog();
+        setTaskStreamConnected(taskId, false);
+        setState((previous) => ({ ...previous, connectionStatus: "connecting" }));
+      },
+    );
+
     return () => {
       closed = true;
+      stream.close();
       if (invalidateTimer !== null) clearTimeout(invalidateTimer);
       if (ingestTimer !== null) clearTimeout(ingestTimer);
-      if (renameTimer !== null) clearTimeout(renameTimer);
-      connection.close();
+      if (backlogTimer !== null) clearTimeout(backlogTimer);
+      setTaskStreamConnected(taskId, false);
     };
-  }, [taskId, auth, queryClient, connect]);
+  }, [taskId, auth, queryClient, connect, listeners]);
 
   return state;
 }

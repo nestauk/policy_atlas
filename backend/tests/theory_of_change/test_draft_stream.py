@@ -9,7 +9,6 @@ snapshot; and the equality of the streamed and non-streamed paths.
 
 from __future__ import annotations
 
-import asyncio
 import time
 import uuid
 from collections.abc import Iterator
@@ -38,6 +37,7 @@ from tests.helpers import (
     text_response,
     text_stream_events,
 )
+from tests.liveness_support import Store
 from tests.theory_of_change.test_walks import seed_toc, toc_plan
 
 TASK = uuid.UUID(int=12)
@@ -71,6 +71,8 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> Iterator[TickHub]:
     monkeypatch.setattr(fresh, "_fan_out", record)
     monkeypatch.setattr(liveness, "tick_hub", fresh)
     fresh.sent = sent  # type: ignore[attr-defined]
+    fresh.store = Store(fresh)  # type: ignore[attr-defined]
+    fresh.begin_run(TASK, uuid.uuid4())
     with liveness.task_liveness(TASK, stage="toc_draft"):
         yield fresh
 
@@ -84,12 +86,7 @@ def _counts(hub: TickHub) -> list[tuple[int, int]]:
 
 
 def _snapshot(hub: TickHub, task_id: uuid.UUID = TASK) -> list[Any]:
-    async def take() -> list[Any]:
-        queue, snapshot = await hub.subscribe_with_snapshot(task_id)
-        await hub.unsubscribe(task_id, queue)
-        return snapshot
-
-    return asyncio.run(take())
+    return hub.store.snapshot(task_id)  # type: ignore[attr-defined,no-any-return]
 
 
 # --- the stream and its frames ------------------------------------------------------
@@ -300,11 +297,10 @@ def test_the_streamed_draft_request_is_todays_request_streamed(
     )
     assert streamed == parsed == DRAFT
     assert "".join(pieces) == DRAFT.model_dump_json()
-    assert usage is not None and usage.completion == 40
-    # The site asks for usage on the stream; the module drops the option, as the
-    # Responses endpoint always sends usage on its last event.
+    assert usage is not None and usage.output == 40
+    # No option asks for usage: the Responses endpoint always sends it on its last event.
     [streamed_request] = stream_calls
-    assert streamed_request["stream_options"] == {"include_usage": True}
+    assert "stream_options" not in streamed_request
     today, sent = (dict(request) for request in client.calls)
     assert sent.pop("stream") is True
     assert sent == today
@@ -324,7 +320,7 @@ def test_a_stream_that_fails_at_the_parse_still_counts_its_tokens(hub: TickHub) 
     result, usage = draft_streamed(backend, **INPUTS, frames=SketchFrames())
     assert result == DRAFT
     # The stream's 40 completion tokens (paid for) plus the ordinary call's 5.
-    assert usage is not None and usage.completion == 45 and usage.prompt == 200
+    assert usage is not None and usage.output == 45 and usage.input == 200
 
 
 def test_the_streamed_draft_is_traced_under_the_tasks_session(

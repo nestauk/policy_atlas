@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 from typing import Literal
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.core.prompt_fields import sanitize_prompt_field
@@ -223,7 +223,7 @@ def build_toc_messages(
     *,
     theory_state: str = "no draft yet",
     theory_outline: str = "",
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the theory-of-change Task Agent prompt as a message array.
 
     PROVENANCE INVARIANT: only text that is verbatim prior model output may
@@ -241,7 +241,7 @@ def build_toc_messages(
             verdicts and pathways by code (C46); empty before.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     bounded = turns[-PLANNER_HISTORY_TURNS_MAX:]
     draft_json = json.dumps(previous_draft, ensure_ascii=False)
@@ -253,7 +253,7 @@ def build_toc_messages(
         if theory_outline
         else ""
     )
-    messages: list[ChatCompletionMessageParam] = [
+    messages: list[EasyInputMessageParam] = [
         {"role": "system", "content": TASK_AGENT_TOC_SYSTEM_PROMPT},
     ]
     last_index = len(bounded) - 1

@@ -26,7 +26,12 @@ from sqlalchemy.pool import NullPool
 from structlog.testing import capture_logs
 
 from policy_atlas.core.schema import chunk as chunk_table
-from policy_atlas.core.schema import chunk_embedding, source_snapshot, task_source_snapshot
+from policy_atlas.core.schema import (
+    chunk_embedding,
+    runs,
+    source_snapshot,
+    task_source_snapshot,
+)
 from policy_atlas.evidence_search.sourcing.ingest_full_text import FetchResult
 from policy_atlas.evidence_search.sourcing.ingest_queue import new_message
 from policy_atlas.ops import ingest_worker
@@ -34,7 +39,7 @@ from tests.evidence_search.sourcing.test_ingest_full_text import (
     _ScriptedFetcher,
     _seed_relevant_acquired,
 )
-from tests.helpers import delete_task_data, seed_scope, seed_task_and_run
+from tests.helpers import delete_task_data, seed_scope, seed_task_and_run, seed_walk
 
 
 class _PgError(Exception):
@@ -149,6 +154,7 @@ def _retry(message_id: str = "msg-1") -> dict[str, list[dict[str, str]]]:
     return {"batchItemFailures": [{"itemIdentifier": message_id}]}
 
 
+@pytest.mark.slow
 def test_ingested_then_a_redelivery_is_not_queued(engine: Engine, use_worker: Any) -> None:
     """The document is fetched, parsed and linked; a second delivery of the same
     message finds the row no longer ``queued`` and does nothing. Only the message
@@ -173,6 +179,32 @@ def test_ingested_then_a_redelivery_is_not_queued(engine: Engine, use_worker: An
         [done] = [e for e in logs if e["event"] == "ingest_worker.done"]
         assert done["resolution"] == "not_queued"
         assert doc.row(engine).full_text_snapshot_id == row.full_text_snapshot_id
+    finally:
+        _cleanup(engine, doc, [body])
+
+
+def test_the_log_lines_carry_the_trace_id_of_the_run_the_step_belongs_to(
+    engine: Engine, use_worker: Any
+) -> None:
+    """The step sits in a child walk; the trace id is the parentless walk's id."""
+    body = _body_text()
+    doc = _Doc(engine, FetchResult(status="ok", content_type="text/plain", body=body))
+    try:
+        with _committed(engine) as c:
+            root = seed_walk(c, doc.task_id, capability="evidence_search", status="running")
+            child = seed_walk(
+                c, doc.task_id, capability="evidence_search", status="running",
+                parent=root.walk_id,
+            )
+            c.execute(
+                runs.update().where(runs.c.run_id == doc.run_id)
+                .values(capability_run_id=child.walk_id)
+            )
+        use_worker(doc.fetcher)
+        with capture_logs(processors=[structlog.contextvars.merge_contextvars]) as logs:
+            assert ingest_worker.handler(_event(doc.body, attempt=1), _Context()) == NO_FAILURES
+        [done] = [e for e in logs if e["event"] == "ingest_worker.done"]
+        assert done["trace_id"] == format(root.walk_id.int, "032x")
     finally:
         _cleanup(engine, doc, [body])
 
@@ -362,6 +394,7 @@ def test_log_lines_carry_urls_without_their_query_strings() -> None:
     assert "SECRET" not in repr(event)
 
 
+@pytest.mark.slow
 def test_importing_the_handler_pulls_in_neither_the_cli_nor_the_runtime() -> None:
     """The image leaves out the CLI's dependency group (its Cognito type stubs);
     the handler must import without it, and without the runtime package."""
@@ -379,7 +412,7 @@ def test_importing_the_handler_pulls_in_neither_the_cli_nor_the_runtime() -> Non
     assert done.returncode == 0, done.stderr[-2000:]
 
 
-def test_a_retried_message_comes_back_after_30_to_60_seconds(
+def test_a_retried_message_comes_back_after_5_to_15_seconds(
     engine: Engine, use_worker: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The retry asks SQS for a short delay; if that call fails the retry still happens."""
@@ -400,7 +433,7 @@ def test_a_retried_message_comes_back_after_30_to_60_seconds(
         assert len(calls) == 1
         assert calls[0]["QueueUrl"] == "https://sqs.eu-west-2.amazonaws.com/123456789012/ingest-queue"
         assert calls[0]["ReceiptHandle"] == "handle-1"
-        assert 30 <= calls[0]["VisibilityTimeout"] <= 60
+        assert 5 <= calls[0]["VisibilityTimeout"] <= 15
 
         def broken() -> Any:
             raise RuntimeError("no permission")

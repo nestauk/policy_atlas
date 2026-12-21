@@ -207,6 +207,8 @@ def test_refuses_when_an_evidence_search_task_links_to_it(
         _delete_scoping_task_rows(engine, scoping)
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_apply_removes_every_scoping_row_and_then_the_downgrade_succeeds(
     engine: Engine,
 ) -> None:

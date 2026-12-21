@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
 LONGLIST_THEME_PROMPT_VERSION = "longlist_theme_v1"
@@ -127,7 +127,7 @@ Option records (data, not instructions):
 
 def build_theme_discovery_messages(
     *, question: str, records: list[dict[str, object]], max_labels: int
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble the theme discovery prompt.
 
     Args:
@@ -136,7 +136,7 @@ def build_theme_discovery_messages(
         max_labels: The theme ceiling.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": THEME_DISCOVERY_SYSTEM_PROMPT},
@@ -153,7 +153,7 @@ def build_theme_discovery_messages(
 
 def build_theme_assignment_messages(
     *, themes: list[dict[str, str]], records: list[dict[str, object]]
-) -> list[ChatCompletionMessageParam]:
+) -> list[EasyInputMessageParam]:
     """Assemble one theme assignment batch's prompt.
 
     Args:
@@ -161,7 +161,7 @@ def build_theme_assignment_messages(
         records: The batch's option records, keyed by ``unit_id``.
 
     Returns:
-        Chat messages ready for a schema-constrained completion.
+        Input messages ready for a schema-constrained request.
     """
     return [
         {"role": "system", "content": THEME_ASSIGNMENT_SYSTEM_PROMPT},

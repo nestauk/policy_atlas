@@ -1,0 +1,62 @@
+# Which test suites a changed path needs. Made by scripts/test_reads.py: do not edit.
+# Column 1: a path pattern as in a shell `case` statement (* matches any characters,
+# / too). Column 2: what must run: backend (the whole backend suite),
+# backend:<test path>, infra, frontend, or none. A path takes every row that matches.
+# A path that no row matches: run everything.
+scripts/evals/*	backend:tests/core/test_one_way_in.py
+.gitignore	infra
+Makefile	backend:tests/ops/test_make_wrappers.py backend:tests/ops/test_ops_structure.py
+backend/.dockerignore	infra
+backend/.gitignore	infra
+backend/Dockerfile	infra
+backend/src/policy_atlas/core/metrics.py	infra
+backend/src/policy_atlas/core/otel.py	infra
+backend/src/policy_atlas/model_routes.toml	infra
+backend/src/policy_atlas/runtime/worker.py	infra
+docs/runbooks/*	infra
+docs/runbooks/db-writer-surplus-credits.md	infra
+docs/specs/system/web-api.md	backend:tests/api/test_api_conformance.py
+docs/tasks/011-extract/contract.md	backend:tests/evidence_search/extract/test_extract_contract.py
+docs/tasks/038-vocabulary-alignment/schema-manifest.md	backend:tests/core/test_migration_038.py
+docs/tasks/056-cost-latency/verification.md	backend:tests/scripts/test_cost_per_run.py
+frontend/src/api/sseFrame.ts	backend:tests/scripts/test_rules_check.py
+frontend/src/lib/useIntent.test.ts	backend:tests/api/test_feedback_use_intent.py
+frontend/src/views/legal/PrivacyView.tsx	backend:tests/core/test_posthog_ai.py
+infra/infra/naming.py	backend:tests/scripts/test_load_scripts.py
+scripts/_fixture_sanitizer.py	backend:tests/core/test_one_way_in.py
+scripts/audit_paths.py	backend:tests/core/test_one_way_in.py
+scripts/cost_per_run.py	backend:tests/core/test_one_way_in.py backend:tests/scripts/test_cost_per_run.py
+scripts/deploy_path_check.py	backend:tests/core/test_one_way_in.py
+scripts/dev_org_seed.py	backend:tests/core/test_one_way_in.py
+scripts/fixed_questions.py	backend:tests/core/test_one_way_in.py
+scripts/load/build_stub_profile.py	backend:tests/core/test_one_way_in.py
+scripts/load/guards.py	backend:tests/core/test_one_way_in.py backend:tests/scripts/test_load_scripts.py
+scripts/load/make_stub_documents.py	backend:tests/core/test_one_way_in.py
+scripts/load/make_test_users.py	backend:tests/core/test_one_way_in.py backend:tests/scripts/test_load_scripts.py
+scripts/load/remove_copy.py	backend:tests/core/test_one_way_in.py backend:tests/scripts/test_load_scripts.py
+scripts/load/run_load.py	backend:tests/core/test_one_way_in.py backend:tests/scripts/test_load_scripts.py
+scripts/load/seed_copy.py	backend:tests/core/test_one_way_in.py backend:tests/scripts/test_load_scripts.py
+scripts/load/stub_profile.json	backend:tests/stubs/test_load_backends.py backend:tests/stubs/test_timing.py
+scripts/mark_slow_tests.py	backend:tests/core/test_one_way_in.py
+scripts/okf_validate.py	backend:tests/core/test_one_way_in.py backend:tests/scripts/test_okf_validate.py backend:tests/scripts/test_test_changed.py
+scripts/ops_remove_scoping_tasks.py	backend:tests/core/test_migration_045_slice.py backend:tests/core/test_one_way_in.py backend:tests/scripts/test_ops_remove_scoping_tasks.py
+scripts/ops_remove_toc_tasks.py	backend:tests/core/test_one_way_in.py backend:tests/scripts/test_ops_remove_toc_tasks.py
+scripts/ops_run.sh	backend:tests/ops/test_make_wrappers.py
+scripts/prompt_hash_guard.py	backend:tests/core/test_one_way_in.py backend:tests/scripts/test_prompt_hash_guard.py
+scripts/record_fulltext_fixtures.py	backend:tests/core/test_one_way_in.py
+scripts/record_openalex_fixtures.py	backend:tests/core/test_one_way_in.py
+scripts/record_overton_fixtures.py	backend:tests/core/test_one_way_in.py
+scripts/retrieval_parity.py	backend:tests/core/test_one_way_in.py
+scripts/rules_check.py	backend:tests/core/test_one_way_in.py backend:tests/scripts/test_rules_check.py
+scripts/schema_manifest.py	backend:tests/core/test_migration_038.py backend:tests/core/test_one_way_in.py
+scripts/stage_walls.py	backend:tests/core/test_one_way_in.py backend:tests/scripts/test_stage_walls.py
+scripts/step_timeouts.py	backend:tests/core/test_one_way_in.py backend:tests/scripts/test_step_timeouts.py
+scripts/stream_capture.py	backend:tests/core/test_one_way_in.py backend:tests/scripts/test_stage_walls.py backend:tests/scripts/test_stream_capture.py
+scripts/test_areas.tsv	backend:tests/scripts/test_test_changed.py
+scripts/test_changed.py	backend:tests/core/test_one_way_in.py backend:tests/scripts/test_test_changed.py
+scripts/test_reads.py	backend:tests/core/test_one_way_in.py
+scripts/test_reads_trace.py	backend:tests/core/test_one_way_in.py
+backend/*	backend
+infra/*	infra
+frontend/*	frontend
+docs/*	none

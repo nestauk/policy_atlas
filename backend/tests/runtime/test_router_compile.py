@@ -167,6 +167,7 @@ def _count_select_runs(engine: Engine, task_id: uuid.UUID) -> int:
 # --- Happy fan-out ----------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_free_text_fanout_applies_confirmed_adjustment_and_rerun(engine: Engine) -> None:
     """FreeText → 2 compiling fragments (group adjustment + P3 select rerun) + 1
     refused → confirm=True → both apply, decision carries verbatim user_text +
@@ -251,6 +252,7 @@ def test_free_text_fanout_applies_confirmed_adjustment_and_rerun(engine: Engine)
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_free_text_confirmed_fanout_apply_error_rejects_and_re_presents(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -309,6 +311,7 @@ def test_free_text_confirmed_fanout_apply_error_rejects_and_re_presents(
 # --- Unconfirmed: nothing applies ------------------------------------------
 
 
+@pytest.mark.slow
 def test_free_text_unconfirmed_applies_nothing_but_events_the_offer(engine: Engine) -> None:
     """confirm=False → NOTHING applies (no new select run, no plan version, group
     unchanged); a steering.decision records confirmed=false with the fan-out; the
@@ -372,6 +375,7 @@ def test_free_text_unconfirmed_applies_nothing_but_events_the_offer(engine: Engi
 # --- Author-blind demotion --------------------------------------------------
 
 
+@pytest.mark.slow
 def test_free_text_out_of_grammar_fragment_demoted_to_refused(engine: Engine) -> None:
     """A fragment the model claims compiles but whose delta fails the grammar is
     demoted to refused (validation_failed); the rest of the fan-out still applies."""
@@ -449,6 +453,7 @@ class _RaisingRouteBackend:
         return self._stub.sort_longlist_turn(*args, **kwargs)
 
 
+@pytest.mark.slow
 def test_free_text_backend_error_re_presents_menu_and_completes(engine: Engine) -> None:
     """A route backend error degrades to the canonical menu (watch_error evented);
     the re-presented pause continues and the run completes with nothing applied."""
@@ -488,6 +493,7 @@ def test_free_text_backend_error_re_presents_menu_and_completes(engine: Engine) 
 # --- All-refused: nothing applies, menu re-presented -----------------------
 
 
+@pytest.mark.slow
 def test_free_text_all_refused_events_refusals_and_changes_nothing(engine: Engine) -> None:
     """When every fragment is refused, refusals are evented, nothing applies, and
     the menu is re-presented (the run completes)."""
@@ -536,6 +542,7 @@ def test_free_text_all_refused_events_refusals_and_changes_nothing(engine: Engin
 # --- Additive + replacement collision (one-cycle rule) ---------------------
 
 
+@pytest.mark.slow
 def test_free_text_rerun_collision_applies_leader_refuses_second(engine: Engine) -> None:
     """A fan-out with both a replacement re-run and an additive segment re-entry
     applies the one the utterance leads with and refuses the second (one re-run
@@ -588,6 +595,7 @@ def test_free_text_rerun_collision_applies_leader_refuses_second(engine: Engine)
 # --- Additive segment re-entry via the router ------------------------------
 
 
+@pytest.mark.slow
 def test_free_text_additive_re_search_runs_segment_reentry(engine: Engine) -> None:
     """An additive re-search fragment at an after_component boundary drives the
     segment-re-entry path: acquire..boundary re-walks, an additive decision is
@@ -644,6 +652,7 @@ def test_free_text_additive_re_search_runs_segment_reentry(engine: Engine) -> No
 # --- P2 / P4 before-boundary re-run surface (Task 15b) ---------------------
 
 
+@pytest.mark.slow
 def test_free_text_p2_additive_re_search_runs_segment_reentry(engine: Engine) -> None:
     """At P2 (before select) an additive re-search fragment drives a segment
     re-walk of acquire→characterise, re-presents P2 once, records an additive
@@ -702,6 +711,7 @@ def test_free_text_p2_additive_re_search_runs_segment_reentry(engine: Engine) ->
         _cleanup_task(engine, task_id)
 
 
+@pytest.mark.slow
 def test_free_text_p4_section_edit_applies_as_plan_adjustment(engine: Engine) -> None:
     """At P4 (before synthesise) a synthesis section-edit fragment is a
     plan-adjustment delta on the not-yet-run synthesise component: confirmed, it
@@ -767,6 +777,7 @@ def test_free_text_p4_section_edit_applies_as_plan_adjustment(engine: Engine) ->
 # --- Pending overlay: P4 synthesis section-edit reaches the run (Task 15c) --
 
 
+@pytest.mark.slow
 def test_free_text_p4_section_edit_overlay_reaches_synthesise_run(engine: Engine) -> None:
     """A confirmed P4 section-edit is a commit-layer overlay (no plan field): it
     reaches the synthesise run — the scope-context row carries the sections and

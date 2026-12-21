@@ -128,6 +128,8 @@ def _delete_task(engine: Engine, task_id: uuid.UUID) -> None:
         conn.execute(task.delete().where(task.c.task_id == task_id))
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_the_slice_round_trips_and_backfills_every_task_as_an_evidence_search(
     engine: Engine,
 ) -> None:
@@ -205,6 +207,8 @@ def test_the_capability_run_check_accepts_both_values(engine: Engine) -> None:
         _delete_task(engine, task_id)
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 @pytest.mark.parametrize("archived", [False, True])
 def test_the_downgrade_refuses_while_a_scoping_task_exists(
     engine: Engine, archived: bool
@@ -224,6 +228,8 @@ def test_the_downgrade_refuses_while_a_scoping_task_exists(
         _delete_task(engine, task_id)
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_the_downgrade_refuses_while_a_scoping_walk_exists(engine: Engine) -> None:
     """A scoping ``capability_run`` blocks the narrowing on its own (A5)."""
     cfg = _alembic_cfg()
@@ -244,6 +250,8 @@ def test_the_downgrade_refuses_while_a_scoping_walk_exists(engine: Engine) -> No
         _delete_task(engine, task_id)
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_the_downgrade_proceeds_once_the_scoping_rows_are_gone(engine: Engine) -> None:
     """The remedy works: remove the rows, and the revision reverses (C15)."""
     cfg = _alembic_cfg()

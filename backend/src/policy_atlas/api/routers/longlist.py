@@ -13,21 +13,23 @@ from __future__ import annotations
 
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from typing import Annotated
+from typing import Annotated, Any
 
 import structlog
-from fastapi import APIRouter, Body, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
+from policy_atlas.api import model_jobs
+from policy_atlas.api.analytics import capture_event
 from policy_atlas.api.assessment_start import AssessmentRefused, open_assessment_walk
 from policy_atlas.api.assessment_start import http_error as assessment_http_error
 from policy_atlas.api.auth import AuthenticatedUser
 from policy_atlas.api.contract import (
     AssessmentsStartedOut,
+    JobAcceptedOut,
     LatestRun,
     LonglistOut,
-    OptionAddedOut,
     OptionAddIn,
     OptionAssessmentOut,
     OptionExcludeIn,
@@ -35,16 +37,17 @@ from policy_atlas.api.contract import (
     OptionOut,
     OptionsOut,
     ReportRewriteOut,
-    ShortlistOut,
     TaskReportOut,
 )
+from policy_atlas.api.correction_scores import Correction, Corrections
 from policy_atlas.api.deps import (
     get_agent_backend,
     get_conn,
     get_current_user,
     get_engine,
-    get_executor,
+    get_job_executor,
     get_optional_user,
+    get_process_id,
     get_runner_backends,
     get_settings,
 )
@@ -72,13 +75,15 @@ from policy_atlas.api.routers.common import effective_limits
 from policy_atlas.api.routers.read_models import _readable
 from policy_atlas.api.settings import Settings
 from policy_atlas.core import events, tracing
-from policy_atlas.core.schema import option
+from policy_atlas.core.schema import longlist_result, option
 from policy_atlas.options_scoping.assess.store import latest_assessments
 from policy_atlas.options_scoping.scoping_backend import StubLonglistBackend
 from policy_atlas.options_scoping.shortlist.shortlist_note import (
+    call_note,
     current_places,
+    note_fields,
+    note_request,
     note_stale,
-    write_shortlist_note,
 )
 from policy_atlas.options_scoping.shortlist.shortlist_note_prompt import (
     SHORTLIST_NOTE_PROMPT_VERSION,
@@ -146,64 +151,76 @@ def get_option(
     return result
 
 
-@router.post(
-    "/{task_id}/options", response_model=OptionAddedOut, status_code=status.HTTP_201_CREATED
-)
+@router.post("/{task_id}/options", response_model=JobAcceptedOut, status_code=202)
 def post_option(
     task_id: uuid.UUID,
     payload: OptionAddIn,
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
     agent: Annotated[AgentBackend, Depends(get_agent_backend)],
     backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
-) -> OptionAddedOut:
+    settings: Annotated[Settings, Depends(get_settings)],
+    executor: Annotated[ThreadPoolExecutor, Depends(get_job_executor)],
+    process_id: Annotated[uuid.UUID, Depends(get_process_id)],
+) -> JobAcceptedOut:
     """Add an option by hand: propose its design, mint it, open its option search.
 
-    The design is proposed back from the user's words (``option_design_v1``)
-    outside any transaction; the option is minted *added by you* and its
-    option search opened as a walk with no parent (:func:`add_option`). The
-    fence is read twice: before the model call, so a refused add costs no
-    call, and again under the lock.
+    Answers 202 with a job id once the add is allowed; the model call runs
+    after the answer. The design is proposed back from the user's words
+    (``option_design_v1``) outside any transaction; then the option is minted
+    *added by you* and its option search opened as a walk with no parent
+    (:func:`add_option`). The result arrives on the task's stream as
+    ``option.designed`` (with the new option's id) or ``option.design_failed``.
+    The fence is read twice: here, so a refused add costs no call and answers
+    its usual error, and again under the lock when the option is minted.
     """
     words = " ".join(payload.text.split())
     if not words:
         raise HTTPException(status_code=422, detail="an option needs words")
     with engine.begin() as conn:
-        accessible_task(conn, task_id=task_id, user_id=user.user_id, write=True, for_update=True)
+        access = accessible_task(
+            conn, task_id=task_id, user_id=user.user_id, write=True, for_update=True
+        )
+        cap = effective_limits(conn, access.row["owner_user_id"], settings=settings).runs
         try:
             admit_longlist_action(conn, task_id=task_id)
             plan_row = current_plan_row(conn, task_id=task_id)
         except LonglistRefused as exc:
             raise http_error(exc) from None
-    try:
-        with tracing.trace_scope(user_id=user.user_id):
+    def design_and_add() -> dict[str, Any]:
+        try:
             design = propose_design(
                 agent, plan_payload=plan_row["payload"], words=words, session_id=task_id
             )
-    except (RuntimeError, ValueError) as exc:
-        log.warning("option.design_failed", error_type=type(exc).__name__)
-        raise HTTPException(status_code=503, detail=_DESIGN_UNAVAILABLE) from None
-    try:
-        added = add_option(
-            engine,
-            task_id=task_id,
-            words=words,
-            design=design,
-            backends=backends,
-            user_id=user.user_id,
-        )
-    except LonglistRefused as exc:
-        raise http_error(exc) from None
-    return OptionAddedOut(
-        option=_card(engine, task_id, added.option_id),
-        # ``None`` while the search is still queued: the card reads it
-        # as search pending, and the run stream announces the walk.
-        opened_run=(
-            opened_run(engine, task_id=task_id, capability_run_id=added.capability_run_id)
-            if added.run_open
-            else None
-        ),
+        except (RuntimeError, ValueError) as exc:
+            log.warning("option.design_failed", error_type=type(exc).__name__)
+            raise HTTPException(status_code=503, detail=_DESIGN_UNAVAILABLE) from None
+        try:
+            added = add_option(
+                engine,
+                task_id=task_id,
+                words=words,
+                design=design,
+                backends=backends,
+                user_id=user.user_id,
+                user_cap=cap,
+            )
+        except LonglistRefused as exc:
+            raise http_error(exc) from None
+        capture_event(request, "option_added", properties={"opened_search": True})
+        return {"option_id": str(added.option_id)}
+
+    job_id = model_jobs.start(
+        engine,
+        executor,
+        kind="option_design",
+        task_id=task_id,
+        user_id=user.user_id,
+        process_id=process_id,
+        work=design_and_add,
     )
+    return JobAcceptedOut(job_id=job_id)
 
 
 @router.post("/{task_id}/options/{option_id}/exclude", response_model=OptionOut)
@@ -211,6 +228,7 @@ def post_exclude(
     task_id: uuid.UUID,
     option_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     engine: Annotated[Engine, Depends(get_engine)],
     payload: Annotated[OptionExcludeIn | None, Body()] = None,
 ) -> OptionOut:
@@ -229,6 +247,7 @@ def post_exclude(
             raise http_error(exc) from None
         except OptionNotFound:
             raise HTTPException(status_code=404, detail=NOT_FOUND_DETAIL) from None
+    corrections.append(Correction("option_excluded", option_id))
     return _card(engine, task_id, option_id)
 
 
@@ -237,6 +256,7 @@ def post_include(
     task_id: uuid.UUID,
     option_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     engine: Annotated[Engine, Depends(get_engine)],
     payload: Annotated[OptionIncludeIn | None, Body()] = None,
 ) -> OptionOut:
@@ -255,6 +275,7 @@ def post_include(
             raise http_error(exc) from None
         except OptionNotFound:
             raise HTTPException(status_code=404, detail=NOT_FOUND_DETAIL) from None
+    corrections.append(Correction("option_excluded", option_id))
     return _card(engine, task_id, option_id)
 
 
@@ -262,7 +283,9 @@ def post_include(
 def post_shortlist(
     task_id: uuid.UUID,
     option_id: uuid.UUID,
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     engine: Annotated[Engine, Depends(get_engine)],
 ) -> OptionOut:
     """Put an included option on the shortlist as the user's own place (task 055).
@@ -279,6 +302,8 @@ def post_shortlist(
             raise http_error(exc) from None
         except OptionNotFound:
             raise HTTPException(status_code=404, detail=NOT_FOUND_DETAIL) from None
+    corrections.append(Correction("shortlist_correction", option_id))
+    capture_event(request, "option_shortlisted")
     return _card(engine, task_id, option_id)
 
 
@@ -286,7 +311,9 @@ def post_shortlist(
 def post_unshortlist(
     task_id: uuid.UUID,
     option_id: uuid.UUID,
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     engine: Annotated[Engine, Depends(get_engine)],
 ) -> OptionOut:
     """Take an option off the shortlist (task 055).
@@ -303,6 +330,8 @@ def post_unshortlist(
             raise http_error(exc) from None
         except OptionNotFound:
             raise HTTPException(status_code=404, detail=NOT_FOUND_DETAIL) from None
+    corrections.append(Correction("shortlist_correction", option_id))
+    capture_event(request, "option_unshortlisted")
     return _card(engine, task_id, option_id)
 
 
@@ -315,16 +344,14 @@ def post_suggest_more(
     task_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
-    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
-    backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> LatestRun:
     """Open a shortlist walk that fills the open places (Suggest more; task 055).
 
     The access check runs in its own short transaction, then the opener takes
-    the dispatch lock and the task row itself (the order ``create_run``
-    uses). Refused with 409 ``run_active``, ``capacity``, ``user_capacity``, ``plan_stale`` or
-    ``nothing_to_propose``, and 404 when the task has no longlist.
+    the task row itself and stores the walk ``queued``. Refused with 409
+    ``run_active``, ``user_capacity``, ``plan_stale`` or ``nothing_to_propose``,
+    and 404 when the task has no longlist.
     """
     with engine.begin() as conn:
         access = accessible_task(conn, task_id=task_id, user_id=user.user_id, write=True)
@@ -333,8 +360,6 @@ def post_suggest_more(
         run_id = open_shortlist_walk(
             engine,
             task_id=task_id,
-            backends=backends,
-            executor=executor,
             user_id=user.user_id,
             user_cap=cap,
             suggest=True,
@@ -353,18 +378,15 @@ def post_assessments(
     task_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
-    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
-    backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> AssessmentsStartedOut:
     """Assess the shortlisted options not yet assessed at their current design.
 
     One run: one walk for each option, a few at a time, then the report. The
     access check runs in its own short transaction, then the opener takes the
-    dispatch lock and the task row. Refused with 409 ``run_active`` (another
+    task row and stores the run ``queued``. Refused with 409 ``run_active`` (another
     walk runs on the task), ``too_many_options`` (the shortlist holds more
-    than the run takes), ``nothing_to_assess``, ``capacity`` or
-    ``user_capacity``.
+    than the run takes), ``nothing_to_assess`` or ``user_capacity``.
     """
     with engine.begin() as conn:
         access = accessible_task(conn, task_id=task_id, user_id=user.user_id, write=True)
@@ -373,8 +395,6 @@ def post_assessments(
         opened = open_assessment_walk(
             engine,
             task_id=task_id,
-            backends=backends,
-            executor=executor,
             user_id=user.user_id,
             user_cap=cap,
         )
@@ -442,8 +462,6 @@ def post_report_rewrite(
     task_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
-    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
-    backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> ReportRewriteOut:
     """Write the report again over the shortlisted options, with no new assessment.
@@ -452,8 +470,8 @@ def post_report_rewrite(
     page call), through the same admission as Assess. Refused with 409
     ``run_active``, ``nothing_to_rewrite`` (fewer than two shortlisted
     options), ``options_not_assessed`` (a shortlisted option still needs
-    assessing: Assess is the action then), ``too_many_options``,
-    ``capacity`` or ``user_capacity``.
+    assessing: Assess is the action then), ``too_many_options``
+    or ``user_capacity``.
     """
     with engine.begin() as conn:
         access = accessible_task(conn, task_id=task_id, user_id=user.user_id, write=True)
@@ -462,38 +480,44 @@ def post_report_rewrite(
         opened = open_assessment_walk(
             engine,
             task_id=task_id,
-            backends=backends,
-            executor=executor,
             user_id=user.user_id,
             user_cap=cap,
             report_only=True,
+            start_surface="report",
         )
     except AssessmentRefused as exc:
         raise assessment_http_error(exc) from None
     return ReportRewriteOut(capability_run_id=opened.capability_run_id)
 
 
-@router.post("/{task_id}/shortlist/note", response_model=ShortlistOut)
+@router.post("/{task_id}/shortlist/note", response_model=JobAcceptedOut, status_code=202)
 def post_shortlist_note(
     task_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
     backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
-) -> ShortlistOut:
-    """Rewrite the shortlist's not-covered note for the places as they stand (round 14).
+    executor: Annotated[ThreadPoolExecutor, Depends(get_job_executor)],
+    process_id: Annotated[uuid.UUID, Depends(get_process_id)],
+) -> JobAcceptedOut:
+    """Rewrite the shortlist's not-covered note for the places as they stand.
 
-    Owner only. Only when the note is stale (written against other places,
-    or missing beside a proposal); otherwise the shortlist comes back as it
-    is. The note's one writer (:func:`write_shortlist_note`) runs with no
-    changes: it reads the plan's outcomes, the option list and the places,
-    never a document line. History says "Policy Atlas updated the shortlist
-    note".
+    Owner only. Answers 202 with a job id once the rewrite is allowed; the
+    model call runs after the answer. The note is rewritten only when it is
+    stale (written against other places, or missing beside a proposal). It
+    is written from the plan's outcomes, the option list and the places,
+    never a document line, with no changes. The call runs between two short
+    transactions and holds no lock or connection: the first reads what the
+    call is sent, the second writes the note only if the places are still
+    the ones it was written for. History says "Policy Atlas updated the
+    shortlist note". The result arrives on the task's stream as
+    ``shortlist.note_written`` (``written`` says whether a note was stored)
+    or ``shortlist.note_failed``.
 
     Raises:
-        HTTPException: 404 with no longlist, 409 while a walk runs, 503 when
-            the call fails (nothing is written).
+        HTTPException: 404 with no longlist, 409 while a walk runs.
     """
-    with engine.begin() as conn:
+
+    def admitted(conn: Connection) -> Any:
         accessible_task(conn, task_id=task_id, user_id=user.user_id, write=True, for_update=True)
         try:
             admit_longlist_action(conn, task_id=task_id)
@@ -502,44 +526,70 @@ def post_shortlist_note(
         result = repository._latest_longlist_row(conn, task_id)
         if result is None:
             raise HTTPException(status_code=404, detail=NOT_FOUND_DETAIL)
-        plan = repository._scoping_plan_version(conn, task_id, None)
-        current_plan = plan[1] if plan is not None else None
-        stored = dict(result.shortlist) if isinstance(result.shortlist, dict) else {}
-        places = current_places(conn, task_id)
-        if not note_stale(stored, places):
-            return repository._shortlist_out(stored, current_plan, places)
+        return result
+
+    with engine.begin() as conn:
+        admitted(conn)
+
+    def write_note() -> dict[str, Any]:
+        with engine.begin() as conn:
+            result = admitted(conn)
+            plan = repository._scoping_plan_version(conn, task_id, None)
+            current_plan = plan[1] if plan is not None else None
+            stored = dict(result.shortlist) if isinstance(result.shortlist, dict) else {}
+            places = current_places(conn, task_id)
+            if not note_stale(stored, places):
+                return {"written": False}
+            options, short_places, changes = note_request(conn, task_id, places=places)
         # As the harness does: the stub when the bundle names none.
         writer = backends.longlist if backends.longlist is not None else StubLonglistBackend()
         try:
             with tracing.trace_scope(user_id=user.user_id, session_id=task_id):
-                note = write_shortlist_note(
-                    conn,
-                    task_id,
+                note = call_note(
                     writer,
+                    task_id,
                     outcomes=repository._plan_outcomes(current_plan),
+                    options=options,
+                    places=short_places,
+                    changes=changes,
                 )
         except Exception as exc:
             log.warning("shortlist.note_failed", task_id=str(task_id), error=type(exc).__name__)
             raise HTTPException(status_code=503, detail=_NOTE_UNAVAILABLE) from None
-        events.append(
-            conn,
-            task_id=task_id,
-            run_id=None,
-            event_type=repository.SHORTLIST_NOTE_UPDATED,
-            payload={
-                "actor": "agent",
-                "note": note,
-                "places": [str(place) for place in places],
-                "prompt_version": SHORTLIST_NOTE_PROMPT_VERSION,
-            },
-        )
-        refreshed = repository._latest_longlist_row(conn, task_id)
-        shortlist = (
-            dict(refreshed.shortlist)
-            if refreshed is not None and isinstance(refreshed.shortlist, dict)
-            else {}
-        )
-        return repository._shortlist_out(shortlist, current_plan, places)
+        with engine.begin() as conn:
+            result = admitted(conn)
+            if current_places(conn, task_id) != places:
+                return {"written": False}
+            stored = dict(result.shortlist) if isinstance(result.shortlist, dict) else {}
+            conn.execute(
+                longlist_result.update()
+                .where(longlist_result.c.longlist_result_id == result.longlist_result_id)
+                .values(shortlist={**stored, **note_fields(note, places)})
+            )
+            events.append(
+                conn,
+                task_id=task_id,
+                run_id=None,
+                event_type=repository.SHORTLIST_NOTE_UPDATED,
+                payload={
+                    "actor": "agent",
+                    "note": note,
+                    "places": [str(place) for place in places],
+                    "prompt_version": SHORTLIST_NOTE_PROMPT_VERSION,
+                },
+            )
+        return {"written": True}
+
+    job_id = model_jobs.start(
+        engine,
+        executor,
+        kind="shortlist_note",
+        task_id=task_id,
+        user_id=user.user_id,
+        process_id=process_id,
+        work=write_note,
+    )
+    return JobAcceptedOut(job_id=job_id)
 
 
 _NOTE_UNAVAILABLE = "The note could not be updated. Try again."

@@ -24,6 +24,8 @@ PRE_REVISION = "9127f849697f"
 _T0 = datetime(2026, 10, 1, tzinfo=UTC)
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_outcomes_split_and_rows_get_codes_in_creation_order(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

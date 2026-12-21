@@ -20,7 +20,7 @@ from sqlalchemy import insert, select, update
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.routers.common import Limits, LimitSource, effective_limits
-from policy_atlas.api.routers.runs import user_at_run_cap
+from policy_atlas.api.run_queue import RunRefused, check_user_capacity
 from policy_atlas.api.settings import Settings
 from policy_atlas.core.schema import app_user, cohort, cohort_member, organisation, task
 from tests.api.org_support import (
@@ -218,15 +218,16 @@ def test_an_administrator_is_exempt_from_both_limits(conn: Connection) -> None:
     assert _limits(conn, user_id) == Limits(task_quota=None, runs=None)
 
 
-def test_user_at_run_cap_with_no_cap_is_never_at_the_cap(conn: Connection) -> None:
+def test_the_person_limit_with_no_cap_never_refuses(conn: Connection) -> None:
     """``None`` is unlimited, not zero: a running walk fills a cap of one and no cap at all."""
     owner = make_user(conn)
     seed_walk(
         conn, make_task(conn, owner_user_id=owner), capability="evidence_search", status="running"
     )
-    assert user_at_run_cap(conn, user_id=owner, cap=1) is True
-    assert user_at_run_cap(conn, user_id=owner, cap=None) is False
-    assert user_at_run_cap(conn, user_id=None, cap=None) is False
+    with pytest.raises(RunRefused):
+        check_user_capacity(conn, owner_user_id=owner, cap=1)
+    check_user_capacity(conn, owner_user_id=owner, cap=None)
+    check_user_capacity(conn, owner_user_id=None, cap=None)
 
 
 # --- the routes that read it -----------------------------------------------------

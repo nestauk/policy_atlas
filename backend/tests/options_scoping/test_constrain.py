@@ -37,7 +37,7 @@ from policy_atlas.api import longlist_actions
 from policy_atlas.api.read_models import repository
 from policy_atlas.core.schema import longlist_result, option, option_relation, task_source_snapshot
 from policy_atlas.core.usage import UsageAccumulator, UsageResult
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.constrain import constrain as constrain_module
 from policy_atlas.options_scoping.constrain.constrain import (
     AUTHORITY_KEY,
@@ -81,6 +81,7 @@ from policy_atlas.options_scoping.option_profile.option_profile import (
 )
 from policy_atlas.options_scoping.scoping_backend import LonglistBackend, StubLonglistBackend
 from policy_atlas.runtime.scoping_plan import TRANSFERABILITY_DEFAULT, find_default
+from policy_atlas.runtime.step_io import StepIO
 from tests import progress_recorder
 from tests.helpers import now
 from tests.options_scoping.test_longlist import _Walk
@@ -179,7 +180,7 @@ def _pairs(*pairs: tuple[uuid.UUID | str, uuid.UUID | str, str]) -> DistinctResp
 def _constrain(walk: _Walk, backend: Any) -> tuple[uuid.UUID, dict[str, Any]]:
     run_id = walk.run()
     summary = constrain_scope(
-        walk.conn,
+        StepIO.over_connection(walk.conn, task_id=walk.task_id, run_id=run_id),
         task_id=walk.task_id,
         run_id=run_id,
         context=ScopeContext(scope_id=walk.scope_id, intent="longlist intent", context={}),
@@ -1213,6 +1214,7 @@ def test_the_plan_data_reaches_the_prompt_as_the_plan_holds_it(conn: Connection)
             "origin": "from_your_question",
         },
         constraints=[_requirement(council)],
+        assumptions=["Funding stays at this year's level"],
     )
     walk = _Walk(conn, plan)
     walk.option("Youth guarantee")
@@ -1227,6 +1229,7 @@ def test_the_plan_data_reaches_the_prompt_as_the_plan_holds_it(conn: Connection)
         "target_unit": "16 to 24 year olds",
         "intended_change": "Reduce the number of young people not in work in the UK",
         "outcomes": ["the NEET rate"],
+        "assumptions": ["Funding stays at this year's level"],
     }
     assert "place_removed" not in _latest(walk).provenance["constrain"]
     assert sent["requirements"][0] == {"id": "req-1", "text": council}
@@ -1358,10 +1361,11 @@ def _who_decides(text: str = WHO_CAN_ACT, *, hard: bool = True) -> dict[str, Any
 def _run_profile(walk: _Walk) -> None:
     """One ``option_profile`` run on the stub: every option not merged gets the
     ``who_decides`` sentence ``"Stub who_decides sentence."``."""
+    run_id = walk.run()
     option_profile_scope(
-        walk.conn,
+        StepIO.over_connection(walk.conn, task_id=walk.task_id, run_id=run_id),
         task_id=walk.task_id,
-        run_id=walk.run(),
+        run_id=run_id,
         context=ScopeContext(scope_id=walk.scope_id, intent="longlist intent", context={}),
         backend=StubLonglistBackend(),
     )
@@ -1565,6 +1569,7 @@ def test_the_batches_and_the_distinct_call_get_no_who_decides_line_and_no_where(
         "target_unit",
         "intended_change",
         "outcomes",
+        "assumptions",
     }
 
 

@@ -144,6 +144,206 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Feedback
+         * @description List the caller's active records of one kind on one task.
+         *
+         *     The frontend reads this to show a flag again after a reload.
+         *
+         *     Args:
+         *         task_id: The task.
+         *         kind: The feedback kind.
+         *         user: The authenticated caller.
+         *         engine: The process engine.
+         *         settings: The application settings (feature flags).
+         *
+         *     Returns:
+         *         The caller's records that are not retracted, newest first.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the kind's element is off, or the task is
+         *             absent or not readable by the caller.
+         */
+        get: operations["list_feedback_api_v1_feedback_get"];
+        put?: never;
+        /**
+         * Submit Feedback
+         * @description Store one feedback record, then mirror it as a Langfuse score.
+         *
+         *     For a toggle kind, a second submit for the same target replaces the first:
+         *     the earlier record is retracted and its score is deleted.
+         *
+         *     A missing-paper report answers at once with a pending resolution and the
+         *     ``job_id`` of its lookup. The lookup runs as a stored job; its end arrives
+         *     on the task's stream, and ``GET /api/v1/feedback/{id}`` then has the answer.
+         *
+         *     Args:
+         *         body: The validated record of one kind.
+         *         request: The request, whose PostHog context names the caller.
+         *         user: The authenticated caller.
+         *         engine: The process engine. The route owns its transaction, so that
+         *             the mirror runs after the commit.
+         *         settings: The application settings (feature flags, version).
+         *         langfuse: The Langfuse client, or ``None`` when tracing is off.
+         *         lookup: The OpenAlex lookups for a missing paper, or ``None``.
+         *         mailer: The mailer, or ``None`` when the sender settings are unset.
+         *         mail_settings: The sender settings; the reply address is the team inbox.
+         *         background: Runs the problem report emails after the response.
+         *         executor: The process's pool for jobs (a missing paper's lookup).
+         *         process_id: The process that runs the jobs this route starts.
+         *
+         *     Returns:
+         *         The stored record.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the element is off, or when the task, the
+         *             report or the document is absent or not readable by the caller.
+         *             404 for a follow-up answer that is not due or not the owner's.
+         *             422 for an override of a document that was not screened out, and
+         *             for a strength flag on a document that has no strength.
+         */
+        post: operations["submit_feedback_api_v1_feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/feedback/follow-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Follow Ups
+         * @description List the follow-up question of one task that is due for the caller.
+         *
+         *     The output page reads it. The follow-up is returned while it is due,
+         *     answered or not, with the id of the stored answer.
+         *
+         *     Args:
+         *         user: The authenticated caller.
+         *         engine: The process engine.
+         *         settings: The application settings (the flag, and when a follow-up is due).
+         *         task_id: The task of the output page.
+         *
+         *     Returns:
+         *         The task's due follow-up, or an empty list. Empty for a task that the
+         *         caller does not own.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the follow-up is off.
+         */
+        get: operations["list_follow_ups_api_v1_feedback_follow_ups_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/feedback/follow-ups/shown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Follow Ups Shown
+         * @description Store that the browser showed a task's follow-up question to the caller.
+         *
+         *     Only the first show of each output is kept. A task with no due follow-up
+         *     of the caller is ignored, so the caller cannot mark an output of another
+         *     person.
+         *
+         *     Args:
+         *         body: The task whose question was shown.
+         *         user: The authenticated caller.
+         *         engine: The process engine.
+         *         settings: The application settings (the flag, and when a follow-up is due).
+         *
+         *     Returns:
+         *         An empty 204 response.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the follow-up is off.
+         */
+        post: operations["mark_follow_ups_shown_api_v1_feedback_follow_ups_shown_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/feedback/{feedback_event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Feedback
+         * @description Return one of the caller's records.
+         *
+         *     After a missing paper's lookup has ended (its frame is on the task's
+         *     stream), the person who reported it reads the answer here; a page that
+         *     opens later reads it here too. The answer is the reporter's alone, so the
+         *     frame carries ids only.
+         *
+         *     Args:
+         *         feedback_event_id: The record.
+         *         user: The authenticated caller.
+         *         engine: The process engine.
+         *         settings: The application settings (feature flags).
+         *
+         *     Returns:
+         *         The record, with its resolution for a missing paper.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the element of the record's kind is off, or
+         *             when the caller has no record with this id.
+         */
+        get: operations["get_feedback_api_v1_feedback__feedback_event_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Retract
+         * @description Retract one of the caller's records. The row is kept; its score is deleted.
+         *
+         *     Args:
+         *         feedback_event_id: The record.
+         *         user: The authenticated caller.
+         *         engine: The process engine.
+         *         settings: The application settings (feature flags).
+         *         langfuse: The Langfuse client, or ``None`` when tracing is off.
+         *
+         *     Returns:
+         *         An empty 204 response.
+         *
+         *     Raises:
+         *         HTTPException: 404 when the element of the record's kind is off, or
+         *             when the caller has no active record with this id.
+         */
+        delete: operations["retract_api_v1_feedback__feedback_event_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/labs/chats": {
         parameters: {
             query?: never;
@@ -238,6 +438,133 @@ export interface paths {
         get: operations["get_me_api_v1_me_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename Me
+         * @description Change the caller's own name.
+         *
+         *     The name is the only field a person can change here. The email, the
+         *     organisation and the administrator flag stay with the operations team.
+         *
+         *     Args:
+         *         payload: The new name.
+         *         user: The authenticated caller.
+         *         conn: Open database connection.
+         *         settings: Application settings.
+         *
+         *     Returns:
+         *         The caller's identity with the new name.
+         */
+        patch: operations["rename_me_api_v1_me_patch"];
+        trace?: never;
+    };
+    "/api/v1/me/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream User Events
+         * @description Stream the status of the runs of every task the user owns.
+         *
+         *     On connect, one ``run.status`` frame (:class:`UserRunStatusFrame`) for
+         *     each run (a parentless walk) that is queued, running or paused, and the
+         *     comment line ``: replay.done``; then one frame for each change. No cursor.
+         *     The stream reads when a run status notice names the user, and on the slow
+         *     timer (the short timer with notices off). Access to each task is checked
+         *     before each frame: the verdict is kept and asked again on an access notice
+         *     for the user or the task, and on each timer read.
+         *
+         *     Raises:
+         *         StreamLimit: The caller already holds the most streams allowed on this
+         *             process (answered 429 with ``Retry-After``).
+         */
+        get: operations["stream_user_events_api_v1_me_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Profile
+         * @description Return the caller's onboarding profile.
+         *
+         *     Args:
+         *         user: The authenticated caller.
+         *         conn: Open database connection.
+         *
+         *     Returns:
+         *         The profile. ``completed_at`` is null until the form is completed.
+         */
+        get: operations["get_profile_api_v1_me_profile_get"];
+        /**
+         * Save Profile
+         * @description Complete the caller's profile, or edit a completed one.
+         *
+         *     ``completed_at`` keeps the time of the first completion. A later edit
+         *     replaces the answers and leaves that time unchanged.
+         *
+         *     The profile is mirrored to PostHog person properties: ``jobs`` and
+         *     ``source``. Each holds codes. The workplace (``department``), the ``role``
+         *     and the typed use (``jobs_other``) hold typed text and are not sent.
+         *
+         *     Args:
+         *         payload: The validated answers.
+         *         request: The request, whose PostHog context names the caller.
+         *         user: The authenticated caller.
+         *         conn: Open database connection.
+         *
+         *     Returns:
+         *         The stored profile.
+         */
+        put: operations["save_profile_api_v1_me_profile_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/profile/skip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Skip Profile
+         * @description Record the caller's one "Skip for now".
+         *
+         *     Only the first skip is recorded: a second call changes nothing, so
+         *     ``skipped_once_at`` always holds the time of the first skip. The frontend
+         *     offers no skip when this time is set (``frontend/src/lib/profileGate.ts``).
+         *
+         *     Args:
+         *         request: The request, whose PostHog context names the caller.
+         *         user: The authenticated caller.
+         *         conn: Open database connection.
+         *
+         *     Returns:
+         *         The stored profile.
+         */
+        post: operations["skip_profile_api_v1_me_profile_skip_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -641,10 +968,9 @@ export interface paths {
          *
          *     One run: one walk for each option, a few at a time, then the report. The
          *     access check runs in its own short transaction, then the opener takes the
-         *     dispatch lock and the task row. Refused with 409 ``run_active`` (another
+         *     task row and stores the run ``queued``. Refused with 409 ``run_active`` (another
          *     walk runs on the task), ``too_many_options`` (the shortlist holds more
-         *     than the run takes), ``nothing_to_assess``, ``capacity`` or
-         *     ``user_capacity``.
+         *     than the run takes), ``nothing_to_assess`` or ``user_capacity``.
          */
         post: operations["post_assessments_api_v1_tasks__task_id__assessments_post"];
         delete?: never;
@@ -740,6 +1066,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks/{task_id}/check-ins/{check_in_id}/compile/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Compiled Answer
+         * @description Return a compiled free-text answer to the person who asked for it.
+         *
+         *     Raises:
+         *         ApiConflict: ``compile_pending`` while the compile still runs.
+         *         HTTPException: 404 for a job that is not this caller's compile of this
+         *             check-in, that failed, or whose token was already used.
+         */
+        get: operations["get_compiled_answer_api_v1_tasks__task_id__check_ins__check_in_id__compile__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks/{task_id}/check-ins/{check_in_id}/response": {
         parameters: {
             query?: never;
@@ -751,7 +1102,12 @@ export interface paths {
         put?: never;
         /**
          * Respond To Check In
-         * @description Compile or durably answer one check-in, dispatching continuations after commit.
+         * @description Compile or durably answer one check-in; an answer queues the paused run again.
+         *
+         *     A ``free_text`` answer is compiled by a model after the route answers: 202
+         *     with the job's id, then a ``checkin.compiled`` (or ``checkin.compile_failed``)
+         *     frame on the task's stream; the person who asked reads the preview from
+         *     ``GET …/compile/{job_id}``. Every other kind answers 204.
          */
         post: operations["respond_to_check_in_api_v1_tasks__task_id__check_ins__check_in_id__response_post"];
         delete?: never;
@@ -913,12 +1269,23 @@ export interface paths {
         };
         /**
          * Stream Events
-         * @description Stream a read-graded durable replay followed by a re-authorising live tail.
+         * @description Stream a read-graded durable replay, then the task's events and live progress.
          *
-         *     The replay is authorised once by ``_snapshot``; the tail re-authorises on
-         *     every batch through the same read legs and ends the response the moment the
-         *     caller's access is gone (contract § 5). **Re-authorisation precedes every
-         *     frame of its iteration, ephemeral ticks included** — see the loop.
+         *     The replay is authorised once by ``_snapshot`` and ends with the comment
+         *     line ``: replay.done``. After it the stream reads the database only when
+         *     there is something to read: a notice names the task (a new event, live
+         *     progress, or a change of access), or the slow timer
+         *     (``stream_slow_seconds``) passes, the net for a lost notice. With notices
+         *     off it reads on the short timer (``sse_poll_interval_seconds``), as before.
+         *     The stream keeps its last access verdict and asks the database again on
+         *     an access notice and on each timer read; every frame, ticks included, is
+         *     sent only while that verdict allows it, and each read is also gated by the
+         *     access predicate in the same statement. The response ends normally when
+         *     access is gone (contract § 5) or the process is stopping.
+         *
+         *     Raises:
+         *         StreamLimit: The caller already holds the most streams allowed on this
+         *             process (answered 429 with ``Retry-After``).
          */
         get: operations["stream_events_api_v1_tasks__task_id__events_get"];
         put?: never;
@@ -1150,11 +1517,14 @@ export interface paths {
          * Post Option
          * @description Add an option by hand: propose its design, mint it, open its option search.
          *
-         *     The design is proposed back from the user's words (``option_design_v1``)
-         *     outside any transaction; the option is minted *added by you* and its
-         *     option search opened as a walk with no parent (:func:`add_option`). The
-         *     fence is read twice: before the model call, so a refused add costs no
-         *     call, and again under the lock.
+         *     Answers 202 with a job id once the add is allowed; the model call runs
+         *     after the answer. The design is proposed back from the user's words
+         *     (``option_design_v1``) outside any transaction; then the option is minted
+         *     *added by you* and its option search opened as a walk with no parent
+         *     (:func:`add_option`). The result arrives on the task's stream as
+         *     ``option.designed`` (with the new option's id) or ``option.design_failed``.
+         *     The fence is read twice: here, so a refused add costs no call and answers
+         *     its usual error, and again under the lock when the option is minted.
          */
         post: operations["post_option_api_v1_tasks__task_id__options_post"];
         delete?: never;
@@ -1322,6 +1692,10 @@ export interface paths {
          *     version has committed the route opens a shortlist walk that proposes the
          *     places again (task 055, P10; :func:`_open_shortlist_after_patch`) and
          *     names it in ``opened_run``.
+         *
+         *     A patch that adds or rewords options needs a model to propose their
+         *     designs. That one answers 202 with a job id at once; the edit is applied
+         *     after the model call, and its result arrives on the task's stream.
          */
         patch: operations["patch_plan_api_v1_tasks__task_id__plan_patch"];
         trace?: never;
@@ -1351,7 +1725,7 @@ export interface paths {
          *     version unchanged rather than minting an identical one, so a double-tap
          *     does not fill the plan's history with duplicates.
          *
-         *     **The longlist walk** (task 045, S3): once the confirmed version has
+         *     **The longlist walk**: once the confirmed version has
          *     committed, the route re-reads it and opens the longlist walk on it outside
          *     any transaction (P6: the task-row transaction is closed before the opener
          *     takes the dispatch lock, the order ``create_run`` uses), returning the walk
@@ -1410,8 +1784,8 @@ export interface paths {
          *     page call), through the same admission as Assess. Refused with 409
          *     ``run_active``, ``nothing_to_rewrite`` (fewer than two shortlisted
          *     options), ``options_not_assessed`` (a shortlisted option still needs
-         *     assessing: Assess is the action then), ``too_many_options``,
-         *     ``capacity`` or ``user_capacity``.
+         *     assessing: Assess is the action then), ``too_many_options``
+         *     or ``user_capacity``.
          */
         post: operations["post_report_rewrite_api_v1_tasks__task_id__report_rewrite_post"];
         delete?: never;
@@ -1439,7 +1813,10 @@ export interface paths {
         put?: never;
         /**
          * Create Run
-         * @description Dispatch an approved plan off the request path and return its walk row.
+         * @description Store the approved plan's walk as a ``queued`` run and return it.
+         *
+         *     A worker takes the run from the queue; the answer is the stored row, so
+         *     what it says and what is stored agree.
          *
          *     Starting a theory of change also names the task from the plan's question,
          *     unless the user has named it (task 058, round 14, as Evidence search and
@@ -1474,6 +1851,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tasks/{task_id}/runs/{run_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Task Run
+         * @description Cancel a run (the task owner only) and return it as it is now.
+         *
+         *     A waiting or paused run ends ``aborted`` at once. A running run ends
+         *     ``aborted`` at its next step end (a wait for its child walks ends at
+         *     once), so the answer may still say ``running``. The cancel reaches the
+         *     run's child walks, and the run starts nothing after it. A run that has
+         *     already ended, or a second cancel, answers with the run as it is. The id
+         *     of a child walk is not a run: it answers 404.
+         */
+        post: operations["cancel_task_run_api_v1_tasks__task_id__runs__run_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks/{task_id}/shortlist/note": {
         parameters: {
             query?: never;
@@ -1485,18 +1889,22 @@ export interface paths {
         put?: never;
         /**
          * Post Shortlist Note
-         * @description Rewrite the shortlist's not-covered note for the places as they stand (round 14).
+         * @description Rewrite the shortlist's not-covered note for the places as they stand.
          *
-         *     Owner only. Only when the note is stale (written against other places,
-         *     or missing beside a proposal); otherwise the shortlist comes back as it
-         *     is. The note's one writer (:func:`write_shortlist_note`) runs with no
-         *     changes: it reads the plan's outcomes, the option list and the places,
-         *     never a document line. History says "Policy Atlas updated the shortlist
-         *     note".
+         *     Owner only. Answers 202 with a job id once the rewrite is allowed; the
+         *     model call runs after the answer. The note is rewritten only when it is
+         *     stale (written against other places, or missing beside a proposal). It
+         *     is written from the plan's outcomes, the option list and the places,
+         *     never a document line, with no changes. The call runs between two short
+         *     transactions and holds no lock or connection: the first reads what the
+         *     call is sent, the second writes the note only if the places are still
+         *     the ones it was written for. History says "Policy Atlas updated the
+         *     shortlist note". The result arrives on the task's stream as
+         *     ``shortlist.note_written`` (``written`` says whether a note was stored)
+         *     or ``shortlist.note_failed``.
          *
          *     Raises:
-         *         HTTPException: 404 with no longlist, 409 while a walk runs, 503 when
-         *             the call fails (nothing is written).
+         *         HTTPException: 404 with no longlist, 409 while a walk runs.
          */
         post: operations["post_shortlist_note_api_v1_tasks__task_id__shortlist_note_post"];
         delete?: never;
@@ -1519,9 +1927,9 @@ export interface paths {
          * @description Open a shortlist walk that fills the open places (Suggest more; task 055).
          *
          *     The access check runs in its own short transaction, then the opener takes
-         *     the dispatch lock and the task row itself (the order ``create_run``
-         *     uses). Refused with 409 ``run_active``, ``capacity``, ``user_capacity``, ``plan_stale`` or
-         *     ``nothing_to_propose``, and 404 when the task has no longlist.
+         *     the task row itself and stores the walk ``queued``. Refused with 409
+         *     ``run_active``, ``user_capacity``, ``plan_stale`` or ``nothing_to_propose``,
+         *     and 404 when the task has no longlist.
          */
         post: operations["post_suggest_more_api_v1_tasks__task_id__shortlist_suggest_post"];
         delete?: never;
@@ -1606,24 +2014,22 @@ export interface paths {
          *     that joins the turn to the plan it approved — is shared with them. What the
          *     capability picks is which Task Agent is called, which plan model validates
          *     what it returns, and which of the two draft projections the turn carries
-         *     back (task 044, C9).
+         *     back.
          *
          *     A turn that arrives while an options-scoping walk is paused on its baseline
          *     gate is admitted, sorted, and dispatched to an answer or a decision before
-         *     any planner call (task 044, S5). One shape crosses back into the ordinary
+         *     any planner call. One shape crosses back into the ordinary
          *     path: "change the plan" carrying an instruction commits the decision and
          *     then continues, on the *same* reserved row, as an ordinary planning turn.
          *
-         *     The response is a stream of NDJSON lines with the chat route's rules
-         *     (task 058, N9). Everything up to the planner call happens before the
-         *     response headers are sent, so a refusal (an unknown task, a turn already
-         *     running, a run in progress) is the usual JSON error. A turn settled there
-         *     (a replay, a gate answer or decision, a longlist action) is one
-         *     ``completed`` line. A planner turn runs in its own thread: one
-         *     ``progress`` line, the reply as ``delta`` lines while it is written, then
-         *     exactly one ``completed`` or ``failed`` line. The thread finishes and
-         *     stores the turn even if the caller stops reading, and it holds the task's
-         *     turn lock until it ends.
+         *     The route reserves the turn's row (refusals — an unknown task, a turn
+         *     already running, a run in progress — are the usual JSON errors) and
+         *     answers 202. The rest runs in this process's job pool: the gate, the
+         *     longlist verbs or the planner. The planner's reply is kept on the row as it
+         *     is written, for the caller's streams (``agent_turn.delta``); the end is one
+         *     ``agent_turn.completed`` or ``agent_turn.failed`` event on the task's log. A
+         *     replay of a settled turn sends its ``agent_turn.completed`` again. The
+         *     task's turn lock is held, in the database, until the turn ends.
          */
         post: operations["create_task_agent_turn_api_v1_tasks__task_id__task_agent_turns_post"];
         delete?: never;
@@ -1663,7 +2069,7 @@ export interface paths {
         put?: never;
         /**
          * Create Toc Box
-         * @description Add a box the user wrote (C41).
+         * @description Add a box the user wrote.
          */
         post: operations["create_toc_box_api_v1_tasks__task_id__toc_boxes_post"];
         delete?: never;
@@ -1684,14 +2090,14 @@ export interface paths {
         post?: never;
         /**
          * Delete Toc Box
-         * @description Delete a box and its links; Undo restores them with their evidence (C41).
+         * @description Delete a box and its links; Undo restores them with their evidence.
          */
         delete: operations["delete_toc_box_api_v1_tasks__task_id__toc_boxes__box_id__delete"];
         options?: never;
         head?: never;
         /**
          * Patch Toc Box
-         * @description Edit a box's text, layer, description or how we'd know it happened (C41).
+         * @description Edit a box's text, layer, description or how we'd know it happened.
          */
         patch: operations["patch_toc_box_api_v1_tasks__task_id__toc_boxes__box_id__patch"];
         trace?: never;
@@ -1711,7 +2117,7 @@ export interface paths {
         head?: never;
         /**
          * Move Toc Box
-         * @description Save where the user dropped a box (C47).
+         * @description Save where the user dropped a box.
          */
         patch: operations["move_toc_box_api_v1_tasks__task_id__toc_boxes__box_id__position_patch"];
         trace?: never;
@@ -1727,7 +2133,7 @@ export interface paths {
         put?: never;
         /**
          * Start Toc Link Check
-         * @description Check named links only (C40): search, pick, judge, figures, summarise.
+         * @description Check named links only: search, pick, judge, figures, summarise.
          */
         post: operations["start_toc_link_check_api_v1_tasks__task_id__toc_check_post"];
         delete?: never;
@@ -1767,7 +2173,10 @@ export interface paths {
         put?: never;
         /**
          * Stop Toc Check
-         * @description Stop the running check before its next step; what it finished stays (C48).
+         * @description Stop the running check before its next step; what it finished stays.
+         *
+         *     The check's run is cancelled: the checks that waited behind it are dropped,
+         *     and it ends ``aborted`` at its next step end, or at once from a join.
          */
         post: operations["stop_toc_check_api_v1_tasks__task_id__toc_check_stop_post"];
         delete?: never;
@@ -1787,7 +2196,7 @@ export interface paths {
         put?: never;
         /**
          * Undo Toc Edit
-         * @description Put back the state before one edit; rows changed since are skipped and named (C10).
+         * @description Put back the state before one edit; rows changed since are skipped and named.
          */
         post: operations["undo_toc_edit_api_v1_tasks__task_id__toc_events__event_id__undo_post"];
         delete?: never;
@@ -1831,7 +2240,7 @@ export interface paths {
         head?: never;
         /**
          * Patch Toc Evidence
-         * @description Remove a document from its link, restore it, or set or clear the user's scores (C42).
+         * @description Remove a document from its link, restore it, or set or clear the user's scores.
          */
         patch: operations["patch_toc_evidence_api_v1_tasks__task_id__toc_evidence__evidence_id__patch"];
         trace?: never;
@@ -1865,7 +2274,7 @@ export interface paths {
         };
         /**
          * Get Toc History
-         * @description Who changed what, newest first (C41). Editors only: it names people.
+         * @description Who changed what, newest first. Editors only: it names people.
          */
         get: operations["get_toc_history_api_v1_tasks__task_id__toc_history_get"];
         put?: never;
@@ -1887,7 +2296,7 @@ export interface paths {
         put?: never;
         /**
          * Reset Toc Layout
-         * @description Return every moved box to the computed layout (C47).
+         * @description Return every moved box to the computed layout.
          */
         post: operations["reset_toc_layout_api_v1_tasks__task_id__toc_layout_reset_post"];
         delete?: never;
@@ -1907,7 +2316,7 @@ export interface paths {
         put?: never;
         /**
          * Create Toc Link
-         * @description Connect two boxes (C41). The sentence starts from the box texts.
+         * @description Connect two boxes. The sentence starts from the box texts.
          */
         post: operations["create_toc_link_api_v1_tasks__task_id__toc_links_post"];
         delete?: never;
@@ -1927,7 +2336,7 @@ export interface paths {
         put?: never;
         /**
          * Keep Toc Evidence
-         * @description Keep the evidence of edited links for their new wording (C43).
+         * @description Keep the evidence of edited links for their new wording.
          */
         post: operations["keep_toc_evidence_api_v1_tasks__task_id__toc_links_keep_post"];
         delete?: never;
@@ -1948,14 +2357,14 @@ export interface paths {
         post?: never;
         /**
          * Delete Toc Link
-         * @description Delete a link; Undo restores it with its evidence (C41).
+         * @description Delete a link; Undo restores it with its evidence.
          */
         delete: operations["delete_toc_link_api_v1_tasks__task_id__toc_links__link_id__delete"];
         options?: never;
         head?: never;
         /**
          * Patch Toc Link
-         * @description Edit a link's title, parts or conditions, or mark it critical (C41).
+         * @description Edit a link's title, parts or conditions, or mark it critical.
          */
         patch: operations["patch_toc_link_api_v1_tasks__task_id__toc_links__link_id__patch"];
         trace?: never;
@@ -1971,7 +2380,7 @@ export interface paths {
         put?: never;
         /**
          * Decide Toc Pending
-         * @description Accept or reject all the new evidence Find more evidence found on one link (C44).
+         * @description Accept or reject all the new evidence Find more evidence found on one link.
          */
         post: operations["decide_toc_pending_api_v1_tasks__task_id__toc_links__link_id__decide_post"];
         delete?: never;
@@ -1991,7 +2400,7 @@ export interface paths {
         put?: never;
         /**
          * Add Toc Study
-         * @description Add a study to a link by its DOI (C42): Policy Atlas fetches, judges and adds it.
+         * @description Add a study to a link by its DOI: Policy Atlas fetches, judges and adds it.
          *
          *     A check named on the link runs with the DOI as its only search; the judge,
          *     figures, classify and appraise read it as any other document, and its
@@ -2035,7 +2444,7 @@ export interface paths {
         put?: never;
         /**
          * Decide Toc Proposal
-         * @description Accept or reject one suggested edit, or all; accepted edits apply as the user's (C45).
+         * @description Accept or reject one suggested edit, or all; accepted edits apply as the user's.
          */
         post: operations["decide_toc_proposal_api_v1_tasks__task_id__toc_proposals__proposal_id__decide_post"];
         delete?: never;
@@ -2075,7 +2484,7 @@ export interface paths {
         put?: never;
         /**
          * Update Toc Report
-         * @description Rewrite the titles, sentences and the report for the theory as it is now (C45).
+         * @description Rewrite the titles, sentences and the report for the theory as it is now.
          */
         post: operations["update_toc_report_api_v1_tasks__task_id__toc_report_update_post"];
         delete?: never;
@@ -2095,7 +2504,12 @@ export interface paths {
         put?: never;
         /**
          * Start Toc Review
-         * @description Review the theory after edits, off the request path; the Task Agent reports (C45).
+         * @description Review the theory after edits, off the request path; the Task Agent reports.
+         *
+         *     Answers 202 with the job's id. ``toc.review_changed`` frames tell the stream
+         *     when the review starts and when it ends; an end that did not finish well
+         *     carries the failure's ``code`` and ``message`` (``lost`` when the server
+         *     that ran it stopped).
          */
         post: operations["start_toc_review_api_v1_tasks__task_id__toc_review_post"];
         delete?: never;
@@ -2121,10 +2535,13 @@ export interface paths {
          * Upload Toc Theory
          * @description Store a user's own theory diagram and read it (increment 5, C8).
          *
-         *     The file is checked and stored first; the slow vision call runs outside any
-         *     transaction. Before the draft, the transcription is stored for the Task
-         *     Agent's next plan. Once the theory is drafted, what the diagram adds waits
-         *     as a suggestion, and the chat gets the message and its reply here.
+         *     The file is checked and stored first; then the route answers 202 with the
+         *     read's job id and the upload's id, and the slow vision call runs after the
+         *     answer, outside any transaction. Before the draft, the transcription is
+         *     stored for the Task Agent's next plan. Once the theory is drafted, what the
+         *     diagram adds waits as a suggestion, and the chat gets the message and its
+         *     reply. The stream then carries ``toc.upload_read`` (with ``answered`` and
+         *     the counts) or ``toc.upload_failed``.
          */
         post: operations["upload_toc_theory_api_v1_tasks__task_id__toc_uploads_post"];
         delete?: never;
@@ -2142,7 +2559,7 @@ export interface paths {
         };
         /**
          * Get Toc Upload
-         * @description The uploaded original, to people who can read the task; never on the public leg (C8).
+         * @description The uploaded original, to people who can read the task; never on the public leg.
          */
         get: operations["get_toc_upload_api_v1_tasks__task_id__toc_uploads__upload_id__get"];
         put?: never;
@@ -2272,6 +2689,101 @@ export interface components {
             kind: "abort";
         };
         /**
+         * AgentTurnCompletedFrame
+         * @description A Task Agent turn the route accepted has ended and is stored.
+         */
+        AgentTurnCompletedFrame: {
+            /**
+             * Client Turn Id
+             * Format: uuid
+             */
+            client_turn_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            turn: components["schemas"]["TaskAgentTurnOut"];
+            /** Turn Index */
+            turn_index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "agent_turn.completed";
+        };
+        /**
+         * AgentTurnDeltaFrame
+         * @description Ephemeral: the newest text of a Task Agent reply while it is written.
+         *
+         *     Sent only to the streams of the person who made the turn. ``text`` is the
+         *     reply so far, whole (each frame replaces the one before). ``label`` says
+         *     what the Task Agent is doing (such as "Drafting the plan"); the first frame
+         *     of a reply carries it with empty text. Never persisted, no ``id:`` line, no
+         *     ``sequence``.
+         */
+        AgentTurnDeltaFrame: {
+            /**
+             * Client Turn Id
+             * Format: uuid
+             */
+            client_turn_id: string;
+            /**
+             * Ephemeral
+             * @default true
+             * @constant
+             */
+            ephemeral: true;
+            /**
+             * Label
+             * @default null
+             */
+            label: string | null;
+            /** Text */
+            text: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "agent_turn.delta";
+        };
+        /**
+         * AgentTurnFailedFrame
+         * @description A Task Agent turn the route accepted failed; ``code`` says why.
+         *
+         *     ``lost`` means the server that ran it stopped.
+         */
+        AgentTurnFailedFrame: {
+            /**
+             * Client Turn Id
+             * Format: uuid
+             */
+            client_turn_id: string;
+            /** Code */
+            code: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /** Turn Index */
+            turn_index: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "agent_turn.failed";
+        };
+        /**
          * AnswerPayloadOut
          * @description The cited half of one grounded answer, shared by every turn that has one.
          *
@@ -2297,12 +2809,18 @@ export interface components {
             claims?: {
                 [key: string]: unknown;
             }[];
-            /** Enrichment */
-            enrichment?: {
+            /**
+             * Enrichment
+             * @default null
+             */
+            enrichment: {
                 [key: string]: unknown;
             } | null;
-            /** Handoff */
-            handoff?: "evidence_not_held" | null;
+            /**
+             * Handoff
+             * @default null
+             */
+            handoff: "evidence_not_held" | null;
             /**
              * Stopped Before Evidence Check
              * @default false
@@ -2487,8 +3005,17 @@ export interface components {
          *         mode: `append` adds `text` to the client's draft; `replace` resets
          *             the draft to `text` (a reconnect mid-section, or the streamed
          *             turn's fallback resetting an abandoned draft with empty text).
+         *         attempt: The draft's restart counter: it rises each time the section
+         *             is written again, so text of an earlier try can be dropped.
+         *         start: The character offset in that attempt's draft where `text`
+         *             begins (`0` for a `replace`).
          */
         ArtefactSectionDeltaFrame: {
+            /**
+             * Attempt
+             * @default null
+             */
+            attempt: number | null;
             /**
              * Ephemeral
              * @default true
@@ -2507,6 +3034,11 @@ export interface components {
              * Format: date-time
              */
             occurred_at: string;
+            /**
+             * Start
+             * @default null
+             */
+            start: number | null;
             /** Text */
             text: string;
             /**
@@ -3408,6 +3940,72 @@ export interface components {
             trigger: string;
         };
         /**
+         * CheckinCompileFailedFrame
+         * @description A free-text check-in compile failed.
+         */
+        CheckinCompileFailedFrame: {
+            /**
+             * Check In Id
+             * Format: uuid
+             */
+            check_in_id: string;
+            /** Code */
+            code: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "checkin.compile_failed";
+        };
+        /**
+         * CheckinCompiledFrame
+         * @description A free-text check-in answer is compiled.
+         *
+         *     Ids only: the person who asked reads the preview and its confirm token from
+         *     ``GET …/check-ins/{check_in_id}/compile/{job_id}``.
+         */
+        CheckinCompiledFrame: {
+            /**
+             * Check In Id
+             * Format: uuid
+             */
+            check_in_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "checkin.compiled";
+        };
+        /**
          * CheckinPendingFrame
          * @description A `steering.pause` — the full check-in resource.
          */
@@ -3496,6 +4094,50 @@ export interface components {
             year?: number | null;
         };
         /**
+         * CitationFlagIn
+         * @description Element A: "Useful" or "Not relevant" on one cited or screened-in document.
+         *
+         *     A toggle: a second submit for the same document replaces the first. The
+         *     reason and the note refine a "Not relevant" flag and are optional.
+         */
+        CitationFlagIn: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "useful" | "not_relevant";
+            /**
+             * Artefact Id
+             * @description The report that the flag was given on. It names the run. Absent on the Sources tab: the task's latest run is used.
+             */
+            artefact_id?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "citation_flag";
+            /** Note */
+            note?: string | null;
+            /** Reason */
+            reason?: ("off_topic" | "wrong_population" | "not_evidence" | "duplicate" | "other") | null;
+            /**
+             * Source Id
+             * Format: uuid
+             * @description The document: its task source identity.
+             */
+            source_id: string;
+            /**
+             * Surface
+             * @enum {string}
+             */
+            surface: "report_references" | "sources_all";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+        };
+        /**
          * CitationOut
          * @description One citation attached to a citation-type claim.
          *
@@ -3564,10 +4206,67 @@ export interface components {
             quote: string;
             /** Title */
             title: string;
-            /** Url */
-            url?: string | null;
-            /** Year */
-            year?: string | null;
+            /**
+             * Url
+             * @default null
+             */
+            url: string | null;
+            /**
+             * Year
+             * @default null
+             */
+            year: string | null;
+        };
+        /**
+         * ClaimFlagIn
+         * @description Element D: a report on one claim, from the foot of the claim's evidence sheet.
+         *
+         *     A toggle: one flag per user and claim, which the user can change or
+         *     retract. The form is one text box, so the note says what the problem is.
+         *     The reason is optional: a flag needs a reason or a note. ``unsupported``
+         *     ("Citation doesn't support it") needs at least one failing citation.
+         */
+        ClaimFlagIn: {
+            /**
+             * Artefact Id
+             * Format: uuid
+             * @description The report that holds the claim.
+             */
+            artefact_id: string;
+            /**
+             * Claim Id
+             * Format: uuid
+             */
+            claim_id: string;
+            /**
+             * Failing Citation Ids
+             * @description The claim's citations that the user ticked as not supporting it.
+             */
+            failing_citation_ids?: string[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "claim_flag";
+            /** Note */
+            note?: string | null;
+            /**
+             * Provenance Viewed
+             * @description The claim's citations whose source the user had in view before the submit.
+             */
+            provenance_viewed?: string[];
+            /** Reason */
+            reason?: ("wrong" | "overstated" | "unsupported") | null;
+            /**
+             * Surface
+             * @constant
+             */
+            surface: "report_claim_sidebar";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
         };
         /**
          * ClaimOut
@@ -4225,10 +4924,187 @@ export interface components {
             /** Key */
             key: string;
         };
+        /**
+         * FeedbackListOut
+         * @description The caller's active feedback records on one task.
+         */
+        FeedbackListOut: {
+            /** Data */
+            data: components["schemas"]["FeedbackOut"][];
+        };
+        /**
+         * FeedbackOut
+         * @description One stored feedback record of the caller.
+         */
+        FeedbackOut: {
+            /** Capability Run Id */
+            capability_run_id?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Feedback Event Id
+             * Format: uuid
+             */
+            feedback_event_id: string;
+            /**
+             * Job Id
+             * @description On the answer to a missing-paper submit whose lookup it started: the lookup's job. Its end arrives on the task's stream as ``feedback.paper_resolved`` or ``feedback.paper_failed``.
+             */
+            job_id?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "citation_flag" | "missing_paper" | "screening_override" | "use_intent" | "claim_flag" | "problem_report" | "rating" | "use_outcome" | "strength_flag";
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** @description For a missing-paper record only. */
+            resolution?: components["schemas"]["MissingPaperResolutionOut"] | null;
+            /** Surface */
+            surface: string;
+            /** Target Id */
+            target_id?: string | null;
+            /** Target Type */
+            target_type: string;
+        };
+        /**
+         * FeedbackPaperFailedFrame
+         * @description The lookup of a reported missing paper failed; the report stays pending.
+         *
+         *     ``lookup_failed`` when the paper could not be looked up just now (the same
+         *     report sent again tries once more), ``lost`` when the server that ran it
+         *     stopped.
+         */
+        FeedbackPaperFailedFrame: {
+            /** Code */
+            code: string;
+            /**
+             * Feedback Event Id
+             * Format: uuid
+             */
+            feedback_event_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "feedback.paper_failed";
+        };
+        /**
+         * FeedbackPaperResolvedFrame
+         * @description The lookup of a reported missing paper has ended, and its answer is stored.
+         *
+         *     Ids only: every reader of the task gets the frame, and the answer is for
+         *     the person who reported the paper. They read it from
+         *     ``GET /api/v1/feedback/{feedback_event_id}``.
+         */
+        FeedbackPaperResolvedFrame: {
+            /**
+             * Feedback Event Id
+             * Format: uuid
+             */
+            feedback_event_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "feedback.paper_resolved";
+        };
         FindingOut: components["schemas"]["IofFindingOut"] | components["schemas"]["IcfFindingOut"];
         /**
+         * FollowUpListOut
+         * @description The caller's due follow-up on one task: one row, or none.
+         */
+        FollowUpListOut: {
+            /** Data */
+            data: components["schemas"]["FollowUpOut"][];
+        };
+        /**
+         * FollowUpOut
+         * @description One follow-up question that is due for the caller.
+         */
+        FollowUpOut: {
+            /** Capability */
+            capability: string;
+            /**
+             * Completed At
+             * Format: date-time
+             * @description When the output was completed.
+             */
+            completed_at: string;
+            /**
+             * Outcome Event Id
+             * @description The caller's stored answer.
+             */
+            outcome_event_id?: string | null;
+            /**
+             * Target Id
+             * Format: uuid
+             */
+            target_id: string;
+            /**
+             * Target Type
+             * @enum {string}
+             */
+            target_type: "report" | "task";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+            /** Task Name */
+            task_name: string;
+        };
+        /**
+         * FollowUpShownIn
+         * @description The task whose follow-up question the browser has just shown to the caller.
+         */
+        FollowUpShownIn: {
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+        };
+        /**
          * FreeTextCompileOut
-         * @description The 202 body returned for a `free_text` check-in response.
+         * @description A compiled `free_text` check-in response, for the person who asked.
+         *
+         *     Read from `GET …/check-ins/{check_in_id}/compile/{job_id}` once the
+         *     `checkin.compiled` frame names the job.
          *
          *     Args:
          *         render: The compiled fan-out render — the confirm-gate content of
@@ -4569,6 +5445,21 @@ export interface components {
             tau2?: number | null;
         };
         /**
+         * JobAcceptedOut
+         * @description The 202 body of a route whose model call runs after the answer.
+         *
+         *     Args:
+         *         job_id: The stored job. Its result or its failure arrives on the
+         *             task's event stream as a frame that names this id.
+         */
+        JobAcceptedOut: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+        };
+        /**
          * JudgementOut
          * @description One constraint judgement on the option's current design version.
          *
@@ -4713,15 +5604,23 @@ export interface components {
          *
          *     Args:
          *         capability_run_id: Identity of the task's most recent run.
-         *         status: That run's current status.
-         *         started_at: When that run started executing.
+         *         status: That run's current status. `queued` while it waits for a
+         *             worker.
+         *         started_at: When that run's start was accepted.
+         *         first_claimed_at: When a worker first took that run, or `None` while
+         *             it is `queued`.
+         *         waiting_reason: Why a `queued` run still waits, or `None`.
+         *         stop_requested: Whether a person asked that run to stop while it
+         *             runs and it has not ended yet.
+         *         end_reason: For an ended run, why, when it is one the page names
+         *             (`cancelled`, `resumes_exhausted`); `None` otherwise.
          *         ended_at: When that run reached a terminal status, or `None` while
          *             still running or paused.
          *         paused_seconds: On `TaskOut.active_run` only: seconds that run spent
          *             in finished pauses at check-ins; its timer leaves them out.
          *         stage: On `TaskOut.active_run` only: the public stage the task's
          *             parentless active walk last started, so a scoping task shows the
-         *             parent's stage rather than a child's (task 058, N15). `None` before
+         *             parent's stage rather than a child's. `None` before
          *             the walk starts a stage, and on every other use of this shape.
          *         stage_label: The server's label for `stage` (the stage vocabulary),
          *             or `None` with it.
@@ -4732,14 +5631,33 @@ export interface components {
              * Format: uuid
              */
             capability_run_id: string;
-            /** Ended At */
-            ended_at?: string | null;
+            /**
+             * End Reason
+             * @default null
+             */
+            end_reason: ("cancelled" | "resumes_exhausted") | null;
+            /**
+             * Ended At
+             * @default null
+             */
+            ended_at: string | null;
+            /**
+             * First Claimed At
+             * @default null
+             */
+            first_claimed_at: string | null;
             /** Paused Seconds */
             paused_seconds?: number;
-            /** Stage */
-            stage?: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
-            /** Stage Label */
-            stage_label?: string | null;
+            /**
+             * Stage
+             * @default null
+             */
+            stage: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
+            /**
+             * Stage Label
+             * @default null
+             */
+            stage_label: string | null;
             /**
              * Started At
              * Format: date-time
@@ -4749,7 +5667,14 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "running" | "paused" | "succeeded" | "degraded" | "failed" | "aborted" | "interrupted";
+            status: "queued" | "running" | "paused" | "succeeded" | "degraded" | "failed" | "aborted" | "interrupted";
+            /** Stop Requested */
+            stop_requested?: boolean;
+            /**
+             * Waiting Reason
+             * @default null
+             */
+            waiting_reason: ("no_worker" | "ceiling" | "token_limit" | "deploy") | null;
         };
         /**
          * LatestTurnPreviewOut
@@ -5023,6 +5948,17 @@ export interface components {
             user_id: string;
         };
         /**
+         * MeUpdate
+         * @description Body of ``PATCH /api/v1/me``: the one thing a person can change about themselves.
+         *
+         *     Args:
+         *         display_name: The new name, without leading or trailing spaces.
+         */
+        MeUpdate: {
+            /** Display Name */
+            display_name: string;
+        };
+        /**
          * MeasureEventIO
          * @description One dated event in a measure's life.
          *
@@ -5104,6 +6040,61 @@ export interface components {
             what_it_does?: string | null;
         };
         /**
+         * MissingPaperIn
+         * @description Element B: "A paper I expected is missing".
+         *
+         *     The user gives a DOI, a URL or a title. The server resolves the paper and
+         *     names the pipeline stage at which it was lost; the user never chooses one.
+         */
+        MissingPaperIn: {
+            /**
+             * Artefact Id
+             * @description The report that the form is under. It names the run. Absent on the Sources tab: the task's latest run is used.
+             */
+            artefact_id?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "missing_paper";
+            /**
+             * Raw Input
+             * @description A DOI, a URL or a title.
+             */
+            raw_input: string;
+            /**
+             * Surface
+             * @enum {string}
+             */
+            surface: "report_foot" | "sources_tab";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+            /** Why */
+            why?: string | null;
+        };
+        /**
+         * MissingPaperResolutionOut
+         * @description The resolver's answer for one missing-paper record.
+         *
+         *     ``failure_stage`` is null while the lookup is still at work, or after it
+         *     failed (pending).
+         *     ``resolved_id`` is the document's task source identity when the task holds
+         *     the paper, else the paper's own id (an OpenAlex address or a DOI).
+         */
+        MissingPaperResolutionOut: {
+            /** Failure Stage */
+            failure_stage?: ("unresolved" | "cited" | "not_cited" | "not_selected" | "screened_out_s2" | "screened_out_s1" | "acquired_only" | "not_retrieved") | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Resolved Id */
+            resolved_id?: string | null;
+            /** Resolver Confidence */
+            resolver_confidence?: number | null;
+        };
+        /**
          * MostRelevantNoteOut
          * @description A grounded one-liner note for a top cited source.
          *
@@ -5127,20 +6118,6 @@ export interface components {
         OptionAddIn: {
             /** Text */
             text: string;
-        };
-        /**
-         * OptionAddedOut
-         * @description An option added by hand, and the option search it opened.
-         *
-         *     Args:
-         *         option: The new option's card.
-         *         opened_run: The option search (a walk with no parent) it opened, or
-         *             ``None`` while that search is still queued on the option-search
-         *             pool (task 045, A4).
-         */
-        OptionAddedOut: {
-            opened_run?: components["schemas"]["LatestRun"] | null;
-            option: components["schemas"]["OptionOut"];
         };
         /**
          * OptionAssessmentOut
@@ -5259,6 +6236,40 @@ export interface components {
             steps: components["schemas"]["ChainStepOut"][];
         };
         /**
+         * OptionDesignFailedFrame
+         * @description An option added by hand was not added; ``code`` says why.
+         *
+         *     ``model_failed`` when no design came back, a refusal's code (such as
+         *     ``run_active``) when the longlist would not take it, ``lost`` when the
+         *     server that ran it stopped.
+         */
+        OptionDesignFailedFrame: {
+            /** Code */
+            code: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "option.design_failed";
+        };
+        /**
          * OptionDesignOut
          * @description A specified design Policy Atlas proposed back from an option's words.
          *
@@ -5287,6 +6298,38 @@ export interface components {
              * @default 1
              */
             version: number;
+        };
+        /**
+         * OptionDesignedFrame
+         * @description An option added by hand has its design and is on the longlist.
+         *
+         *     Args:
+         *         job_id: The job the add route answered with.
+         *         option_id: The new option; its card is ``GET …/options/{option_id}``.
+         */
+        OptionDesignedFrame: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /**
+             * Option Id
+             * Format: uuid
+             */
+            option_id: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "option.designed";
         };
         /**
          * OptionDocumentOut
@@ -6028,10 +7071,16 @@ export interface components {
             label: string;
             /** Primary */
             primary: boolean;
-            /** Reason */
-            reason?: string | null;
-            /** Sub */
-            sub?: string | null;
+            /**
+             * Reason
+             * @default null
+             */
+            reason: string | null;
+            /**
+             * Sub
+             * @default null
+             */
+            sub: string | null;
         };
         /**
          * PartProposalOut
@@ -6046,10 +7095,16 @@ export interface components {
          *         options: The available response options.
          */
         PartProposalOut: {
-            /** Body */
-            body?: string | null;
-            /** Chips */
-            chips?: components["schemas"]["PartChipOut"][] | null;
+            /**
+             * Body
+             * @default null
+             */
+            body: string | null;
+            /**
+             * Chips
+             * @default null
+             */
+            chips: components["schemas"]["PartChipOut"][] | null;
             /** Id */
             id: string;
             /** Options */
@@ -6282,6 +7337,36 @@ export interface components {
             version: number;
         };
         /**
+         * PlanPatchFailedFrame
+         * @description A plan edit the route accepted failed; a success arrives as ``plan.updated``.
+         */
+        PlanPatchFailedFrame: {
+            /** Code */
+            code: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "plan.patch_failed";
+        };
+        /**
          * PlanPatchIn
          * @description Inbound body for `PATCH /api/v1/tasks/{id}/plan`.
          *
@@ -6359,8 +7444,16 @@ export interface components {
         /**
          * PlanUpdatedFrame
          * @description A plan row supersession (new draft turn, or approval).
+         *
+         *     ``job_id`` names the stored job of a plan edit that answered 202; null for
+         *     every other new version.
          */
         PlanUpdatedFrame: {
+            /**
+             * Job Id
+             * @default null
+             */
+            job_id: string | null;
             /**
              * Occurred At
              * Format: date-time
@@ -6404,6 +7497,75 @@ export interface components {
              * @enum {string}
              */
             result: "met" | "not_met" | "cannot_check";
+        };
+        /**
+         * ProblemClientInfo
+         * @description What the browser attaches to a problem report.
+         */
+        ProblemClientInfo: {
+            /**
+             * Browser
+             * @description The user agent.
+             */
+            browser: string;
+            /**
+             * Time
+             * Format: date-time
+             * @description The browser's clock when the report was sent.
+             */
+            time: string;
+        };
+        /**
+         * ProblemReportIn
+         * @description Element E: "Report a problem", from the app header on any page.
+         */
+        ProblemReportIn: {
+            client: components["schemas"]["ProblemClientInfo"];
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Email Copy
+             * @description Whether the user asked for an email copy of the report.
+             * @default false
+             */
+            email_copy: boolean;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "problem_report";
+            /**
+             * Page
+             * @description The page path.
+             */
+            page: string;
+            /**
+             * Problem Kind
+             * @enum {string}
+             */
+            problem_kind: "error" | "stalled" | "unusable" | "other";
+            /**
+             * Query Text
+             * @description The research question, when the user left its checkbox on.
+             */
+            query_text?: string | null;
+            /** Step Reached */
+            step_reached?: string | null;
+            /** Step Status */
+            step_status?: string | null;
+            /**
+             * Surface
+             * @constant
+             */
+            surface: "app_header";
+            /**
+             * Task Id
+             * @description The task that was open. Absent on a page with no task: the report is then stored with no run.
+             */
+            task_id?: string | null;
         };
         /**
          * ProfileLineOut
@@ -6630,6 +7792,66 @@ export interface components {
             visibility?: ("org" | "private") | null;
         };
         /**
+         * RatingIn
+         * @description A thumbs-up or a thumbs-down on one output, with optional reasons and a note.
+         *
+         *     A toggle: one rating per user and output, which the user can change or
+         *     retract. The server checks the fields against the target type: the
+         *     surface, whether ``artefact_id`` is given, and each reason. The browser
+         *     does not send the feature flag or the trace: the server reads both from
+         *     the target type.
+         */
+        RatingIn: {
+            /**
+             * Artefact Id
+             * @description The report that holds the output. Required for a claim. Absent for each other output: the server finds the output by its id.
+             */
+            artefact_id?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "rating";
+            /** Note */
+            note?: string | null;
+            /**
+             * Rating
+             * @enum {string}
+             */
+            rating: "up" | "down";
+            /**
+             * Reasons
+             * @description Why the output is bad. Optional, and only with a thumbs-down. Each code must belong to the target type.
+             */
+            reasons?: (("wrong_fact" | "overstated" | "not_supported" | "misses_nuance") | ("not_supported" | "misses_question" | "wrong_fact" | "other") | ("not_supported" | "missing_evidence" | "wrong_emphasis" | "other") | ("wrong_direction" | "wrong_number" | "not_in_source" | "other") | ("verdict_too_strong" | "verdict_too_weak" | "summary_wrong" | "other") | ("wrong_rating" | "not_supported" | "missing_evidence" | "other") | ("not_relevant" | "wrong_type" | "wrong_strength" | "other"))[];
+            /**
+             * Section Key
+             * @description Which section of the theory-of-change report. Required for the target type ``toc_section``. Absent for each other output.
+             */
+            section_key?: ("summary" | "pathways" | "how_it_could_fail" | "tests" | "found_routes" | "supporting_activities" | "assumptions") | null;
+            /**
+             * Surface
+             * @enum {string}
+             */
+            surface: "report_claim_sidebar" | "chat_answer" | "report_section" | "findings_row" | "toc_link_panel" | "scoping_assessment" | "source_dossier";
+            /**
+             * Target Id
+             * Format: uuid
+             * @description The output: a claim id, a chat turn id, the block id of a section, a finding id, a link id, the id of an option assessment, a source id (``task_source_snapshot_id``), or the task id for a section of a theory-of-change report.
+             */
+            target_id: string;
+            /**
+             * Target Type
+             * @enum {string}
+             */
+            target_type: "claim" | "chat_answer" | "section" | "finding" | "toc_link" | "assessment" | "source" | "toc_section";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+        };
+        /**
          * ReferenceOut
          * @description One numbered reference in the artefact's reference list.
          *
@@ -6813,8 +8035,15 @@ export interface components {
          *         task_id: Owning task.
          *         plan_id: Identity of the plan the run executes.
          *         plan_version: Plan version current at run creation.
-         *         status: Current run status.
-         *         started_at: When the run started executing.
+         *         status: Current run status. `queued` while it waits for a worker.
+         *         started_at: When the start was accepted.
+         *         first_claimed_at: When a worker first took the run, or `None` while
+         *             it is `queued`.
+         *         waiting_reason: Why a `queued` run still waits, or `None`.
+         *         stop_requested: Whether a person asked a running run to stop and it
+         *             has not ended yet (it stops after its current step).
+         *         end_reason: For an ended run, why, when it is one the page names
+         *             (`cancelled`, `resumes_exhausted`); `None` otherwise.
          *         ended_at: When the run reached a terminal status, or `None` while
          *             still running or paused.
          *         paused_seconds: Seconds the run spent in finished pauses at
@@ -6844,8 +8073,12 @@ export interface components {
              * Format: uuid
              */
             capability_run_id: string;
+            /** End Reason */
+            end_reason?: ("cancelled" | "resumes_exhausted") | null;
             /** Ended At */
             ended_at?: string | null;
+            /** First Claimed At */
+            first_claimed_at?: string | null;
             /** Follows Capability Run Id */
             follows_capability_run_id?: string | null;
             /** Parent Capability Run Id */
@@ -6872,7 +8105,9 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "running" | "paused" | "succeeded" | "degraded" | "failed" | "aborted" | "interrupted";
+            status: "queued" | "running" | "paused" | "succeeded" | "degraded" | "failed" | "aborted" | "interrupted";
+            /** Stop Requested */
+            stop_requested?: boolean;
             /**
              * Task Id
              * Format: uuid
@@ -6880,6 +8115,41 @@ export interface components {
             task_id: string;
             /** Toc Walk */
             toc_walk?: ("draft" | "read" | "check" | "report_update") | null;
+            /** Waiting Reason */
+            waiting_reason?: ("no_worker" | "ceiling" | "token_limit" | "deploy") | null;
+        };
+        /**
+         * RunResumedFrame
+         * @description A run whose worker was lost goes on from its last finished step on another worker.
+         */
+        RunResumedFrame: {
+            /**
+             * Capability Run Id
+             * Format: uuid
+             */
+            capability_run_id: string;
+            /**
+             * Label
+             * @default null
+             */
+            label: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * Stage
+             * @default null
+             */
+            stage: ("acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report") | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "run.resumed";
         };
         /**
          * RunStageOut
@@ -6950,7 +8220,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "running" | "paused" | "succeeded" | "degraded" | "failed" | "aborted" | "interrupted";
+            status: "queued" | "running" | "paused" | "succeeded" | "degraded" | "failed" | "aborted" | "interrupted";
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -7354,6 +8624,35 @@ export interface components {
             steer_point: string;
         };
         /**
+         * ScreeningOverrideIn
+         * @description Element B: "Should have been kept" on one screened-out document.
+         *
+         *     A toggle with no free text. The server reads the screening stage.
+         */
+        ScreeningOverrideIn: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "screening_override";
+            /**
+             * Source Id
+             * Format: uuid
+             * @description The document: its task source identity.
+             */
+            source_id: string;
+            /**
+             * Surface
+             * @constant
+             */
+            surface: "screened_out_row";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+        };
+        /**
          * SearchQueryFrame
          * @description Ephemeral: one search query as it goes out, and again when it comes back (round 9).
          *
@@ -7559,6 +8858,73 @@ export interface components {
             end: number;
             /** Start */
             start: number;
+        };
+        /**
+         * ShortlistNoteFailedFrame
+         * @description The rewrite of the shortlist's note failed; nothing was stored.
+         *
+         *     ``model_failed`` when the call failed, a refusal's code (such as
+         *     ``run_active``) when the shortlist would not take it, ``lost`` when the
+         *     server that ran it stopped.
+         */
+        ShortlistNoteFailedFrame: {
+            /** Code */
+            code: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "shortlist.note_failed";
+        };
+        /**
+         * ShortlistNoteWrittenFrame
+         * @description The rewrite of the shortlist's not-covered note has ended.
+         *
+         *     The note itself is read from ``GET …/longlist`` (its ``shortlist``).
+         *
+         *     Args:
+         *         job_id: The job the note route answered with.
+         *         written: Whether a new note was stored. False when the note was
+         *             already current, or when the shortlist's places changed while the
+         *             note was written (the note stays stale and nothing is stored).
+         */
+        ShortlistNoteWrittenFrame: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "shortlist.note_written";
+            /** Written */
+            written: boolean;
         };
         /**
          * ShortlistOut
@@ -7772,7 +9138,7 @@ export interface components {
             /** Tag Type */
             tag_type: string;
         };
-        SseFrame: components["schemas"]["RunStatusFrame"] | components["schemas"]["StageStartedFrame"] | components["schemas"]["StageCompletedFrame"] | components["schemas"]["StageFailedFrame"] | components["schemas"]["ArtefactSkeletonFrame"] | components["schemas"]["ArtefactSectionStartedFrame"] | components["schemas"]["ArtefactSectionCompletedFrame"] | components["schemas"]["CheckinPendingFrame"] | components["schemas"]["CheckinResolvedFrame"] | components["schemas"]["PlanUpdatedFrame"] | components["schemas"]["TaskUpdatedFrame"] | components["schemas"]["TickFrame"] | components["schemas"]["ArtefactSectionDeltaFrame"] | components["schemas"]["ArtefactSectionRevisingFrame"] | components["schemas"]["ArtefactSectionSourcesFrame"] | components["schemas"]["ArtefactSectionClaimFrame"] | components["schemas"]["ArtefactSectionCardFrame"] | components["schemas"]["ArtefactSourceNoteFrame"] | components["schemas"]["SearchQueryFrame"] | components["schemas"]["CharacteriseThemesFrame"] | components["schemas"]["TocSketchFrame"];
+        SseFrame: components["schemas"]["RunStatusFrame"] | components["schemas"]["RunResumedFrame"] | components["schemas"]["StageRestartedFrame"] | components["schemas"]["StageStartedFrame"] | components["schemas"]["StageCompletedFrame"] | components["schemas"]["StageFailedFrame"] | components["schemas"]["ArtefactSkeletonFrame"] | components["schemas"]["ArtefactSectionStartedFrame"] | components["schemas"]["ArtefactSectionCompletedFrame"] | components["schemas"]["CheckinPendingFrame"] | components["schemas"]["CheckinResolvedFrame"] | components["schemas"]["PlanUpdatedFrame"] | components["schemas"]["TaskUpdatedFrame"] | components["schemas"]["AgentTurnCompletedFrame"] | components["schemas"]["AgentTurnFailedFrame"] | components["schemas"]["PlanPatchFailedFrame"] | components["schemas"]["CheckinCompiledFrame"] | components["schemas"]["CheckinCompileFailedFrame"] | components["schemas"]["OptionDesignedFrame"] | components["schemas"]["OptionDesignFailedFrame"] | components["schemas"]["TocUploadReadFrame"] | components["schemas"]["TocUploadFailedFrame"] | components["schemas"]["FeedbackPaperResolvedFrame"] | components["schemas"]["FeedbackPaperFailedFrame"] | components["schemas"]["ShortlistNoteWrittenFrame"] | components["schemas"]["ShortlistNoteFailedFrame"] | components["schemas"]["TocReviewChangedFrame"] | components["schemas"]["AgentTurnDeltaFrame"] | components["schemas"]["TickFrame"] | components["schemas"]["ArtefactSectionDeltaFrame"] | components["schemas"]["ArtefactSectionRevisingFrame"] | components["schemas"]["ArtefactSectionSourcesFrame"] | components["schemas"]["ArtefactSectionClaimFrame"] | components["schemas"]["ArtefactSectionCardFrame"] | components["schemas"]["ArtefactSourceNoteFrame"] | components["schemas"]["SearchQueryFrame"] | components["schemas"]["CharacteriseThemesFrame"] | components["schemas"]["TocSketchFrame"];
         /**
          * StageCompletedFrame
          * @description A component reached its terminal (successful) outcome.
@@ -7864,6 +9230,34 @@ export interface components {
             type: "stage.failed";
         };
         /**
+         * StageRestartedFrame
+         * @description A step that was cut runs again: drop that stage's partial output.
+         */
+        StageRestartedFrame: {
+            /**
+             * Capability Run Id
+             * @default null
+             */
+            capability_run_id: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "acquire" | "screen" | "classify" | "appraise" | "ingest" | "characterise" | "select" | "extract" | "group" | "synthesise" | "inherit" | "suggest" | "option_searches" | "extract_interventions" | "longlist" | "longlist_status" | "option_profile" | "constrain" | "theme" | "shortlist" | "baseline_search_plan" | "first_read" | "measures_ledger" | "baseline_analysts" | "baseline_write" | "option_assessments" | "assess_options" | "scoping_report" | "option_search_plan" | "option_screen" | "scheme_ledger" | "option_map" | "option_analysts" | "option_claims" | "page_write" | "option_preferences" | "toc_draft" | "toc_read" | "toc_item_searches" | "toc_select" | "toc_discover" | "toc_merge" | "toc_search_new" | "toc_new_link_searches" | "toc_judge" | "toc_search_again" | "toc_retry_searches" | "toc_figures" | "toc_choose" | "toc_summarise" | "toc_report";
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "stage.restarted";
+        };
+        /**
          * StageStartedFrame
          * @description A component run started.
          */
@@ -7950,6 +9344,42 @@ export interface components {
             verdict: string;
         };
         /**
+         * StrengthFlagIn
+         * @description Disagreement with the evidence strength of one document, on the Sources tab.
+         *
+         *     A toggle: one flag per user and document, which the user can change or
+         *     retract. The note is the only input, so it is required. The server reads
+         *     the strength that the document has at this time.
+         */
+        StrengthFlagIn: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "strength_flag";
+            /**
+             * Note
+             * @description Why the user disagrees.
+             */
+            note: string;
+            /**
+             * Source Id
+             * Format: uuid
+             * @description The document: its task source identity.
+             */
+            source_id: string;
+            /**
+             * Surface
+             * @constant
+             */
+            surface: "sources_all";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+        };
+        /**
          * TaggedOut
          * @description One scoping plan field with the origin tag the user sees.
          *
@@ -7977,91 +9407,6 @@ export interface components {
             line: string;
             /** Words */
             words: string;
-        };
-        /**
-         * TaskAgentCompletedEvent
-         * @description The one successful last event: the finished, stored turn.
-         *
-         *     Args:
-         *         turn: The turn exactly as a read of it returns it.
-         */
-        TaskAgentCompletedEvent: {
-            turn: components["schemas"]["TaskAgentTurnOut"];
-            /**
-             * Type
-             * @default completed
-             * @constant
-             */
-            type: "completed";
-        };
-        /**
-         * TaskAgentDeltaEvent
-         * @description One new piece of the planner's reply; the pieces joined are the reply.
-         *
-         *     Args:
-         *         text: The next piece of reply text.
-         */
-        TaskAgentDeltaEvent: {
-            /** Text */
-            text: string;
-            /**
-             * Type
-             * @default delta
-             * @constant
-             */
-            type: "delta";
-        };
-        /**
-         * TaskAgentFailedEvent
-         * @description The one failed last event, sent after the response has started.
-         *
-         *     Args:
-         *         error: What went wrong, in public-safe terms.
-         *         turn_index: The failed turn's place in the conversation; the stored
-         *             row is marked failed and may be retried with the same client turn id.
-         */
-        TaskAgentFailedEvent: {
-            error: components["schemas"]["TaskAgentFailedEventError"];
-            /** Turn Index */
-            turn_index: number;
-            /**
-             * Type
-             * @default failed
-             * @constant
-             */
-            type: "failed";
-        };
-        /**
-         * TaskAgentFailedEventError
-         * @description Failure details that are safe to show the caller.
-         *
-         *     Args:
-         *         code: A stable error code (``task_agent_turn_failed``, or a conflict
-         *             or capacity code such as ``run_active``).
-         *         message: A short plain explanation.
-         */
-        TaskAgentFailedEventError: {
-            /** Code */
-            code: string;
-            /** Message */
-            message: string;
-        };
-        /**
-         * TaskAgentProgressEvent
-         * @description What the planner is doing now, sent before its reply starts (task 058, N9).
-         *
-         *     Args:
-         *         label: The user-facing activity line, such as "Drafting the plan".
-         */
-        TaskAgentProgressEvent: {
-            /** Label */
-            label: string;
-            /**
-             * Type
-             * @default progress
-             * @constant
-             */
-            type: "progress";
         };
         /**
          * TaskAgentTranscriptTurnOut
@@ -8132,6 +9477,30 @@ export interface components {
             user_message: string;
         };
         /**
+         * TaskAgentTurnAcceptedOut
+         * @description The 202 body of ``POST /tasks/{id}/task-agent-turns``.
+         *
+         *     The turn runs after the answer. Its result arrives on the task's event
+         *     stream as ``agent_turn.completed`` (or ``agent_turn.failed``), and the
+         *     reply's text so far as ``agent_turn.delta`` frames to the caller's streams.
+         *
+         *     Args:
+         *         job_id: The turn's transcript row.
+         *         client_turn_id: The turn's id as the browser sent it.
+         */
+        TaskAgentTurnAcceptedOut: {
+            /**
+             * Client Turn Id
+             * Format: uuid
+             */
+            client_turn_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+        };
+        /**
          * TaskAgentTurnCreate
          * @description Inbound body for `POST /api/v1/tasks/{id}/task-agent-turns`.
          *
@@ -8186,33 +9555,52 @@ export interface components {
          *             turn whose sense check found evaluations (task 054).
          */
         TaskAgentTurnOut: {
-            action?: components["schemas"]["TurnActionOut"] | null;
-            answer?: components["schemas"]["AnswerPayloadOut"] | null;
-            /** Capability */
-            capability?: string | null;
-            /** Conversation Id */
-            conversation_id?: string | null;
-            decision?: components["schemas"]["TurnDecisionOut"] | null;
-            /** Kind */
-            kind?: ("reply" | "answer" | "decision" | "action") | null;
-            part?: components["schemas"]["PartProposalOut"] | null;
-            plan?: components["schemas"]["PlanDraft"] | null;
-            /** Question */
-            question?: string | null;
+            /** @default null */
+            action: components["schemas"]["TurnActionOut"] | null;
+            /** @default null */
+            answer: components["schemas"]["AnswerPayloadOut"] | null;
+            /**
+             * Capability
+             * @default null
+             */
+            capability: string | null;
+            /**
+             * Conversation Id
+             * @default null
+             */
+            conversation_id: string | null;
+            /** @default null */
+            decision: components["schemas"]["TurnDecisionOut"] | null;
+            /**
+             * Kind
+             * @default null
+             */
+            kind: ("reply" | "answer" | "decision" | "action") | null;
+            /** @default null */
+            part: components["schemas"]["PartProposalOut"] | null;
+            /** @default null */
+            plan: components["schemas"]["PlanDraft"] | null;
+            /**
+             * Question
+             * @default null
+             */
+            question: string | null;
             /** Reply */
             reply: string;
-            scoping_plan?: components["schemas"]["ScopingPlanDraft"] | null;
+            /** @default null */
+            scoping_plan: components["schemas"]["ScopingPlanDraft"] | null;
             /** Sources */
             sources?: components["schemas"]["CitedSourceOut"][];
             /** Suggestions */
             suggestions?: string[];
-            toc_plan?: components["schemas"]["TocPlanDraft"] | null;
+            /** @default null */
+            toc_plan: components["schemas"]["TocPlanDraft"] | null;
         };
         /**
          * TaskCreate
          * @description Inbound body for `POST /api/v1/tasks`.
          *
-         *     Everything a task needs to exist arrives in **one** request (C10). Before
+         *     Everything a task needs to exist arrives in **one** request. Before
          *     task 044 the frontend created the task and then patched its projects,
          *     which cannot be atomic: a failed patch left a real, unassigned task, and
          *     "Starts from" would have had the same shape with a worse failure — a
@@ -8267,10 +9655,10 @@ export interface components {
          *             read (ADR 0037 decision 2), so a colleague reading a task whose
          *             source has since become private sees the link, flagged, without
          *             its name.
-         *         source_capability_run_id: The **pinned** walk of the source (C11).
+         *         source_capability_run_id: The **pinned** walk of the source.
          *             What the target inherited cannot change under it when the source
          *             runs again.
-         *         flagged: Whether the two tasks currently share no project (C12).
+         *         flagged: Whether the two tasks currently share no project.
          *             Derived at read time, not stored: the link is never broken by a
          *             membership change, only marked, because the inheritance already
          *             happened and deleting it would silently rewrite the target's
@@ -8324,6 +9712,11 @@ export interface components {
          *         has_longlist: Whether a longlist exists for this task: a longlist
          *             walk has written its result (task 045). Always `false` for an
          *             Evidence search task.
+         *         awaiting_shortlist_review: Whether the shortlist waits for the
+         *             owner's review: an Options scoping task whose longlist walk
+         *             ended, with at least one option on the shortlist, no assessment
+         *             started and a plan that is not unattended. Always `false` for
+         *             an Evidence search task.
          *         project_ids: Projects this task belongs to. Empty means
          *             unassigned, which is a normal state, not an error.
          *         source_count: How many Included sources this task has (funnel
@@ -8358,6 +9751,11 @@ export interface components {
             active_run?: components["schemas"]["LatestRun"] | null;
             /** Archived At */
             archived_at?: string | null;
+            /**
+             * Awaiting Shortlist Review
+             * @default false
+             */
+            awaiting_shortlist_review: boolean;
             /**
              * Capability
              * @default evidence_search
@@ -8622,8 +10020,6 @@ export interface components {
          *         heartbeat: True when the hub repeated the current tick because a
          *             model call is still in flight (every 10 s), not because anything
          *             changed.
-         *         dropped: The hub's dropped-tick counter for this task (slow
-         *             subscriber evictions), for the silent-gap measure (N25).
          *         capability_run_id: The walk the line belongs to (round 11): a
          *             longlist walk's option searches are walks of their own and run
          *             the same stages, so the page keeps the tracked walk's lines only.
@@ -8642,11 +10038,6 @@ export interface components {
              * @default null
              */
             done: number | null;
-            /**
-             * Dropped
-             * @default 0
-             */
-            dropped: number;
             /**
              * Ephemeral
              * @default true
@@ -8763,7 +10154,7 @@ export interface components {
         };
         /**
          * TocBoxPatch
-         * @description A change to one box, with the revision the client saw (C10).
+         * @description A change to one box, with the revision the client saw.
          */
         TocBoxPatch: {
             criteria?: components["schemas"]["TocCriteriaIn"] | null;
@@ -8815,7 +10206,7 @@ export interface components {
         };
         /**
          * TocCheckIn
-         * @description Check named links (C40): new items, or the ones the user picked.
+         * @description Check named links: new items, or the ones the user picked.
          */
         TocCheckIn: {
             /** Link Ids */
@@ -8873,7 +10264,7 @@ export interface components {
         };
         /**
          * TocDecideIn
-         * @description Accept or reject every pending document on one link (C44).
+         * @description Accept or reject every pending document on one link.
          */
         TocDecideIn: {
             /** Accept */
@@ -8881,7 +10272,7 @@ export interface components {
         };
         /**
          * TocDocumentOut
-         * @description One judged document of one link, with what it adds to the verdict (C36).
+         * @description One judged document of one link, with what it adds to the verdict.
          */
         TocDocumentOut: {
             /** Added By */
@@ -8964,7 +10355,7 @@ export interface components {
         };
         /**
          * TocEvidencePatch
-         * @description Change how one judged document counts for its link (C42), with its revision (C10).
+         * @description Change how one judged document counts for its link, with its revision.
          */
         TocEvidencePatch: {
             /**
@@ -8981,7 +10372,7 @@ export interface components {
         };
         /**
          * TocFigureOut
-         * @description One number a document reports about a link's cause or effect (C37), with its source.
+         * @description One number a document reports about a link's cause or effect, with its source.
          */
         TocFigureOut: {
             /**
@@ -9059,7 +10450,7 @@ export interface components {
         };
         /**
          * TocGradeRuleOut
-         * @description One row of the verdict rule, generated from the verdict constants (C36).
+         * @description One row of the verdict rule, generated from the verdict constants.
          */
         TocGradeRuleOut: {
             /** Label */
@@ -9117,7 +10508,7 @@ export interface components {
         };
         /**
          * TocHistoryEntryOut
-         * @description One change in History (C41).
+         * @description One change in History.
          */
         TocHistoryEntryOut: {
             /**
@@ -9191,6 +10582,8 @@ export interface components {
             evidence_cites: string[];
             /** Evidence Sentence */
             evidence_sentence: string | null;
+            /** Evidence Version */
+            evidence_version?: string | null;
             /** For Text */
             for_text: string;
             /** If Text */
@@ -9246,7 +10639,7 @@ export interface components {
         };
         /**
          * TocLinkPatch
-         * @description A change to one link, with the revision the client saw (C10).
+         * @description A change to one link, with the revision the client saw.
          */
         TocLinkPatch: {
             /** Because Text */
@@ -9455,7 +10848,7 @@ export interface components {
         };
         /**
          * TocPositionOut
-         * @description Where the user dropped a box on the canvas (C47).
+         * @description Where the user dropped a box on the canvas.
          */
         TocPositionOut: {
             /** X */
@@ -9603,7 +10996,7 @@ export interface components {
         };
         /**
          * TocReportFindingOut
-         * @description A report section that no longer matches the theory (C45).
+         * @description A report section that no longer matches the theory.
          */
         TocReportFindingOut: {
             /** Section */
@@ -9613,7 +11006,7 @@ export interface components {
         };
         /**
          * TocReportOut
-         * @description Detailed information as a short narrative report (C38), written on each check.
+         * @description Detailed information as a short narrative report, written on each check.
          */
         TocReportOut: {
             /** Assumptions */
@@ -9651,6 +11044,8 @@ export interface components {
             verdict?: components["schemas"]["TocTheoryVerdictOut"] | null;
             /** Verdict Reason */
             verdict_reason?: string | null;
+            /** Version */
+            version?: string | null;
             /** Whole Programme */
             whole_programme?: string | null;
         };
@@ -9697,7 +11092,7 @@ export interface components {
         };
         /**
          * TocReportSummaryOut
-         * @description The report's Summary (C38).
+         * @description The report's Summary.
          */
         TocReportSummaryOut: {
             /** Context */
@@ -9749,6 +11144,44 @@ export interface components {
             timing?: string | null;
         };
         /**
+         * TocReviewChangedFrame
+         * @description The Theory of change review started (``reviewing``) or ended.
+         *
+         *     Args:
+         *         reviewing: True when it started, false when it ended.
+         *         code: On an end, why the review did not finish: the failure's code,
+         *             or ``lost`` when the server that ran it stopped. Null when it
+         *             started or ended well.
+         *         message: The failure's message for the person; null otherwise and
+         *             for ``lost``.
+         */
+        TocReviewChangedFrame: {
+            /**
+             * Code
+             * @default null
+             */
+            code: string | null;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Reviewing */
+            reviewing: boolean;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "toc.review_changed";
+        };
+        /**
          * TocRevisionOut
          * @description The row's revision after a write.
          */
@@ -9794,7 +11227,7 @@ export interface components {
         };
         /**
          * TocStudyIn
-         * @description A study the user adds to a link: a DOI or a web address (C42).
+         * @description A study the user adds to a link: a DOI or a web address.
          */
         TocStudyIn: {
             /** Identifier */
@@ -9826,11 +11259,72 @@ export interface components {
         };
         /**
          * TocUndoOut
-         * @description What Undo could not put back because it changed since (C10).
+         * @description What Undo could not put back because it changed since.
          */
         TocUndoOut: {
             /** Skipped */
             skipped: string[];
+        };
+        /**
+         * TocUploadAcceptedOut
+         * @description The 202 body of an upload: the diagram is stored and a model reads it next.
+         *
+         *     Args:
+         *         job_id: The read's job. What was read arrives on the task's stream as
+         *             ``toc.upload_read``, a failure as ``toc.upload_failed``; both name
+         *             this id.
+         *         upload_id: The stored upload.
+         */
+        TocUploadAcceptedOut: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Upload Id
+             * Format: uuid
+             */
+            upload_id: string;
+        };
+        /**
+         * TocUploadFailedFrame
+         * @description An uploaded theory diagram could not be read; ``code`` says why.
+         *
+         *     ``upload_not_theory`` when it is not a theory of change (the upload is
+         *     removed), ``model_failed`` when the read failed, ``lost`` when the server
+         *     that ran it stopped.
+         */
+        TocUploadFailedFrame: {
+            /** Code */
+            code: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "toc.upload_failed";
+            /**
+             * Upload Id
+             * Format: uuid
+             */
+            upload_id: string;
         };
         /**
          * TocUploadIn
@@ -9863,21 +11357,41 @@ export interface components {
             upload_id: string;
         };
         /**
-         * TocUploadOut
-         * @description What was read from an uploaded diagram, before the plan uses it.
+         * TocUploadReadFrame
+         * @description An uploaded theory diagram was read.
+         *
+         *     Args:
+         *         job_id: The job the upload route answered with.
+         *         upload_id: The upload.
+         *         answered: Whether the chat already has the message and its reply (an
+         *             upload after the draft).
+         *         counts: ``boxes``, ``drawn`` and ``inferred`` connections, ``groups``,
+         *             ``unconnected`` boxes.
          */
-        TocUploadOut: {
-            /**
-             * Answered
-             * @default false
-             */
+        TocUploadReadFrame: {
+            /** Answered */
             answered: boolean;
             /** Counts */
             counts: {
                 [key: string]: number;
             };
-            /** File Name */
-            file_name: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Sequence */
+            sequence: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "toc.upload_read";
             /**
              * Upload Id
              * Format: uuid
@@ -9886,7 +11400,7 @@ export interface components {
         };
         /**
          * TocWeightsOut
-         * @description The numbers behind a link's verdict (C36).
+         * @description The numbers behind a link's verdict.
          */
         TocWeightsOut: {
             /** Mean Support */
@@ -9903,27 +11417,32 @@ export interface components {
          * @description The longlist verb a Task Agent turn applied, once the user confirmed it.
          *
          *     Args:
-         *         verb: ``add``, ``exclude`` or ``include_again``.
-         *         option_id: The option the verb applied to (the new option, for ``add``).
-         *         label: That option's name.
-         *         capability_run_id: The option search ``add`` opened (a walk with no
-         *             parent), so the thread can follow it. Absent for the other verbs.
+         *         verb: ``add``, ``exclude``, ``include_again`` or ``assess``.
+         *         option_id: The option the verb applied to (the new option, for
+         *             ``add``); absent for ``assess``, which covers the shortlist.
+         *         label: That option's name; for ``assess``, the action's title.
+         *         capability_run_id: The walk the verb opened, so the thread can follow
+         *             it: ``add``'s option search (a walk with no parent), or
+         *             ``assess``'s assessment. Absent for the other verbs.
          */
         TurnActionOut: {
-            /** Capability Run Id */
-            capability_run_id?: string | null;
+            /**
+             * Capability Run Id
+             * @default null
+             */
+            capability_run_id: string | null;
             /** Label */
             label: string;
             /**
              * Option Id
-             * Format: uuid
+             * @default null
              */
-            option_id: string;
+            option_id: string | null;
             /**
              * Verb
              * @enum {string}
              */
-            verb: "add" | "exclude" | "include_again";
+            verb: "add" | "exclude" | "include_again" | "assess";
         };
         /**
          * TurnDecisionOut
@@ -9951,11 +11470,221 @@ export interface components {
             check_in_id: string;
             /** Label */
             label: string;
-            opened_run?: components["schemas"]["LatestRun"] | null;
+            /** @default null */
+            opened_run: components["schemas"]["LatestRun"] | null;
             /** Option Id */
             option_id: string;
             /** Plan Version */
             plan_version: number;
+        };
+        /**
+         * UseIntentIn
+         * @description Element C: "Would you use this in your work?", on a completed output.
+         *
+         *     The output is an Evidence search report, an Options scoping comparison
+         *     report, or a theory of change. A toggle: one answer per user and report
+         *     (per user and task for a theory), which the user can change.
+         *     ``dismissed`` is "Not now": it is recorded so that the question is never
+         *     asked again for that output.
+         *
+         *     The server checks the fields against the capability of the task: the
+         *     surface, whether ``artefact_id`` is given, and each change reason.
+         */
+        UseIntentIn: {
+            /**
+             * Artefact Id
+             * @description The report that the answer is about. Absent for a theory of change, where the answer is about the task.
+             */
+            artefact_id?: string | null;
+            /**
+             * Change Reasons
+             * @description What would need to change. Optional. Each code must belong to the capability of the task.
+             */
+            change_reasons?: (("missing_evidence" | "wrong_emphasis" | "accuracy_concern" | "length" | "tone_or_format" | "other") | ("missing_steps" | "implausible_links" | "missing_evidence" | "accuracy_concern" | "other") | ("missing_options" | "wrong_assessment" | "missing_evidence" | "wrong_emphasis" | "accuracy_concern" | "length" | "tone_or_format" | "other"))[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "use_intent";
+            /** Note */
+            note?: string | null;
+            /**
+             * Shown At
+             * Format: date-time
+             * @description When the browser first showed the question.
+             */
+            shown_at: string;
+            /**
+             * Surface
+             * @enum {string}
+             */
+            surface: "report_key_findings" | "toc_result" | "scoping_report";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+            /**
+             * Use Intent
+             * @enum {string}
+             */
+            use_intent: "as_is" | "with_edits" | "no" | "dismissed";
+        };
+        /**
+         * UseOutcomeIn
+         * @description The follow-up: "Did you use this in your work?", three weeks after an output.
+         *
+         *     Only the owner of the task is asked, about the latest completed output of
+         *     the task, while the follow-up is due. The output is named as for
+         *     :class:`UseIntentIn`: ``artefact_id`` for a report, absent for a theory of
+         *     change. A toggle: one answer per user and output, which the owner can
+         *     change while the follow-up is due. ``not_yet`` and ``dismissed`` ("Not
+         *     now") are recorded, so that the question is not asked again.
+         *
+         *     The request has no ``shown_at``: the server stores the first show itself.
+         */
+        UseOutcomeIn: {
+            /**
+             * Artefact Id
+             * @description The report that the answer is about. Absent for a theory of change, where the answer is about the task.
+             */
+            artefact_id?: string | null;
+            /**
+             * How Used
+             * @description How the output was used. Optional, and only with a Yes answer.
+             */
+            how_used?: ("shared" | "informed_briefing" | "starting_point" | "background" | "other")[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "use_outcome";
+            /** Note */
+            note?: string | null;
+            /**
+             * Surface
+             * @enum {string}
+             */
+            surface: "tasks_list_follow_up" | "output_follow_up";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+            /**
+             * Use Outcome
+             * @enum {string}
+             */
+            use_outcome: "as_is" | "with_edits" | "no" | "not_yet" | "dismissed";
+            /**
+             * Why Not
+             * @description Why the output was not used. Optional, and only with the answer ``no``. A change reason must belong to the capability of the task.
+             */
+            why_not?: (("missing_evidence" | "wrong_emphasis" | "accuracy_concern" | "length" | "tone_or_format" | "other") | ("missing_steps" | "implausible_links" | "missing_evidence" | "accuracy_concern" | "other") | ("missing_options" | "wrong_assessment" | "missing_evidence" | "wrong_emphasis" | "accuracy_concern" | "length" | "tone_or_format" | "other") | ("no_longer_needed" | "used_another_source"))[];
+        };
+        /**
+         * UserProfileIn
+         * @description Inbound body for ``PUT /api/v1/me/profile``.
+         *
+         *     The first three questions (the workplace, the role and the uses) are
+         *     required. ``jobs_other``, ``profession`` and ``panel_opt_in`` are optional.
+         */
+        UserProfileIn: {
+            /**
+             * Department
+             * @description Where the user works, as typed. Free text.
+             */
+            department: string;
+            /**
+             * Jobs
+             * @description The uses that the user picked. One or more.
+             */
+            jobs: ("j1" | "j2" | "j3" | "j4" | "j5" | "j6" | "j7" | "other" | "not_sure")[];
+            /**
+             * Jobs Other
+             * @description What the user typed for the use ``other``. Free text. Optional.
+             */
+            jobs_other?: string | null;
+            /** Panel Opt In */
+            panel_opt_in?: boolean | null;
+            /**
+             * Profession
+             * @description The user's government profession. ``none`` is the answer "No profession". Null: no answer. Optional.
+             */
+            profession?: ("none" | "operational_delivery" | "policy" | "actuary" | "commercial" | "communications" | "counter_fraud" | "cyber" | "debt" | "digital_and_data" | "economics" | "finance" | "geography" | "grants" | "human_resources" | "internal_audit" | "legal" | "project_delivery" | "property" | "operational_research" | "risk_management" | "security" | "social_research" | "statistics" | "corporate_finance" | "intelligence_analysis" | "knowledge_and_information_management" | "clinical" | "occupational_psychology" | "planning" | "planning_inspection" | "science_and_engineering" | "tax" | "veterinary") | null;
+            /**
+             * Role
+             * @description The user's role, as typed. Free text.
+             */
+            role: string;
+        };
+        /**
+         * UserProfileOut
+         * @description The caller's onboarding profile. Every field is null before the first answer.
+         */
+        UserProfileOut: {
+            /** Completed At */
+            completed_at?: string | null;
+            /** Department */
+            department?: string | null;
+            /** Jobs */
+            jobs?: ("j1" | "j2" | "j3" | "j4" | "j5" | "j6" | "j7" | "other" | "not_sure")[] | null;
+            /** Jobs Other */
+            jobs_other?: string | null;
+            /** Panel Opt In */
+            panel_opt_in?: boolean | null;
+            /** Profession */
+            profession?: ("none" | "operational_delivery" | "policy" | "actuary" | "commercial" | "communications" | "counter_fraud" | "cyber" | "debt" | "digital_and_data" | "economics" | "finance" | "geography" | "grants" | "human_resources" | "internal_audit" | "legal" | "project_delivery" | "property" | "operational_research" | "risk_management" | "security" | "social_research" | "statistics" | "corporate_finance" | "intelligence_analysis" | "knowledge_and_information_management" | "clinical" | "occupational_psychology" | "planning" | "planning_inspection" | "science_and_engineering" | "tax" | "veterinary") | null;
+            /** Role */
+            role?: string | null;
+            /** Skipped Once At */
+            skipped_once_at?: string | null;
+            /** Source */
+            source?: ("signup" | "migration" | "waitlist") | null;
+        };
+        /**
+         * UserRunStatusFrame
+         * @description The user stream's frame: one run of a task the user owns changed status.
+         *
+         *     Sent on ``GET /me/events``: on connect for each run that is queued,
+         *     running or paused, then for each change. Carries ids, the capability and
+         *     the status only; no ``sequence`` (the user stream has no cursor).
+         *
+         *     Args:
+         *         task_id: The task.
+         *         capability_run_id: The run (a parentless walk).
+         *         capability: Which capability the run is.
+         *         status: Its status now.
+         *         occurred_at: When the change was recorded (on connect: when it was read).
+         */
+        UserRunStatusFrame: {
+            /** Capability */
+            capability: string;
+            /**
+             * Capability Run Id
+             * Format: uuid
+             */
+            capability_run_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "paused" | "succeeded" | "degraded" | "failed" | "aborted" | "interrupted";
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+            /**
+             * Type
+             * @constant
+             */
+            type: "run.status";
         };
         /** ValidationError */
         ValidationError: {
@@ -10323,6 +12052,193 @@ export interface operations {
             };
         };
     };
+    list_feedback_api_v1_feedback_get: {
+        parameters: {
+            query: {
+                task_id: string;
+                kind: "citation_flag" | "missing_paper" | "screening_override" | "use_intent" | "claim_flag" | "problem_report" | "rating" | "use_outcome" | "strength_flag";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_feedback_api_v1_feedback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CitationFlagIn"] | components["schemas"]["ProblemReportIn"] | components["schemas"]["MissingPaperIn"] | components["schemas"]["ScreeningOverrideIn"] | components["schemas"]["UseIntentIn"] | components["schemas"]["ClaimFlagIn"] | components["schemas"]["RatingIn"] | components["schemas"]["UseOutcomeIn"] | components["schemas"]["StrengthFlagIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_follow_ups_api_v1_feedback_follow_ups_get: {
+        parameters: {
+            query: {
+                task_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_follow_ups_shown_api_v1_feedback_follow_ups_shown_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowUpShownIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_feedback_api_v1_feedback__feedback_event_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedback_event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retract_api_v1_feedback__feedback_event_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedback_event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_home_chats_api_v1_labs_chats_get: {
         parameters: {
             query?: never;
@@ -10464,6 +12380,132 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MeOut"];
+                };
+            };
+        };
+    };
+    rename_me_api_v1_me_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stream_user_events_api_v1_me_events_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    get_profile_api_v1_me_profile_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserProfileOut"];
+                };
+            };
+        };
+    };
+    save_profile_api_v1_me_profile_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserProfileIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserProfileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    skip_profile_api_v1_me_profile_skip_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserProfileOut"];
                 };
             };
         };
@@ -11064,6 +13106,39 @@ export interface operations {
             };
         };
     };
+    get_compiled_answer_api_v1_tasks__task_id__check_ins__check_in_id__compile__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+                check_in_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FreeTextCompileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     respond_to_check_in_api_v1_tasks__task_id__check_ins__check_in_id__response_post: {
         parameters: {
             query?: never;
@@ -11081,13 +13156,20 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FreeTextCompileOut"];
+                    "application/json": components["schemas"]["JobAcceptedOut"];
                 };
+            };
+            /** @description The answer is stored (every kind but `free_text`). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -11736,12 +13818,12 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            201: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OptionAddedOut"];
+                    "application/json": components["schemas"]["JobAcceptedOut"];
                 };
             };
             /** @description Validation Error */
@@ -12010,6 +14092,15 @@ export interface operations {
                     "application/json": components["schemas"]["PlanOut"];
                 };
             };
+            /** @description The patch adds or rewords options, whose designs a model proposes after the answer: the new version arrives as `plan.updated`, a failure as `plan.patch_failed`. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobAcceptedOut"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -12220,6 +14311,38 @@ export interface operations {
             };
         };
     };
+    cancel_task_run_api_v1_tasks__task_id__runs__run_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     post_shortlist_note_api_v1_tasks__task_id__shortlist_note_post: {
         parameters: {
             query?: never;
@@ -12232,12 +14355,12 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ShortlistOut"];
+                    "application/json": components["schemas"]["JobAcceptedOut"];
                 };
             };
             /** @description Validation Error */
@@ -12397,13 +14520,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description `application/x-ndjson`: progress/delta events followed by exactly one completed or failed terminal event. */
-            200: {
+            /** @description Successful Response */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/x-ndjson": string;
+                    "application/json": components["schemas"]["TaskAgentTurnAcceptedOut"];
                 };
             };
             /** @description Validation Error */
@@ -13236,9 +15359,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
+                    "application/json": components["schemas"]["JobAcceptedOut"];
                 };
             };
             /** @description Validation Error */
@@ -13299,12 +15420,12 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            201: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TocUploadOut"];
+                    "application/json": components["schemas"]["TocUploadAcceptedOut"];
                 };
             };
             /** @description Validation Error */

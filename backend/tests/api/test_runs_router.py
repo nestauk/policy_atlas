@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -31,7 +30,7 @@ from policy_atlas.core.schema import (
 )
 from tests.api.org_support import make_task, ops_enrol, seeded, tenancy_client
 from tests.api.resource_support import api_client, create_task
-from tests.helpers import delete_task_data, now, seed_scope, seed_walk
+from tests.helpers import delete_task_data, now, run_queued, seed_scope, seed_walk
 
 
 def test_runs_require_approved_plan_and_hide_cross_owner_tasks(tmp_path: Path) -> None:
@@ -345,25 +344,19 @@ def test_a_paused_walk_does_not_count_against_the_cap(engine: Engine, tmp_path: 
             _drop(engine, created)
 
 
-def test_reservations_count_against_the_cap(engine: Engine, tmp_path: Path) -> None:
-    """Two starts whose rows are not written yet plus one running walk fill a cap of three."""
+def test_queued_runs_count_against_the_cap(engine: Engine, tmp_path: Path) -> None:
+    """Two waiting runs and one running walk fill a cap of three."""
     with tenancy_client(tmp_path, count=1, overrides={get_settings: _wide_executor}) as (
         client,
         (a,),
     ):
-        created = _seed_walks(engine, a.user_id, ["running"])
-        reserved = [_new_task(engine, a.user_id), _new_task(engine, a.user_id)]
-        created += reserved
+        created = _seed_walks(engine, a.user_id, ["running", "queued", "queued"])
         try:
-            with runs_router._dispatch_lock:
-                runs_router._dispatching_tasks.update(reserved)
             created.append(fourth := _new_task(engine, a.user_id))
             refused = _start(client, a.headers, fourth)
             assert refused.status_code == 409, refused.text
             assert refused.json()["error"]["code"] == "user_capacity"
         finally:
-            with runs_router._dispatch_lock:
-                runs_router._dispatching_tasks.difference_update(reserved)
             _drop(engine, created)
 
 
@@ -386,7 +379,7 @@ def _approved_plan(engine: Engine, task_id: uuid.UUID) -> None:
 
 
 def test_a_theory_of_change_check_takes_the_same_cap(
-    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``start_toc_check``, the second admission site in this module."""
     from policy_atlas.api import toc_start
@@ -395,33 +388,22 @@ def test_a_theory_of_change_check_takes_the_same_cap(
     a, b = f"user-{uuid.uuid4()}", f"user-{uuid.uuid4()}"
     created = _seed_walks(engine, a, ["running"] * 3)
     created += [fourth := _new_task(engine, a), bs := _new_task(engine, b)]
-    submitted: list[dict[str, object]] = []
-
-    class Recording:
-        def submit(self, _fn: object, *_args: object, **kwargs: object) -> None:
-            submitted.append(kwargs)
 
     def start(task_id: uuid.UUID, user_id: str) -> uuid.UUID | None:
         return runs_router.start_toc_check(
-            engine,
-            task_id=task_id,
-            link_ids=[],
-            user_id=user_id,
-            settings=settings,
-            executor=Recording(),  # type: ignore[arg-type]
-            backends=None,  # type: ignore[arg-type]
+            engine, task_id=task_id, link_ids=[], user_id=user_id, settings=settings
         )
 
-    monkeypatch.setattr(toc_start, "mint_scope", lambda *_a, **_k: uuid.uuid4())
+    monkeypatch.setattr(
+        toc_start, "mint_scope", lambda conn, *, task_id, **_k: seed_scope(conn, task_id)
+    )
     # Paused walks do not count: two running and one paused leave c one slot.
     c = f"user-{uuid.uuid4()}"
     created += _seed_walks(engine, c, ["running", "running", "paused"])
     created += [cs := _new_task(engine, c)]
-    # Reservations count: one running row plus two tasks in the reservation
-    # set put d at three.
+    # Waiting runs count: one running and two queued put d at three.
     d = f"user-{uuid.uuid4()}"
-    created += _seed_walks(engine, d, ["running"])
-    created += (reserved := [_new_task(engine, d), _new_task(engine, d)])
+    created += _seed_walks(engine, d, ["running", "queued", "queued"])
     created += [ds := _new_task(engine, d)]
     try:
         for task_id in (fourth, bs, cs, ds):
@@ -429,132 +411,96 @@ def test_a_theory_of_change_check_takes_the_same_cap(
         with pytest.raises(ApiConflict) as caught:
             start(fourth, a)
         assert caught.value.code == "user_capacity"
-        assert start(bs, b) is not None
-        assert submitted and submitted[0]["task_id"] == bs
+        stored = start(bs, b)
+        assert stored is not None
+        with engine.connect() as conn:
+            row = conn.execute(
+                select(capability_run).where(capability_run.c.capability_run_id == stored)
+            ).mappings().one()
+        assert (row["status"], row["start_surface"], row["started_by"]) == (
+            "queued",
+            "toc_check",
+            b,
+        )
         assert start(cs, c) is not None
-        with runs_router._dispatch_lock:
-            runs_router._dispatching_tasks.update(reserved)
         with pytest.raises(ApiConflict) as caught:
             start(ds, d)
         assert caught.value.code == "user_capacity"
     finally:
-        with runs_router._dispatch_lock:
-            runs_router._dispatching_tasks.difference_update({bs, cs, ds, *reserved})
         _drop(engine, created)
 
 
-def test_a_theory_of_change_check_gives_its_reservation_back_once_the_row_exists(
-    engine: Engine, monkeypatch: pytest.MonkeyPatch
+def test_a_check_behind_a_walk_waits_and_is_queued_when_that_walk_ends(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Held for the whole check, the reservation counted twice against both caps.
-
-    Once the row exists the database count owns the slot. A check queued while
-    the walk runs is chained on the same worker and takes its own reservation
-    for its own pre-insert window.
-    """
-    import threading
-    from concurrent.futures import ThreadPoolExecutor
-
+    """The second check waits in the first walk's payload, then runs as its own walk."""
     from policy_atlas.api import toc_start
+    from policy_atlas.runtime import option_search, runner
 
     settings = Settings("i", "c", None, None, "o", "db", run_executor_max=1000)
     owner = f"user-{uuid.uuid4()}"
-    task_id = _new_task(engine, owner)
-    hold = threading.Event()
+    with seeded(engine) as conn:
+        task_id = make_task(conn, owner_user_id=owner, capability="theory_of_change")
+    walked: list[uuid.UUID] = []
 
-    def write_row_then_wait(engine_: Engine, **kwargs: Any) -> SimpleNamespace:
-        with engine_.begin() as conn:
-            seed_walk(
-                conn,
-                kwargs["task_id"],
-                capability="theory_of_change",
-                status="running",
-                walk_id=kwargs["capability_run_id"],
-                scope_id=kwargs["evidence_scope_id"],
-                plan_id=kwargs["plan_id"],
-            )
-        hold.wait(10)
-        return SimpleNamespace(follow_on=None)
+    def walk(engine_: Engine, **kwargs: Any) -> Any:
+        walked.append(kwargs["capability_run_id"])
+        # The walk ends as the runner ends one: what waited behind it is
+        # queued in the same transaction.
+        return runner._finish_run(
+            engine_,
+            [],
+            [],
+            status="succeeded",
+            capability_run_id=kwargs["capability_run_id"],
+            task_id=kwargs["task_id"],
+        )
 
-    def rows() -> dict[uuid.UUID, str]:
-        with engine.connect() as conn:
-            return dict(
-                conn.execute(
-                    select(capability_run.c.capability_run_id, capability_run.c.status).where(
-                        capability_run.c.task_id == task_id
-                    )
-                ).tuples().all()
-            )
-
-    def wait_for(condition: Any) -> bool:
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            if condition():
-                return True
-            time.sleep(0.02)
-        return False
-
-    monkeypatch.setattr(
-        runs_router, "validate_plan", lambda *_a: SimpleNamespace(source_turn_index=None)
-    )
-    monkeypatch.setattr(runs_router, "run_plan", write_row_then_wait)
-    monkeypatch.setattr(toc_start, "run_toc_sequence", lambda *_a, **_k: None)
+    monkeypatch.setattr(option_search, "walk_plan", lambda *_a, **_k: None)
+    monkeypatch.setattr(runner, "run_plan", walk)
     monkeypatch.setattr(
         toc_start, "mint_scope", lambda conn, *, task_id, **_k: seed_scope(conn, task_id)
     )
-    executor = ThreadPoolExecutor(max_workers=1)
     try:
         _approved_plan(engine, task_id)
 
         def start() -> uuid.UUID | None:
             return runs_router.start_toc_check(
-                engine,
-                task_id=task_id,
-                link_ids=[],
-                user_id=owner,
-                settings=settings,
-                executor=executor,
-                backends=None,  # type: ignore[arg-type]
+                engine, task_id=task_id, link_ids=[], user_id=owner, settings=settings
             )
 
-        walk_id = start()
-        assert walk_id is not None
-        assert wait_for(lambda: not runs_router.dispatch_reserved(task_id))
-        assert rows() == {walk_id: "running"}  # released while the walk still runs
-        assert start() is None  # a running walk: the second check is queued
-        hold.set()
-        assert wait_for(lambda: len(rows()) == 2 and not runs_router.dispatch_reserved(task_id))
+        first = start()
+        assert first is not None
+        assert start() is None  # a walk waits: the second check waits behind it
+        with tenancy_client(tmp_path, count=1) as (client, _):
+            run_queued(client.app, task_id)
+        assert walked[0] == first and len(walked) == 2
+        with engine.connect() as conn:
+            statuses = conn.execute(
+                select(capability_run.c.status, capability_run.c.start_surface)
+                .where(capability_run.c.task_id == task_id)
+                .order_by(capability_run.c.started_at)
+            ).tuples().all()
+        assert statuses == [("succeeded", "toc_check"), ("succeeded", "follow_on")]
     finally:
-        hold.set()
-        executor.shutdown(wait=True)
-        with runs_router._dispatch_lock:
-            runs_router._dispatching_tasks.discard(task_id)
         _drop(engine, [task_id])
 
 
 def test_a_failed_dispatch_interrupts_only_the_walk_it_minted(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Q14: the walk row exists, the dispatch raises, and only that id is interrupted.
+    """Q14: the walk starts, then raises, and only that run is interrupted.
 
-    The other ``running`` row is a parentless walk on the same task, the
-    shape another surface would leave by starting in the gap after the
-    reservation is dropped (the contract's hazard); it is left alone. Once
+    The other ``running`` row is a child walk on the same task (the database
+    allows one active parentless walk for each task); it is left alone. Once
     it ends, the task can be started again (no ``run_active``).
     """
+    from policy_atlas.runtime import option_search, runner
+
     others: list[uuid.UUID] = []
 
-    def fail_after_the_row(engine: Engine, **kwargs: Any) -> None:
+    def fail_after_a_child(engine: Engine, **kwargs: Any) -> None:
         with engine.begin() as conn:
-            seed_walk(
-                conn,
-                kwargs["task_id"],
-                capability="evidence_search",
-                status="running",
-                walk_id=kwargs["capability_run_id"],
-                scope_id=kwargs["evidence_scope_id"],
-                plan_id=kwargs["plan_id"],
-            )
             other = seed_walk(
                 conn,
                 kwargs["task_id"],
@@ -562,6 +508,7 @@ def test_a_failed_dispatch_interrupts_only_the_walk_it_minted(
                 status="running",
                 scope_id=kwargs["evidence_scope_id"],
                 plan_id=kwargs["plan_id"],
+                parent=kwargs["capability_run_id"],
             )
             others.append(other.walk_id)
         raise RuntimeError("between pipeline steps")
@@ -569,7 +516,8 @@ def test_a_failed_dispatch_interrupts_only_the_walk_it_minted(
     monkeypatch.setattr(
         runs_router, "validate_plan", lambda *_a: SimpleNamespace(source_turn_index=None)
     )
-    monkeypatch.setattr(runs_router, "run_plan", fail_after_the_row)
+    monkeypatch.setattr(option_search, "walk_plan", lambda *_a, **_k: None)
+    monkeypatch.setattr(runner, "run_plan", fail_after_a_child)
     with tenancy_client(tmp_path, count=1, overrides={get_settings: _wide_executor}) as (
         client,
         (a,),
@@ -580,21 +528,14 @@ def test_a_failed_dispatch_interrupts_only_the_walk_it_minted(
             first = _start(client, a.headers, task_id)
             assert first.status_code == 201, first.text
             walk_id = uuid.UUID(first.json()["capability_run_id"])
-            # `create_run` drops the reservation as soon as the row exists,
-            # before the executor thread reaches its failure branch, so wait
-            # for the minted walk itself to leave `running` (review stack).
-            deadline = time.monotonic() + 10
-            while time.monotonic() < deadline:
-                with engine.connect() as conn:
-                    statuses = dict(
-                        conn.execute(
-                            select(capability_run.c.capability_run_id, capability_run.c.status)
-                            .where(capability_run.c.task_id == task_id)
-                        ).tuples().all()
-                    )
-                if statuses.get(walk_id) != "running":
-                    break
-                time.sleep(0.02)
+            run_queued(client.app, task_id)
+            with engine.connect() as conn:
+                statuses = dict(
+                    conn.execute(
+                        select(capability_run.c.capability_run_id, capability_run.c.status)
+                        .where(capability_run.c.task_id == task_id)
+                    ).tuples().all()
+                )
             assert statuses == {walk_id: "interrupted", others[0]: "running"}
             with engine.begin() as conn:
                 conn.execute(
@@ -605,7 +546,4 @@ def test_a_failed_dispatch_interrupts_only_the_walk_it_minted(
             again = _start(client, a.headers, task_id)
             assert again.status_code == 201, again.text
         finally:
-            deadline = time.monotonic() + 10
-            while runs_router.dispatch_reserved(task_id) and time.monotonic() < deadline:
-                time.sleep(0.02)
             _drop(engine, [task_id])

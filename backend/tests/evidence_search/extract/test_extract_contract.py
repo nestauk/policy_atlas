@@ -5,7 +5,8 @@ Transcribes the remaining named-test list from
 section, at DB/component level. Core smoke paths (fresh extraction, memo
 reuse, abstract basis, window-failure, no_findings memo, empty selection,
 missing row, uploaded-envelope chunks) live in ``test_extract.py``; unit-level
-verifier/rules/dedup coverage lives in ``test_quote_verify.py``. This file
+rules/dedup coverage lives in ``test_quote_verify.py`` and quote matcher
+coverage in ``tests/core/test_quote_match.py``. This file
 covers everything else: schema constraint rejections, memo edge semantics,
 coverage invariants, quote verification, field rules, claim-keyed dedup,
 doc-status rules, windowing, basis rules, the schema/prompt line, edge
@@ -16,6 +17,7 @@ All rows ride the ``conn`` fixture's per-test rollback.
 from __future__ import annotations
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, cast
 
 import pytest
@@ -40,6 +42,7 @@ from policy_atlas.evidence_search.extract.extract import (
 )
 from policy_atlas.evidence_search.extract.extraction_backend import StubExtractionBackend
 from policy_atlas.evidence_search.extract.iof_prompt import EXTRACT_SYSTEM_PROMPT
+from policy_atlas.runtime.step_io import StepIO
 from tests.helpers import (
     EVIDENCE_TYPE,
     delete_task_data,
@@ -1111,16 +1114,20 @@ def test_same_run_reexecution_raises(conn: Connection) -> None:
     scope_id = seed_scope(conn, task_id)
     _seed_selection(conn, task_id, sel_run, scope_id, [])
     run_id = seed_run(conn, task_id)
-    ctx = ExtractContext(
-        scope_id=scope_id, intent="unused", context={}, selection_run_id=sel_run
-    )
+    ctx = ExtractContext(scope_id=scope_id, intent="unused", context={}, selection_run_id=sel_run)
     extract_scope(
-        conn, task_id=task_id, run_id=run_id, context=ctx,
+        StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
+        task_id=task_id,
+        run_id=run_id,
+        context=ctx,
         extraction_backend=StubExtractionBackend(),
     )
     with pytest.raises(IntegrityError, match="uq_exr_scope_run"), conn.begin_nested():
         extract_scope(
-            conn, task_id=task_id, run_id=run_id, context=ctx,
+            StepIO.over_connection(conn, task_id=task_id, run_id=run_id),
+            task_id=task_id,
+            run_id=run_id,
+            context=ctx,
             extraction_backend=StubExtractionBackend(),
         )
 
@@ -1205,6 +1212,27 @@ def test_parallel_vs_serial_same_write_order(
     expected = [("peer mentoring", "retention"), ("community outreach", "vaccination uptake")]
     assert default_order == expected
     assert serial_order == expected
+
+
+def test_evidence_search_extract_runs_eight_calls_at_a_time(
+    conn: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An extract that names no width builds its call pool at eight."""
+    widths: list[int | None] = []
+
+    def recording_pool(max_workers: int | None = None, **kwargs: Any) -> Any:
+        widths.append(max_workers)
+        return ThreadPoolExecutor(max_workers=max_workers, **kwargs)
+
+    monkeypatch.setattr(extract, "ThreadPoolExecutor", recording_pool)
+    task_id, sel_run = seed_task_and_run(conn)
+    scope_id = seed_scope(conn, task_id)
+    _seed_determinism_fixture(conn, task_id, sel_run, scope_id)
+
+    _run(conn, task_id, scope_id, sel_run)
+
+    assert widths
+    assert set(widths) == {8}
 
 
 # --- 13. Delete-order integrity ---------------------------------------------------

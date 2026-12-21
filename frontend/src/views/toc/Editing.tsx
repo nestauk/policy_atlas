@@ -1,9 +1,10 @@
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, useEffect, useState } from "react";
 
+import { useTaskFrames } from "../../api/frameBus";
 import { type TocEdit, useTocEdit } from "../../api/mutations";
 import { useTocHistory } from "../../api/queries";
 import { formatDate } from "../../lib/dates";
-import { conflictSentences } from "../../lib/errors";
+import { busyOrBlockedNotice, conflictSentences, TOC_REVIEW_NOT_FINISHED } from "../../lib/errors";
 import { scrub } from "../../lib/scrub";
 import { Button } from "../../ui/brand/Button";
 import { CloseButton } from "../../ui/brand/CloseButton";
@@ -37,14 +38,14 @@ function refusal(error: unknown): string {
   if (code === "toc_stale_revision") return "Someone changed this since you opened it. The page now shows their version; try again.";
   if (code === "toc_duplicate") return "These two boxes are already connected.";
   if (code === "run_active") return "A check is running. Try again when it finishes.";
-  if (code === "capacity") return "Policy Atlas is busy. Try again in a minute.";
   if (code === "user_capacity") return conflictSentences.user_capacity;
-  return (error as Error | null)?.message ?? "That did not work. Try again.";
+  return busyOrBlockedNotice(error) ?? (error as Error | null)?.message ?? "That did not work. Try again.";
 }
 
 /**
  * The editing state of the Result page: runs edits, keeps the Undo
- * toast for the last one, and the error line for a refused one. Undo in the
+ * toast for the last one, and the error line for a refused one or for a
+ * review that ended with a failure code on the task stream. Undo in the
  * toast reverses the newest undoable change in History.
  */
 export function useTocEditor(taskId: string, canEdit: boolean) {
@@ -52,6 +53,15 @@ export function useTocEditor(taskId: string, canEdit: boolean) {
   const history = useTocHistory(taskId, canEdit);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const frames = useTaskFrames();
+  useEffect(() => {
+    if (!canEdit) return;
+    // A review that ended before the page opened is history, not news.
+    return frames((frame, history) => {
+      if (history) return;
+      if (frame.type === "toc.review_changed" && !frame.reviewing && frame.code != null) setError(TOC_REVIEW_NOT_FINISHED);
+    });
+  }, [frames, canEdit]);
   const editor: Editor = {
     busy: edit.isPending,
     run: (item, done, then) => {
@@ -255,7 +265,8 @@ export function tocDownloads(graph: TocGraph, onFailed?: (message: string) => vo
   const failed = () => onFailed?.("The download could not be made. Try again.");
   const image = (kind: "png" | "svg") => () => void canvasImage(graph, kind).catch(failed);
   return [
-    { group: "Read and share", label: "Report (PDF)", hint: "The whole canvas, then the report", onSelect: () => void printReport(graph) },
+    // `prints`: this item ends in the browser's print dialog, not in a file.
+    { group: "Read and share", label: "Report (PDF)", hint: "The whole canvas, then the report", prints: true, onSelect: () => void printReport(graph) },
     { label: "Image (PNG)", hint: "The whole canvas", onSelect: image("png") },
     { label: "Image (SVG)", hint: "The whole canvas, for web pages", onSelect: image("svg") },
     { group: "Keep working", label: "Diagram file (draw.io)", hint: "Opens in Miro, Lucidchart and diagrams.net", onSelect: () => downloadDrawio(graph) },

@@ -1,25 +1,24 @@
-"""The Task Agent's longlist verbs (task 045 Phase 7.2, S11; deliverable 10).
+"""The Task Agent's longlist verbs.
 
-The contract's verbs bullet: a turn while the longlist exists and no walk is
+A turn while the longlist exists and no walk is
 active is sorted; a question is answered over the union of the longlist and
 targeted scopes with citations, including a document only an option search
 found; a document screened in under two scopes is one row with the longlist
 scope's labels; a verb is confirmed before it is applied and never inferred;
 *add* proposes a design through ``option_design_v1``, mints *added by you*
-and opens a child walk with no parent that never closes the conversation;
+and stores a ``queued`` option search with no parent that never closes the
+conversation;
 *exclude* records the reason; the buttons and the verbs write the same state
 and one History event each; a turn while a walk runs is ``run_active``; an
 Evidence search task's turns are unchanged; the ordinary chat resolves the
-longlist walk after it runs. (The retrieval unit cap and its honest reply went
-with task 057's SQL retrieval.)
+longlist walk after it runs.
 
-The longlist is the real component's, built by 6.1's fixture
+The longlist is the real component's, built by the longlist routes' fixture
 (``test_longlist_routes._build``) and committed.
 """
 
 from __future__ import annotations
 
-import time
 import uuid
 from collections.abc import Callable
 from datetime import timedelta
@@ -31,6 +30,7 @@ from sqlalchemy import select, update
 from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api import longlist_turns
+from policy_atlas.api.assessment_start import open_assessment_walk
 from policy_atlas.api.chat_scope import build_chat_readers, resolve_terminal_run_components
 from policy_atlas.api.deps import (
     get_agent_backend,
@@ -39,6 +39,7 @@ from policy_atlas.api.deps import (
     get_runner_backends,
     get_task_agent_backend,
 )
+from policy_atlas.api.longlist_actions import add_option
 from policy_atlas.core import events
 from policy_atlas.core.embeddings import StubEmbeddingBackend
 from policy_atlas.core.schema import (
@@ -48,6 +49,7 @@ from policy_atlas.core.schema import (
     evidence_scope,
     longlist_result,
     option,
+    option_assessment,
     runs,
     source_appraisal_result,
     source_classification_result,
@@ -59,8 +61,8 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.evidence_search.assess.appraise import DEFAULT_RUBRIC_VERSION
 from policy_atlas.evidence_search.synthesis.synthesis_tools import _ChunkScopeFilters
+from policy_atlas.options_scoping.assess.limits import ASSESS_LIMIT
 from policy_atlas.options_scoping.design import OptionDesign
-from policy_atlas.runtime import option_search
 from policy_atlas.runtime.agent_backend import StubAgentBackend
 from policy_atlas.runtime.chat_backend import StubChatBackend
 from policy_atlas.runtime.conversation_lifecycle import ensure_active_task_agent_conversation
@@ -73,22 +75,23 @@ from tests.api.resource_support import (  # noqa: F401 — the autouse teardown
     end_walks,
     remove_committed_tasks_after_walks,
 )
-from tests.api.resource_support import await_walks_ended as _await_walks_ended
 from tests.api.resource_support import task_agent_turn as _turn
 from tests.api.test_longlist_routes import (
     _Built,
     _decisions,
     _org_build,
 )
-from tests.helpers import now, seed_ingested_full_text, seed_walk
+from tests.api.test_longlist_start import end_queued, queued_runs
+from tests.helpers import now, run_queued, seed_ingested_full_text, seed_walk
+from tests.options_scoping.test_assessment_walks import _extra_options, _shortlist
 from tests.options_scoping.test_longlist import RCT
 from tests.runtime.test_option_search import (
     _design,
     _longlist_plan,
     _seed_longlist,
-    _seed_option,
 )
 from tests.runtime.test_runner import _cleanup, _runner_backends
+from tests.runtime.test_worker import _worker
 
 _CONFIRM = f"Confirm\n\n[confirm part={longlist_turns.ACTION_PART_ID} option=confirm]"
 _OTHER_TYPE = next(kind for kind in EVIDENCE_TYPES if kind != RCT)
@@ -341,7 +344,7 @@ def test_a_question_is_answered_over_the_longlist_and_its_option_searches(
             chunk_ids = _chunk_ids(conn, found)
 
         response = _turn(client, owner.headers, built.task_id, "Which options cut the NEET rate?")
-        assert response.status_code == 200, response.text
+        assert response.status_code == 202, response.text
         body = response.json()
         assert body["kind"] == "answer"
         citation = body["answer"]["citations"][0]
@@ -412,7 +415,7 @@ def test_an_inherited_document_is_cited_with_its_inherited_label(
         try:
             question = "What did the deep read report as gains?"
             response = _turn(client, owner.headers, built.task_id, question)
-            assert response.status_code == 200, response.text
+            assert response.status_code == 202, response.text
             citation = response.json()["answer"]["citations"][0]
             assert citation["source_id"] == str(own)
             assert citation["evidence_type"] == RCT
@@ -551,7 +554,7 @@ def test_other_with_nothing_pending_says_what_the_chat_can_do(
     with tenancy_client(tmp_path, overrides=_overrides(agent)) as (client, (owner, colleague, _)):
         built = _org_build(engine, owner, colleague, linked=False)
         response = _turn(client, owner.headers, built.task_id, "Assess the options for me")
-        assert response.status_code == 200, response.text
+        assert response.status_code == 202, response.text
         body = response.json()
         assert body["reply"] == longlist_turns.OTHER_REPLY
         assert body["kind"] == "reply" and body["part"] is None
@@ -579,7 +582,7 @@ def test_exclude_is_proposed_then_applied_on_assent_and_writes_what_the_button_w
             built.task_id,
             "Exclude mentoring, volunteers cannot deliver it",
         )
-        assert proposed.status_code == 200, proposed.text
+        assert proposed.status_code == 202, proposed.text
         body = proposed.json()
         assert body["reply"] == (
             "Exclude Mentoring? Reason: volunteers cannot deliver it. Confirm to apply."
@@ -593,7 +596,7 @@ def test_exclude_is_proposed_then_applied_on_assent_and_writes_what_the_button_w
         assert _latest_row(engine, built.task_id).task_agent_state["pending"]["verb"] == "exclude"
 
         applied = _turn(client, owner2.headers, built.task_id, "Yes, go ahead")
-        assert applied.status_code == 200, applied.text
+        assert applied.status_code == 202, applied.text
         action = applied.json()
         assert action["kind"] == "action"
         assert action["action"] == {
@@ -669,7 +672,7 @@ def test_the_button_confirms_include_again_without_a_second_sort(
         assert _option_row(engine, guarantee).state == "excluded"
 
         confirmed = _turn(client, owner2.headers, built.task_id, _CONFIRM)
-        assert confirmed.status_code == 200, confirmed.text
+        assert confirmed.status_code == 202, confirmed.text
         assert confirmed.json()["kind"] == "action"
         assert confirmed.json()["action"]["verb"] == "include_again"
         assert agent.longlist_sort_calls == 1  # the button is never sorted
@@ -701,7 +704,7 @@ def test_a_question_never_applies_and_keeps_the_pending_action(
             "Exclude Mentoring? Reason: none given. Confirm to apply."
         )
         asked = _turn(client, owner2.headers, built.task_id, "Should we? Is there UK evidence?")
-        assert asked.status_code == 200, asked.text
+        assert asked.status_code == 202, asked.text
         assert asked.json()["kind"] == "answer"
         assert _option_row(engine, mentoring).state == "included"
         assert _latest_row(engine, built.task_id).task_agent_state["pending"]["option_id"] == str(
@@ -765,7 +768,8 @@ def test_a_different_verb_replaces_the_pending_action_and_other_keeps_it(
 def test_add_proposes_a_design_then_mints_it_and_opens_a_parentless_walk(
     engine: Engine, tmp_path: Path
 ) -> None:
-    """The design is proposed back; the child walk never closes the thread (P3)."""
+    """The design is proposed back; the option search is stored ``queued`` with
+    no parent and, once run, never closes the thread."""
     design = OptionDesignWire.model_validate(
         {
             "name": "Wage subsidy",
@@ -788,7 +792,7 @@ def test_add_proposes_a_design_then_mints_it_and_opens_a_parentless_walk(
             built.task_id,
             "Add an option: pay employers to hire young people",
         )
-        assert proposed.status_code == 200, proposed.text
+        assert proposed.status_code == 202, proposed.text
         assert proposed.json()["reply"] == (
             "Add Wage subsidy — Employers are paid part of a young recruit's wage? "
             "Design: a wage subsidy for six months; for 16 to 24 year olds. "
@@ -804,7 +808,7 @@ def test_add_proposes_a_design_then_mints_it_and_opens_a_parentless_walk(
         conversation_id = uuid.UUID(proposed.json()["conversation_id"])
 
         applied = _turn(client, owner2.headers, built.task_id, "Go ahead")
-        assert applied.status_code == 200, applied.text
+        assert applied.status_code == 202, applied.text
         action = applied.json()["action"]
         assert applied.json()["kind"] == "action"
         assert action["verb"] == "add" and action["label"] == "Wage subsidy"
@@ -824,10 +828,11 @@ def test_add_proposes_a_design_then_mints_it_and_opens_a_parentless_walk(
                 .where(capability_run.c.capability_run_id == opened)
             ).one()
         assert walk.parent_capability_run_id is None and walk.purpose == "targeted"
+        assert (walk.status, walk.start_surface) == ("queued", "chat")
         history = _decisions(client, built, owner2.headers)
         assert [h["kind"] for h in history] == ["option.added"]
 
-        _await_walks_ended(engine, [built.task_id])
+        run_queued(client.app, built.task_id, backends=_runner_backends())
         with engine.connect() as conn:
             status = conn.execute(
                 select(capability_run.c.status).where(capability_run.c.capability_run_id == opened)
@@ -842,14 +847,14 @@ def test_add_proposes_a_design_then_mints_it_and_opens_a_parentless_walk(
 def test_a_confirmed_add_that_fails_after_its_commit_is_never_applied_twice(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A4: the confirming turn consumes the pending *add* in the option's own
+    """The confirming turn consumes the pending *add* in the option's own
     transaction, so a retry after a failure past that commit mints nothing."""
     from policy_atlas.api import longlist_actions
 
-    def search_fails(*args: Any, **kwargs: Any) -> uuid.UUID:
-        raise RuntimeError("the option-search pool is gone")
+    def marks_fail(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("the status marks failed")
 
-    monkeypatch.setattr(longlist_actions, "run_option_search", search_fails)
+    monkeypatch.setattr(longlist_actions, "_mark_added_status", marks_fail)
     design = OptionDesignWire.model_validate(
         {
             "name": "Wage subsidy",
@@ -868,11 +873,15 @@ def test_a_confirmed_add_that_fails_after_its_commit_is_never_applied_twice(
     with tenancy_client(tmp_path, overrides=_overrides(agent)) as (client, (owner2, colleague, _)):
         built = _org_build(engine, owner2, colleague, linked=False)
         proposed = _turn(client, owner2.headers, built.task_id, "Add a wage subsidy")
-        assert proposed.status_code == 200, proposed.text
+        assert proposed.status_code == 202, proposed.text
         failed = _turn(client, owner2.headers, built.task_id, "Go ahead")
-        assert failed.status_code == 500, failed.text
+        assert failed.status_code == 202, failed.text
+        assert not failed.completed
+        # The option search was stored with the option; it ends before the retry.
+        assert len(queued_runs(engine, built.task_id)) == 1
+        end_queued(engine, built.task_id)
         retried = _turn(client, owner2.headers, built.task_id, "Go ahead")
-        assert retried.status_code == 200, retried.text
+        assert retried.status_code == 202, retried.text
         assert retried.json()["kind"] == "reply"
         with engine.connect() as conn:
             names = list(
@@ -890,35 +899,29 @@ def test_a_parentless_option_search_never_closes_the_conversation(engine: Engine
     """P3 for *add*: a finished walk under a ``targeted`` record leaves the thread active."""
     task_id: uuid.UUID | None = None
     try:
-        plan = _longlist_plan("Own")
-        task_id, _scope_id, plan_id = _seed_longlist(engine, plan)
-        option_id = _seed_option(engine, task_id, "Own", "added_by_you")
+        task_id, _scope_id, _plan_id = _seed_longlist(engine, _longlist_plan("Own"))
         with engine.begin() as conn:
             conversation_id = ensure_active_task_agent_conversation(
                 conn, task_id=task_id, now=now()
             )
-        walk = option_search.run_option_search(
+        walk = add_option(
             engine,
             task_id=task_id,
-            plan_row={"plan_id": plan_id, "version": 1, "payload": plan.model_dump(mode="json")},
+            words="own",
             design=_design("Own"),
-            option_id=option_id,
-            parent_capability_run_id=None,
             backends=_runner_backends(),
             user_id="user-1",
-        )
-        deadline = time.monotonic() + 60
-        status = "running"
-        while time.monotonic() < deadline:
-            with engine.connect() as conn:
-                status = conn.execute(
-                    select(capability_run.c.status).where(
-                        capability_run.c.capability_run_id == walk
-                    )
-                ).scalar_one_or_none() or "running"
-            if status not in ("running", "paused"):
-                break
-            time.sleep(0.1)
+            user_cap=None,
+        ).capability_run_id
+        made = _worker(engine)
+        try:
+            run_queued(made, task_id, backends=_runner_backends())
+        finally:
+            made.stop()
+        with engine.connect() as conn:
+            status = conn.execute(
+                select(capability_run.c.status).where(capability_run.c.capability_run_id == walk)
+            ).scalar_one()
         with engine.connect() as conn:
             thread = conn.execute(
                 select(conversation.c.status).where(conversation.c.id == conversation_id)
@@ -927,6 +930,215 @@ def test_a_parentless_option_search_never_closes_the_conversation(engine: Engine
         assert thread == "active"
     finally:
         _cleanup(engine, task_id)
+
+
+# --- assess: proposed, then started through the button's admission -------------------
+
+
+def _assessment_rows(engine: Engine, task_id: uuid.UUID) -> int:
+    with engine.connect() as conn:
+        return len(
+            conn.execute(
+                select(option_assessment.c.option_assessment_id).where(
+                    option_assessment.c.task_id == task_id
+                )
+            ).all()
+        )
+
+
+def test_assess_is_proposed_and_starts_nothing(engine: Engine, tmp_path: Path) -> None:
+    holder = _Holder(_agent(_sort("assess")))
+    with tenancy_client(tmp_path, overrides=_overrides(holder)) as (
+        client,
+        (owner, colleague, _),
+    ):
+        built = _org_build(engine, owner, colleague, linked=False)
+        places = _shortlist(engine, built, "Mentoring", "Youth guarantee")
+        proposed = _turn(client, owner.headers, built.task_id, "Assess these")
+        assert proposed.status_code == 202, proposed.text
+        body = proposed.json()
+        assert body["reply"] == (
+            "Assess the 2 options on the shortlist: Mentoring; Youth guarantee? "
+            "Confirm to start the assessment."
+        )
+        assert body["kind"] == "reply" and body["action"] is None
+        assert body["part"]["id"] == "longlist_action"
+        assert queued_runs(engine, built.task_id) == []
+        assert _assessment_rows(engine, built.task_id) == 0
+        pending = _latest_row(engine, built.task_id).task_agent_state["pending"]
+        assert pending["verb"] == "assess"
+        assert pending["option_ids"] == [str(option_id) for option_id in places]
+
+
+def test_assess_with_no_shortlisted_option_says_so_and_stores_nothing(
+    engine: Engine, tmp_path: Path
+) -> None:
+    holder = _Holder(_agent(_sort("assess")))
+    with tenancy_client(tmp_path, overrides=_overrides(holder)) as (
+        client,
+        (owner, colleague, _),
+    ):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built)
+        response = _turn(client, owner.headers, built.task_id, "Assess these")
+        assert response.json()["reply"] == longlist_turns.NOTHING_TO_ASSESS_REPLY
+        assert _latest_row(engine, built.task_id).task_agent_state is None
+        assert queued_runs(engine, built.task_id) == []
+
+
+@pytest.mark.parametrize("confirm", ["button", "assent"])
+def test_a_confirmed_assess_starts_one_assessment_walk_and_a_retry_starts_none(
+    engine: Engine, tmp_path: Path, confirm: str
+) -> None:
+    holder = _Holder()
+    with tenancy_client(tmp_path, overrides=_overrides(holder)) as (
+        client,
+        (owner, colleague, _),
+    ):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built, "Mentoring")
+        holder.agent = _agent(_sort("assess"), _assent())
+        proposed = _turn(client, owner.headers, built.task_id, "Start the assessment")
+        assert proposed.json()["reply"] == (
+            "Assess Mentoring? Confirm to start the assessment."
+        )
+        words = _CONFIRM if confirm == "button" else "Yes, go ahead"
+        applied = _turn(client, owner.headers, built.task_id, words)
+        assert applied.status_code == 202, applied.text
+        body = applied.json()
+        assert body["kind"] == "action"
+        assert body["reply"] == "The assessment has started."
+        assert len(queued_runs(engine, built.task_id)) == 1
+        assert body["action"]["verb"] == "assess"
+        stored = queued_runs(engine, built.task_id)
+        assert body["action"]["capability_run_id"] == str(stored[0].capability_run_id)
+        assert (stored[0].start_surface, stored[0].started_by) == ("chat", owner.user_id)
+        # The same rows the button's admission writes: one queued assessment.
+        assert _assessment_rows(engine, built.task_id) == 1
+        assert _latest_row(engine, built.task_id).task_agent_state is None
+        # Reloaded, the stored turn names the walk it opened.
+        assert _latest_row(engine, built.task_id).response["action"]["capability_run_id"] == str(
+            stored[0].capability_run_id
+        )
+
+        retried = _turn(client, owner.headers, built.task_id, _CONFIRM)
+        assert retried.status_code == 409, retried.text
+        assert retried.json()["error"]["code"] == "run_active"
+        assert len(queued_runs(engine, built.task_id)) == 1
+        end_walks(engine, built.task_id)
+
+
+def test_a_question_between_proposal_and_confirmation_leaves_assess_waiting(
+    engine: Engine, tmp_path: Path
+) -> None:
+    holder = _Holder()
+    with tenancy_client(tmp_path, overrides=_overrides(holder)) as (
+        client,
+        (owner, colleague, _),
+    ):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built, "Mentoring")
+        holder.agent = _agent(_sort("assess"), _sort("question"))
+        _turn(client, owner.headers, built.task_id, "Assess these")
+        asked = _turn(client, owner.headers, built.task_id, "What happens when I assess?")
+        assert asked.json()["kind"] == "answer"
+        assert queued_runs(engine, built.task_id) == []
+        assert _latest_row(engine, built.task_id).task_agent_state["pending"]["verb"] == "assess"
+        applied = _turn(client, owner.headers, built.task_id, _CONFIRM)
+        assert applied.json()["kind"] == "action"
+        assert len(queued_runs(engine, built.task_id)) == 1
+        end_walks(engine, built.task_id)
+
+
+def test_a_shortlist_changed_since_the_proposal_is_proposed_again(
+    engine: Engine, tmp_path: Path
+) -> None:
+    holder = _Holder(_agent(_sort("assess")))
+    with tenancy_client(tmp_path, overrides=_overrides(holder)) as (
+        client,
+        (owner, colleague, _),
+    ):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built, "Mentoring")
+        _turn(client, owner.headers, built.task_id, "Assess these")
+        places = _shortlist(engine, built, "Mentoring", "Youth guarantee")
+        again = _turn(client, owner.headers, built.task_id, _CONFIRM)
+        body = again.json()
+        assert body["reply"] == (
+            "The shortlist has changed since I asked. Assess the 2 options on the "
+            "shortlist: Mentoring; Youth guarantee? Confirm to start the assessment."
+        )
+        assert body["part"]["id"] == "longlist_action"
+        assert queued_runs(engine, built.task_id) == []
+        pending = _latest_row(engine, built.task_id).task_agent_state["pending"]
+        assert pending["option_ids"] == [str(option_id) for option_id in places]
+
+
+def test_a_refused_assessment_becomes_a_reply_and_starts_nothing(
+    engine: Engine, tmp_path: Path
+) -> None:
+    holder = _Holder(_agent(_sort("assess")))
+    with tenancy_client(tmp_path, overrides=_overrides(holder)) as (
+        client,
+        (owner, colleague, _),
+    ):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built)
+        _extra_options(engine, built, ASSESS_LIMIT + 1)
+        _turn(client, owner.headers, built.task_id, "Assess these")
+        refused = _turn(client, owner.headers, built.task_id, _CONFIRM)
+        body = refused.json()
+        assert body["kind"] == "reply"
+        assert body["reply"].startswith(f"At most {ASSESS_LIMIT} options can be assessed at once")
+        assert queued_runs(engine, built.task_id) == []
+        assert _assessment_rows(engine, built.task_id) == 0
+        stored = _latest_row(engine, built.task_id)
+        assert stored.reply == body["reply"]
+        assert stored.task_agent_state["pending"]["verb"] == "assess"
+
+
+def test_an_assessment_that_fails_to_open_says_so_and_can_be_confirmed_again(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The open itself fails: a failure after the run is stored would leave the
+    # queued run behind, and it refuses the retry as an active run.
+    calls: list[int] = []
+
+    def open_fails_once(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("the database went away")
+        return open_assessment_walk(*args, **kwargs)
+
+    monkeypatch.setattr(longlist_turns, "open_assessment_walk", open_fails_once)
+    holder = _Holder(_agent(_sort("assess")))
+    with tenancy_client(tmp_path, overrides=_overrides(holder)) as (
+        client,
+        (owner, colleague, _),
+    ):
+        built = _org_build(engine, owner, colleague, linked=False)
+        _shortlist(engine, built, "Mentoring")
+        _turn(client, owner.headers, built.task_id, "Assess these")
+        failed = _turn(client, owner.headers, built.task_id, _CONFIRM)
+        assert failed.status_code == 202, failed.text
+        assert not failed.completed
+        stored = _latest_row(engine, built.task_id)
+        assert stored.reply == longlist_turns.ASSESS_FAILED_REPLY
+        assert stored.task_agent_state["pending"]["verb"] == "assess"
+        assert queued_runs(engine, built.task_id) == []
+
+        retried = _turn(client, owner.headers, built.task_id, _CONFIRM)
+        assert retried.status_code == 202, retried.text
+        assert retried.json()["kind"] == "action"
+        assert len(queued_runs(engine, built.task_id)) == 1
+        end_walks(engine, built.task_id)
+
+
+def test_the_sort_keeps_an_assess_verdict() -> None:
+    surface = longlist_turns.LonglistSurface(options=())
+    agent = _agent(_sort("assess"))
+    sort = longlist_turns.sort_turn(agent, utterance="Assess these", surface=surface, pending=None)
+    assert sort.kind == "assess"
 
 
 # --- the fences -------------------------------------------------------------------------
@@ -956,7 +1168,7 @@ def test_an_evidence_search_task_never_reaches_the_longlist_sort(tmp_path: Path)
     with api_client(tmp_path, overrides) as (client, owner, _other):
         task_id = create_task(client, owner)
         response = _turn(client, owner, task_id, "What works to reduce NEET rates?")
-        assert response.status_code == 200, response.text
+        assert response.status_code == 202, response.text
         assert response.json()["capability"] == "evidence_search"
         assert response.json()["kind"] is None
         assert agent.longlist_sort_calls == 0

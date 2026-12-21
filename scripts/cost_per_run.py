@@ -42,9 +42,19 @@ Set the Langfuse address and keys in your shell first (the script never reads
 A session id may be the first few characters of the full id (as Langfuse
 shows it). Two totals are printed per session: the **session total** (every
 trace, including the Task Agent's planning turns and other helper traces) and
-the **run total** (only the ``run:*`` stage traces). The run total is the
+the **run total** (only the ``run:*`` traces). The run total is the
 definition the 2026-10-30 cost baseline used, so it is the one to compare with
 that baseline.
+
+Two trace shapes
+----------------
+Traces made before one trace per run have one trace per stage, named
+``run:<stage>``. Traces made since have one trace per run (``run:<capability>``)
+and one per child walk (an option search, an assessment), each holding a
+``component:<stage>`` span per stage try, with the model calls under it. The
+stage of a model call is its nearest ``component:`` ancestor, else its trace's
+name, so both shapes give the same table. A run's child walks are traces of
+the same session, so the run total covers them.
 """
 
 from __future__ import annotations
@@ -69,7 +79,7 @@ from typing import Any
 # (worker/src/constants/default-model-prices.json at commit 0c531be); the
 # Bedrock route charges the same first-party rates. Embedding models are
 # input-only. Cache WRITE = CACHE_WRITE_MULTIPLIER x input; reasoning = output.
-PRICES_READ_ON = "2026-10-27"
+PRICES_READ_ON = "2026-12-09"
 PRICES: dict[str, tuple[float, float, float]] = {
     "gpt-5.6-luna": (0.20, 0.02, 1.20),
     "gpt-5.6-terra": (2.00, 0.20, 12.00),
@@ -77,6 +87,7 @@ PRICES: dict[str, tuple[float, float, float]] = {
     "gpt-6-luna": (0.10, 0.01, 0.50),
     "gpt-6.1-terra": (1.00, 0.05, 5.00),
     "gpt-6.1-sol": (2.00, 0.10, 10.00),
+    "gpt-6.2-sol": (2.00, 0.10, 10.00),
     "gpt-5.4-mini": (0.75, 0.075, 4.50),
     "gpt-5.5": (5.00, 0.50, 30.00),
     "text-embedding-3-small": (0.02, 0.0, 0.0),
@@ -104,7 +115,10 @@ OBSERVATION_FIELDS = (
     "model",
     "startTime",
     "usageDetails",
+    "stage",
 )
+#: The name of the span of one stage try, in a trace made since one trace per run.
+COMPONENT_PREFIX = "component:"
 DEFAULT_FROM = "2026-10-01"
 PAGE_LIMIT = 100
 _UUID_SUFFIX = re.compile(r":[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -221,12 +235,40 @@ def fetch_sessions(
             observations = [
                 _trim(o, OBSERVATION_FIELDS)
                 for rows in per_trace
-                for o in rows
+                for o in with_stage(rows)
                 if o.get("type") in KEPT_TYPES and not _is_placeholder(o.get("startTime"))
             ]
         observations.sort(key=lambda o: (o.get("startTime") or "", o.get("id") or ""))
         sessions[full] = {"traces": own, "observations": observations}
     return sessions
+
+
+def with_stage(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Add ``stage`` to each observation of one trace: its nearest ``component:`` ancestor.
+
+    Args:
+        rows: Every observation of one trace, as the API lists them (with
+            ``parentObservationId``).
+
+    Returns:
+        The same rows, each with ``stage`` (``None`` when no ancestor is a
+        ``component:`` span, as in a trace made before one trace per run).
+    """
+    by_id = {row.get("id"): row for row in rows}
+    out = []
+    for row in rows:
+        stage = None
+        seen: set[Any] = set()
+        parent = by_id.get(row.get("parentObservationId"))
+        while parent is not None and parent.get("id") not in seen:
+            seen.add(parent.get("id"))
+            name = parent.get("name") or ""
+            if name.startswith(COMPONENT_PREFIX):
+                stage = name[len(COMPONENT_PREFIX) :]
+                break
+            parent = by_id.get(parent.get("parentObservationId"))
+        out.append({**row, "stage": stage})
+    return out
 
 
 def _trace_key(trace: dict[str, Any]) -> tuple[str, str]:
@@ -316,14 +358,16 @@ def stage_name(trace_name: str | None) -> str:
     return name[4:] if name.startswith("run:") else name
 
 
-def run_type(trace_names: list[str]) -> str:
+def run_type(trace_names: list[str], stages_seen: set[str] | None = None) -> str:
     """Classify a session the way the 2026-10-30 baseline did.
 
-    "scoping" if a ``run:longlist`` trace exists, "ES deep" if ``run:extract``,
-    "ES standard" if ``run:screen_full``, else "ES landscape" (ES = Evidence
-    search).
+    "scoping" if a ``longlist`` stage ran, "ES deep" if ``extract``, "ES
+    standard" if ``screen_full``, else "ES landscape" (ES = Evidence search).
+    The stages are the ``run:<stage>`` traces of the older shape and the
+    ``component:<stage>`` spans of the newer one (``stages_seen``).
     """
     stages = {stage_name(n) for n in trace_names if (n or "").startswith("run:")}
+    stages |= stages_seen or set()
     if "longlist" in stages:
         return "scoping"
     if "extract" in stages:
@@ -388,7 +432,7 @@ def session_report(session_id: str, data: dict[str, list[dict[str, Any]]]) -> di
         if (trace.get("name") or "").startswith("run:"):
             run_total += cost
         for rows, key in (
-            (by_stage, (stage_name(trace.get("name")),)),
+            (by_stage, (obs.get("stage") or stage_name(trace.get("name")),)),
             (by_call, (obs.get("name") or "(unnamed)", model or "(none)")),
         ):
             row = rows[key]
@@ -400,7 +444,10 @@ def session_report(session_id: str, data: dict[str, list[dict[str, Any]]]) -> di
     return {
         "session_id": session_id,
         "date": stamps[0][:10] if stamps else None,
-        "run_type": run_type([t.get("name") or "" for t in data["traces"]]),
+        "run_type": run_type(
+            [t.get("name") or "" for t in data["traces"]],
+            {o["stage"] for o in data["observations"] if o.get("stage")},
+        ),
         "session_total_usd": round(total, 6),
         "run_total_usd": round(run_total, 6),
         "by_stage": _finish(by_stage, ("stage",), total),

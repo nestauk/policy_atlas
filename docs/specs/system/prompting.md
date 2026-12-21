@@ -3,7 +3,7 @@ type: System contract
 title: Prompting doctrine
 description: How Policy Atlas prompt surfaces are written, changed and validated — the family-general rules, mini-tier adjustments, the refine-replay loop method, agent-loop conventions, and the provider quarantine.
 tags: [system, prompting, llm, loop-method, evaluation, provider-neutrality]
-timestamp: 2026-07-11
+timestamp: 2026-12-10
 ---
 
 # System contract — Prompting doctrine
@@ -24,7 +24,8 @@ component. Promoted out of the task folder at 018 step 8 (owner decision, 2026-0
    poorly as a long-context *document wrapper* (structured records for untrusted fields
    are a different, security-motivated rule and stand).
 3. **Layout:** stable instructions first → tagged data → task restated last (serves
-   long-context accuracy and cache-prefix stability at once).
+   long-context accuracy and cache-prefix stability at once). A data block that sibling calls of one step share may come first, as their shared cached
+   start.
 4. **Outcomes + success criteria, not procedures**; heuristic altitude, never if-else
    rule piles.
 5. **Every hard rule carries its motivation** — models generalize from the reason; bare
@@ -133,7 +134,16 @@ step in the route file carries a **client timeout sized from its measured tail**
 healthy 99th percentile from at least 30 traced calls, floor 15 s, rounded up to a multiple
 of 5 s; a step with fewer calls keeps its previous value); each attempt is its own trace
 generation (SDK retries off) and a stalled call is **retried, up to three attempts, never
-waited out**, so the stall tax is measurable per step.
+waited out**, so the stall tax is measurable per step. *Retries and waits:* one layer retries a
+model call. A timeout, a dropped connection or a server error gets three attempts, with a short
+random wait between them. A **throttle** (the provider's rate limit, including one that arrives
+in the middle of a streamed answer before any text reached a person) is sent again after waits
+that grow, each with a random part ("full jitter", so calls throttled together do not come back
+together), for at least 90 seconds in total before the call fails, because the provider's quota
+window is one minute; a `Retry-After` the provider sends is obeyed, up to a cap. A call that a
+person is waiting on in a request gives up sooner. The runner's second try of a whole step does
+not run after a throttle; it still runs after a timeout, so a step can send its call more than
+three times in all.
 
 ## Honestly thin / absent (don't build on these)
 

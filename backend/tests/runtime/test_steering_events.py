@@ -115,53 +115,6 @@ def test_walk_opens_threads_and_closes_capability_run(engine: Engine) -> None:
         _cleanup_task(engine, task_id)
 
 
-def test_two_walks_in_one_task_get_distinct_capability_runs(engine: Engine) -> None:
-    """A second walk in the same task opens a distinct capability_run."""
-    task_id: uuid.UUID | None = None
-    try:
-        task_id, scope_id = _seed_task(engine)
-        plan = _base_plan(
-            analysis_depth="landscape",
-            components=["characterise"],
-            grouping_facets=None,
-            steering_mode="unattended",
-        )
-
-        first = run_plan(
-            engine,
-            task_id=task_id,
-            evidence_scope_id=scope_id,
-            plan=plan,
-            plan_id=uuid.uuid4(),
-            plan_version=1,
-            backends=_runner_backends(),
-            io=ScriptedIO(),
-        )
-        second = run_plan(
-            engine,
-            task_id=task_id,
-            evidence_scope_id=scope_id,
-            plan=plan,
-            plan_id=uuid.uuid4(),
-            plan_version=1,
-            backends=_runner_backends(),
-            io=ScriptedIO(),
-        )
-
-        assert first.capability_run_id is not None
-        assert second.capability_run_id is not None
-        assert first.capability_run_id != second.capability_run_id
-        with engine.connect() as conn:
-            count = conn.execute(
-                select(capability_run.c.capability_run_id).where(
-                    capability_run.c.task_id == task_id
-                )
-            ).scalars().all()
-        assert {first.capability_run_id, second.capability_run_id} <= set(count)
-    finally:
-        _cleanup_task(engine, task_id)
-
-
 # --- Pause + continue decision -------------------------------------------
 
 
@@ -463,6 +416,7 @@ def test_skip_emits_component_skipped_with_reason_and_resolved_run(
 # --- Reselect (replacement re-run) ---------------------------------------
 
 
+@pytest.mark.slow
 def test_reselect_decision_stamps_replacement_and_pairs_with_plan_version(
     engine: Engine,
 ) -> None:

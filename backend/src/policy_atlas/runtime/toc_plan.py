@@ -74,29 +74,6 @@ TOC_REVIEW_FIRST_KEY = "review_first"
 #: duplicate guard, and the follow-on the run read exposes).
 TOC_DRAFT_WALK_KEY = "draft_capability_run_id"
 
-#: The event a Stop writes; the runner ends the walk before its next step.
-TOC_STOP_EVENT = "toc.stop_requested"
-
-
-def toc_stop_requested(engine: Any, *, task_id: Any, capability_run_id: Any) -> bool:
-    """Whether the user asked to stop this theory-of-change walk."""
-    from sqlalchemy import select
-
-    from policy_atlas.core.schema import event_log
-
-    with engine.connect() as conn:
-        return (
-            conn.execute(
-                select(event_log.c.event_id)
-                .where(event_log.c.task_id == task_id)
-                .where(event_log.c.event_type == TOC_STOP_EVENT)
-                .where(event_log.c.payload["capability_run_id"].astext == str(capability_run_id))
-                .limit(1)
-            ).first()
-            is not None
-        )
-
-
 #: Records each item search may keep per backend: every distinct result of
 #: its five calls. ``toc_select`` then picks the documents judged.
 TOC_ITEM_RECORD_CAP = 60

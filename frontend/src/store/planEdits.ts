@@ -30,6 +30,11 @@ export function setPlanEdits(taskId: string, overlay: PlanOverlay): void {
   for (const listener of listeners) listener();
 }
 
+/** Whether any task holds plan edits not yet applied: a reload would lose them. */
+export function hasPlanEdits(): boolean {
+  return overlays.size > 0;
+}
+
 /**
  * Read and change a task's plan edits.
  *

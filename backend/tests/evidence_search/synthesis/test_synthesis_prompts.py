@@ -6,6 +6,7 @@ and validators live in test_synthesis_tools.py / test_synthesise*.py.
 """
 
 import json
+from typing import Any
 
 from policy_atlas.evidence_search.synthesis.grounding_judge import (
     ENVELOPE_VERSION,
@@ -61,7 +62,7 @@ from policy_atlas.evidence_search.synthesis.voice_prompt import VOICE_PRINCIPLES
 
 def test_prompt_versions_are_distinct_constants() -> None:
     assert SECTIONS_PROMPT_VERSION == "synthesise_sections_v5"
-    assert SECTION_PROMPT_VERSION == "synthesise_section_v12"
+    assert SECTION_PROMPT_VERSION == "synthesise_section_v13"
     assert SECTION_REPAIR_PROMPT_VERSION == "synthesise_repair_v2"
     assert JUDGE_PROMPT_VERSION == "grounding_judge_v3"
     assert ENVELOPE_VERSION == "synthesis_envelope_v2"
@@ -71,7 +72,7 @@ def test_prompt_versions_are_distinct_constants() -> None:
 
 
 def test_query_findings_schema_is_kind_typed_and_pattern_payload_knows_icf() -> None:
-    schema = QUERY_FINDINGS_TOOL_SCHEMA["function"]
+    schema = QUERY_FINDINGS_TOOL_SCHEMA
     params = schema["parameters"]["properties"]
     assert "iof_findings" in schema["description"]
     assert "icf_findings" in schema["description"]
@@ -182,18 +183,15 @@ def test_section_prompt_negative_rules() -> None:
 
 
 def test_section_tool_schemas_are_the_closed_set_plus_emission() -> None:
-    names = [schema["function"]["name"] for schema in SECTION_TOOL_SCHEMAS]
+    names = [schema["name"] for schema in SECTION_TOOL_SCHEMAS]
     assert names == [*SECTION_TOOL_NAMES, "emit_section", "write_section"]
     for schema in SECTION_TOOL_SCHEMAS[:3]:
-        params = schema["function"]["parameters"]
+        params = schema["parameters"]
         assert params["additionalProperties"] is False
 
 
 def test_emit_section_schema_is_the_prose_wire_schema() -> None:
-    assert (
-        EMIT_SECTION_TOOL_SCHEMA["function"]["parameters"]
-        == SectionProseWire.model_json_schema()
-    )
+    assert EMIT_SECTION_TOOL_SCHEMA["parameters"] == SectionProseWire.model_json_schema()
 
 
 def test_section_messages_rebuild_transcript_deterministically() -> None:
@@ -210,11 +208,9 @@ def test_section_messages_rebuild_transcript_deterministically() -> None:
     assert a == b
     assert a[1]["role"] == "user"
     assert a[2]["role"] == "user"
-    assert a[3]["role"] == "assistant"
-    assert a[4]["role"] == "tool"
-    assert json.loads(a[3]["tool_calls"][0]["function"]["arguments"]) == {
-        "query": "housing"
-    }
+    assert a[3]["type"] == "function_call"
+    assert a[4]["type"] == "function_call_output"
+    assert json.loads(a[3]["arguments"]) == {"query": "housing"}
     forced = build_section_messages(seed, transcript, force_emit=True)
     assert forced[-1]["role"] == "user"
     assert "final turn" in forced[-1]["content"]
@@ -438,3 +434,54 @@ def test_pass_through_reranker_is_mode_none_and_orderpreserving() -> None:
         },
     ]
     assert reranker.rerank(query="q", candidates=candidates) == candidates
+
+
+def test_section_writer_is_told_to_search_per_point_and_combine_sources() -> None:
+    from policy_atlas.evidence_search.synthesis.section_prompt import SECTION_SYSTEM_PROMPT
+
+    flat = " ".join(SECTION_SYSTEM_PROMPT.split())
+    assert "note the three or four points this section needs to cover" in flat
+    assert "run a search for each" in flat
+    assert "State nothing that a cited passage does not back." in flat
+    assert "Do not go through sources one after another." in flat
+
+
+def test_section_writer_reads_search_results_grouped_by_document() -> None:
+    from policy_atlas.evidence_search.synthesis.section_prompt import tool_history_items
+    from policy_atlas.evidence_search.synthesis.synthesis_tools import ToolExchange
+
+    def passage(doc: str, n: int) -> dict[str, Any]:
+        return {
+            "chunk_record_id": f"{doc}-{n}",
+            "tss_id": doc,
+            "document_title": doc.upper(),
+            "year": 2020,
+            "description": f"About {doc}.",
+            "sequence": n,
+            "content": f"text {doc} {n}",
+        }
+
+    result: dict[str, Any] = {
+        "chunks": [
+            passage("a", 1),
+            passage("b", 1),
+            passage("a", 2),
+            {"id": "c-1", "chunk_record_id": "c-1", "skipped_over_budget": True},
+        ],
+        "truncated": True,
+    }
+    exchange: ToolExchange = {
+        "tool": "search_chunks",
+        "arguments": {"query": "q"},
+        "result": result,
+    }
+
+    grouped = json.loads(tool_history_items([exchange], by_document=True)[1]["output"])
+    flat = json.loads(tool_history_items([exchange])[1]["output"])
+
+    assert [u["document"]["document_title"] for u in grouped["documents"]] == ["A", "B"]
+    assert grouped["documents"][0]["document"]["description"] == "About a."
+    assert [p["chunk_record_id"] for p in grouped["documents"][0]["passages"]] == ["a-1", "a-2"]
+    assert "document_title" not in grouped["documents"][0]["passages"][0]
+    assert grouped["not_shown"] == [result["chunks"][3]]
+    assert flat == result

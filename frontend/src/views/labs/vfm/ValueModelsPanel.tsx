@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router";
-import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { useTask } from "../../../api/queries";
 import { Button } from "../../../ui/brand/Button";
@@ -466,33 +465,23 @@ function ModelDetail({ taskId, row, onOpen }: { taskId: string; row: LabsObject;
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,420px),1fr))] gap-6">
             <div>
               <h3 className="mb-2 text-meta font-semibold text-navy">From “in full” to “likely”: {model.steps.find((s) => s.id === model.headline)?.label}</h3>
-              <ResponsiveContainer width="100%" height={40 + 34 * out.waterfall.length}>
-                <BarChart layout="vertical" data={out.waterfall} margin={{ left: 8, right: 16 }}>
-                  <CartesianGrid horizontal={false} stroke="var(--color-line)" />
-                  <XAxis type="number" tickFormatter={num} />
-                  <YAxis type="category" dataKey="label" width={180} tick={{ fontSize: 12 }} />
-                  <Tooltip formatter={(v) => num(Number(v))} />
-                  <Bar dataKey="value" fill="var(--color-blue)" isAnimationActive={false} />
-                </BarChart>
-              </ResponsiveContainer>
+              <HBars rows={out.waterfall.map((r) => ({ label: r.label, from: 0, to: r.value, text: num(r.value) }))} color="var(--color-blue)" />
             </div>
             <div>
               <h3 className="mb-2 text-meta font-semibold text-navy">What moves NPSV most (each number from low to high)</h3>
-              <ResponsiveContainer width="100%" height={40 + 34 * Math.min(8, out.tornado.length)}>
-                <BarChart
-                  layout="vertical"
-                  data={out.tornado.slice(0, 8).map((r) => ({ label: label(r.id), range: [Math.min(r.low, r.high), Math.max(r.low, r.high)] }))}
-                  margin={{ left: 8, right: 16 }}
-                >
-                  <CartesianGrid horizontal={false} stroke="var(--color-line)" />
-                  <XAxis type="number" tickFormatter={money} domain={["auto", "auto"]} />
-                  <YAxis type="category" dataKey="label" width={180} tick={{ fontSize: 12 }} />
-                  <Tooltip formatter={(v) => (Array.isArray(v) ? v.map((x) => money(Number(x))).join(" to ") : money(Number(v)))} />
-                  <ReferenceLine x={out.appraisal.npsv} stroke="var(--color-ink)" />
-                  <ReferenceLine x={0} stroke="var(--color-red)" />
-                  <Bar dataKey="range" fill="var(--color-violet)" isAnimationActive={false} />
-                </BarChart>
-              </ResponsiveContainer>
+              <HBars
+                rows={out.tornado.slice(0, 8).map((r) => ({
+                  label: label(r.id),
+                  from: Math.min(r.low, r.high),
+                  to: Math.max(r.low, r.high),
+                  text: `${money(Math.min(r.low, r.high))} to ${money(Math.max(r.low, r.high))}`,
+                }))}
+                marks={[
+                  { at: out.appraisal.npsv, color: "var(--color-ink)", name: "NPSV" },
+                  { at: 0, color: "var(--color-red)", name: "zero" },
+                ]}
+                color="var(--color-violet)"
+              />
             </div>
           </div>
           <div>
@@ -598,5 +587,44 @@ function ParameterTable({
         );
       })}
     </table>
+  );
+}
+
+/** Horizontal bars, each from `from` to `to` on one shared scale, with its value as text. */
+function HBars({
+  rows,
+  marks = [],
+  color,
+}: {
+  rows: { label: string; from: number; to: number; text: string }[];
+  marks?: { at: number; color: string; name: string }[];
+  color: string;
+}) {
+  const points = [0, ...rows.flatMap((r) => [r.from, r.to]), ...marks.map((m) => m.at)];
+  const low = Math.min(...points);
+  const span = Math.max(...points) - low || 1;
+  const pct = (x: number) => `${((x - low) / span) * 100}%`;
+  return (
+    <ul className="flex flex-col gap-1.5">
+      {rows.map((r) => (
+        <li key={r.label} className="grid grid-cols-[minmax(0,180px)_1fr] items-center gap-3 text-caption">
+          <span className="truncate text-navy" title={r.label}>
+            {r.label}
+          </span>
+          <span className="relative block h-6" aria-label={`${r.label}: ${r.text}`}>
+            <span
+              className="absolute inset-y-1"
+              style={{ left: pct(Math.min(r.from, r.to)), width: `max(1px, calc(${pct(Math.max(r.from, r.to))} - ${pct(Math.min(r.from, r.to))}))`, background: color }}
+            />
+            {marks.map((m) => (
+              <span key={m.name} aria-hidden="true" className="absolute inset-y-0 w-px" style={{ left: pct(m.at), background: m.color }} />
+            ))}
+            <span aria-hidden="true" className="absolute right-0 -top-0.5 text-grey tabular-nums">
+              {r.text}
+            </span>
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }

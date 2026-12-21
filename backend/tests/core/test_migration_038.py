@@ -29,6 +29,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import pytest
 from alembic import command
 from sqlalchemy import inspect, select, text
 from sqlalchemy.engine import Connection, Engine
@@ -46,6 +47,8 @@ from policy_atlas.runtime.task_plan import TaskPlan
 from tests.conftest import _alembic_cfg
 from tests.core.legacy_catalog import legacy_table
 from tests.helpers import now
+
+pytestmark = pytest.mark.slow
 
 REVISION = "c1a7f4e9b0d2"
 MIGRATION_038_REVISION = "c1a7f4e9b0d2"
@@ -367,6 +370,8 @@ def _write_deploy_window_rows(engine: Engine, ids: dict[str, uuid.UUID]) -> None
                 session_id=None,
                 started_at=now(),
                 ended_at=None,
+                # A child of the seeded walk: a task holds one active parentless walk.
+                parent_capability_run_id=ids["walk_id"],
             )
         )
         conn.execute(
@@ -493,6 +498,8 @@ def test_038_renames_the_catalog_to_the_manifest(engine: Engine) -> None:
         command.upgrade(cfg, "head")
 
 
+# Slow: crosses every later revision; test_migration_head.py keeps the newest round trip fast.
+@pytest.mark.slow
 def test_038_round_trips_a_populated_pre_migration_database(engine: Engine) -> None:
     """Content survives the upgrade, and the downgrade reverses everything."""
     cfg = _alembic_cfg()

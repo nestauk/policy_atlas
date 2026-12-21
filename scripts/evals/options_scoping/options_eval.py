@@ -279,15 +279,15 @@ class Judge:
             try:
                 parsed, usage = parse_structured(
                     self.client,
-                    messages=[
+                    input=[
                         {"role": "system", "content": system},
                         {"role": "user", "content": user},
                     ],
-                    response_format=wire,
+                    text_format=wire,
                     usage_event=f"{label}.usage",
                     label=label,
                     model=self.model,
-                    reasoning_effort=self.EFFORT,
+                    effort=self.EFFORT,
                     prompt_cache="off",
                     timeout_s=self.TIMEOUT_S,
                 )

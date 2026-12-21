@@ -19,8 +19,10 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection, Row
 
 from policy_atlas.core import tracing
+from policy_atlas.core.quote_match import QuoteMatcher, build_basis
 from policy_atlas.core.schema import (
     capability_run,
+    event_log,
     runs,
     source_appraisal_result,
     source_classification_result,
@@ -31,13 +33,13 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.core.usage import UsageAccumulator
 from policy_atlas.evidence_search.corpus.characterise import screened_sources
-from policy_atlas.evidence_search.extract.quote_verify import QuoteMatcher, build_basis
 from policy_atlas.options_scoping.model_calls import CallOutcome, call_with_retry
 from policy_atlas.runtime.capability_registry import (
     THEORY_OF_CHANGE,
     expect_toc_plan,
     validate_plan,
 )
+from policy_atlas.runtime.step_io import StepIO
 from policy_atlas.runtime.toc_plan import (
     TOC_LINK_CAP,
 )
@@ -119,6 +121,53 @@ def walk_of_run(conn: Connection, *, task_id: uuid.UUID, run_id: uuid.UUID) -> u
     if walk is None:
         raise ValueError(f"run {run_id} belongs to no walk")
     return uuid.UUID(str(walk))
+
+
+def saved_by_slot(
+    conn: Connection, io: StepIO, event_type: str, **payload: str
+) -> dict[str, Any] | None:
+    """An event an earlier try of this step slot already wrote, or ``None``.
+
+    A step that saves its work in one short transaction and then ends in
+    another can be stopped between the two. Run again in the same slot, it
+    finds its own event here and does not save the work a second time. A rerun
+    a person asks for has a new slot, so it never matches.
+
+    Args:
+        conn: Open connection.
+        io: The step's database access; it names the walk, the step and the slot.
+        event_type: The event the step writes with its work.
+        **payload: Payload keys the event must have, with these text values.
+
+    Returns:
+        The event's payload, or ``None`` when this slot wrote none.
+    """
+    query = (
+        select(event_log.c.payload)
+        .where(event_log.c.task_id == io.task_id)
+        .where(event_log.c.event_type == event_type)
+        .where(event_log.c.run_id.in_(io.slot_runs()))
+    )
+    for key, value in payload.items():
+        query = query.where(event_log.c.payload[key].astext == value)
+    found = conn.execute(query.limit(1)).scalar_one_or_none()
+    return dict(found) if found is not None else None
+
+
+def already_saved(backend: Any) -> dict[str, Any]:
+    """The summary of a step whose slot had already saved its work: nothing new was done.
+
+    Args:
+        backend: The ToC model seam, for its mode.
+
+    Returns:
+        ``already_saved``, the backend mode and empty usage.
+    """
+    return {
+        "already_saved": True,
+        "backend_mode": backend.mode,
+        "usage_totals": UsageAccumulator().payload(),
+    }
 
 
 def appraisals_for(

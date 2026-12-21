@@ -3,7 +3,7 @@ type: Capability spec
 title: Options Scoping — component skeleton
 description: The OS components — the Evidence search spine reused as is at longlist depth, three OS variations, two new components, and the named compositions (baseline, assess, full run) that give the three depths.
 tags: [capability, options-scoping, components]
-timestamp: 2026-11-30
+timestamp: 2026-12-08
 ---
 
 # Options Scoping — component skeleton
@@ -96,9 +96,9 @@ guidance in the prompt, and no stage has a coded rule for what the model must co
 
 | Composition | Made of | Runs |
 |---|---|---|
-| ⟨baseline⟩ | acquire (searches planned across the lead department, the other departments that bear on the problem, and each nation or tier with relevant powers; Overton and OpenAlex only in v1; the coverage statement names live official statistics and departmental pages as not searched — ruling 43) → screen → fetch and parse full text with line numbers, no embedding → **first read** of every document that passed → **measures ledger** (in batches, then merged) → **analysts** (the problem now and the gap to any target; the drivers and their sizes; what is in place, what is changing and who holds the powers, which checks and corrects the ledger; how well current measures work, the trend and the cost of inaction — side by side; then what is contested, which receives them) → **one writer**; stores the drivers, the corrected ledger and the powers by level beside the text | once, after plan confirmation; the run pauses after it |
+| ⟨baseline⟩ | acquire (searches planned across the lead department, the other departments that bear on the problem, and each nation or tier with relevant powers; Overton and OpenAlex only in v1; the coverage statement names live official statistics and departmental pages as not searched — ruling 43) → screen → fetch and parse full text with line numbers, no embedding, with a **first read** of every document that passed, which starts as the document's text lands → **measures ledger** (in batches, then merged) → **analysts** (the problem now and the gap to any target; the drivers and their sizes; what is in place, what is changing and who holds the powers, which checks and corrects the ledger; how well current measures work, the trend and the cost of inaction — side by side; then what is contested, which receives them) → **one writer**; stores the drivers, the corrected ledger and the powers by level beside the text | once, after plan confirmation; the run pauses after it |
 | ⟨longlist depth⟩ | suggest → an **option search** per entrant (child walks, acquire only, in parallel) beside the broad acquire → *join* → screen → classify → appraise → extract(**intervention profile**) over every screened-in document → longlist → option_profile → constrain → theme → shortlist (task 045, deliverable 3; task 046, R13, R18, R28, R37) | over every option; the Result is the longlist until assessment (ruling 50) |
-| ⟨assess⟩ | **plan the searches** in six lanes → **option search** → screen → fetch and parse full text, no embedding → **first read** of every held document → **scheme ledger** → orientation for the analysts → **six working papers** → the chain's claims, their placements and the computed balance → **one writer** writes the page → the preference checks; then, after every option, the **report**. "How sure" = the analyst's judgement in words, with the computed balance as a cross-check; schemes are counted, not documents | per shortlisted option, at most ten, in parallel, on "Assess these N" |
+| ⟨assess⟩ | **plan the searches** in six lanes → **option search** → screen → fetch and parse full text, no embedding, with a **first read** of every held document, which starts as the document's text lands → **scheme ledger** → orientation for the analysts → **six working papers** → the chain's claims, their placements and the computed balance → **one writer** writes the page → the preference checks; then, after every option, the **report**. "How sure" = the analyst's judgement in words, with the computed balance as a cross-check; schemes are counted, not documents | per shortlisted option, at most ten, in parallel, on "Assess these N" |
 | ⏸ ⟨full run⟩ (deferred) | the whole ES chain (incl. classify, select, stage-2, full extract, group) as a **child Evidence search task**, opened by the child's `inherit` from the scoping task (the option's design, documents, light findings, user context and evidence scope — ruling 48) with the profile template; its report **is** the option profile, shown in place in the scoping task (ruling 47) | per option, user-triggered (ruling 9) |
 | export | the Share/export seam (arch §10; no contract yet), not a component | user-triggered |
 
@@ -181,7 +181,8 @@ Evidence search direction (from a scoping task, the child full run's normal case
 - ✅ **Options you already have in mind** ([task 045 contract](../../../tasks/045-scoping-longlist/contract.md), D19, accepted by the owner as a spec
   addition): an optional plan slot, asked once, holding the options the user named in their own
   words, each with a specified design the Task Agent proposes back; every named option is an
-  entrant, *added by you*, with its own option search in the longlist walk. ✅ **"Transferable to
+  entrant, *added by you*, with its own option search in the longlist walk, and holds an *added
+  by you* place on the shortlist. ✅ **"Transferable to
   *Where*" is a default preference** on every scoping plan (D22; owner: "Should be a default
   preference"): kind preference, origin *assumed*, its text following Where until the user edits
   it, removable, checked at assessment, with no reasoned guess before it.
@@ -514,7 +515,10 @@ output is still called *the proposal* — the proposed shortlist the user adds t
   proposed, every id an included option, the count right, every reason present. One re-ask on a
   failed check; then the walk degrades and the previous places stay. Nothing else is enforced.
 - ✅ Never a top-N; never a fused score. ✅ Themes group but do not earn places. ✅ Places the
-  user added are respected and worked around; PA never removes them (ruling 6); a removed pick is
+  user added are respected and worked around; PA never removes them (ruling 6); an option named
+  at planning holds an *added by you* place that counts towards the five; an option added at the
+  review takes a place at once, beyond the five; every *added by you* place counts towards the
+  five when PA next proposes; a removed pick is
   set aside and not proposed again; a removed place is not refilled. ✅ **The proposal runs at
   the end of the longlist walk** (so a rebuild proposes again around the user's places) and **as
   a shortlist walk of its own** when the appetite changes or the user presses Suggest more
@@ -533,12 +537,13 @@ One set of components serves the baseline and the options. Stages are fixed; ins
 model decides under guidance in the prompt, not under coded rules.
 
 - ✅ **First read.** One read of each held document: notes in its own words,
-  each with an exact quote and its line numbers, an outline of the text, and a **card** (one or
+  each pointing to a line range of the text, an outline of the text, and a **card** (one or
   two sentences on what the document is; one card per document in a task). Text is fetched and
   parsed with line numbers and is not embedded; a document with no usable full text is read
   from its abstract and stays in, labelled so. Every first read and every analyst's read of a
-  line range is stored and never changed; the store is keyed by the task. A quote that the
-  shared quote matcher cannot find in the text is removed with what rests on it, and counted.
+  line range is stored and never changed; the store is keyed by the task. Code takes each note's
+  quote from its lines. A note whose range falls outside the text is removed with what rests on
+  it, and counted.
 - ✅ **Plan the searches** (⟨assess⟩). One call reads the option's design, the plan, the
   longlist's findings, the option's status and the baseline's short form. It states the
   option's mechanism in one sentence with the topic taken out, and plans searches in **six
@@ -548,7 +553,8 @@ model decides under guidance in the prompt, not under coded rules.
   with the Where's own regimes. The plan is stored; the user does not edit it. The searches run
   through the option search; the screen keeps proposals and position papers and marks each
   document as about the option, a relative, or neither; documents the task already holds are
-  reused.
+  reused. The option's document set also takes the documents the baseline found that bear on the
+  option; they are not fetched or read a second time.
 - ✅ **Ledger.** For the baseline, the **measures ledger** (capability § Pipeline and gates).
   For an option, the **scheme ledger**: one call groups the documents into schemes — one real
   case of the option or of a relative, with a place, a period and a state (in force · ended ·
@@ -569,8 +575,8 @@ model decides under guidance in the prompt, not under coded rules.
   why it has not been tried; choose comparators as a senior official would, and none is better
   than a weak one. The model may reason beyond the documents and use what it knows, in any
   paper, as its own sentence. Each paper ends with how sure it is, what it looked for and did
-  not find, and what it read. An analyst that runs out of tool calls writes from what it has and
-  says so.
+  not find, and what it read. An analyst that runs out of tool calls writes from what it has, and
+  the paper says so.
 - ✅ **The chain and its balance.** The *happened* paper names the steps of the option's chain
   from the first change to the final outcome and the one link that is the leap. Each step is
   one claim; each document that bears on it is placed, and code computes the **balance** with

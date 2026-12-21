@@ -56,13 +56,14 @@ import re
 import uuid
 from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Protocol, cast
 
 import structlog
-from openai.types.chat import ChatCompletionMessageParam
+from openai.types.responses import EasyInputMessageParam
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.engine import Connection
@@ -81,7 +82,6 @@ from policy_atlas.core.schema import (
 )
 from policy_atlas.core.usage import UsageAccumulator, UsageResult
 from policy_atlas.evidence_search.synthesis.grounding_judge import (
-    ENVELOPE_VERSION,
     JUDGE_MODEL,
     JUDGE_PROMPT_VERSION,
     GroundingJudgeBackend,
@@ -97,6 +97,7 @@ from policy_atlas.options_scoping.reads.lines import (
     ChunkPart,
     DocumentText,
     chunks_for_range,
+    document_metadata,
     load_document,
     render_lines,
 )
@@ -111,11 +112,19 @@ from policy_atlas.options_scoping.reads.repair_prompt import (
     build_written_repair_messages,
 )
 from policy_atlas.options_scoping.reads.written_prompt import Section, Sentence
+from policy_atlas.runtime.step_io import StepIO
 
 log = structlog.get_logger()
 
+#: Opens a short read connection.
+Read = Callable[[], AbstractContextManager[Connection]]
+
 #: Judge and summary-judge calls one write makes at once.
 JUDGE_WIDTH = 12
+
+#: This writer's judge envelope: Evidence search's, with each cited chunk's
+#: document ``title``, ``year`` and ``publisher`` (null when not known).
+SCOPING_ENVELOPE_VERSION = "scoping_envelope_v1"
 
 _CITE = re.compile(r"^\s*(D[0-9A-F]{8})\s+L(\d{1,7})(?:\s*[-–—]\s*L?(\d{1,7}))?\s*$", re.I)
 
@@ -137,6 +146,36 @@ _MIDDLE_DOT = re.compile(r"(?<=\d)·(?=\d)")
 _YEAR_RANGE = re.compile(r"(?<![\d.])((?:19|20)\d{2})(?:/(\d{4}|\d{2})|[-–](\d{2}))(?!\d)")
 # A year-group name: its number is a label, not a figure ("Year 6", "Primary 1").
 _YEAR_GROUP = re.compile(r"\b(Year|Primary|P|Reception) ?\d{1,2}(?!\d|[.,]\d)")
+_MONTH = (
+    r"(?:January|February|March|April|May|June|July|August|September|October|November|December)"
+)
+_DAY = r"(?:0?[1-9]|[12]\d|3[01])"
+# Numbers that carry no quantity, removed before the figures are found, in order.
+_NOT_FIGURES = (
+    # A day of the month next to a month name: "1 April", "April 1".
+    re.compile(rf"(?<![\d.,]){_DAY}(?=\s+{_MONTH}\b)"),
+    re.compile(rf"\b{_MONTH}\s+{_DAY}(?!\d|[.,:]\d|\s*%)"),
+    # An age or age band: "aged 4 to 5", "ages 10–11", "aged 16+", "aged 16 and over".
+    re.compile(
+        r"\b[Aa](?:ged?|ges)\s+\d{1,3}(?:\s*(?:[-–]|to|and)\s*\d{1,3})?"
+        r"(?:\s*\+|\s+(?:and|or)\s+(?:over|under|older|above))?(?!\d|\.\d|%)"
+    ),
+    # "10-11-year-olds", "5 year olds", "11-year-old".
+    re.compile(r"(?<![\d.,])\d{1,3}(?:\s*(?:[-–]|to)\s*\d{1,3})?[- ]years?[- ]olds?\b"),
+    # "under 18s", "under-5s", "over 65s".
+    re.compile(r"\b(?:[Uu]nder|[Oo]ver)[- ]\d{1,2}s\b"),
+    # A clock time: "9pm", "5.30 pm", "17:30" (two-digit hours, so a ratio "3:1" stays).
+    re.compile(r"(?<![\d.,])\d{1,2}(?:[.:][0-5]\d)?\s?(?i:am|pm)(?![A-Za-z0-9])"),
+    re.compile(r"(?<![\d.,:])(?:[01]\d|2[0-3]):[0-5]\d(?![\d:])"),
+    # A calendar year standing alone, or a year range written in full by
+    # _full_years: no thousands comma, decimal, currency sign, percent or scale word.
+    # shortcut: a count of 1900 to 2099 written with no comma ("2000 pupils") reads as
+    # a year and is not checked; tell a count from a year by its noun if that matters.
+    re.compile(
+        r"(?<![A-Za-z0-9.,£$€])(?<![£$€] )(?:19|20)\d{2}(?:/(?:19|20)\d{2})?"
+        r"(?![0-9]|[.,][0-9]|\s?%|\s?per ?cent|\s*(?:thousand|million|billion|bn|m|k)\b)"
+    ),
+)
 _ANY_NUMBER = re.compile(r"(?<![0-9.])\d+(?:\.\d+)?(?![0-9])")
 
 
@@ -176,25 +215,31 @@ class WriteFailed(RuntimeError):
 
 
 def numbers_in(text: str) -> list[str]:
-    """The numbers a sentence states, normalised for the number check.
+    """The figures a sentence states, normalised for the number check.
+
+    Only a number that carries a quantity is a figure. A number that carries
+    none (each pattern of ``_NOT_FIGURES``: years, days of the month, ages,
+    clock times) is not a figure and is not checked. Percentages, money,
+    counts (``2,019 pupils``), decimals and ratios stay figures.
 
     Normalisation: thousands commas are removed (``12,500`` is ``12500``); a
     percent sign or a currency sign is not part of the number (``12%`` checks
     ``12``); a scale word stays a word (``1.2 million`` checks ``1.2``, so the
     cited lines must give ``1.2`` too); an ordinal (``2nd``) and digits inside a
     word or code (``PM2``) are not numbers. A middle-dot decimal (``1·002``) is
-    read as ``1.002``; a year range is one number written in full (``2016/17``
-    checks ``2016/2017``); the number of a year-group name (``Year 6``,
+    read as ``1.002``; the number of a year-group name (``Year 6``,
     ``Primary 1``, ``P1``, ``Reception 2``) is a label and is not checked.
 
     Args:
         text: The sentence.
 
     Returns:
-        Each number once, in order.
+        Each figure once, in order.
     """
     text = _full_years(_MIDDLE_DOT.sub(".", text))
     text = _YEAR_GROUP.sub(lambda match: match.group(1), text)
+    for pattern in _NOT_FIGURES:
+        text = pattern.sub(" ", text)
     found: list[str] = []
     for match in _NUMBER.finditer(text):
         number = match.group(0).replace(",", "")
@@ -367,16 +412,20 @@ class WriteResult[W: BaseModel]:
 
 
 class _Writer:
-    """One write's state: the documents it has loaded and the sentences."""
+    """One write's state: the documents it has loaded and the sentences.
+
+    Each lookup reads on a short connection of its own (``read``), so no
+    connection is held between the write's model calls.
+    """
 
     def __init__(
         self,
-        conn: Connection,
+        read: Read,
         *,
         task_id: uuid.UUID,
         held: Collection[uuid.UUID] | None,
     ) -> None:
-        self.conn = conn
+        self.read = read
         self.task_id = task_id
         self.held = held
         self._handles: dict[str, uuid.UUID | None] = {}
@@ -393,16 +442,18 @@ class _Writer:
         if last - first + 1 > READ_LINES_MAX:
             return None
         if handle not in self._handles:
-            self._handles[handle] = resolve_handle(
-                self.conn, task_id=self.task_id, handle=handle, held=self.held
-            )
+            with self.read() as conn:
+                self._handles[handle] = resolve_handle(
+                    conn, task_id=self.task_id, handle=handle, held=self.held
+                )
         tss_id = self._handles[handle]
         if tss_id is None:
             return None
         if tss_id not in self._documents:
-            self._documents[tss_id] = load_document(
-                self.conn, task_id=self.task_id, task_source_snapshot_id=tss_id
-            )
+            with self.read() as conn:
+                self._documents[tss_id] = load_document(
+                    conn, task_id=self.task_id, task_source_snapshot_id=tss_id
+                )
         document = self._documents[tss_id]
         if document is None:
             return None
@@ -433,14 +484,18 @@ class _Writer:
         """Each chunk's segmentation policy and its snapshot's text basis."""
         todo = [cid for cid in chunk_ids if cid not in self._chunk_facts]
         if todo:
-            for row in self.conn.execute(
-                select(chunk.c.chunk_id, chunk.c.segmentation_policy, source_snapshot.c.text_basis)
-                .join(
-                    source_snapshot,
-                    source_snapshot.c.source_snapshot_id == chunk.c.source_snapshot_id,
-                )
-                .where(chunk.c.chunk_id.in_(todo))
-            ):
+            with self.read() as conn:
+                rows = conn.execute(
+                    select(
+                        chunk.c.chunk_id, chunk.c.segmentation_policy, source_snapshot.c.text_basis
+                    )
+                    .join(
+                        source_snapshot,
+                        source_snapshot.c.source_snapshot_id == chunk.c.source_snapshot_id,
+                    )
+                    .where(chunk.c.chunk_id.in_(todo))
+                ).all()
+            for row in rows:
                 self._chunk_facts[row.chunk_id] = (row.segmentation_policy, row.text_basis)
         return {cid: self._chunk_facts[cid] for cid in chunk_ids if cid in self._chunk_facts}
 
@@ -491,7 +546,7 @@ def resolve_cites(
         ``document`` (the handle), ``task_source_snapshot_id``, ``line_from``
         and ``line_to`` for each citation that resolves, in order.
     """
-    writer = _Writer(conn, task_id=task_id, held=held)
+    writer = _Writer(lambda: nullcontext(conn), task_id=task_id, held=held)
     resolved = [writer.resolve(_clean(written)) for written in cites]
     return [
         {
@@ -550,6 +605,36 @@ def cited_prose(conn: Connection, block_ids: Collection[uuid.UUID]) -> dict[uuid
             text = text[:end] + mark + text[end:]
         texts[block_id] = text
     return texts
+
+
+#: The most flagged sentences a later writer is given, to bound its prompt.
+FLAGGED_SENTENCE_LIMIT = 40
+
+
+def flagged_sentences(conn: Connection, block_ids: Collection[uuid.UUID]) -> list[str]:
+    """The text of the stored sentences that failed a check, newest first.
+
+    How a later writer learns what it must not restate: a sentence whose
+    annotation is ``flagged`` (see "How a flag is stored" above).
+
+    Args:
+        conn: Open connection.
+        block_ids: The blocks of the earlier texts.
+
+    Returns:
+        At most :data:`FLAGGED_SENTENCE_LIMIT` sentences, the most recent first.
+    """
+    if not block_ids:
+        return []
+    rows = conn.execute(
+        select(addressable_unit.c.content)
+        .join(annotation, annotation.c.unit_id == addressable_unit.c.unit_id)
+        .where(annotation.c.block_id.in_(list(block_ids)))
+        .where(annotation.c.payload["flagged"].as_boolean().is_(True))
+        .order_by(annotation.c.created_at.desc(), annotation.c.annotation_id)
+        .limit(FLAGGED_SENTENCE_LIMIT)
+    ).scalars()
+    return [text for text in (_clean(row or "") for row in rows) if text]
 
 
 def _layout(section: Section, counter: list[int]) -> list[_Item]:
@@ -613,12 +698,24 @@ def _envelope(
     heading: str,
 ) -> dict[str, Any]:
     contents: dict[uuid.UUID, str] = {}
+    owners: dict[uuid.UUID, uuid.UUID] = {}
     for s in judged:
         for cite in s.cites:
             for part in cite.parts:
                 contents[part.chunk_id] = writer.chunk_content(cite, part.chunk_id)
+                owners[part.chunk_id] = cite.tss_id
     facts = writer.chunk_facts(contents)
-    return build_envelope(
+    # The judge sees each chunk's document as the first read's "THE DOCUMENT" line names it.
+    with writer.read() as conn:
+        metadata = document_metadata(
+            conn, task_id=writer.task_id, ids=sorted(set(owners.values()), key=str)
+        )
+
+    def known(cid: uuid.UUID, key: str) -> Any:
+        value = metadata.get(owners[cid], {}).get(key)
+        return value if value not in (None, "") else None
+
+    envelope = build_envelope(
         claims=[
             {
                 "claim_id": s.sid,
@@ -637,6 +734,9 @@ def _envelope(
                 "chunk_record_id": str(cid),
                 "segmentation_policy": facts.get(cid, ("", ""))[0],
                 "text_basis": facts.get(cid, ("", ""))[1],
+                "title": known(cid, "title"),
+                "year": known(cid, "year"),
+                "publisher": known(cid, "publisher_org"),
                 "content": contents[cid],
             }
             for cid in sorted(contents, key=str)
@@ -650,6 +750,8 @@ def _envelope(
         intent=intent,
         section_focus=heading,
     )
+    envelope["envelope_version"] = SCOPING_ENVELOPE_VERSION
+    return envelope
 
 
 def _apply_verdicts(
@@ -864,29 +966,27 @@ def _payload(sentence: _Sentence) -> dict[str, Any]:
         payload.update(
             judge_model=JUDGE_MODEL,
             judge_prompt_version=JUDGE_PROMPT_VERSION,
-            envelope_version=ENVELOPE_VERSION,
+            envelope_version=SCOPING_ENVELOPE_VERSION,
         )
     return cast(dict[str, Any], scrub_nul_deep(payload))
 
 
-def _store_block(
-    conn: Connection,
+def _block_rows(
     *,
+    block_id: uuid.UUID,
     artefact_id: uuid.UUID,
     prose: str,
     sentences: Sequence[_Sentence],
     created_at: datetime,
-) -> tuple[uuid.UUID, int]:
-    block_id = uuid.uuid4()
-    conn.execute(
-        block.insert().values(
-            block_id=block_id,
-            artefact_id=artefact_id,
-            content=prose,
-            content_hash=content_hash(prose),
-            created_at=created_at,
-        )
-    )
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """One section's block, its spans, their annotations and their citations, as rows."""
+    block_row = {
+        "block_id": block_id,
+        "artefact_id": artefact_id,
+        "content": prose,
+        "content_hash": content_hash(prose),
+        "created_at": created_at,
+    }
     units: list[dict[str, Any]] = []
     annotations: list[dict[str, Any]] = []
     citations: list[dict[str, Any]] = []
@@ -930,12 +1030,7 @@ def _store_block(
                         "created_at": created_at,
                     }
                 )
-    if units:
-        conn.execute(addressable_unit.insert(), units)
-        conn.execute(annotation.insert(), annotations)
-    if citations:
-        conn.execute(citation.insert(), citations)
-    return block_id, len(citations)
+    return block_row, units, annotations, citations
 
 
 def _summary_detail(
@@ -1022,25 +1117,15 @@ def _repair_summaries(
     return repaired
 
 
-def _stream_went_silent(exc: Exception) -> bool:
-    # A streamed answer that goes silent part-way fails as a raw httpx transport error,
-    # which the client does not resend (it resends only what fails before the stream
-    # starts). Matched by name: this package imports no HTTP client (the egress guard).
-    return any(
-        cls.__name__ == "TransportError" and cls.__module__.startswith("httpx")
-        for cls in type(exc).__mro__
-    )
-
-
 def write_sections[W: BaseModel](
-    conn: Connection,
+    io: StepIO,
     *,
     task_id: uuid.UUID,
     capability_run_id: uuid.UUID | None,
     title: str,
     intent: str,
     sections: Sequence[tuple[str, str]],
-    messages: list[ChatCompletionMessageParam],
+    messages: list[EasyInputMessageParam],
     wire: type[W],
     step: str,
     repair_step: str,
@@ -1057,8 +1142,13 @@ def write_sections[W: BaseModel](
 ) -> WriteResult[W]:
     """Write, check, repair once and store one artefact of sections.
 
+    No database connection is held through a model call: each lookup reads on
+    a short connection, and the artefact, its blocks and their checked
+    summaries are handed to the step's end, so a step stopped or failed
+    part-way leaves no artefact behind.
+
     Args:
-        conn: The step's connection; every write happens on it.
+        io: The step's database access.
         task_id: The task.
         capability_run_id: The walk, stored on the artefact.
         title: The artefact's title, or its fallback when ``title_of`` is given.
@@ -1116,7 +1206,7 @@ def write_sections[W: BaseModel](
         ),
         with_summaries,
         final_check=in_order,
-        retry_errors=_stream_went_silent,
+        retry_errors=False,
         event="written",
     )
     for call_usage in outcome.usages:
@@ -1127,7 +1217,7 @@ def write_sections[W: BaseModel](
         )
     emission = outcome.value
 
-    writer = _Writer(conn, task_id=task_id, held=held)
+    writer = _Writer(io.read, task_id=task_id, held=held)
     counter = [0]
     laid_out = [
         (heading, _layout(section, counter))
@@ -1164,15 +1254,14 @@ def write_sections[W: BaseModel](
 
     created_at = datetime.now(UTC)
     artefact_id = uuid.uuid4()
-    conn.execute(
-        artefact.insert().values(
-            artefact_id=artefact_id,
-            task_id=task_id,
-            capability_run_id=capability_run_id,
-            title=(_clean(title_of(emission)) if title_of else "") or title,
-            created_at=created_at,
-        )
-    )
+    artefact_row = {
+        "artefact_id": artefact_id,
+        "task_id": task_id,
+        "capability_run_id": capability_run_id,
+        "title": (_clean(title_of(emission)) if title_of else "") or title,
+        "created_at": created_at,
+    }
+    block_rows: list[tuple[dict[str, Any], list[Any], list[Any], list[Any]]] = []
     stored: list[tuple[str, str, str, uuid.UUID]] = []
     quotes = 0
     summary_jobs: list[tuple[int, str, dict[str, Any]]] = []
@@ -1183,14 +1272,16 @@ def write_sections[W: BaseModel](
     for index, ((key, heading), (_, items)) in enumerate(zip(sections, laid_out, strict=True)):
         prose = _prose(items)
         section_sentences = _sentences(items)
-        block_id, count = _store_block(
-            conn,
+        block_id = uuid.uuid4()
+        rows = _block_rows(
+            block_id=block_id,
             artefact_id=artefact_id,
             prose=prose,
             sentences=section_sentences,
             created_at=created_at,
         )
-        quotes += count
+        block_rows.append(rows)
+        quotes += len(rows[3])
         role = "key_findings" if key == "key_findings" else "standard"
         stored.append((key, heading, role, block_id))
         labels[index] = (key, heading)
@@ -1249,11 +1340,7 @@ def write_sections[W: BaseModel](
         status = None if index not in summaries else ("verified" if passed[index] else "failed")
         verified = summaries[index] if status == "verified" else None
         if status is not None:
-            conn.execute(
-                block.update()
-                .where(block.c.block_id == block_id)
-                .values(summary=verified, summary_status=status)
-            )
+            block_rows[index][0].update(summary=verified, summary_status=status)
         steps = tuple(item.step for item in laid_out[index][1])
         result_sections.append(
             WrittenSection(key, heading, role, block_id, verified, status, steps)
@@ -1281,6 +1368,17 @@ def write_sections[W: BaseModel](
         },
         "headline_failed": int(_HEADLINE in summaries and not passed[_HEADLINE]),
     }
+    def store(conn: Connection) -> None:
+        conn.execute(artefact.insert().values(**artefact_row))
+        for block_row, unit_rows, annotation_rows, citation_rows in block_rows:
+            conn.execute(block.insert().values(**block_row))
+            if unit_rows:
+                conn.execute(addressable_unit.insert(), unit_rows)
+                conn.execute(annotation.insert(), annotation_rows)
+            if citation_rows:
+                conn.execute(citation.insert(), citation_rows)
+
+    io.at_end(store)
     log.info("written.stored", step=step, artefact_id=str(artefact_id), **counts)
     return WriteResult(
         artefact_id=artefact_id,

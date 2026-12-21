@@ -139,15 +139,15 @@ class OpenAIExtractionBackend:
         messages = build_extract_messages(payload)
         return parse_structured(
             self._client,
-            messages=messages,
-            response_format=ExtractionResponse,
+            input=messages,
+            text_format=ExtractionResponse,
             usage_event="extraction.extract.usage",
             label="extraction",
             model=EXTRACTION_MODEL,
-            reasoning_effort=EXTRACTION_EFFORT,
+            effort=EXTRACTION_EFFORT,
             prompt_cache=cache_mode_for("extract_iof_findings"),
             timeout_s=route().timeout_for("extract_iof_findings"),
-            max_completion_tokens=EXTRACT_MAX_OUTPUT_TOKENS,
+            max_output_tokens=EXTRACT_MAX_OUTPUT_TOKENS,
         )
 
     def extract(self, payload: ExtractionWindowPayload) -> UsageResult[ExtractionResponse]:
@@ -221,15 +221,15 @@ class OpenAIICFExtractionBackend:
         messages = build_icf_extract_messages(payload)
         return parse_structured(
             self._client,
-            messages=messages,
-            response_format=ICFExtractionResponse,
+            input=messages,
+            text_format=ICFExtractionResponse,
             usage_event="extraction.extract_icf.usage",
             label="ICF extraction",
             model=ICF_EXTRACTION_MODEL,
-            reasoning_effort=ICF_EXTRACTION_EFFORT,
+            effort=ICF_EXTRACTION_EFFORT,
             prompt_cache=cache_mode_for("extract_icf_findings"),
             timeout_s=route().timeout_for("extract_icf_findings"),
-            max_completion_tokens=ICF_EXTRACT_MAX_OUTPUT_TOKENS,
+            max_output_tokens=ICF_EXTRACT_MAX_OUTPUT_TOKENS,
         )
 
     def extract(
@@ -501,15 +501,15 @@ class OpenAIInterventionsBackend:
             step="extract_interventions",
             call=lambda: parse_structured(
                 self._client,
-                messages=messages,
-                response_format=InterventionsResponse,
+                input=messages,
+                text_format=InterventionsResponse,
                 usage_event="extraction.extract_interventions.usage",
                 label="intervention profile",
                 model=INTERVENTIONS_MODEL,
-                reasoning_effort=INTERVENTIONS_EFFORT,
+                effort=INTERVENTIONS_EFFORT,
                 prompt_cache=cache_mode_for("extract_interventions"),
                 timeout_s=route().timeout_for("extract_interventions"),
-                max_completion_tokens=INTERVENTIONS_MAX_OUTPUT_TOKENS,
+                max_output_tokens=INTERVENTIONS_MAX_OUTPUT_TOKENS,
             ),
             update=_update,
         )

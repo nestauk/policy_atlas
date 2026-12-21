@@ -233,6 +233,7 @@ def test_the_segment_re_entry_site_reads_the_step_s_flag(
 ) -> None:
     """The second spine read (the additive segment re-walk), task 045 S1."""
     monkeypatch.setattr(runner, "_run_step_attempt", _failing_attempt)
+    monkeypatch.setattr(runner, "_slot_of", lambda *args, **kwargs: (1, 0))
     chain = ComposedChain(steps=[ComponentStep(component=component, spine=spine)])
     state = _SteeringState(
         plan=_base_plan(),
@@ -277,6 +278,7 @@ def _set_purpose(engine: Engine, scope_id: uuid.UUID, purpose: str) -> None:
         )
 
 
+@pytest.mark.slow
 def test_a_walk_under_a_longlist_intent_record_runs_the_longlist_chain(
     engine: Engine,
 ) -> None:

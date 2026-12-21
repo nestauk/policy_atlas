@@ -4,6 +4,9 @@ import { describe, expect, it } from "vitest";
 
 import { TaskListRow } from "./TaskListRow";
 
+/** The run fields a test leaves at their quiet values. */
+const RUN_DEFAULTS = { ended_at: null, first_claimed_at: null, stage: null, stage_label: null, waiting_reason: null, end_reason: null };
+
 function renderRow(props: Partial<Parameters<typeof TaskListRow>[0]> = {}) {
   return render(
     <MemoryRouter>
@@ -46,22 +49,22 @@ describe("TaskListRow — the running stage", () => {
 
   it("reads the active run's stage label and elapsed time", () => {
     renderRow({
-      latestRun: { capability_run_id: "r1", status: "running", started_at: startedAt },
-      activeRun: { capability_run_id: "r1", status: "running", started_at: startedAt, stage: "synthesise", stage_label: "Writing" },
+      latestRun: { ...RUN_DEFAULTS, capability_run_id: "r1", status: "running", started_at: startedAt },
+      activeRun: { ...RUN_DEFAULTS, capability_run_id: "r1", status: "running", started_at: startedAt, stage: "synthesise", stage_label: "Writing" },
     });
     expect(screen.getByTitle("Writing · 14 min")).toHaveTextContent("Writing · 14 min");
     expect(screen.queryByText("Running")).toBeNull();
   });
 
   it("keeps the status word when no stage is known, and once the run has finished", () => {
-    renderRow({ latestRun: { capability_run_id: "r1", status: "running", started_at: startedAt } });
+    renderRow({ latestRun: { ...RUN_DEFAULTS, capability_run_id: "r1", status: "running", started_at: startedAt } });
     expect(screen.getByText("Running")).toBeInTheDocument();
   });
 
   it("keeps the paused word while a check-in waits", () => {
     renderRow({
-      latestRun: { capability_run_id: "r1", status: "paused", started_at: startedAt },
-      activeRun: { capability_run_id: "r1", status: "paused", started_at: startedAt, stage: "screen", stage_label: "Searching and screening" },
+      latestRun: { ...RUN_DEFAULTS, capability_run_id: "r1", status: "paused", started_at: startedAt },
+      activeRun: { ...RUN_DEFAULTS, capability_run_id: "r1", status: "paused", started_at: startedAt, stage: "screen", stage_label: "Searching and screening" },
     });
     expect(screen.getByText("Paused · waiting on you")).toBeInTheDocument();
   });
@@ -75,13 +78,13 @@ describe("TaskListRow — the status mark", () => {
 
   it("is the breathing blue square while the run is live, with its stage known or not", () => {
     const { container, unmount } = renderRow({
-      latestRun: { capability_run_id: "r1", status: "running", started_at: startedAt },
-      activeRun: { capability_run_id: "r1", status: "running", started_at: startedAt, stage: "acquire", stage_label: "Searching" },
+      latestRun: { ...RUN_DEFAULTS, capability_run_id: "r1", status: "running", started_at: startedAt },
+      activeRun: { ...RUN_DEFAULTS, capability_run_id: "r1", status: "running", started_at: startedAt, stage: "acquire", stage_label: "Searching" },
     });
     expect(markOf(container)).toHaveAttribute("data-tone", "running");
     expect(liveMarkOf(container)).toBeNull();
     unmount();
-    const before = renderRow({ latestRun: { capability_run_id: "r1", status: "running", started_at: startedAt } });
+    const before = renderRow({ latestRun: { ...RUN_DEFAULTS, capability_run_id: "r1", status: "running", started_at: startedAt } });
     expect(markOf(before.container)).toHaveAttribute("data-tone", "running");
     expect(liveMarkOf(before.container)).toBeNull();
   });
@@ -91,7 +94,7 @@ describe("TaskListRow — the status mark", () => {
     ["succeeded", "complete"],
     ["failed", "failed"],
   ] as const)("is %s → %s", (status, tone) => {
-    const { container } = renderRow({ latestRun: { capability_run_id: "r1", status, started_at: startedAt } });
+    const { container } = renderRow({ latestRun: { ...RUN_DEFAULTS, capability_run_id: "r1", status, started_at: startedAt } });
     expect(markOf(container)).toHaveAttribute("data-tone", tone);
     expect(liveMarkOf(container)).toBeNull();
   });
@@ -138,7 +141,7 @@ describe("TaskListRow — the accessible name", () => {
   it("reads title · status · projects · owner · date", () => {
     renderRow({
       name: "Bus fare caps",
-      latestRun: { capability_run_id: "r1", status: "paused", started_at: "2026-01-01T00:00:00Z" },
+      latestRun: { ...RUN_DEFAULTS, capability_run_id: "r1", status: "paused", started_at: "2026-01-01T00:00:00Z" },
       showProjectPrefix: true,
       projectNames: ["Net zero homes", "Transport and access"],
       showOwner: true,
@@ -158,8 +161,8 @@ describe("TaskListRow — the accessible name", () => {
   it("carries the live step of a running row, and leaves out what the row does not show", () => {
     const startedAt = new Date(Date.now() - 14 * 60_000 - 5_000).toISOString();
     renderRow({
-      latestRun: { capability_run_id: "r1", status: "running", started_at: startedAt },
-      activeRun: { capability_run_id: "r1", status: "running", started_at: startedAt, stage: "screen", stage_label: "Screening" },
+      latestRun: { ...RUN_DEFAULTS, capability_run_id: "r1", status: "running", started_at: startedAt },
+      activeRun: { ...RUN_DEFAULTS, capability_run_id: "r1", status: "running", started_at: startedAt, stage: "screen", stage_label: "Screening" },
       updatedAt: "2025-10-12T09:00:00",
     });
     expect(screen.getByRole("link", { name: "Youth employment · Screening · 14 min · 12 Oct 2025" })).toBeInTheDocument();
@@ -178,7 +181,7 @@ describe("TaskListRow — the accessible name", () => {
 // The status column's words, the phone's second line, the capability, one
 // date form.
 describe("TaskListRow — words and layout", () => {
-  const paused = { capability_run_id: "r1", status: "paused" as const, started_at: "2026-01-01T00:00:00Z" };
+  const paused = { ...RUN_DEFAULTS, capability_run_id: "r1", status: "paused" as const, started_at: "2026-01-01T00:00:00Z" };
 
   it.each([
     [{ isOwner: true }, "Paused · waiting on you"],
@@ -190,12 +193,12 @@ describe("TaskListRow — words and layout", () => {
   });
 
   it("uses one separator in the status column", () => {
-    renderRow({ latestRun: { capability_run_id: "r1", status: "degraded", started_at: "2026-01-01T00:00:00Z" } });
+    renderRow({ latestRun: { ...RUN_DEFAULTS, capability_run_id: "r1", status: "degraded", started_at: "2026-01-01T00:00:00Z" } });
     expect(screen.getByTitle("Complete · with gaps")).toBeInTheDocument();
   });
 
   it("shows the dash, not 0 sources, on a failed row", () => {
-    renderRow({ sourceCount: 0, latestRun: { capability_run_id: "r1", status: "failed", started_at: "2026-01-01T00:00:00Z" } });
+    renderRow({ sourceCount: 0, latestRun: { ...RUN_DEFAULTS, capability_run_id: "r1", status: "failed", started_at: "2026-01-01T00:00:00Z" } });
     expect(screen.queryByText("0")).not.toBeInTheDocument();
     expect(screen.getByText("—")).toBeInTheDocument();
   });
@@ -204,7 +207,7 @@ describe("TaskListRow — words and layout", () => {
     renderRow({
       archived: true,
       sourceCount: 0,
-      latestRun: { capability_run_id: "r1", status: "failed", started_at: "2026-01-01T00:00:00Z" },
+      latestRun: { ...RUN_DEFAULTS, capability_run_id: "r1", status: "failed", started_at: "2026-01-01T00:00:00Z" },
     });
     expect(screen.getByTitle("Archived")).toBeInTheDocument();
     expect(screen.queryByText("0 sources")).not.toBeInTheDocument();
@@ -212,7 +215,7 @@ describe("TaskListRow — words and layout", () => {
   });
 
   it("reads Archived for an archived task, whatever its last run", () => {
-    renderRow({ archived: true, latestRun: { capability_run_id: "r1", status: "succeeded", started_at: "2026-01-01T00:00:00Z" } });
+    renderRow({ archived: true, latestRun: { ...RUN_DEFAULTS, capability_run_id: "r1", status: "succeeded", started_at: "2026-01-01T00:00:00Z" } });
     expect(screen.getByTitle("Archived")).toBeInTheDocument();
     expect(screen.queryByText("Complete")).not.toBeInTheDocument();
   });
@@ -252,6 +255,7 @@ describe("TaskListRow — a long live step", () => {
     const startedAt = new Date(Date.now() - 28 * 60_000).toISOString();
     renderRow({
       activeRun: {
+        ...RUN_DEFAULTS,
         capability_run_id: "r1",
         status: "running",
         started_at: startedAt,

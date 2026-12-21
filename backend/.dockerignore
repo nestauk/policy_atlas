@@ -51,3 +51,6 @@ tests/
 
 # Uploaded files in development (task 054 increment 5): never in the image
 .uploads/
+
+# The PostHog setup wizard's scratch folder, if it was run from backend/
+.posthog/

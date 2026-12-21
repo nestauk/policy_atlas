@@ -23,7 +23,7 @@ from policy_atlas.core.schema import (
     task,
     task_source_snapshot,
 )
-from policy_atlas.options_scoping.baseline.short_form import baseline_short_form
+from policy_atlas.options_scoping.baseline.text import baseline_short_form
 from policy_atlas.options_scoping.context import ScopeContext
 from policy_atlas.options_scoping.design import OptionDesign
 from policy_atlas.options_scoping.suggest.suggest import (
@@ -41,6 +41,7 @@ from policy_atlas.runtime.scoping_plan import (
     YourContextEntry,
     YourOption,
 )
+from policy_atlas.runtime.step_io import StepIO
 from tests.options_scoping.test_longlist import _Walk as LonglistWalk
 from tests.runtime.test_baseline_gate import scoping_plan
 from tests.runtime.test_inherit import OWNER, _seed_linked_source
@@ -105,7 +106,7 @@ class _Walk(LonglistWalk):
     def suggest(self, backend: StubAgentBackend) -> tuple[uuid.UUID, dict[str, Any]]:
         run_id = self.run()
         summary = suggest_options(
-            self.conn,
+            StepIO.over_connection(self.conn, task_id=self.task_id, run_id=run_id),
             task_id=self.task_id,
             run_id=run_id,
             context=ScopeContext(scope_id=self.scope_id, intent="", context={}),

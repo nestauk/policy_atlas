@@ -60,6 +60,7 @@ import {
 import { RiskAppetiteSelect } from "../longlist/ShortlistView";
 import { UploadPreview } from "../toc/uploads";
 import { ExternalLink } from "../../ui/brand/ExternalLink";
+import { actionFailedNotice, PLAN_CHANGE_LOST, refusalMessage } from "../../lib/errors";
 
 type ScopingPlanDraft = components["schemas"]["ScopingPlanDraft"];
 type PlanDraft = components["schemas"]["PlanDraft"];
@@ -938,7 +939,12 @@ function TocEditSection({
       { toc: changed },
       {
         onSuccess: () => setEditing(false),
-        onError: (err) => setError((err as Error | undefined)?.message ?? "The edit couldn't be saved. Try again."),
+        onError: (err) =>
+          setError(
+            actionFailedNotice(err, refusalMessage(err) ?? "The edit couldn't be saved. Try again.", {
+              lost: PLAN_CHANGE_LOST,
+            }),
+          ),
       },
     );
   };
@@ -1134,7 +1140,7 @@ function TocPlanSections({
               setNotice(null);
               startRun.mutate(undefined, {
                 onSuccess: () => onStarted?.(),
-                onError: () => setNotice("The draft couldn't start. Try again."),
+                onError: (err) => setNotice(actionFailedNotice(err, "The draft couldn't start. Try again.")),
               });
             }}
           >

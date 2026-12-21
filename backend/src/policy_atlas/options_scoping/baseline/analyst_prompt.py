@@ -17,7 +17,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from policy_atlas.options_scoping.baseline.ledger_prompt import MeasureRow, MeasureState
-from policy_atlas.options_scoping.reads.analyst_prompt import AnalystPaperWire
+from policy_atlas.options_scoping.reads.analyst_prompt import AnalystBrief, AnalystPaperWire
 
 BASELINE_ANALYST_PROMPT_VERSION = "baseline_analyst_v2"
 
@@ -166,7 +166,8 @@ BASELINE_PAPER_QUESTIONS: dict[BaselinePaperKind, str] = {
     ),
 }
 
-BASELINE_ANALYST_BRIEF_TEMPLATE = """\
+#: What the baseline papers share; it opens each brief.
+BASELINE_ANALYST_SHARED_TEMPLATE = """\
 THE PAPER IS FOR: the baseline, the account of where things stand in the place
 before any new option is chosen. Every option will later be judged against it,
 so it must be right about what already exists.
@@ -174,8 +175,6 @@ so it must be right about what already exists.
 POLICY QUESTION (data): {question}
 PLACE (data): {where}
 TODAY: {today}
-
-YOUR QUESTION: {paper_question}
 
 WHAT HAS BEEN COLLECTED
 Counts (data): {counts}
@@ -185,10 +184,14 @@ Measures ledger (data; each row has an id):
 
 Catalogue (data; id, year, publisher kind, text held, card):
 {catalogue}
-{other_papers}"""
+"""
 
-#: Opens the block that the last analyst receives.
-OTHER_PAPERS_HEADING = "\nYOUR COLLEAGUES' FOUR PAPERS (data):\n"
+#: The four first papers, for the last analyst; after the shared part.
+# Each part opens with a line break: the provider joins the parts with nothing between.
+BASELINE_ANALYST_COLLEAGUES_TEMPLATE = "\nYOUR COLLEAGUES' FOUR PAPERS (data):\n{other_papers}\n"
+
+#: The paper's own question; it ends each brief.
+BASELINE_ANALYST_OWN_TEMPLATE = "\nYOUR QUESTION: {paper_question}"
 
 
 def build_baseline_analyst_brief(
@@ -201,8 +204,8 @@ def build_baseline_analyst_brief(
     ledger_json: str,
     catalogue: str,
     other_papers: str = "",
-) -> str:
-    """Assemble one baseline analyst's brief.
+) -> AnalystBrief:
+    """Assemble one baseline analyst's brief, in its parts.
 
     Args:
         kind: Which paper.
@@ -216,17 +219,25 @@ def build_baseline_analyst_brief(
             for the others.
 
     Returns:
-        The user message that opens the analyst's tool loop.
+        The shared part (the same for the papers given the same ledger), the
+        colleagues' papers when given, and the paper's own question.
     """
-    return BASELINE_ANALYST_BRIEF_TEMPLATE.format(
+    shared = BASELINE_ANALYST_SHARED_TEMPLATE.format(
         question=question,
         where=where,
         today=today,
-        paper_question=BASELINE_PAPER_QUESTIONS[kind],
         counts=counts,
         ledger_json=ledger_json,
         catalogue=catalogue,
-        other_papers=(OTHER_PAPERS_HEADING + other_papers) if other_papers else "",
+    )
+    return AnalystBrief(
+        shared=shared,
+        own=BASELINE_ANALYST_OWN_TEMPLATE.format(paper_question=BASELINE_PAPER_QUESTIONS[kind]),
+        colleagues=(
+            BASELINE_ANALYST_COLLEAGUES_TEMPLATE.format(other_papers=other_papers)
+            if other_papers
+            else None
+        ),
     )
 
 

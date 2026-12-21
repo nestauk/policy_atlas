@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import queue
 import threading
 import uuid
 from collections.abc import AsyncIterator
@@ -12,11 +11,12 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, cast
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import and_, false, func, or_, select, update
 from sqlalchemy.engine import Connection, Engine, RowMapping
 
+from policy_atlas.api.analytics import capture_event
 from policy_atlas.api.answer_core import apply_appraisal_labels
 from policy_atlas.api.app import ApiCapacity, ApiConflict
 from policy_atlas.api.auth import AuthenticatedUser
@@ -275,6 +275,7 @@ def _latest_turn_preview(
         select(
             task_agent_transcript.c.user_message,
             task_agent_transcript.c.reply,
+            task_agent_transcript.c.status,
             task_agent_transcript.c.completed_at,
         )
         .where(task_agent_transcript.c.conversation_id == row["id"])
@@ -283,9 +284,11 @@ def _latest_turn_preview(
     ).mappings().one_or_none()
     if latest is None:
         return None
+    # A pending turn's reply is the text so far, for its caller's stream only.
+    reply = latest["reply"] if latest["status"] == "completed" else None
     return LatestTurnPreviewOut(
         user_message=_preview_snippet(latest["user_message"]) or "",
-        reply_snippet=_preview_snippet(latest["reply"]),
+        reply_snippet=_preview_snippet(reply),
         at=latest["completed_at"],
     )
 
@@ -404,6 +407,7 @@ def list_conversations(
 def create_conversation(
     task_id: uuid.UUID,
     payload: ConversationCreate,
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> ConversationOut:
@@ -453,6 +457,11 @@ def create_conversation(
     row = conn.execute(
         select(conversation).where(conversation.c.id == conversation_id)
     ).mappings().one()
+    capture_event(
+        request,
+        "conversation_created",
+        properties={"has_entry_context": payload.entry_artefact_id is not None},
+    )
     return _conversation_out(row)
 
 
@@ -597,6 +606,34 @@ def list_chat_turns(
     )
 
 
+class _LoopInbox:
+    """Lines the turn's own thread puts, which the stream takes on the event loop.
+
+    The stream waits without holding a thread: reading a thread queue from the
+    loop would take one thread of the shared pool for each open stream, so a
+    few open streams could stop all the others.
+
+    Args:
+        loop: The event loop the stream runs on.
+    """
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+        self._queue: asyncio.Queue[Any] = asyncio.Queue()
+
+    def put(self, item: Any) -> None:
+        """Hand one line to the stream (from any thread)."""
+        try:
+            self._loop.call_soon_threadsafe(self._queue.put_nowait, item)
+        except RuntimeError:
+            # The loop is closed: the client and the server are gone.
+            return
+
+    async def get(self) -> Any:
+        """Wait for the next line."""
+        return await self._queue.get()
+
+
 def _register_cancel(turn_id: uuid.UUID) -> threading.Event:
     """Register a bounded live-turn stop handle before provider work begins."""
     with _live_cancels_guard:
@@ -671,6 +708,7 @@ def _line(event: Any) -> bytes:
 async def create_chat_turn_stream(
     conversation_id: uuid.UUID,
     body: ChatTurnCreate,
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
     chat_backend: Annotated[ChatBackend, Depends(get_chat_backend)],
@@ -753,7 +791,8 @@ async def create_chat_turn_stream(
             .scalar_one_or_none()
             == 0
         )
-    events: queue.Queue[Any] = queue.Queue()
+    capture_event(request, "chat_turn_submitted", properties={"is_first_turn": first_turn})
+    events = _LoopInbox(asyncio.get_running_loop())
     # Whether the stream still reads ``events``: a title that lands after the
     # terminal line is not sent (the list's next read shows it).
     stream_open = threading.Event()
@@ -769,7 +808,7 @@ async def create_chat_turn_stream(
         def title_chat() -> None:
             # Opened in the thread (context variables do not cross a thread
             # start); the call carries the chat's session, the conversation.
-            with tracing.trace_scope(user_id=subject):
+            with tracing.trace_scope(session_id=conversation_id, user_id=subject):
                 title = name_chat_from_message(
                     engine,
                     titles,
@@ -793,7 +832,7 @@ async def create_chat_turn_stream(
             # Opened inside the worker thread: contextvars do not cross a
             # thread start. The session scope inside run_chat_turn nests under
             # this user scope.
-            with tracing.trace_scope(user_id=user.user_id):
+            with tracing.trace_scope(session_id=conversation_id, user_id=user.user_id):
                 result = run_chat_turn(
                     engine,
                     task_id=task_id,
@@ -887,7 +926,7 @@ async def create_chat_turn_stream(
         # Cancellation of this generator (the client closing its fetch stream)
         # never reaches the independent worker above. It keeps its DB commit.
         while True:
-            item = await asyncio.get_running_loop().run_in_executor(None, events.get)
+            item = await events.get()
             if item is None:
                 return
             yield _line(item)

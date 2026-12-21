@@ -493,6 +493,7 @@ def test_get_task_response_contains_only_task_out_fields(tmp_path: Path) -> None
 # --- the two OpenAPI documents (task 065, B7) --------------------------------
 
 
+@pytest.mark.slow
 def test_ops_paths_live_only_in_the_ops_document(tmp_path: Path) -> None:
     """The public document has no ops path; the ops document has only ops paths and health."""
     public = _built_openapi_schema(tmp_path)

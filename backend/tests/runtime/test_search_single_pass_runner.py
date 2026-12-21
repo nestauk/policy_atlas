@@ -19,6 +19,8 @@ from policy_atlas.core.schema import search_coverage_record
 from policy_atlas.runtime.runner import NullIO, run_plan
 from tests.runtime.test_runner import _base_plan, _cleanup, _runner_backends, _seed_task
 
+pytestmark = pytest.mark.slow
+
 
 @pytest.mark.parametrize("search_effort", ["standard", "deep"])
 def test_one_acquire_run_and_one_screen_run_at_every_scope(

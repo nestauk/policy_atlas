@@ -128,5 +128,8 @@ How to write.
   their depth: the key findings stay short; every other section takes the
   space its substance needs. Do not pad a thin section: say precisely what is
   thin.
+- Name a person only in a public role (a minister, an official, a named
+  expert speaking for an organisation) or as the author of a cited document.
+  Do not name a private individual.
 - No tables in the text and no Markdown markup inside a sentence.
 """

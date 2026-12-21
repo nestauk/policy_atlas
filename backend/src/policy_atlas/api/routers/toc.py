@@ -20,13 +20,16 @@ from dataclasses import dataclass
 from typing import Annotated, Any, Literal, cast
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine, Row
 
+from policy_atlas.api import model_jobs
+from policy_atlas.api.analytics import capture_event
 from policy_atlas.api.app import ApiConflict, ApiNotFound, ApiUnprocessable
 from policy_atlas.api.auth import AuthenticatedUser
+from policy_atlas.api.contract.check_ins import JobAcceptedOut
 from policy_atlas.api.contract.read_models import ChunkContextOut
 from policy_atlas.api.contract.toc import (
     CheckStatus,
@@ -66,21 +69,29 @@ from policy_atlas.api.contract.toc import (
     TocStudyIn,
     TocTheoryVerdictOut,
     TocUndoOut,
+    TocUploadAcceptedOut,
     TocUploadIn,
     TocUploadItemOut,
-    TocUploadOut,
     TocWeightsOut,
+)
+from policy_atlas.api.correction_scores import (
+    EVIDENCE_ACTION_SCORE,
+    Correction,
+    Corrections,
+    undone_corrections,
 )
 from policy_atlas.api.deps import (
     get_conn,
     get_current_user,
     get_engine,
-    get_executor,
+    get_job_executor,
     get_optional_user,
+    get_process_id,
     get_runner_backends,
     get_settings,
     get_upload_store,
 )
+from policy_atlas.api.rated_outputs import evidence_version
 from policy_atlas.api.read_models.repository import (
     _authorships,
     _clamped_quote_window,
@@ -89,9 +100,11 @@ from policy_atlas.api.read_models.repository import (
 )
 from policy_atlas.api.routers.access import accessible_task, readable_or_public_task
 from policy_atlas.api.routers.runs import start_toc_check
+from policy_atlas.api.run_queue import cancel_run
 from policy_atlas.api.settings import Settings
-from policy_atlas.api.toc_start import clear_queue, post_agent_message, queued_link_ids
-from policy_atlas.core import events, tracing, uploads
+from policy_atlas.api.toc_start import post_agent_message, queued_link_ids
+from policy_atlas.core import events, run_status, uploads
+from policy_atlas.core.run_status import parentless_walk
 from policy_atlas.core.schema import (
     capability_run,
     event_log,
@@ -116,7 +129,6 @@ from policy_atlas.runtime.toc_plan import (
     TOC_LINKS_KEY,
     TOC_PURPOSE,
     TOC_REVIEW_FIRST_KEY,
-    TOC_STOP_EVENT,
     TOC_WALK_CHECK,
     TOC_WALK_KEY,
 )
@@ -134,11 +146,11 @@ from policy_atlas.theory_of_change.check.shared import (
 from policy_atlas.theory_of_change.check.summarise import row_case_score, top_case_studies
 from policy_atlas.theory_of_change.graph import assumption_type, item_hash, link_state
 from policy_atlas.theory_of_change.review import (
-    REVIEW_FINISHED,
     REVIEW_STARTED,
     edits_since_review,
     latest_report,
     report_stale,
+    report_version,
     reviewing,
     run_review,
 )
@@ -171,7 +183,7 @@ def _latest_walk(conn: Connection, task_id: uuid.UUID) -> Row[Any] | None:
             )
         )
         .where(capability_run.c.task_id == task_id)
-        .where(capability_run.c.parent_capability_run_id.is_(None))
+        .where(parentless_walk())
         .where(evidence_scope.c.purpose == TOC_PURPOSE)
         .order_by(capability_run.c.started_at.desc())
         .limit(1)
@@ -183,9 +195,9 @@ def check_status(walk: Row[Any] | None) -> CheckStatus:
     if walk is None:
         return "none"
     kind = (walk.context or {}).get(TOC_WALK_KEY)
-    if walk.status in ("running", "paused"):
+    if walk.status in run_status.ACTIVE:
         return "checking" if kind == TOC_WALK_CHECK else "drafting"
-    if walk.status in ("succeeded", "degraded"):
+    if walk.status in run_status.WITH_RESULT:
         if kind == TOC_WALK_CHECK:
             return "checked"
         # A draft that landed is followed at once by its check, unless it
@@ -197,12 +209,13 @@ def check_status(walk: Row[Any] | None) -> CheckStatus:
 
 
 def _report(conn: Connection, task_id: uuid.UUID) -> TocReportOut | None:
-    """The latest check walk's narrative report (C38), from its step payload."""
+    """The latest check walk's narrative report, from its step payload."""
     report = latest_report(conn, task_id)
     if report is None:
         return None
     out = report_out(report)
     out.stale = report_stale(conn, task_id)
+    out.version = report_version(report)
     return out
 
 
@@ -315,6 +328,7 @@ def toc_graph_out(conn: Connection, task_id: uuid.UUID, *, public: bool = False)
                 ),
                 evidence_sentence=row.evidence_sentence,
                 evidence_cites=list(row.evidence_cites or []),
+                evidence_version=evidence_version(row.evidence_sentence, row.counted_hash),
                 edited_by=names.get(row.edited_by) if row.edited_by else None,
                 edited_at=row.edited_at,
                 pending_count=len(pending.get(key, [])),
@@ -644,7 +658,7 @@ def get_toc(
 
 
 def _can_edit(conn: Connection, task_id: uuid.UUID, user_id: str) -> bool:
-    """Whether the caller holds the write grade (C50); never raises."""
+    """Whether the caller holds the write grade; never raises."""
     try:
         accessible_task(conn, task_id=task_id, user_id=user_id, write=True)
     except HTTPException:
@@ -742,7 +756,7 @@ def get_toc_evidence_context(
 
 
 def _editable_toc(conn: Connection, task_id: uuid.UUID, user: AuthenticatedUser) -> None:
-    """The write grade on a theory-of-change task (C50), or 403/404."""
+    """The write grade on a theory-of-change task, or 403/404."""
     access = accessible_task(conn, task_id=task_id, user_id=user.user_id, write=True)
     if access.row["capability"] != THEORY_OF_CHANGE:
         raise ApiNotFound("toc_not_found", "this task is not a theory of change")
@@ -763,16 +777,12 @@ class _CheckRunner:
     """What starting a check walk needs besides the engine."""
 
     settings: Settings
-    executor: ThreadPoolExecutor
-    backends: RunnerBackends
 
 
 def _check_runner(
     settings: Annotated[Settings, Depends(get_settings)],
-    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
-    backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
 ) -> _CheckRunner:
-    return _CheckRunner(settings, executor, backends)
+    return _CheckRunner(settings)
 
 
 def _start_check(
@@ -785,15 +795,13 @@ def _start_check(
     mode: str,
     studies: dict[str, list[str]] | None = None,
 ) -> TocCheckOut:
-    """Start a check walk (C40), or queue it behind the running walk."""
+    """Start a check walk, or queue it behind the running walk."""
     walk_id = start_toc_check(
         engine,
         task_id=task_id,
         link_ids=link_ids,
         user_id=user_id,
         settings=runner.settings,
-        executor=runner.executor,
-        backends=runner.backends,
         mode=mode,
         studies=studies,
     )
@@ -812,7 +820,7 @@ def create_toc_box(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocCreatedOut:
-    """Add a box the user wrote (C41)."""
+    """Add a box the user wrote."""
     _editable_toc(conn, task_id, user)
     box_id = edits.create_box(
         conn,
@@ -831,9 +839,10 @@ def patch_toc_box(
     box_id: uuid.UUID,
     body: TocBoxPatch,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocRevisionOut:
-    """Edit a box's text, layer, description or how we'd know it happened (C41)."""
+    """Edit a box's text, layer, description or how we'd know it happened."""
     _editable_toc(conn, task_id, user)
     fields: dict[str, Any] = body.model_dump(
         exclude_unset=True, exclude={"expected_revision", "criteria"}
@@ -857,6 +866,7 @@ def patch_toc_box(
         expected_revision=body.expected_revision,
         fields=fields,
     )
+    corrections.append(Correction("toc_draft_edit", box_id, "toc_box"))
     return TocRevisionOut(revision=body.expected_revision + 1)
 
 
@@ -866,10 +876,20 @@ def delete_toc_box(
     box_id: uuid.UUID,
     expected_revision: Annotated[int, Query()],
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> None:
-    """Delete a box and its links; Undo restores them with their evidence (C41)."""
+    """Delete a box and its links; Undo restores them with their evidence."""
     _editable_toc(conn, task_id, user)
+    # The box's links are deleted with it.
+    link_ids = conn.execute(
+        select(toc_link.c.link_id).where(
+            toc_link.c.task_id == task_id,
+            (toc_link.c.source_box_id == box_id) | (toc_link.c.target_box_id == box_id),
+        )
+    ).scalars()
+    corrections.append(Correction("toc_draft_edit", box_id, "toc_box"))
+    corrections.extend(Correction("toc_draft_edit", link_id, "toc_link") for link_id in link_ids)
     edits.delete_box(
         conn,
         task_id=task_id,
@@ -887,7 +907,7 @@ def move_toc_box(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocRevisionOut:
-    """Save where the user dropped a box (C47)."""
+    """Save where the user dropped a box."""
     _editable_toc(conn, task_id, user)
     revision = edits.move_box(
         conn,
@@ -906,7 +926,7 @@ def reset_toc_layout(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> None:
-    """Return every moved box to the computed layout (C47)."""
+    """Return every moved box to the computed layout."""
     _editable_toc(conn, task_id, user)
     edits.reset_layout(conn, task_id=task_id, actor=user.user_id)
 
@@ -918,7 +938,7 @@ def create_toc_link(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocCreatedOut:
-    """Connect two boxes (C41). The sentence starts from the box texts."""
+    """Connect two boxes. The sentence starts from the box texts."""
     _editable_toc(conn, task_id, user)
     link_id = edits.create_link(
         conn,
@@ -936,9 +956,10 @@ def patch_toc_link(
     link_id: uuid.UUID,
     body: TocLinkPatch,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocRevisionOut:
-    """Edit a link's title, parts or conditions, or mark it critical (C41)."""
+    """Edit a link's title, parts or conditions, or mark it critical."""
     _editable_toc(conn, task_id, user)
     actor = user.user_id
     if body.critical:
@@ -958,6 +979,7 @@ def patch_toc_link(
         expected_revision=body.expected_revision,
         fields=body.model_dump(exclude_unset=True, exclude={"expected_revision", "critical"}),
     )
+    corrections.append(Correction("toc_draft_edit", link_id, "toc_link"))
     return TocRevisionOut(revision=body.expected_revision + 1)
 
 
@@ -967,9 +989,10 @@ def delete_toc_link(
     link_id: uuid.UUID,
     expected_revision: Annotated[int, Query()],
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> None:
-    """Delete a link; Undo restores it with its evidence (C41)."""
+    """Delete a link; Undo restores it with its evidence."""
     _editable_toc(conn, task_id, user)
     edits.delete_link(
         conn,
@@ -978,6 +1001,7 @@ def delete_toc_link(
         link_id=link_id,
         expected_revision=expected_revision,
     )
+    corrections.append(Correction("toc_draft_edit", link_id, "toc_link"))
 
 
 @router.get("/history", response_model=list[TocHistoryEntryOut])
@@ -986,7 +1010,7 @@ def get_toc_history(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> list[TocHistoryEntryOut]:
-    """Who changed what, newest first (C41). Editors only: it names people."""
+    """Who changed what, newest first. Editors only: it names people."""
     _editable_toc(conn, task_id, user)
     return [
         TocHistoryEntryOut(
@@ -1005,9 +1029,10 @@ def undo_toc_edit(
     task_id: uuid.UUID,
     event_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocUndoOut:
-    """Put back the state before one edit; rows changed since are skipped and named (C10)."""
+    """Put back the state before one edit; rows changed since are skipped and named."""
     _editable_toc(conn, task_id, user)
     skipped = edits.undo(
         conn,
@@ -1015,6 +1040,7 @@ def undo_toc_edit(
         actor=user.user_id,
         event_id=event_id,
     )
+    corrections.extend(undone_corrections(conn, task_id, event_id))
     return TocUndoOut(skipped=skipped)
 
 
@@ -1026,7 +1052,7 @@ def start_toc_link_check(
     engine: Annotated[Engine, Depends(get_engine)],
     runner: Annotated[_CheckRunner, Depends(_check_runner)],
 ) -> TocCheckOut:
-    """Check named links only (C40): search, pick, judge, figures, summarise."""
+    """Check named links only: search, pick, judge, figures, summarise."""
     with engine.begin() as conn:
         _editable_toc(conn, task_id, user)
         known = _known_links(conn, task_id, body.link_ids)
@@ -1041,9 +1067,10 @@ def patch_toc_evidence(
     evidence_id: uuid.UUID,
     body: TocEvidencePatch,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocRevisionOut:
-    """Remove a document from its link, restore it, or set or clear the user's scores (C42)."""
+    """Remove a document from its link, restore it, or set or clear the user's scores."""
     _editable_toc(conn, task_id, user)
     edits.edit_evidence(
         conn,
@@ -1055,6 +1082,7 @@ def patch_toc_evidence(
         support=body.support,
         relevance=body.relevance,
     )
+    corrections.append(Correction(EVIDENCE_ACTION_SCORE[body.action], evidence_id))
     return TocRevisionOut(revision=body.expected_revision + 1)
 
 
@@ -1065,7 +1093,7 @@ def keep_toc_evidence(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocCountOut:
-    """Keep the evidence of edited links for their new wording (C43)."""
+    """Keep the evidence of edited links for their new wording."""
     _editable_toc(conn, task_id, user)
     return TocCountOut(
         count=edits.keep_evidence(conn, task_id=task_id, actor=user.user_id, link_ids=body.link_ids)
@@ -1085,7 +1113,7 @@ def add_toc_study(
     engine: Annotated[Engine, Depends(get_engine)],
     runner: Annotated[_CheckRunner, Depends(_check_runner)],
 ) -> TocCheckOut:
-    """Add a study to a link by its DOI (C42): Policy Atlas fetches, judges and adds it.
+    """Add a study to a link by its DOI: Policy Atlas fetches, judges and adds it.
 
     A check named on the link runs with the DOI as its only search; the judge,
     figures, classify and appraise read it as any other document, and its
@@ -1121,10 +1149,19 @@ def decide_toc_pending(
     link_id: uuid.UUID,
     body: TocDecideIn,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocCountOut:
-    """Accept or reject all the new evidence Find more evidence found on one link (C44)."""
+    """Accept or reject all the new evidence Find more evidence found on one link."""
     _editable_toc(conn, task_id, user)
+    pending = conn.execute(
+        select(toc_item_evidence.c.evidence_id).where(
+            toc_item_evidence.c.task_id == task_id,
+            toc_item_evidence.c.link_id == link_id,
+            toc_item_evidence.c.status == "pending",
+        )
+    ).scalars()
+    corrections.extend(Correction("toc_evidence_decision", evidence_id) for evidence_id in pending)
     return TocCountOut(
         count=edits.decide_pending(
             conn,
@@ -1136,21 +1173,27 @@ def decide_toc_pending(
     )
 
 
-@router.post("/uploads", response_model=TocUploadOut, status_code=201)
+@router.post("/uploads", response_model=TocUploadAcceptedOut, status_code=202)
 def upload_toc_theory(
     task_id: uuid.UUID,
     body: TocUploadIn,
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
     backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
     upload_store: Annotated[UploadStore, Depends(get_upload_store)],
-) -> TocUploadOut:
+    executor: Annotated[ThreadPoolExecutor, Depends(get_job_executor)],
+    process_id: Annotated[uuid.UUID, Depends(get_process_id)],
+) -> TocUploadAcceptedOut:
     """Store a user's own theory diagram and read it (increment 5, C8).
 
-    The file is checked and stored first; the slow vision call runs outside any
-    transaction. Before the draft, the transcription is stored for the Task
-    Agent's next plan. Once the theory is drafted, what the diagram adds waits
-    as a suggestion, and the chat gets the message and its reply here.
+    The file is checked and stored first; then the route answers 202 with the
+    read's job id and the upload's id, and the slow vision call runs after the
+    answer, outside any transaction. Before the draft, the transcription is
+    stored for the Task Agent's next plan. Once the theory is drafted, what the
+    diagram adds waits as a suggestion, and the chat gets the message and its
+    reply. The stream then carries ``toc.upload_read`` (with ``answered`` and
+    the counts) or ``toc.upload_failed``.
     """
     with engine.begin() as conn:
         _editable_toc(conn, task_id, user)
@@ -1172,36 +1215,50 @@ def upload_toc_theory(
             )
         except uploads.UploadRefused as exc:
             raise ApiUnprocessable(exc.code, str(exc)) from exc
-    try:
-        with tracing.trace_scope(user_id=user.user_id):
-            response = importing.transcribe(data, body.content_type, _toc_backend(backends))
-    except importing.NotATheory as exc:
-        # Nothing lists an unread upload: drop its row and file rather than orphan them.
+    backend = _toc_backend(backends)
+
+    def read_upload() -> dict[str, Any]:
+        try:
+            response = importing.transcribe(data, body.content_type, backend)
+        except importing.NotATheory as exc:
+            # Nothing lists an unread upload: drop its row and file rather than orphan them.
+            with engine.begin() as conn:
+                conn.execute(
+                    task_upload.delete().where(task_upload.c.upload_id == saved.upload_id)
+                )
+            upload_store.delete(saved.object_key)
+            raise ApiUnprocessable("upload_not_theory", str(exc)) from exc
+        reply = None
         with engine.begin() as conn:
-            conn.execute(task_upload.delete().where(task_upload.c.upload_id == saved.upload_id))
-        upload_store.delete(saved.object_key)
-        raise ApiUnprocessable("upload_not_theory", str(exc)) from exc
-    reply = None
-    with engine.begin() as conn:
-        stored = importing.store_import(
-            conn,
-            task_id=task_id,
-            upload_id=saved.upload_id,
-            file_name=saved.file_name,
-            response=response,
-        )
-        if has_graph(conn, task_id):
-            reply = importing.suggest_from_diagram(
-                conn, task_id=task_id, response=response, file_name=saved.file_name
+            stored = importing.store_import(
+                conn,
+                task_id=task_id,
+                upload_id=saved.upload_id,
+                file_name=saved.file_name,
+                response=response,
             )
-    if reply is not None:
-        post_agent_message(engine, task_id=task_id, text=reply, user_message=body.message or "")
-    return TocUploadOut(
-        answered=reply is not None,
-        upload_id=saved.upload_id,
-        file_name=saved.file_name,
-        counts=stored["counts"],
+            if has_graph(conn, task_id):
+                reply = importing.suggest_from_diagram(
+                    conn, task_id=task_id, response=response, file_name=saved.file_name
+                )
+        if reply is not None:
+            post_agent_message(
+                engine, task_id=task_id, text=reply, user_message=body.message or ""
+            )
+        capture_event(request, "toc_theory_uploaded", properties={"answered": reply is not None})
+        return {"answered": reply is not None, "counts": stored["counts"]}
+
+    job_id = model_jobs.start(
+        engine,
+        executor,
+        kind="upload",
+        task_id=task_id,
+        user_id=user.user_id,
+        process_id=process_id,
+        subject_id=saved.upload_id,
+        work=read_upload,
     )
+    return TocUploadAcceptedOut(job_id=job_id, upload_id=saved.upload_id)
 
 
 @router.get("/uploads", response_model=list[TocUploadItemOut])
@@ -1230,7 +1287,7 @@ def get_toc_upload(
     conn: Annotated[Connection, Depends(get_conn)],
     upload_store: Annotated[UploadStore, Depends(get_upload_store)],
 ) -> Response:
-    """The uploaded original, to people who can read the task; never on the public leg (C8)."""
+    """The uploaded original, to people who can read the task; never on the public leg."""
     accessible_task(conn, task_id=task_id, user_id=user.user_id, write=False)
     found = uploads.find(conn, task_id=task_id, upload_id=upload_id)
     if found is None:
@@ -1267,8 +1324,13 @@ def stop_toc_check(
     task_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     conn: Annotated[Connection, Depends(get_conn)],
+    engine: Annotated[Engine, Depends(get_engine)],
 ) -> dict[str, str]:
-    """Stop the running check before its next step; what it finished stays (C48)."""
+    """Stop the running check before its next step; what it finished stays.
+
+    The check's run is cancelled: the checks that waited behind it are dropped,
+    and it ends ``aborted`` at its next step end, or at once from a join.
+    """
     _editable_toc(conn, task_id, user)
     walk = _latest_walk(conn, task_id)
     if (
@@ -1277,13 +1339,8 @@ def stop_toc_check(
         or (walk.context or {}).get(TOC_WALK_KEY) != TOC_WALK_CHECK
     ):
         raise ApiConflict("toc_not_running", "no check is running")
-    clear_queue(conn, task_id)
-    events.append(
-        conn,
-        task_id=task_id,
-        run_id=None,
-        event_type=TOC_STOP_EVENT,
-        payload={"capability_run_id": str(walk.capability_run_id), "by": user.user_id},
+    cancel_run(
+        engine, conn, task_id=task_id, run_id=walk.capability_run_id, actor=user.user_id
     )
     return {"status": "stopping"}
 
@@ -1291,15 +1348,22 @@ def stop_toc_check(
 # --- Review, suggestions and the report -------------------------------------
 
 
-@router.post("/review", status_code=202)
+@router.post("/review", status_code=202, response_model=JobAcceptedOut)
 def start_toc_review(
     task_id: uuid.UUID,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
-    executor: Annotated[ThreadPoolExecutor, Depends(get_executor)],
+    executor: Annotated[ThreadPoolExecutor, Depends(get_job_executor)],
     backends: Annotated[RunnerBackends, Depends(get_runner_backends)],
-) -> dict[str, str]:
-    """Review the theory after edits, off the request path; the Task Agent reports (C45)."""
+    process_id: Annotated[uuid.UUID, Depends(get_process_id)],
+) -> JobAcceptedOut:
+    """Review the theory after edits, off the request path; the Task Agent reports.
+
+    Answers 202 with the job's id. ``toc.review_changed`` frames tell the stream
+    when the review starts and when it ends; an end that did not finish well
+    carries the failure's ``code`` and ``message`` (``lost`` when the server
+    that ran it stopped).
+    """
     with engine.begin() as conn:
         _editable_toc(conn, task_id, user)
         events.append(conn, task_id=task_id, run_id=None, event_type=REVIEW_STARTED, payload={})
@@ -1307,21 +1371,24 @@ def start_toc_review(
 
     def review() -> None:
         try:
-            with tracing.trace_scope(user_id=user.user_id):
-                run_review(engine, task_id=task_id, backend=backend)
+            run_review(engine, task_id=task_id, backend=backend)
         except Exception:
             log.exception("toc_review.failed", task_id=str(task_id))
             post_agent_message(
                 engine, task_id=task_id, text="The review failed. Try Review the theory again."
             )
-        finally:
-            with engine.begin() as conn:
-                events.append(
-                    conn, task_id=task_id, run_id=None, event_type=REVIEW_FINISHED, payload={}
-                )
+            raise
 
-    executor.submit(review)
-    return {"status": "reviewing"}
+    job_id = model_jobs.start(
+        engine,
+        executor,
+        kind="review",
+        task_id=task_id,
+        user_id=user.user_id,
+        process_id=process_id,
+        work=review,
+    )
+    return JobAcceptedOut(job_id=job_id)
 
 
 @router.get("/proposals", response_model=list[TocProposalOut])
@@ -1379,9 +1446,10 @@ def decide_toc_proposal(
     proposal_id: uuid.UUID,
     body: TocProposalDecideIn,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    corrections: Corrections,
     conn: Annotated[Connection, Depends(get_conn)],
 ) -> TocProblemsOut:
-    """Accept or reject one suggested edit, or all; accepted edits apply as the user's (C45)."""
+    """Accept or reject one suggested edit, or all; accepted edits apply as the user's."""
     _editable_toc(conn, task_id, user)
     decided = proposals.decide(
         conn,
@@ -1392,6 +1460,7 @@ def decide_toc_proposal(
         accept=body.accept,
         group=body.group,
     )
+    corrections.append(Correction("toc_proposal_decision", proposal_id))
     return TocProblemsOut(problems=decided.problems, new_link_ids=decided.new_link_ids)
 
 
@@ -1415,7 +1484,7 @@ def update_toc_report(
     runner: Annotated[_CheckRunner, Depends(_check_runner)],
     proposal_id: Annotated[uuid.UUID | None, Query()] = None,
 ) -> TocCheckOut:
-    """Rewrite the titles, sentences and the report for the theory as it is now (C45)."""
+    """Rewrite the titles, sentences and the report for the theory as it is now."""
     with engine.begin() as conn:
         _editable_toc(conn, task_id, user)
         if proposal_id is not None:

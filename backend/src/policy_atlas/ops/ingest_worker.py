@@ -36,8 +36,11 @@ from Secrets Manager (``POLICY_ATLAS_DB_SECRET_ARN``, field
 function's own permission, never from an environment variable; the database
 engine keeps no pool (``NullPool``), so each message opens and closes its own
 connections. Logs are structlog JSON (``LOG_FORMAT=json``) with any URL cut to
-scheme, host and path; the message id and the two uuids are the only
-identifiers logged.
+scheme, host and path; the message id, the two uuids and the run's trace id
+are the only identifiers logged. The trace id joins these lines to the run's
+trace: it is the id of the run the step belongs to (the message's group id),
+looked up from the step's run id. Tracing is not set up in the function, so
+it writes no spans.
 
 This module must not import the operator CLI or the runtime: the backend image
 leaves out the CLI's dependency group, and the runtime's imports would slow
@@ -63,6 +66,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.pool import NullPool
 
+from policy_atlas.core import otel
 from policy_atlas.core.logging import configure_logging
 from policy_atlas.evidence_search.sourcing.fetch_live import LiveDocumentFetcher
 from policy_atlas.evidence_search.sourcing.ingest_document import (
@@ -74,7 +78,7 @@ from policy_atlas.evidence_search.sourcing.ingest_full_text import (
     DocumentFetcher,
     _redact_url,
 )
-from policy_atlas.evidence_search.sourcing.ingest_queue import MESSAGE_SCHEMA
+from policy_atlas.evidence_search.sourcing.ingest_queue import MESSAGE_SCHEMA, run_group_id
 
 log = structlog.get_logger()
 
@@ -90,10 +94,12 @@ SECRETS_CLIENT_CONFIG = Config(
     connect_timeout=5, read_timeout=10, retries={"mode": "standard", "max_attempts": 3}
 )
 #: A message handed back for a retry comes again after this many seconds (a random
-#: value in the range), not after the queue's own 210 s wait. The first try is over
-#: by then, so the message cannot arrive while it still runs; a host that was
-#: throttling us has had time to recover, and the stage does not wait minutes.
-RETRY_DELAY_RANGE_S = (30, 60)
+#: value in the range), not after the queue's own 210 s wait. The delay is set after
+#: the first try has ended, so any value above zero stops the message arriving while
+#: that try still runs. Most refusals are fixed rules of the site and come back at
+#: once; a few seconds is enough for a host that limits by rate, and the last
+#: document of a fetch stage, often a second try, does not hold the stage for a minute.
+RETRY_DELAY_RANGE_S = (5, 15)
 #: The retry-delay call must end inside the ``DEADLINE_RESERVE_S`` kept back before
 #: Lambda stops the function: one attempt, at most 2 s to connect and 3 s to answer.
 SQS_CLIENT_CONFIG = Config(
@@ -300,6 +306,29 @@ def parse_message(body: str) -> tuple[uuid.UUID, uuid.UUID]:
         raise MalformedMessage("an id is not a uuid") from exc
 
 
+def _trace_id(engine: Engine, run_id: uuid.UUID) -> str | None:
+    """The trace id of the run a step belongs to, as the run's own log lines carry it.
+
+    A run's trace id is the id of its parentless walk (the message's group id),
+    written as 32 hex digits. The lookup is best effort: on any error the lines
+    go without it and the document is still ingested.
+
+    Args:
+        engine: Database engine.
+        run_id: The step's run id, from the message.
+
+    Returns:
+        The trace id, or ``None`` when the step has no walk or the lookup failed.
+    """
+    try:
+        with engine.connect() as conn:
+            walk_id = run_group_id(conn, run_id)
+    except Exception as exc:  # noqa: BLE001 - the trace link must never cost the document
+        log.warning("ingest_worker.trace_id_not_found", error_type=type(exc).__name__)
+        return None
+    return otel.run_trace_id(uuid.UUID(walk_id)) if walk_id else None
+
+
 def _ingest(
     worker: _Worker, *, tss_id: uuid.UUID, run_id: uuid.UUID, deadline: float, attempt: int
 ) -> DocumentOutcome:
@@ -353,7 +382,11 @@ def handler(event: Mapping[str, Any], context: LambdaContext) -> BatchResponse:
             log.error("ingest_worker.malformed_message", error=str(exc)[:200])
             return retry_record
 
-        with structlog.contextvars.bound_contextvars(tss_id=str(tss_id), run_id=str(run_id)):
+        with structlog.contextvars.bound_contextvars(
+            tss_id=str(tss_id),
+            run_id=str(run_id),
+            trace_id=_trace_id(worker.engine, run_id),
+        ):
             try:
                 outcome = _ingest(
                     worker, tss_id=tss_id, run_id=run_id, deadline=deadline, attempt=attempt

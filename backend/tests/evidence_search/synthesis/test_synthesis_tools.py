@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
@@ -42,7 +43,6 @@ from policy_atlas.evidence_search.synthesis.synthesis_tools import (
     ToolExchange,
     ToolValidationError,
     _group_member_ids,
-    borrowed_connection,
     build_retrieval_scope,
     build_section_tools,
     gathered_ids,
@@ -220,7 +220,7 @@ def _scope(
         chunk_text_basis_by_tss={
             doc_ids[name]: chunk_basis.get(name, "full_text") for name in docs
         },
-        connect=borrowed_connection(conn),
+        connect=lambda: nullcontext(conn),
         unit_count=len(units),
     )
     ids = {**doc_ids, **chunk_ids}
@@ -1802,7 +1802,7 @@ def test_build_retrieval_scope_exposes_abstract_basis_search_chunks(
         task_id=task_id,
         scope_id=scope_id,
         selected_tss_ids=set(),
-        connect=borrowed_connection(conn),
+        connect=lambda: nullcontext(conn),
     )
     retriever = ChunkRetriever(
         scope,
@@ -1922,7 +1922,7 @@ def test_search_chunks_result_carries_default_metadata_set_present_and_absent(
         task_id=task_id,
         scope_id=scope_id,
         selected_tss_ids=set(),
-        connect=borrowed_connection(conn),
+        connect=lambda: nullcontext(conn),
     )
     retriever = ChunkRetriever(
         scope,
@@ -2776,12 +2776,12 @@ def test_loop_runner_traces_each_executed_tool_as_a_tool_observation() -> None:
     assert client.opened[0][2].updates == [{"input": {"id": "x"}, "output": {"found": "x"}}]
 
 
-def test_borrowed_connection_search_reads_the_open_transaction_and_keeps_it(
+def test_a_search_reads_through_the_connection_it_is_lent_and_keeps_it_open(
     conn: Connection,
 ) -> None:
-    """Task 057 N8: synthesis lends its component connection. A search reads
-    rows that transaction has written but not committed (so it ran on that
-    connection), and the connection stays open and in its transaction."""
+    """A search reads through the connection its factory lends: it sees rows that
+    transaction has written but not committed, and leaves the connection open and
+    in its transaction."""
     task_id, run_id = seed_task_and_run(conn)
     scope_id = seed_scope(conn, task_id)
     tss_id = seed_select_doc(conn, task_id, run_id, scope_id, title="Uncommitted doc")
@@ -2798,7 +2798,7 @@ def test_borrowed_connection_search_reads_the_open_transaction_and_keeps_it(
         task_id=task_id,
         scope_id=scope_id,
         selected_tss_ids=set(),
-        connect=borrowed_connection(conn),
+        connect=lambda: nullcontext(conn),
     )
     retriever = ChunkRetriever(
         scope,
@@ -2978,8 +2978,8 @@ def test_ready_turn_runs_the_streamed_write_in_the_same_loop_turn(
 def test_ready_turn_and_write_usages_are_added_together(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    ready_usage = TokenUsage(prompt=100, completion=5, total=105, cached=90)
-    write_usage = TokenUsage(prompt=110, completion=400, total=510, cached=100, cache_write=10)
+    ready_usage = TokenUsage(input=100, output=5, total=105, cached=90)
+    write_usage = TokenUsage(input=110, output=400, total=510, cached=100, cache_write=10)
 
     class _Backend(_ReadyThenStreamBackend):
         def section_turn(
@@ -3017,11 +3017,11 @@ def test_ready_turn_without_the_stream_method_uses_the_forced_tool() -> None:
 
 
 def test_add_token_usage_sums_fields_and_keeps_unreported_ones_none() -> None:
-    first = TokenUsage(prompt=10, completion=None, total=10, cached=4)
-    second = TokenUsage(prompt=5, completion=3, total=8)
+    first = TokenUsage(input=10, output=None, total=10, cached=4)
+    second = TokenUsage(input=5, output=3, total=8)
 
     assert add_token_usage(first, second) == TokenUsage(
-        prompt=15, completion=3, total=18, cached=4, cache_write=None, reasoning=None
+        input=15, output=3, total=18, cached=4, cache_write=None, reasoning=None
     )
     assert add_token_usage(None, second) is second
     assert add_token_usage(first, None) is first
@@ -3066,3 +3066,155 @@ def test_normalise_query_cuts_at_120_characters() -> None:
 def test_normalise_query_non_string_is_empty() -> None:
     assert synthesis_tools.normalise_query(None) == ""
     assert synthesis_tools.normalise_query(["housing"]) == ""
+
+
+def _spread_scope(
+    conn: Connection,
+    chunks_per_doc: dict[str, int],
+    *,
+    chunk_chars: int = 40,
+    description: str | None = None,
+) -> _SeededScope:
+    """Documents with the given chunk counts; earlier chunks rank higher."""
+    docs: dict[str, dict[str, Any]] = {
+        name: {
+            "title": name.upper(),
+            "origin": "uploaded",
+            "primary_evidence_type": None,
+            "text_basis": "full_text",
+            "appraisal_tier": "3",
+            "tags": [],
+            "selected": False,
+            **({"description": description} if description else {}),
+        }
+        for name in chunks_per_doc
+    }
+    chunks: dict[str, dict[str, Any]] = {}
+    units: list[dict[str, Any]] = []
+    rank = 0
+    for name, count in chunks_per_doc.items():
+        for sequence in range(1, count + 1):
+            rank += 1
+            chunk_name = f"{name}-chunk-{sequence:02d}"
+            text = f"policy {chunk_name} " + "x" * max(0, chunk_chars - 30)
+            chunks[chunk_name] = {"content": text, "sequence": sequence, "tss_id": name}
+            units.append({
+                "unit_id": f"unit-{rank:03d}",
+                "chunk_id": chunk_name,
+                "tss_id": name,
+                "vector": _vector(1.0, rank / 100),
+                "text": "policy",
+            })
+    return _scope(conn, docs, chunks, units)
+
+
+def _spread_retriever(seeded: _SeededScope, *, spread: bool = True) -> ChunkRetriever:
+    return ChunkRetriever(
+        seeded.scope,
+        embedder=FakeEmbedder({"policy": _vector(1.0)}),
+        directive=SynthesisDirective(),
+        reranker=PassThroughChunkReranker(),
+        spread_documents=spread,
+    )
+
+
+def _docs_of(seeded: _SeededScope, results: Sequence[Mapping[str, Any]]) -> list[str]:
+    return [seeded.names[str(r["tss_id"])] for r in results if "content" in r]
+
+
+def test_report_retriever_spreads_passages_before_filling_from_one_document(
+    conn: Connection,
+) -> None:
+    seeded = _spread_scope(conn, {"doc-a": 9, "doc-b": 1, "doc-c": 1})
+
+    spread = _spread_retriever(seeded).search("policy")
+
+    # Two from the top document, then the others, then the rest from the top one.
+    assert _docs_of(seeded, spread) == ["doc-a", "doc-a", "doc-b", "doc-c"] + ["doc-a"] * 4
+
+
+def test_chat_retriever_keeps_the_plain_cut_to_eight(conn: Connection) -> None:
+    seeded = _spread_scope(conn, {"doc-a": 9, "doc-b": 1, "doc-c": 1})
+
+    plain = _spread_retriever(seeded, spread=False).search("policy")
+
+    assert _docs_of(seeded, plain) == ["doc-a"] * SYNTH_CHUNK_TOP_K
+    assert all("description" not in r for r in plain)
+
+
+def test_report_retriever_returns_a_full_result_from_a_single_document(
+    conn: Connection,
+) -> None:
+    seeded = _spread_scope(conn, {"doc-a": 9})
+
+    assert _docs_of(seeded, _spread_retriever(seeded).search("policy")) == (
+        ["doc-a"] * SYNTH_CHUNK_TOP_K
+    )
+
+
+def test_report_search_with_a_document_filter_returns_a_full_result(
+    conn: Connection,
+) -> None:
+    seeded = _spread_scope(conn, {"doc-a": 9, "doc-b": 3})
+    tools = build_section_tools(
+        retriever=_spread_retriever(seeded),
+        findings_reader=None,
+        lookup_reader=lambda args: {"kind": args["kind"], "result": {}},
+    )
+
+    result = tools["search_chunks"]({"query": "policy", "doc_ids": [seeded.ids["doc-a"]]})
+
+    assert _docs_of(seeded, result["chunks"]) == ["doc-a"] * SYNTH_CHUNK_TOP_K
+
+
+def test_report_passages_carry_the_first_sentence_of_the_stored_abstract(
+    conn: Connection,
+) -> None:
+    task_id, _run_id = seed_task_and_run(conn)
+    _snapshot_id, tss_id = seed_source(
+        conn, task_id, {"abstract": "Abstract. Speed limits cut injuries. More detail."}
+    )
+    seeded = _spread_scope(conn, {str(tss_id): 1})
+
+    [passage] = _spread_retriever(seeded).search("policy")
+
+    assert passage["description"] == "Speed limits cut injuries."
+
+
+def test_report_search_drops_passages_already_returned_before_the_cut(
+    conn: Connection,
+) -> None:
+    seeded = _spread_scope(conn, {f"doc-{i:02d}": 2 for i in range(6)})
+    tools = build_section_tools(
+        retriever=_spread_retriever(seeded),
+        findings_reader=None,
+        lookup_reader=lambda args: {"kind": args["kind"], "result": {}},
+    )
+
+    first = tools["search_chunks"]({"query": "policy"})["chunks"]
+    second = tools["search_chunks"]({"query": "policy"})["chunks"]
+
+    third = tools["search_chunks"]({"query": "policy"})
+
+    first_ids = {c["chunk_record_id"] for c in first}
+    assert len(first) == SYNTH_CHUNK_TOP_K
+    assert len(second) == 12 - SYNTH_CHUNK_TOP_K
+    assert all("content" in c for c in second)
+    assert first_ids.isdisjoint(c["chunk_record_id"] for c in second)
+    # Nothing new is told apart from nothing found.
+    assert third["chunks"] == []
+    assert third["already_returned"] == 12
+
+
+def test_section_budget_lets_a_third_search_return_full_passages(conn: Connection) -> None:
+    seeded = _spread_scope(conn, {f"doc-{i:02d}": 2 for i in range(12)}, chunk_chars=1_500)
+    tools = build_section_tools(
+        retriever=_spread_retriever(seeded),
+        findings_reader=None,
+        lookup_reader=lambda args: {"kind": args["kind"], "result": {}},
+    )
+
+    results = [tools["search_chunks"]({"query": "policy"}) for _ in range(3)]
+
+    assert [sum("content" in c for c in r["chunks"]) for r in results] == [8, 8, 8]
+    assert not any(r["truncated"] for r in results)
