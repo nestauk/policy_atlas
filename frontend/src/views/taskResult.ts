@@ -1,4 +1,5 @@
 import { useArtefact, useTask, useToc } from "../api/queries";
+import { isLabsKind } from "../lib/capabilities";
 import { useRunStream } from "../store";
 import { hasResult, type TabOptions } from "./lifecycle";
 import { hasLonglist, hasTaskResult, isBaselineArtefact, isScoping, isToc } from "./scopingActivity";
@@ -22,6 +23,7 @@ export function useTabOptions(taskId: string): { options: TabOptions; baselineLo
       hasLonglist: hasLonglist(task.data),
       // A theory of change's canvas is open from the start: the user may draw their own.
       hasToc: isToc(task.data),
+      labs: isLabsKind(task.data?.capability),
     },
     baselineLoading: scoping && artefact.isLoading,
   };

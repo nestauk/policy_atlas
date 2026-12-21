@@ -22,6 +22,7 @@ from policy_atlas.api.contract import (
     TaskOut,
     TaskUpdate,
 )
+from policy_atlas.api.contract.tasks import LABS_KINDS
 from policy_atlas.api.deps import get_conn, get_current_user, get_optional_user, get_settings
 from policy_atlas.api.identity import owner_display_for
 from policy_atlas.api.lifecycle import archive_task, rename_task
@@ -304,6 +305,7 @@ def _write_task_links(
     assigned_project_ids: list[uuid.UUID],
     user_id: str,
     now: datetime,
+    capability: str = "options_scoping",
 ) -> None:
     """Write the new task's Links, or refuse the whole create (C10, C11, C12).
 
@@ -336,6 +338,8 @@ def _write_task_links(
         assigned_project_ids: The projects the new task just joined.
         user_id: The calling subject.
         now: The create timestamp, shared with the task row.
+        capability: The new task's kind. A Labs kind starts from the kind
+            ``LABS_KINDS`` names and needs no shared project.
 
     Raises:
         HTTPException: 404 when a source is not readable by the caller.
@@ -347,10 +351,10 @@ def _write_task_links(
     shared = set(assigned_project_ids)
     for source_id in dict.fromkeys(source_task_ids):
         source = accessible_task(conn, task_id=source_id, user_id=user_id)
-        if source.row["capability"] != EVIDENCE_SEARCH:
+        if source.row["capability"] != LABS_KINDS.get(capability, EVIDENCE_SEARCH):
             raise ApiConflict(
                 "link_source_capability",
-                "a task can only start from an Evidence search task",
+                "this kind of task cannot start from that task",
             )
         source_projects = {
             membership_row[0]
@@ -360,7 +364,8 @@ def _write_task_links(
                 )
             ).all()
         }
-        if not (shared & source_projects):
+        # A Labs prototype may start from any of the person's tasks, project or not.
+        if capability not in LABS_KINDS and not (shared & source_projects):
             raise ApiConflict(
                 "link_project_mismatch",
                 "a task can only start from a task it shares a project with — "
@@ -430,8 +435,13 @@ def create_task(
             ``link_source_unfinished``.
     """
     # A capability with no feature entry is off: a missing value never grants access.
-    access = feature_access(conn, user.user_id, settings=settings).get(payload.capability)
-    if access is None or not access.enabled:
+    # A Labs kind has no feature entry: the server's Labs switch decides.
+    if payload.capability in LABS_KINDS:
+        enabled = settings.labs_enabled
+    else:
+        access = feature_access(conn, user.user_id, settings=settings).get(payload.capability)
+        enabled = access is not None and access.enabled
+    if not enabled:
         raise ApiUnprocessable(
             "capability_not_enabled", f"{payload.capability} is not enabled for you"
         )
@@ -472,6 +482,7 @@ def create_task(
         assigned_project_ids=assigned_ids,
         user_id=user.user_id,
         now=now,
+        capability=payload.capability,
     )
     row = conn.execute(select(task).where(task.c.task_id == task_id)).mappings().one()
     return task_out(conn, row, user_id=user.user_id, project_ids=assigned_ids)

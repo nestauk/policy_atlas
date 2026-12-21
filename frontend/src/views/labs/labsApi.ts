@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useApiClient } from "../../api/queries";
 import type { components } from "../../api/gen/types";
+import type { LabsCapabilityKey } from "../../lib/capabilities";
 
 export type LabsObject = components["schemas"]["LabsObjectOut"];
 
@@ -13,7 +14,7 @@ export const labsKeys = {
 };
 
 /** Throw the response's error envelope so callers can read `code` and `message`. */
-function raise(error: unknown): never {
+export function raise(error: unknown): never {
   const body = error as { error?: { code?: string; message?: string } } | undefined;
   throw Object.assign(new Error(body?.error?.message ?? "Something went wrong"), {
     code: body?.error?.code ?? "internal",
@@ -66,4 +67,11 @@ export function useLabsOp(taskId: string, name: string) {
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: labsKeys.root(taskId) }),
   });
+}
+
+/** The operation that starts each Labs task kind's work, with its input. */
+export function labsStartOp(kind: LabsCapabilityKey, question: string): { name: string; args: Record<string, unknown> } {
+  if (kind === "critical_review") return { name: "review.start", args: { text: question } };
+  if (kind === "stakeholder_mapping") return { name: "experts.build", args: { enrich: false } };
+  return { name: "vfm.draft_from_toc", args: {} };
 }

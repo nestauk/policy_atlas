@@ -1,7 +1,8 @@
 """Labs routes: the web page's front door to the Labs operation layer.
 
 Every route answers 404 unless ``POLICY_ATLAS_LABS=1``. Access comes from the
-task (see ``labs/operations.py`` for the grade each effect needs).
+task (see ``labs/operations.py`` for the grade each effect needs). The New page's
+Policy Agent chats belong to no task: only the person who started one can read it.
 """
 
 from __future__ import annotations
@@ -11,13 +12,15 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.auth import AuthenticatedUser
 from policy_atlas.api.contract.labs import LabsObjectOut, LabsOperationOut
 from policy_atlas.api.deps import get_current_user, get_engine, get_executor, get_settings
 from policy_atlas.api.settings import Settings
-from policy_atlas.labs.operations import run_operation
+from policy_atlas.labs.agent import ops as agent_ops
+from policy_atlas.labs.operations import jsonable, run_operation
 
 
 def _labs_on(settings: Annotated[Settings, Depends(get_settings)]) -> None:
@@ -139,3 +142,69 @@ def get_object(
         settings=settings,
     )
     return dict(out["object"])
+
+
+# --- Policy Agent chats on the New page (no task) ---------------------------------------
+
+home_router = APIRouter(
+    prefix="/api/v1/labs/chats",
+    tags=["labs"],
+    dependencies=[Depends(get_current_user), Depends(_labs_on)],
+)
+
+
+class ChatSend(BaseModel):
+    """A message to the Policy Agent.
+
+    Args:
+        text: What the person wrote.
+    """
+
+    text: str = Field(min_length=1, max_length=8000)
+
+
+@home_router.get("", response_model=list[LabsObjectOut])
+def list_home_chats(user: User, engine: EngineDep) -> list[dict[str, Any]]:
+    """List the signed-in person's Policy Agent chats from the New page, newest first."""
+    return agent_ops.home_chats(engine, user.user_id)
+
+
+@home_router.post("", response_model=dict[str, Any])
+def start_home_chat(
+    body: ChatSend, user: User, engine: EngineDep, executor: ExecutorDep, settings: SettingsDep
+) -> dict[str, Any]:
+    """Start a chat with its first message; the agent answers in a background run."""
+    return agent_ops.home_send(
+        engine=engine,
+        executor=executor,
+        settings=settings,
+        user_id=user.user_id,
+        chat_id=None,
+        text=body.text,
+    )
+
+
+@home_router.get("/{chat_id}", response_model=dict[str, Any])
+def read_home_chat(chat_id: str, user: User, engine: EngineDep) -> dict[str, Any]:
+    """Read one chat with its messages (oldest first) and its runs."""
+    return jsonable(agent_ops.home_chat(engine, user.user_id, chat_id))  # type: ignore[no-any-return]
+
+
+@home_router.post("/{chat_id}/messages", response_model=dict[str, Any])
+def send_home_chat(
+    chat_id: str,
+    body: ChatSend,
+    user: User,
+    engine: EngineDep,
+    executor: ExecutorDep,
+    settings: SettingsDep,
+) -> dict[str, Any]:
+    """Send the next message to a chat."""
+    return agent_ops.home_send(
+        engine=engine,
+        executor=executor,
+        settings=settings,
+        user_id=user.user_id,
+        chat_id=chat_id,
+        text=body.text,
+    )

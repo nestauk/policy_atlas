@@ -129,7 +129,11 @@ short "yes" or "no" is enough. The source note is in brackets.
     task owner can start them. The Codex review flagged this as a gap. Keep it, or make every
     start an agent asks for wait for a click? *Recommendation: keep it in Labs. For the pilot,
     show a cost estimate and ask for a click when a start would cost more than a set amount.*
-42. **Another round over edited sources.** "Run another round" needs about 110–160 lines of
-    product code in the synthesis step and the runner (`labs-editing-seam.md`). Wire it in Labs
-    now, or leave it for the iterative-editing slice? *Recommendation: wire it now if you want to
-    try editing for real; it changes no existing behaviour when no edits exist.*
+42. ~~**Another round over edited sources.**~~ Settled 2026-12-21: the owner removed the source
+    editing prototype; iterative editing will be built another way.
+43. **Agent chats outside a task.** The Policy Agent box on New is a free chat: it can read all
+    of the person's tasks, propose changes on any of them and suggest a new task, which the
+    person starts with a click. Its chats belong to the person alone and are not shareable.
+    Should a chat later become shareable, or move into the task it ends up starting?
+    *Recommendation: keep chats private in Labs; once a suggested task starts, link the chat
+    from that task's History.*

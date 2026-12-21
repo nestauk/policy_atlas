@@ -54,7 +54,7 @@ from policy_atlas.evidence_search.sourcing.search_live import (
     OpenAlexLiveBackend,
 )
 from policy_atlas.labs import store
-from policy_atlas.labs.operations import OpContext, jsonable, operation, start_run
+from policy_atlas.labs.operations import OpContext, data_task_id, jsonable, operation, start_run
 from policy_atlas.labs.store import LabsError
 
 KIND = "expert_map"
@@ -425,6 +425,7 @@ def build(ctx: OpContext, data: BuildIn) -> dict[str, Any]:
         payload={"experts": [], "enriched": data.enrich},
     )
     task_id, user_id, agent, enrich = ctx.task_id, ctx.user_id, ctx.agent, data.enrich
+    sources_from = data_task_id(ctx)
 
     def finish(engine: Engine, status: str, payload: dict[str, Any]) -> None:
         with engine.begin() as conn:
@@ -441,7 +442,7 @@ def build(ctx: OpContext, data: BuildIn) -> dict[str, Any]:
 
     def work(engine: Engine) -> dict[str, Any]:
         try:
-            payload = build_map(engine, task_id, enrich=enrich)
+            payload = build_map(engine, sources_from, enrich=enrich)
         except Exception as exc:
             error = str(exc) or type(exc).__name__
             finish(engine, "failed", {"experts": [], "enriched": enrich, "error": error})

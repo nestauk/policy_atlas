@@ -38,7 +38,7 @@ class LabsObjectOut(BaseModel):
 
     Args:
         id: Short id prefixed by the kind's initials.
-        task_id: The task it belongs to.
+        task_id: The task it belongs to; none for a chat from the New page.
         kind: What it is.
         parent_id: The object it hangs off, if any.
         status: E.g. ``running``, ``succeeded``, ``pending``, ``accepted``.
@@ -54,7 +54,7 @@ class LabsObjectOut(BaseModel):
     """
 
     id: str
-    task_id: uuid.UUID
+    task_id: uuid.UUID | None
     kind: str
     parent_id: str | None = None
     status: str | None = None

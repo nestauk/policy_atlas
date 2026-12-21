@@ -17,18 +17,43 @@ const CAPABILITIES = [
   { key: "map_stakeholders", name: "Mapping stakeholders" },
 ] as const;
 
+/**
+ * The Labs task kinds: prototypes offered only when `/me` says Labs is on
+ * (`me.labs`), after the three features. Their work runs as Labs operations,
+ * not capability runs.
+ */
+const LABS_CAPABILITIES = [
+  { key: "critical_review", name: "Critical review" },
+  { key: "stakeholder_mapping", name: "Stakeholder mapping" },
+  { key: "value_for_money", name: "Value for money" },
+] as const;
+
+/** One of the Labs task kinds. */
+export type LabsCapabilityKey = (typeof LABS_CAPABILITIES)[number]["key"];
+
+/** Whether a task's `capability` is a Labs kind. */
+export function isLabsKind(key: string | null | undefined): key is LabsCapabilityKey {
+  return LABS_CAPABILITIES.some((capability) => capability.key === key);
+}
+
 const LABEL_BY_KEY = new Map<string, string>(
-  CAPABILITIES.map((capability) => [capability.key, capability.name]),
+  [...CAPABILITIES, ...LABS_CAPABILITIES].map((capability) => [capability.key, capability.name]),
 );
 
 /** One of the keys the New task screen can offer. */
-export type SelectableCapabilityKey = "evidence_search" | "options_scoping" | "theory_of_change";
+export type SelectableCapabilityKey =
+  | "evidence_search"
+  | "options_scoping"
+  | "theory_of_change"
+  | LabsCapabilityKey;
 
 /** One row of the New task picker. */
 export type CapabilityRow = {
-  key: (typeof CAPABILITIES)[number]["key"];
+  key: (typeof CAPABILITIES)[number]["key"] | LabsCapabilityKey;
   name: string;
   available: boolean;
+  /** A Labs prototype: the row carries the "Labs" tag. */
+  labs?: boolean;
 };
 
 type Feature = components["schemas"]["FeatureOut"];
@@ -43,26 +68,34 @@ type Feature = components["schemas"]["FeatureOut"];
  * after the ones `/me` orders. Mapping stakeholders is always last and never
  * available. The browser only shows access; the API decides it.
  *
+ * With Labs on, the three Labs kinds follow, each available, and Mapping
+ * stakeholders goes: Stakeholder mapping is that work.
+ *
  * Args:
  *   features: The `features` field of `/me`, in the order an operator set,
  *     or undefined when there is no answer yet.
+ *   labs: Whether `/me` says Labs is on.
  *
  * Returns:
- *   The four rows, each with whether it can be chosen.
+ *   The rows, each with whether it can be chosen.
  */
-export function capabilityRows(features: readonly Feature[] | undefined): CapabilityRow[] {
+export function capabilityRows(features: readonly Feature[] | undefined, labs = false): CapabilityRow[] {
+  const comingSoon: CapabilityRow[] = labs
+    ? LABS_CAPABILITIES.map((c) => ({ ...c, available: true, labs: true }))
+    : [{ ...CAPABILITIES[3], available: false }];
+  const features3 = CAPABILITIES.filter((c) => c.key !== "map_stakeholders");
   if (!features?.length) {
-    return CAPABILITIES.map((c) => ({ ...c, available: c.key === "evidence_search" }));
+    return [...features3.map((c) => ({ ...c, available: c.key === "evidence_search" })), ...comingSoon];
   }
   const rank = (key: string) => {
     const at = features.findIndex((f) => f.key === key);
     return at < 0 ? features.length : at;
   };
   return [
-    ...CAPABILITIES.filter((c) => c.key !== "map_stakeholders")
+    ...features3
       .map((c) => ({ ...c, available: features.some((f) => f.key === c.key && f.enabled) }))
       .sort((a, b) => rank(a.key) - rank(b.key)),
-    { ...CAPABILITIES[3], available: false },
+    ...comingSoon,
   ];
 }
 

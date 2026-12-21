@@ -466,7 +466,8 @@ task = Table(
     Column("capability", Text, nullable=False, server_default="evidence_search"),
     CheckConstraint("status IN ('active', 'archived')", name="ck_task_status"),
     CheckConstraint(
-        "capability IN ('evidence_search', 'options_scoping', 'theory_of_change')",
+        "capability IN ('evidence_search', 'options_scoping', 'theory_of_change', "
+        "'critical_review', 'stakeholder_mapping', 'value_for_money')",
         name="ck_task_capability",
     ),
     CheckConstraint(
@@ -1838,7 +1839,8 @@ capability_run = Table(
     # Composite-FK target for runs.capability_run_id.
     UniqueConstraint("capability_run_id", "task_id", name="uq_capr_id_task"),
     CheckConstraint(
-        "capability IN ('evidence_search', 'options_scoping', 'theory_of_change')",
+        "capability IN ('evidence_search', 'options_scoping', 'theory_of_change', "
+        "'critical_review', 'stakeholder_mapping', 'value_for_money')",
         name="ck_capr_capability",
     ),
     CheckConstraint(
@@ -2798,7 +2800,7 @@ labs_object = Table(
     "labs_object",
     metadata,
     Column("id", Text, primary_key=True),
-    Column("task_id", UUID(as_uuid=True), ForeignKey("task.task_id"), nullable=False),
+    Column("task_id", UUID(as_uuid=True), ForeignKey("task.task_id"), nullable=True),
     Column("kind", Text, nullable=False),
     Column("parent_id", Text, ForeignKey("labs_object.id", ondelete="CASCADE"), nullable=True),
     Column("status", Text, nullable=True),

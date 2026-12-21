@@ -5,7 +5,8 @@ import { AppShell } from "./views/AppShell";
 import { ArtefactView } from "./views/ArtefactView";
 import { FindingsView } from "./views/FindingsView";
 import { HistoryView } from "./views/HistoryView";
-import { LabsView } from "./views/labs/LabsView";
+import { ChatView } from "./views/labs/agent/ChatView";
+import { ByTaskKind, LabsAgentTab, LabsResultTab } from "./views/labs/LabsTask";
 import { LandscapeSkeleton } from "./views/LandscapeViewSkeleton";
 import { LifecycleRoute, RedirectToPath } from "./views/LifecycleRoute";
 import { OptionCard } from "./views/longlist/OptionCard";
@@ -98,6 +99,8 @@ export const authenticatedRouter = createBrowserRouter([
         children: [
           { path: "/", element: <TasksListView /> },
           { path: "/new", element: <NewTaskView /> },
+          // A Policy Agent chat started on the New page (Labs): no task.
+          { path: "/chats/:chatId", element: <ChatView /> },
           { path: "/projects", element: <ProjectsView /> },
           { path: "/projects/:projectId", element: <ProjectDetailView /> },
           { path: "/privacy", element: <PrivacyView /> },
@@ -110,7 +113,10 @@ export const authenticatedRouter = createBrowserRouter([
               // public-leg gate — a signed-in outsider on a
               // public Task lands on Result, never the Agent tab.
               <LifecycleRoute tab="agent">
-                <WorkspaceView />
+                {/* A Labs task's Agent tab is the Policy Agent on it. */}
+                <ByTaskKind labs={<LabsAgentTab />}>
+                  <WorkspaceView />
+                </ByTaskKind>
               </LifecycleRoute>
             ),
           },
@@ -118,7 +124,10 @@ export const authenticatedRouter = createBrowserRouter([
             path: "/tasks/:taskId/result",
             element: (
               <LifecycleRoute tab="result">
-                <ArtefactView />
+                {/* A Labs task's Result is its kind's panel. */}
+                <ByTaskKind labs={<LabsResultTab />}>
+                  <ArtefactView />
+                </ByTaskKind>
               </LifecycleRoute>
             ),
           },
@@ -156,13 +165,6 @@ export const authenticatedRouter = createBrowserRouter([
                 <HistoryView />
               </LifecycleRoute>
             ),
-          },
-
-          {
-            // Labs: prototypes behind the server's Labs switch. The tab shows only
-            // when `/me` says Labs is on; the routes 404 otherwise.
-            path: "/tasks/:taskId/labs/:panel?",
-            element: <LabsView />,
           },
 
           { path: "*", element: <NotFoundView /> },

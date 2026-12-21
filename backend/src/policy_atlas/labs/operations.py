@@ -38,7 +38,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from policy_atlas.api.routers.access import accessible_task
 from policy_atlas.api.settings import Settings
-from policy_atlas.core.schema import labs_object
+from policy_atlas.core.schema import labs_object, task, task_link
 from policy_atlas.labs import store
 from policy_atlas.labs.store import LabsError
 
@@ -234,13 +234,63 @@ def start_run(
         LabsError: 409 ``user_capacity`` when the person already has
             ``RUNS_PER_USER`` Labs runs running.
     """
+    return start_run_on(
+        ctx.conn,
+        engine=ctx.engine,
+        executor=ctx.executor,
+        after_commit=ctx.after_commit,
+        task_id=ctx.task_id,
+        user_id=ctx.user_id,
+        agent=ctx.agent,
+        label=label,
+        work=work,
+        parent_id=parent_id,
+        depends_on=depends_on,
+    )
+
+
+def start_run_on(
+    conn: Connection,
+    *,
+    engine: Engine,
+    executor: Executor,
+    after_commit: list[Callable[[], None]],
+    task_id: uuid.UUID | None,
+    user_id: str,
+    agent: str | None,
+    label: str,
+    work: Callable[[Engine], dict[str, Any]],
+    parent_id: str | None = None,
+    depends_on: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """:func:`start_run` without an operation context, for a task-less chat.
+
+    Args:
+        conn: The caller's transaction.
+        engine: The engine the work opens its own transactions on.
+        executor: The background pool.
+        after_commit: The caller runs these once its transaction commits.
+        task_id: The task, or ``None`` for a person's own chat.
+        user_id: The person.
+        agent: The agent acting, or ``None``.
+        label: The run's title.
+        work: The long job.
+        parent_id: The object the run belongs to, if any.
+        depends_on: What the run reads, for staleness.
+
+    Returns:
+        The new run object.
+
+    Raises:
+        LabsError: 409 ``user_capacity`` at the per-person cap.
+    """
     # One start at a time per person, so two starts cannot both pass the cap.
-    ctx.conn.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"labs_run:{ctx.user_id}"))))
-    running = ctx.conn.execute(
+    conn.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"labs_run:{user_id}"))))
+    running = conn.execute(
         select(func.count()).where(
             labs_object.c.kind == "run",
             labs_object.c.status == "running",
-            labs_object.c.created_by_user_id == ctx.user_id,
+            labs_object.c.created_by_user_id == user_id,
             # A run the process died under stays "running"; after an hour it no
             # longer counts, so a restart cannot block a person for good.
             labs_object.c.updated_at > func.now() - timedelta(hours=1),
@@ -254,17 +304,16 @@ def start_run(
             "Wait for one to finish.",
         )
     run = store.create(
-        ctx.conn,
-        task_id=ctx.task_id,
+        conn,
+        task_id=task_id,
         kind="run",
-        user_id=ctx.user_id,
-        agent=ctx.agent,
+        user_id=user_id,
+        agent=agent,
         status="running",
         title=label,
         parent_id=parent_id,
         depends_on=depends_on,
     )
-    engine, task_id, user_id, agent = ctx.engine, ctx.task_id, ctx.user_id, ctx.agent
 
     def finish() -> None:
         try:
@@ -274,9 +323,9 @@ def start_run(
             log.exception("labs.run_failed", run_id=run["id"])
             outcome = {"error": str(exc) or type(exc).__name__}
             status = "failed"
-        with engine.begin() as conn:
+        with engine.begin() as done:
             store.update_object(
-                conn,
+                done,
                 task_id,
                 run["id"],
                 user_id=user_id,
@@ -287,10 +336,61 @@ def start_run(
             )
 
     def submit() -> None:
-        ctx.executor.submit(finish)
+        executor.submit(finish)
 
-    ctx.after_commit.append(submit)
+    after_commit.append(submit)
     return run
+
+
+def list_my_tasks(engine: Engine, user_id: str) -> dict[str, Any]:
+    """The person's own active tasks (id, name, kind), newest first, at most 50.
+
+    Args:
+        engine: Database engine.
+        user_id: The person.
+
+    Returns:
+        ``{"tasks": [...]}``, JSON-safe.
+    """
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(task.c.task_id, task.c.name, task.c.capability)
+            .where(task.c.owner_user_id == user_id, task.c.status == "active")
+            .order_by(task.c.updated_at.desc())
+            .limit(50)
+        ).mappings()
+        out: dict[str, Any] = jsonable({"tasks": [dict(row) for row in rows]})
+    return out
+
+
+def task_scoped_schema(op: Operation) -> dict[str, Any]:
+    """An operation's input schema with a required ``task_id`` first (for task-less callers)."""
+    schema = op.input_model.model_json_schema()
+    schema["properties"] = {
+        "task_id": {"type": "string", "description": "The Policy Atlas task id."},
+        **schema.get("properties", {}),
+    }
+    schema["required"] = ["task_id", *schema.get("required", [])]
+    return schema
+
+
+def data_task_id(ctx: OpContext) -> uuid.UUID:
+    """The task whose data this task's work reads: the task it starts from, else itself.
+
+    A Labs task kind (a value model, an expert map, a critical review) starts from
+    another task through a Link; its work reads that task's theory or sources. The
+    person must still be able to read the source.
+    """
+    source = ctx.conn.execute(
+        select(task_link.c.source_task_id)
+        .where(task_link.c.target_task_id == ctx.task_id)
+        .order_by(task_link.c.created_at)
+        .limit(1)
+    ).scalar()
+    if source is None:
+        return ctx.task_id
+    accessible_task(ctx.conn, task_id=source, user_id=ctx.user_id)
+    return uuid.UUID(str(source))
 
 
 # --- built-in operations --------------------------------------------------------------

@@ -1,4 +1,5 @@
 import { formatDate } from "../lib/dates";
+import { actorLabel } from "./labs/collab/labsRead";
 import { friendlyDecisionDetails } from "./decisionsPresentation";
 import { confirmTarget } from "./workspace/PartCard";
 import { formatElapsed } from "./workspace/runProgress";
@@ -79,6 +80,10 @@ type DecisionLike = {
   decided_by?: string | null;
   detail?: Record<string, unknown> | null;
   capability_run_id?: string | null;
+  /** The person who acted, by name, when the server knows them. */
+  actor_display?: string | null;
+  /** The person who acted is the reader. */
+  actor_is_viewer?: boolean | null;
 };
 
 type TurnLike = {
@@ -114,6 +119,50 @@ const RUN_NOUN: Record<string, string> = {
   evidence_search: "the evidence search",
   options_scoping: "the options scoping",
 };
+
+/** What a Labs event (`labs.<kind>.<verb>`) is about, in words. A kind not
+ *  listed (a chat's messages, the runs behind the work) is the work's own
+ *  plumbing and stays out of the record. */
+const LABS_THING: Record<string, string> = {
+  value_model: "value model",
+  review: "critical review",
+  expert_map: "expert map",
+  proposal: "proposal",
+  comment: "comment",
+};
+
+/** A Labs verb an actor did, in words; a verb not listed reads as itself. */
+const LABS_DID: Record<string, string> = { created: "created", updated: "changed" };
+
+/** A Labs verb that is the work's own state, with no one behind it. */
+const LABS_STATE: Record<string, string> = { succeeded: "is ready", failed: "failed", stale: "is out of date" };
+
+/**
+ * A Labs event as a History sentence naming who acted: an agent by its name
+ * ("Policy Agent created the value model “Reception classes”."), a person as
+ * the log names them ("You accepted the proposal."), or the work itself
+ * ("The critical review “Budget speech” is ready."). `null` for the plumbing.
+ */
+function labsSentence(decision: DecisionLike): { sentence: string; failed: boolean } | null {
+  const [, kind = "", verb = ""] = decision.kind.split(".");
+  const thing = LABS_THING[kind];
+  if (thing === undefined) return null;
+  const title = stringField(decision.detail, "title");
+  const named = `the ${thing}${title === null ? "" : ` “${title}”`}`;
+  const state = LABS_STATE[verb];
+  if (state !== undefined) {
+    return { sentence: `${named[0].toUpperCase()}${named.slice(1)} ${state}.`, failed: verb === "failed" };
+  }
+  const actor = decision.detail?.actor as { agent?: string | null } | undefined;
+  const agent = typeof actor?.agent === "string" && actor.agent !== "" ? actor.agent : null;
+  const who =
+    agent !== null
+      ? actorLabel(agent)
+      : decision.actor_is_viewer === true
+        ? "You"
+        : (decision.actor_display ?? OWNERLESS_SUBJECT);
+  return { sentence: `${who} ${LABS_DID[verb] ?? verb} ${named}.`, failed: false };
+}
 
 /** The local calendar day of a timestamp, as `YYYY-MM-DD`. */
 function dayKey(date: Date): string {
@@ -283,6 +332,16 @@ export function mergeHistory(
   // wait at a check-in ends at the next of them.
   const acts = new Map<string, DecisionLike[]>();
   for (const decision of decisions ?? []) {
+    if (decision.kind.startsWith("labs.")) {
+      const labs = labsSentence(decision);
+      if (labs !== null) {
+        rows.push({
+          tiebreak: decision.sequence,
+          item: { kind: "entry", id: `decision-${decision.kind}-${decision.sequence}`, at: decision.occurred_at, ...labs },
+        });
+      }
+      continue;
+    }
     const details = [
       ...friendlyDecisionDetails(decision.detail as never).map((detail) => ({
         label: detail.label,

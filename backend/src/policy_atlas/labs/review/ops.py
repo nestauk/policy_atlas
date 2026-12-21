@@ -48,7 +48,7 @@ from policy_atlas.labs.labs_prompt import (
     ClaimCheck,
     ExtractedClaims,
 )
-from policy_atlas.labs.operations import OpContext, jsonable, operation, start_run
+from policy_atlas.labs.operations import OpContext, data_task_id, jsonable, operation, start_run
 
 KIND = "review"
 MAX_TEXT_CHARS = 60_000
@@ -364,6 +364,7 @@ def start(ctx: OpContext, data: StartIn) -> dict[str, Any]:
         payload={"text": text, "title": title, "claims": []},
     )
     task_id, user_id, agent = ctx.task_id, ctx.user_id, ctx.agent
+    sources_from = data_task_id(ctx)
 
     def finish(engine: Engine, status: str, **extra: Any) -> None:
         with engine.begin() as conn:
@@ -380,7 +381,7 @@ def start(ctx: OpContext, data: StartIn) -> dict[str, Any]:
 
     def work(engine: Engine) -> dict[str, Any]:
         try:
-            claims = build_review(engine, task_id, text)
+            claims = build_review(engine, sources_from, text)
         except Exception as exc:
             finish(engine, "failed", claims=[], error=str(exc) or type(exc).__name__)
             raise

@@ -6,6 +6,45 @@ const entry = (item: unknown) => item as HistoryEntry;
 const run = (item: unknown) => item as HistoryRun;
 
 describe("mergeHistory", () => {
+  it("reads Labs changes as sentences naming the agent or the person, and leaves a chat's messages out", () => {
+    const decisions = [
+      {
+        sequence: 1,
+        occurred_at: "2026-12-01T09:00:00Z",
+        kind: "labs.value_model.created",
+        summary: "server words",
+        detail: { title: "Reception classes", actor: { user_id: "u1", agent: "policy_agent" } },
+      },
+      {
+        sequence: 2,
+        occurred_at: "2026-12-01T09:01:00Z",
+        kind: "labs.proposal.accepted",
+        summary: "server words",
+        detail: { actor: { user_id: "u1", agent: null } },
+        actor_is_viewer: true,
+      },
+      {
+        sequence: 3,
+        occurred_at: "2026-12-01T09:02:00Z",
+        kind: "labs.message.created",
+        summary: "server words",
+        detail: { actor: { user_id: "u1", agent: "policy_agent" } },
+      },
+      {
+        sequence: 4,
+        occurred_at: "2026-12-01T09:03:00Z",
+        kind: "labs.review.failed",
+        summary: "server words",
+        detail: { title: "Budget speech", actor: { user_id: "u1", agent: null } },
+      },
+    ];
+    expect(mergeHistory(decisions, []).map((row) => [row.sentence, row.failed])).toEqual([
+      ["Policy Agent created the value model “Reception classes”.", false],
+      ["You accepted the proposal.", false],
+      ["The critical review “Budget speech” failed.", true],
+    ]);
+  });
+
   it("merges task_agent turns and decisions into one list ordered by time, question and plan first", () => {
     const turns = [
       { turn_index: 0, created_at: "2026-07-28T09:00:00Z", user_message: "What is the policy landscape?", status: "completed" as const },

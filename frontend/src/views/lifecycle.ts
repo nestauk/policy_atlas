@@ -36,6 +36,8 @@ function openTabs(
   status: RunStatus | null | undefined,
   options?: TabOptions,
 ): readonly LifecycleTab[] {
+  // A Labs task has no capability runs to wait for, and no Sources.
+  if (options?.labs === true) return LABS_TABS;
   const open = baseTabs(status);
   // An options-scoping task's Result is its baseline, and the
   // baseline outlives the walk that wrote it — a walk aborted at the gate
@@ -58,7 +60,12 @@ export interface TabOptions {
   hasLonglist?: boolean;
   /** A theory-of-change task whose read returned at least one box. */
   hasToc?: boolean;
+  /** A Labs task (`isLabsKind`): every tab open but Sources, which it has none of. */
+  labs?: boolean;
 }
+
+/** A Labs task's tabs: all but Sources. */
+const LABS_TABS: readonly LifecycleTab[] = LIFECYCLE_TABS.filter((tab) => tab !== "sources");
 
 function baseTabs(status: RunStatus | null | undefined): readonly LifecycleTab[] {
   if (status === null || status === undefined) return ["agent", "share"];
@@ -91,14 +98,14 @@ export function isTabOpen(
   return openTabs(status, options).includes(tab);
 }
 
-/** The five tabs with their label, path and availability at this run state. */
+/** The five tabs (a Labs task's four) with their label, path and availability at this run state. */
 export function lifecycleTabs(
   base: string,
   status: RunStatus | null | undefined,
   options?: TabOptions,
 ) {
   const open = openTabs(status, options);
-  return LIFECYCLE_TABS.map((tab) => ({
+  return (options?.labs === true ? LABS_TABS : LIFECYCLE_TABS).map((tab) => ({
     tab,
     label: LIFECYCLE_LABELS[tab],
     to: `${base}${TAB_PATHS[tab]}`,

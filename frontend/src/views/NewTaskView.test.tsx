@@ -8,6 +8,7 @@ import * as queries from "../api/queries";
 import { NewTaskView } from "./NewTaskView";
 
 vi.mock("../api/queries", () => ({
+  useApiClient: vi.fn(() => ({})),
   useMe: vi.fn(),
   useProjects: vi.fn(),
   useTasks: vi.fn(),
@@ -16,6 +17,11 @@ vi.mock("../api/queries", () => ({
 vi.mock("../api/mutations", () => ({
   useCreateTask: vi.fn(),
   useCreateProject: vi.fn(),
+}));
+
+vi.mock("./labs/agent/homeChats", () => ({
+  useHomeChats: () => ({ data: [{ id: "ch_1", title: "Costing a reading scheme" }] }),
+  useSendHomeChat: () => ({ mutate: vi.fn(), isPending: false, isError: false, error: null }),
 }));
 
 const mutate = vi.fn();
@@ -27,11 +33,12 @@ const ALL_ON = [
   { key: "theory_of_change", enabled: true },
 ];
 
-/** What `/me` answers: its `features`, or no answer yet when `undefined`. */
-function mockMe(features: { key: string; enabled: boolean }[] | null | undefined) {
+/** What `/me` answers: its `features`, or no answer yet when `undefined`;
+ *  `labs` when the server has Labs on. */
+function mockMe(features: { key: string; enabled: boolean }[] | null | undefined, labs = false) {
   vi.mocked(queries.useMe).mockReturnValue(
     {
-      data: features === undefined ? undefined : features === null ? {} : { features },
+      data: features === undefined ? undefined : features === null ? {} : { features, labs },
     } as unknown as ReturnType<typeof queries.useMe>,
   );
 }
@@ -728,5 +735,56 @@ describe("NewTaskView — New project… (round 13)", () => {
     expect(screen.queryByRole("textbox", { name: "New project name" })).not.toBeInTheDocument();
     expect(project()).toHaveTextContent("None");
     await waitFor(() => expect(project()).toHaveFocus());
+  });
+});
+
+describe("NewTaskView — Labs", () => {
+  it("offers the Policy Agent box and the three Labs kinds only when Labs is on", () => {
+    const off = renderNewTask();
+    expect(screen.queryByLabelText("Message the Policy Agent")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Critical review/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Mapping stakeholders")).toBeInTheDocument();
+    off.unmount();
+
+    mockMe(ALL_ON, true);
+    renderNewTask();
+    expect(screen.getByLabelText("Message the Policy Agent")).toHaveAttribute(
+      "placeholder",
+      "Tell the Policy Agent what you want to do, in your own words.",
+    );
+    expect(screen.getByText("Or choose one")).toBeInTheDocument();
+    for (const name of ["Critical review", "Stakeholder mapping", "Value for money"]) {
+      expect(screen.getByRole("button", { name: new RegExp(name) })).toBeInTheDocument();
+    }
+    expect(screen.queryByText("Mapping stakeholders")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Costing a reading scheme" })).toHaveAttribute("href", "/chats/ch_1");
+  });
+
+  it("fills the form in from the URL: the question and the task it starts from", () => {
+    mockMe(ALL_ON, true);
+    vi.mocked(queries.useTasks).mockReturnValue({
+      data: {
+        data: [
+          {
+            task_id: "toc-1",
+            name: "Reception oral language theory",
+            capability: "theory_of_change",
+            is_owner: true,
+            latest_run: { status: "succeeded" },
+          },
+        ],
+      },
+    } as unknown as ReturnType<typeof queries.useTasks>);
+    renderNewTask("/new?capability=value_for_money&question=Oral%20language%20programme&from=toc-1");
+    expect(screen.getByRole("heading", { name: "Which intervention should be costed?" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Your question")).toHaveValue("Oral language programme");
+    expect(screen.getByRole("combobox", { name: "Theory of change to start from" })).toHaveTextContent(
+      "Reception oral language theory",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Draft model" }));
+    expect(mutate).toHaveBeenCalledWith(
+      expect.objectContaining({ capability: "value_for_money", fromTaskIds: ["toc-1"] }),
+      expect.anything(),
+    );
   });
 });

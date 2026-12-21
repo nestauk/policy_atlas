@@ -3,28 +3,12 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
 <style>
-/* Layout: a navy thesis band, then one reading column (72ch) that widens to a 1100px grid for diagrams, mocks and the timeline. */
 :root {
-  --bg: #f4f4f5;
-  --paper: #ffffff;
-  --ink: #1c1c1e;
-  --navy: #0f294a;
-  --muted: #5d5c66;
-  --line: #e1e1e8;
-  --blue: #0000ff;
-  --blue-tint: #ececff;
-  --blue-edge: #c7c7ff;
-  --green: #0c6b5a;
-  --green-tint: #e7f5f2;
-  --yellow: #8a5a00;
-  --yellow-tint: #fff6e3;
-  --red: #b8002e;
-  --red-tint: #fde8ed;
-  --violet-tint: #efedfc;
-  --band: #0f294a;
-  --band-ink: #e8edf2;
-  --band-soft: #a9b8ca;
-  --band-line: #22466f;
+  --bg: #f4f4f5; --paper: #ffffff; --ink: #1c1c1e; --navy: #0f294a; --muted: #5d5c66; --line: #e1e1e8;
+  --blue: #0000ff; --blue-tint: #ececff; --blue-edge: #c7c7ff;
+  --green: #0c6b5a; --green-tint: #e7f5f2; --yellow: #8a5a00; --yellow-tint: #fff6e3;
+  --red: #b8002e; --red-tint: #fde8ed; --violet-tint: #efedfc;
+  --band: #0f294a; --band-ink: #e8edf2; --band-soft: #a9b8ca;
   --font-sans: "Manrope", "Averta", system-ui, sans-serif;
   --font-display: "Archivo", "Zosia Display", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
@@ -35,7 +19,7 @@
     --blue: #8c8cff; --blue-tint: #1d1f4a; --blue-edge: #3a3d8a;
     --green: #6fd3bd; --green-tint: #10302b; --yellow: #f3c873; --yellow-tint: #33280f;
     --red: #ff8aa6; --red-tint: #3a1520; --violet-tint: #221f3d;
-    --band: #0a1f38; --band-ink: #e8edf2; --band-soft: #97a8bc; --band-line: #1a3a5c;
+    --band: #0a1f38; --band-ink: #e8edf2; --band-soft: #97a8bc;
     color-scheme: dark;
   }
 }
@@ -44,7 +28,7 @@
   --blue: #8c8cff; --blue-tint: #1d1f4a; --blue-edge: #3a3d8a;
   --green: #6fd3bd; --green-tint: #10302b; --yellow: #f3c873; --yellow-tint: #33280f;
   --red: #ff8aa6; --red-tint: #3a1520; --violet-tint: #221f3d;
-  --band: #0a1f38; --band-ink: #e8edf2; --band-soft: #97a8bc; --band-line: #1a3a5c;
+  --band: #0a1f38; --band-ink: #e8edf2; --band-soft: #97a8bc;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -52,47 +36,55 @@ body { background: var(--bg); color: var(--ink); font-family: var(--font-sans); 
 .wrap { max-width: 1100px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
 .read { max-width: 72ch; }
 h1, h2, h3 { font-family: var(--font-display); color: var(--navy); text-wrap: balance; line-height: 1.15; margin: 0; }
-h2 { font-size: clamp(26px, 3.4vw, 34px); font-weight: 800; letter-spacing: -0.01em; }
-h3 { font-size: 19px; font-weight: 700; }
-p { margin: 0; }
+h2 { font-size: clamp(24px, 3vw, 30px); font-weight: 800; letter-spacing: -0.01em; }
+h3 { font-size: 18px; font-weight: 700; }
+p, ul { margin: 0; }
+ul { padding-left: 20px; display: grid; gap: 6px; }
 a { color: var(--blue); }
-a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; border-radius: 4px; }
+a:focus-visible, button:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; border-radius: 4px; }
 .eyebrow { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
-code, .mono { font-family: var(--font-mono); font-size: 0.86em; }
-section { padding-block: 56px; border-top: 1px solid var(--line); }
-section > .wrap { display: grid; gap: 24px; }
-.lede { font-size: 18px; color: var(--muted); max-width: 66ch; }
+code { font-family: var(--font-mono); font-size: 0.86em; }
+.lede { font-size: 17px; color: var(--muted); max-width: 68ch; }
 
-/* thesis band */
-.band { background: var(--band); color: var(--band-ink); padding-block: 64px 56px; }
-.band .wrap { display: grid; gap: 22px; }
-.band h1 { color: var(--band-ink); font-size: clamp(38px, 6vw, 64px); font-weight: 800; letter-spacing: -0.02em; }
-.band h1 span { color: #8c8cff; }
-.band p { color: var(--band-soft); font-size: 19px; max-width: 62ch; }
-.band .meta { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13px; color: var(--band-soft); }
-.band .meta b { color: var(--band-ink); font-weight: 600; }
+/* header and tabs */
+header.band { background: var(--band); color: var(--band-ink); padding-block: 36px 0; }
+header.band .wrap { display: grid; gap: 10px; }
+header.band h1 { color: var(--band-ink); font-size: clamp(30px, 4.6vw, 44px); font-weight: 800; letter-spacing: -0.02em; }
+header.band p { color: var(--band-soft); font-size: 17px; max-width: 64ch; }
+header.band .meta { font-size: 13px; color: var(--band-soft); }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--band); }
+nav.tabs { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--band); border-bottom: 1px solid var(--band); }
+nav.tabs .wrap { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; padding-top: 18px; }
+nav.tabs button { font: inherit; font-size: 14px; font-weight: 700; white-space: nowrap; cursor: pointer; border: 0; background: transparent; color: var(--band-soft); padding: 10px 14px; border-radius: 8px 8px 0 0; }
+nav.tabs button:hover { color: var(--band-ink); }
+nav.tabs button[aria-selected="true"] { background: var(--bg); color: var(--navy); }
 
-/* today vs 2027 */
-.shift { display: grid; gap: 0; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-.shift-row { display: grid; grid-template-columns: 1fr 28px 1fr; align-items: center; gap: 12px; padding: 14px 18px; border-top: 1px solid var(--line); }
-.shift-row:first-child { border-top: 0; }
-.shift-row.head { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); background: var(--bg); }
-.shift-row .now { color: var(--muted); min-width: 0; }
-.shift-row .next { color: var(--ink); font-weight: 600; min-width: 0; }
-.shift-row .arrow { color: var(--blue); text-align: center; font-weight: 700; }
-@media (max-width: 640px) {
-  .shift-row { grid-template-columns: 1fr; gap: 4px; }
-  .shift-row .arrow { display: none; }
-  .shift-row .now::before { content: "Today: "; font-weight: 700; }
-  .shift-row .next::before { content: "2027: "; font-weight: 700; color: var(--blue); }
-  .shift-row.head { display: none; }
-}
+/* panels */
+main section { padding-block: 40px; border-top: 1px solid var(--line); }
+main section:first-child { border-top: 0; }
+main section > .wrap { display: grid; gap: 20px; }
+.head { display: grid; gap: 10px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; }
+.card { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 18px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+.card p, .card li { font-size: 15px; }
+.card .muted, .muted { color: var(--muted); }
+.tag { font-family: var(--font-mono); font-size: 12px; color: var(--blue); }
+.status { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; background: var(--green-tint); border: 1px solid var(--green-tint); border-radius: 10px; padding: 12px 16px; font-size: 15px; }
+.status b { color: var(--green); }
 
-/* principles */
-.principles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
-.principle { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 18px; display: grid; gap: 8px; align-content: start; }
-.principle .tag { font-family: var(--font-mono); font-size: 12px; color: var(--blue); }
-.principle p { color: var(--muted); font-size: 15px; }
+/* phases */
+.phases { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+.phase { border-left: 4px solid var(--blue); background: var(--paper); border-radius: 0 10px 10px 0; padding: 12px 16px; display: grid; gap: 4px; align-content: start; }
+.phase .when { font-family: var(--font-mono); font-size: 12px; color: var(--blue); font-weight: 600; }
+.phase p { font-size: 15px; }
+
+/* hard parts */
+.hard { display: grid; gap: 0; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.hard > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 16px; padding: 12px 16px; border-top: 1px solid var(--line); font-size: 15px; }
+.hard > div:first-child { border-top: 0; }
+.hard b { color: var(--navy); display: block; }
+.hard span { color: var(--muted); }
+@media (max-width: 640px) { .hard > div { grid-template-columns: 1fr; gap: 4px; } }
 
 /* architecture */
 .arch { display: grid; gap: 10px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
@@ -100,9 +92,9 @@ section > .wrap { display: grid; gap: 24px; }
 .arch-row.doors { grid-template-columns: repeat(3, 1fr); }
 .arch-row.caps { grid-template-columns: repeat(6, 1fr); }
 .node { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 14px; background: var(--bg); min-width: 0; }
-.node b { display: block; color: var(--navy); font-size: 14px; }
+.node b { display: block; color: var(--navy); }
 .node small { color: var(--muted); font-size: 12px; display: block; line-height: 1.4; }
-.node.layer { background: var(--blue); border-color: var(--blue); color: #fff; text-align: center; padding: 14px; }
+.node.layer { background: var(--blue); border-color: var(--blue); text-align: center; padding: 14px; }
 .node.layer b { color: #fff; font-size: 16px; }
 .node.layer small { color: #dcdcff; font-family: var(--font-mono); }
 .node.base { background: var(--band); color: var(--band-ink); border-color: var(--band); text-align: center; }
@@ -110,68 +102,55 @@ section > .wrap { display: grid; gap: 24px; }
 .node.base small { color: var(--band-soft); }
 .node.new { background: var(--blue-tint); border-color: var(--blue-edge); }
 .flow { text-align: center; color: var(--muted); font-size: 12px; font-family: var(--font-mono); }
-@media (max-width: 760px) {
-  .arch-row.doors { grid-template-columns: 1fr; }
-  .arch-row.caps { grid-template-columns: repeat(2, 1fr); }
-}
+@media (max-width: 760px) { .arch-row.doors { grid-template-columns: 1fr; } .arch-row.caps { grid-template-columns: repeat(2, 1fr); } }
 .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .sw { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line); background: var(--bg); display: inline-block; }
 .sw.new { background: var(--blue-tint); border-color: var(--blue-edge); }
 
-/* chain diagram */
-.chain-scroll { overflow-x: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
-.chain-scroll svg { display: block; min-width: 860px; width: 100%; height: auto; }
-.chain-scroll text { font-family: var(--font-sans); }
+/* iteration table */
+.iter { display: grid; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.iter > div { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 16px; padding: 10px 16px; border-top: 1px solid var(--line); font-size: 15px; }
+.iter > div:first-child { border-top: 0; }
+.iter b { color: var(--navy); }
+@media (max-width: 640px) { .iter > div { grid-template-columns: 1fr; gap: 2px; } }
 
-/* glimpses */
-.glimpses { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
-@media (max-width: 860px) { .glimpses { grid-template-columns: 1fr; } }
-.glimpse { display: grid; gap: 10px; align-content: start; min-width: 0; }
-.glimpse .cap { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; flex-wrap: wrap; }
-.glimpse .cap p { color: var(--muted); font-size: 14px; }
-.screen { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 1px 0 var(--line), 0 12px 30px -18px rgba(15, 41, 74, 0.35); overflow: hidden; font-size: 14px; }
-.screen-bar { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--line); background: var(--bg); font-size: 12px; color: var(--muted); }
-.screen-bar b { color: var(--navy); font-weight: 700; }
+/* timeline */
+.tl-scroll { overflow-x: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
+.tl { display: grid; grid-template-columns: 150px repeat(4, minmax(170px, 1fr)); min-width: 840px; font-size: 13px; }
+.tl > div { padding: 10px 12px; border-top: 1px solid var(--line); min-width: 0; }
+.tl .qh { font-weight: 700; color: var(--navy); background: var(--bg); border-top: 0; }
+.tl .qh small, .tl .prog small { display: block; color: var(--muted); font-weight: 500; font-size: 11px; }
+.tl .prog { font-weight: 700; color: var(--navy); background: var(--bg); }
+.blk { display: block; border-radius: 6px; padding: 6px 8px; font-size: 12px; line-height: 1.4; margin-bottom: 6px; }
+.blk:last-child { margin-bottom: 0; }
+.blk.p1 { background: var(--blue); color: #fff; }
+.blk.p2 { background: var(--blue-tint); color: var(--ink); border: 1px solid var(--blue-edge); }
+.blk.p3 { background: var(--bg); color: var(--ink); border: 1px solid var(--line); }
+.blk.gate { background: var(--yellow-tint); color: var(--yellow); }
+
+/* mocks */
+.screen { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 30px -18px rgba(15, 41, 74, 0.35); overflow: hidden; font-size: 14px; }
+.screen-bar { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--line); background: var(--bg); font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+.screen-bar b { color: var(--navy); }
 .screen-body { padding: 14px; display: grid; gap: 10px; }
 .msg { padding: 10px 12px; border-radius: 10px; max-width: 92%; }
 .msg.user { background: var(--blue-tint); justify-self: end; }
 .msg.agent { background: var(--bg); }
-.runcard { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 6px; background: var(--paper); }
-.runcard .top { display: flex; justify-content: space-between; gap: 8px; align-items: center; flex-wrap: wrap; }
-.runcard .top b { color: var(--navy); font-size: 13px; }
-.bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
-.bar i { display: block; height: 100%; background: var(--blue); }
+.runcard { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: flex; justify-content: space-between; gap: 8px; align-items: center; flex-wrap: wrap; }
+.runcard b { color: var(--navy); font-size: 13px; }
 .pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
 .pill.done { background: var(--green-tint); color: var(--green); }
 .pill.run { background: var(--blue-tint); color: var(--blue); }
 .pill.warn { background: var(--yellow-tint); color: var(--yellow); }
-.pill.bad { background: var(--red-tint); color: var(--red); }
 .pill.grey { background: var(--bg); color: var(--muted); border: 1px solid var(--line); }
 .proposal { border: 1px dashed var(--blue-edge); background: var(--blue-tint); border-radius: 8px; padding: 10px 12px; display: grid; gap: 8px; }
-.proposal .acts { display: flex; gap: 8px; flex-wrap: wrap; }
-.btn { font: inherit; font-size: 13px; font-weight: 700; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--blue); background: var(--blue); color: #fff; cursor: pointer; }
+.acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn { font: inherit; font-size: 13px; font-weight: 700; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--blue); background: var(--blue); color: #fff; }
 .btn.ghost { background: transparent; color: var(--blue); }
 .from { font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
-
-/* value model mock */
-.vm { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; align-items: stretch; }
-.vm-col { display: grid; gap: 4px; align-content: start; min-width: 0; }
-.vm-col .lab { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
-.vm-box { border: 1px solid var(--line); border-radius: 6px; padding: 6px; font-size: 11px; line-height: 1.35; background: var(--bg); min-width: 0; overflow-wrap: anywhere; }
-.vm-box .num { display: block; font-family: var(--font-mono); font-weight: 600; color: var(--navy); font-size: 12px; font-variant-numeric: tabular-nums; }
-.chip { display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 999px; margin-top: 3px; }
-.chip.src { background: var(--green-tint); color: var(--green); }
-.chip.asm { background: var(--yellow-tint); color: var(--yellow); }
-.kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.kpi { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
-.kpi small { color: var(--muted); font-size: 11px; display: block; }
-.kpi b { font-family: var(--font-mono); font-size: 17px; color: var(--navy); font-variant-numeric: tabular-nums; }
-.kpi span { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-
-/* critical review mock */
 .review { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 12px; }
-@media (max-width: 520px) { .review { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .review { grid-template-columns: 1fr; } }
 .doc { line-height: 1.75; font-size: 13.5px; }
 mark { padding: 1px 2px; border-radius: 3px; color: inherit; }
 mark.ok { background: var(--green-tint); box-shadow: inset 0 -2px 0 var(--green); }
@@ -179,18 +158,14 @@ mark.mixed { background: var(--yellow-tint); box-shadow: inset 0 -2px 0 var(--ye
 mark.no { background: var(--red-tint); box-shadow: inset 0 -2px 0 var(--red); }
 mark.na { background: var(--bg); box-shadow: inset 0 -2px 0 var(--muted); }
 .side { border-left: 1px solid var(--line); padding-left: 12px; display: grid; gap: 8px; align-content: start; font-size: 12.5px; min-width: 0; }
-@media (max-width: 520px) { .side { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 10px; } }
-.side q { display: block; color: var(--muted); font-style: italic; quotes: "\201C" "\201D"; }
+@media (max-width: 560px) { .side { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 10px; } }
+.side q { display: block; color: var(--muted); font-style: italic; }
 .src-row { display: grid; gap: 2px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
-
-/* experts mock */
 .expert { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .expert:last-child { border-bottom: 0; }
 .avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--violet-tint); color: var(--navy); display: grid; place-items: center; font-weight: 700; font-size: 12px; }
 .expert .why { font-size: 12px; color: var(--muted); }
-.signals { display: flex; gap: 10px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); flex-wrap: wrap; font-variant-numeric: tabular-nums; }
-
-/* comment mock */
+.signals { display: flex; gap: 10px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); flex-wrap: wrap; }
 .para { font-size: 13.5px; line-height: 1.7; }
 .para .hl { background: var(--yellow-tint); border-bottom: 2px solid var(--yellow); }
 .thread { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 8px; }
@@ -199,403 +174,450 @@ mark.na { background: var(--bg); box-shadow: inset 0 -2px 0 var(--muted); }
 .cmt .who em { font-style: normal; font-weight: 500; color: var(--muted); }
 .cmt.agent { border-left: 3px solid var(--blue); padding-left: 8px; }
 
-/* timeline */
-.tl-scroll { overflow-x: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
-.tl { display: grid; grid-template-columns: 150px repeat(4, minmax(170px, 1fr)); min-width: 840px; font-size: 13px; }
-.tl > div { padding: 10px 12px; border-top: 1px solid var(--line); min-width: 0; }
-.tl .qh { font-weight: 700; color: var(--navy); background: var(--bg); border-top: 0; font-size: 13px; }
-.tl .qh small { display: block; color: var(--muted); font-weight: 500; font-size: 11px; }
-.tl .prog { font-weight: 700; color: var(--navy); background: var(--bg); }
-.tl .prog small { display: block; font-weight: 500; color: var(--muted); font-size: 11px; }
-.blk { display: block; border-radius: 6px; padding: 6px 8px; font-size: 12px; line-height: 1.4; margin-bottom: 6px; }
-.blk:last-child { margin-bottom: 0; }
-.blk.p1 { background: var(--blue); color: #fff; }
-.blk.p2 { background: var(--blue-tint); color: var(--ink); border: 1px solid var(--blue-edge); }
-.blk.p3 { background: var(--bg); color: var(--ink); border: 1px solid var(--line); }
-.blk.gate { background: var(--yellow-tint); color: var(--yellow); border: 1px solid var(--yellow-tint); }
-
-/* challenges */
-.challenges { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
-.ch { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: grid; gap: 6px; align-content: start; }
-.ch h3 { font-size: 16px; }
-.ch .hard { font-size: 14px; color: var(--muted); }
-.ch .fix { font-size: 14px; }
-.ch .fix b { color: var(--green); }
-
-/* decisions */
-.decisions { display: grid; gap: 0; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; counter-reset: d; }
-.decision { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 10px; padding: 14px 16px; border-top: 1px solid var(--line); counter-increment: d; }
-.decision:first-child { border-top: 0; }
-.decision::before { content: counter(d); font-family: var(--font-mono); font-weight: 600; color: var(--blue); }
-.decision p { font-size: 15px; }
-.decision small { color: var(--muted); font-size: 13px; display: block; }
-footer { padding-block: 40px 64px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
-footer .wrap { display: grid; gap: 6px; }
-@media (prefers-reduced-motion: no-preference) {
-  .bar i.live { animation: grow 2.4s ease-out both; }
-  @keyframes grow { from { width: 8%; } }
-}
+/* explorer embed */
+.embed { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--paper); }
+.embed iframe { display: block; width: 100%; height: min(85vh, 900px); border: 0; }
+footer { padding-block: 32px 56px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+footer .wrap { display: grid; gap: 4px; }
 </style>
 
 <header class="band">
   <div class="wrap">
-    <div class="meta"><span class="eyebrow" style="color:var(--band-soft)">Technical roadmap · draft</span><span><b>19 December 2026</b></span><span>Task 075</span></div>
-    <h1>From three pipelines to a workspace where <span>people and agents</span> work on the same results.</h1>
-    <p>In 2027 Policy Atlas adds value-for-money models, a Policy Agent that you can also reach from Claude or ChatGPT, editing after a run, claim checking, expert maps and, later, real collaboration. All of them rest on one idea: every action, by a person or an agent, goes through the same operations, on results that remember what they depend on and who changed them.</p>
+    <span class="meta">Technical strategy · draft · 21 December 2026</span>
+    <h1>Policy Atlas in 2027</h1>
+    <p>What we build next, one tab per capability. 2027 is the year Policy Atlas moves from a well-received pilot tool to software that policy teams rely on.</p>
   </div>
 </header>
-
-<section>
-  <div class="wrap">
-    <div class="read" style="display:grid;gap:12px">
-      <span class="eyebrow">The shift</span>
-      <h2>What changes between today and the end of 2027</h2>
-    </div>
-    <div class="shift" role="table" aria-label="Today compared with 2027">
-      <div class="shift-row head" role="row"><span role="columnheader">Today</span><span></span><span role="columnheader">End of 2027</span></div>
-      <div class="shift-row" role="row"><span class="now" role="cell">Three fixed pipelines: evidence search, options scoping, theory of change</span><span class="arrow" aria-hidden="true">→</span><span class="next" role="cell">Six capabilities, each a set of operations an agent can choose and combine</span></div>
-      <div class="shift-row" role="row"><span class="now" role="cell">Chat answers questions about one task and cannot change anything</span><span class="arrow" aria-hidden="true">→</span><span class="next" role="cell">The Policy Agent works across a project: it starts runs, compares, and proposes edits</span></div>
-      <div class="shift-row" role="row"><span class="now" role="cell">Only our web app can reach Policy Atlas</span><span class="arrow" aria-hidden="true">→</span><span class="next" role="cell">Claude, ChatGPT, Codex and Cursor reach it through MCP; their work lands back in Policy Atlas</span></div>
-      <div class="shift-row" role="row"><span class="now" role="cell">Options carry a relative cost word: Cheaper · Middle · Costlier</span><span class="arrow" aria-hidden="true">→</span><span class="next" role="cell">A value model per option: costs, benefits, ranges, and the point where it stops paying back</span></div>
-      <div class="shift-row" role="row"><span class="now" role="cell">To change an evidence search report, you start a new run</span><span class="arrow" aria-hidden="true">→</span><span class="next" role="cell">Remove or add sources, run another round; only the parts that depend on the change are redone</span></div>
-      <div class="shift-row" role="row"><span class="now" role="cell">Only the owner edits; colleagues read</span><span class="arrow" aria-hidden="true">→</span><span class="next" role="cell">Colleagues comment and edit; the agent acts on comments; every change is in one history</span></div>
-    </div>
+<nav class="tabs" aria-label="Sections">
+  <div class="wrap" role="tablist">
+    <button role="tab" data-tab="overview">Overview</button>
+    <button role="tab" data-tab="value-for-money">Value for money</button>
+    <button role="tab" data-tab="critical-review">Critical review</button>
+    <button role="tab" data-tab="stakeholder-mapping">Stakeholder mapping</button>
+    <button role="tab" data-tab="policy-agent">Policy Agent and MCP</button>
+    <button role="tab" data-tab="collaboration">Collaboration</button>
   </div>
-</section>
+</nav>
 
+<main>
+
+<!-- ============================================================ OVERVIEW -->
+<div role="tabpanel" id="overview">
 <section>
   <div class="wrap">
-    <div class="read" style="display:grid;gap:12px">
-      <span class="eyebrow">Multi-player AI</span>
-      <h2>Five rules every capability follows</h2>
-      <p class="lede">"Multi-player AI" is the guiding principle. In practice it means these five rules. Build each capability to them and collaboration later is an addition, not a rewrite.</p>
-    </div>
-    <div class="principles">
-      <div class="principle"><span class="tag">one layer</span><h3>One set of operations, several front doors</h3><p>Our pages, the Policy Agent and outside assistants call the same operations: start, get, refine, edit, propose. Nothing is built twice.</p></div>
-      <div class="principle"><span class="tag">durable</span><h3>Every result has an ID and an address</h3><p>Chats and assistants point at results; results live in Policy Atlas. Start in Claude, finish in Policy Atlas, come back next week.</p></div>
-      <div class="principle"><span class="tag">actors</span><h3>People and agents are both actors</h3><p>Every change records who made it, on whose behalf, and what it replaced. One log gives history, Undo and "what changed since you were here".</p></div>
-      <div class="principle"><span class="tag">proposals</span><h3>Agents propose, people decide</h3><p>After a first run, an agent's change to someone's work arrives as a proposal to accept or reject. The theory of change already works this way.</p></div>
-      <div class="principle"><span class="tag">staleness</span><h3>Results know what they depend on</h3><p>A claim depends on its sources; a model step on its parameters. Remove a source and only what depends on it is marked out of date.</p></div>
-    </div>
-  </div>
-</section>
-
-<section>
-  <div class="wrap">
-    <div class="read" style="display:grid;gap:12px">
-      <span class="eyebrow">Architecture</span>
-      <h2>One operation layer under every front door</h2>
-      <p class="lede">The Policy Agent and the MCP server are not separate products. They are two more callers of the operations our web pages already need.</p>
+    <div class="head read">
+      <span class="eyebrow">Capabilities</span>
+      <h2>Three jobs, six capabilities</h2>
+      <p class="lede">User research found three high-impact jobs: scoping policy options, scrutinising proposals and making spending decisions. Evidence search, Options scoping and Theory of change serve scoping today. Critical review serves scrutiny, value for money serves spending, and Stakeholder mapping finds the people to ask.</p>
     </div>
     <div class="arch" aria-label="Architecture diagram">
       <div class="arch-row doors">
         <div class="node"><b>Web app</b><small>Pages, canvases, editors</small></div>
-        <div class="node new"><b>Policy Agent</b><small>Project chat in Policy Atlas; any model provider</small></div>
-        <div class="node new"><b>MCP server</b><small>Claude · ChatGPT · Codex · Cursor, signed in with OAuth</small></div>
+        <div class="node new"><b>Policy Agent</b><small>Chat that chooses and combines capabilities</small></div>
+        <div class="node new"><b>MCP server</b><small>Claude, Copilot, ChatGPT, signed in with OAuth</small></div>
       </div>
-      <div class="flow">calls</div>
-      <div class="node layer new"><b>Operation layer</b><small>start_* · get_run · list · refine · edit · propose · accept · search · fetch</small></div>
-      <div class="flow">runs</div>
+      <div class="flow">all call</div>
+      <div class="node layer new"><b>One operation layer</b><small>start · get · list · change · propose · accept</small></div>
+      <div class="flow">which runs</div>
       <div class="arch-row caps">
-        <div class="node"><b>Evidence search</b><small>+ remove/add sources, rounds</small></div>
-        <div class="node"><b>Options scoping</b><small>exists</small></div>
-        <div class="node"><b>Theory of change</b><small>+ from an option</small></div>
-        <div class="node new"><b>Value model</b><small>costs, benefits, ranges</small></div>
-        <div class="node new"><b>Critical review</b><small>claims checked</small></div>
-        <div class="node new"><b>Expert map</b><small>from citation data</small></div>
+        <div class="node"><b>Evidence search</b><small>scoping</small></div>
+        <div class="node"><b>Options scoping</b><small>scoping</small></div>
+        <div class="node"><b>Theory of change</b><small>scoping</small></div>
+        <div class="node new"><b>Value for money</b><small>spending</small></div>
+        <div class="node new"><b>Critical review</b><small>scrutiny</small></div>
+        <div class="node new"><b>Stakeholder mapping</b><small>who to ask</small></div>
       </div>
-      <div class="flow">records</div>
-      <div class="node base"><b>Change log · proposals · dependency edges · durable job queue</b><small>Postgres; workers outside the API process</small></div>
+      <div class="flow">and records in</div>
+      <div class="node base"><b>Change log · proposals · dependencies · job queue</b><small>Postgres; workers outside the API process</small></div>
     </div>
     <div class="legend"><span><i class="sw"></i>Exists today</span><span><i class="sw new"></i>New in 2027</span></div>
+    <p class="read muted">The Policy Agent and the MCP server are not separate products. They are two more callers of the operations our own pages use, so each capability is built once.</p>
   </div>
 </section>
 
 <section>
   <div class="wrap">
-    <div class="read" style="display:grid;gap:12px">
-      <span class="eyebrow">How capabilities connect</span>
-      <h2>A chain of stored references, from question to package</h2>
-      <p class="lede">A value model is not drawn on the theory of change itself. It is derived from a fixed revision of it, so editing the theory never silently changes a value-for-money answer. When the theory changes, the model is marked out of date and Policy Atlas proposes the matching change.</p>
+    <div class="head read">
+      <span class="eyebrow">Across every capability</span>
+      <h2>Iteration: every result can change after its run</h2>
+      <p class="lede">Today a result is mostly final: to change an evidence search report, you start a new run. In 2027 every result can be changed after its run, by a person or an agent, and Policy Atlas keeps track of what each change affects. The theory of change already works this way; we make its pattern general.</p>
     </div>
-    <div class="chain-scroll">
-      <svg viewBox="0 0 900 250" role="img" aria-label="Question leads to evidence search, options scoping, theory of change, value model, and package. Evidence search also feeds expert map and critical review.">
-        <defs>
-          <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker>
-        </defs>
-        <g font-size="13">
-          <g>
-            <rect x="10" y="40" width="110" height="54" rx="8" fill="var(--bg)" stroke="var(--line)"/>
-            <text x="65" y="64" text-anchor="middle" fill="var(--navy)" font-weight="700">Question</text>
-            <text x="65" y="82" text-anchor="middle" fill="var(--muted)" font-size="11">from a person or agent</text>
-          </g>
-          <g>
-            <rect x="150" y="40" width="130" height="54" rx="8" fill="var(--paper)" stroke="var(--line)"/>
-            <text x="215" y="64" text-anchor="middle" fill="var(--navy)" font-weight="700">Evidence search</text>
-            <text x="215" y="82" text-anchor="middle" fill="var(--muted)" font-size="11">sources, claims</text>
-          </g>
-          <g>
-            <rect x="310" y="40" width="130" height="54" rx="8" fill="var(--paper)" stroke="var(--line)"/>
-            <text x="375" y="64" text-anchor="middle" fill="var(--navy)" font-weight="700">Options scoping</text>
-            <text x="375" y="82" text-anchor="middle" fill="var(--muted)" font-size="11">an option</text>
-          </g>
-          <g>
-            <rect x="470" y="40" width="130" height="54" rx="8" fill="var(--paper)" stroke="var(--line)"/>
-            <text x="535" y="64" text-anchor="middle" fill="var(--navy)" font-weight="700">Theory of change</text>
-            <text x="535" y="82" text-anchor="middle" fill="var(--muted)" font-size="11">per option</text>
-          </g>
-          <g>
-            <rect x="630" y="40" width="120" height="54" rx="8" fill="var(--blue-tint)" stroke="var(--blue-edge)"/>
-            <text x="690" y="64" text-anchor="middle" fill="var(--navy)" font-weight="700">Value model</text>
-            <text x="690" y="82" text-anchor="middle" fill="var(--muted)" font-size="11">pins a ToC revision</text>
-          </g>
-          <g>
-            <rect x="780" y="40" width="110" height="54" rx="8" fill="var(--blue-tint)" stroke="var(--blue-edge)"/>
-            <text x="835" y="64" text-anchor="middle" fill="var(--navy)" font-weight="700">Package</text>
-            <text x="835" y="82" text-anchor="middle" fill="var(--muted)" font-size="11">several options</text>
-          </g>
-          <g stroke="var(--muted)" stroke-width="1.5" fill="none" marker-end="url(#ah)">
-            <path d="M120 67H146"/><path d="M280 67H306"/><path d="M440 67H466"/><path d="M600 67H626"/><path d="M750 67H776"/>
-            <path d="M215 94V150H246"/><path d="M215 150V200H246"/>
-          </g>
-          <text x="455" y="30" text-anchor="middle" fill="var(--blue)" font-size="11" font-weight="700">new bridge: design a ToC from an option</text>
-          <path d="M455 34V44" stroke="var(--blue)" stroke-width="1.5"/>
-          <g>
-            <rect x="250" y="128" width="170" height="44" rx="8" fill="var(--blue-tint)" stroke="var(--blue-edge)"/>
-            <text x="335" y="148" text-anchor="middle" fill="var(--navy)" font-weight="700">Expert map</text>
-            <text x="335" y="164" text-anchor="middle" fill="var(--muted)" font-size="11">authors of the evidence found</text>
-          </g>
-          <g>
-            <rect x="250" y="180" width="170" height="44" rx="8" fill="var(--blue-tint)" stroke="var(--blue-edge)"/>
-            <text x="335" y="200" text-anchor="middle" fill="var(--navy)" font-weight="700">Critical review</text>
-            <text x="335" y="216" text-anchor="middle" fill="var(--muted)" font-size="11">any text, checked per claim</text>
-          </g>
-          <text x="440" y="206" fill="var(--muted)" font-size="11">also runs on Policy Atlas's own reports</text>
-        </g>
-      </svg>
+    <div class="cols">
+      <div class="card"><span class="tag">change log</span><h3>Every change is recorded</h3><p class="muted">Who made it (person, Policy Agent or outside assistant), on whose behalf, and what it replaced. One log gives history and Undo.</p></div>
+      <div class="card"><span class="tag">proposals</span><h3>Agents propose, people decide</h3><p class="muted">After a first run, an agent's change to someone's work arrives as a proposal to accept or dismiss.</p></div>
+      <div class="card"><span class="tag">dependencies</span><h3>Results know what they depend on</h3><p class="muted">A claim depends on its sources; a value model on a revision of a theory of change. Change one and only what depends on it is marked out of date.</p></div>
+      <div class="card"><span class="tag">stable IDs</span><h3>Parts keep their identity</h3><p class="muted">Sources, claims, boxes and parameters keep their IDs across re-runs, so comments, links and edits stay attached.</p></div>
+    </div>
+    <div class="iter" aria-label="What iteration means per capability">
+      <div><b>Evidence search</b><span>Remove or add sources, search again for one gap; only the sections that cite a changed source are redone.</span></div>
+      <div><b>Options scoping</b><span>Change one option; its theory of change and value model are marked out of date.</span></div>
+      <div><b>Theory of change</b><span>Already has revisions, Undo and proposals. Becomes the reference pattern.</span></div>
+      <div><b>Value for money</b><span>Change any number, copy a model to try a variant, redraft when the theory of change moves on.</span></div>
+      <div><b>Critical review</b><span>Pick which claims to check, re-check one with more sources.</span></div>
+      <div><b>Stakeholder mapping</b><span>Edit the list; your edits are kept when the map is rebuilt.</span></div>
     </div>
   </div>
 </section>
 
 <section>
   <div class="wrap">
-    <div class="read" style="display:grid;gap:12px">
-      <span class="eyebrow">Glimpses</span>
-      <h2>What it could look like</h2>
-      <p class="lede">Sketches, not designs. All examples use one illustrative policy question about early language at school entry, and every number is illustrative. Two parts already run as prototypes on the branch: the <a href="https://claude.ai/artifact/HMjLCXCjf3by1CxkSficzJ">value model explorer</a>, whose Python and browser engines agree on 624 of 624 checks, and a Policy Agent with an MCP server that Claude or Codex could connect to (<code>prototypes/agent_mcp/</code>).</p>
+    <div class="head read">
+      <span class="eyebrow">Platform</span>
+      <h2>Evaluation, observability and security</h2>
     </div>
-    <div class="glimpses">
-
-      <div class="glimpse">
-        <div class="cap"><h3>Policy Agent</h3><p>Chat at project level; runs are cards that persist</p></div>
-        <div class="screen">
-          <div class="screen-bar"><b>Early language at school entry</b> · Chat · started from Claude</div>
-          <div class="screen-body">
-            <div class="msg user">What would it take to close early-language gaps at school entry, and is it value for money?</div>
-            <div class="msg agent">I'll search the evidence, scope options, then build value models for the two strongest options. Building the value models spends budget, so I'll ask before that step.</div>
-            <div class="runcard">
-              <div class="top"><b>Evidence search · 64 sources</b><span class="pill done">Done</span></div>
-              <span class="from">run es-4f2 · opened in Policy Atlas</span>
-            </div>
-            <div class="runcard">
-              <div class="top"><b>Value model · Oral language programme</b><span class="pill run">Running 60%</span></div>
-              <div class="bar"><i class="live" style="width:60%"></i></div>
-            </div>
-            <div class="proposal">
-              <span><b>Proposal:</b> remove 1 source (a non-UK pilot with no control group) and rewrite the 2 sections that cite it.</span>
-              <div class="acts"><button class="btn" type="button">Accept</button><button class="btn ghost" type="button">Reject</button><button class="btn ghost" type="button">Show changes</button></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="glimpse">
-        <div class="cap"><h3>Value model</h3><p>The theory of change with numbers. <a href="https://claude.ai/artifact/HMjLCXCjf3by1CxkSficzJ">Try the working prototype</a></p></div>
-        <div class="screen">
-          <div class="screen-bar"><b>Oral language programme</b> · Value model · ToC revision 7</div>
-          <div class="screen-body">
-            <div class="vm">
-              <div class="vm-col"><span class="lab">Inputs</span><div class="vm-box">Training and delivery<span class="num">£41m</span><span class="chip asm">assumed</span></div></div>
-              <div class="vm-col"><span class="lab">Outputs</span><div class="vm-box">Children reached<span class="num">96,000</span><span class="chip asm">take-up 0.8</span></div></div>
-              <div class="vm-col"><span class="lab">Short term</span><div class="vm-box">Language gain<span class="num">+0.26 SD</span><span class="chip src">sourced</span></div></div>
-              <div class="vm-col"><span class="lab">Long term</span><div class="vm-box">Extra children on track<span class="num">5,300</span><span class="chip asm">deadweight 0.3</span></div></div>
-              <div class="vm-col"><span class="lab">Impact</span><div class="vm-box">Lifetime value<span class="num">£78m</span><span class="chip asm">assumed</span></div></div>
-            </div>
-            <div class="kpis">
-              <div class="kpi"><small>Net present social value</small><b>£31m</b><span>range −£6m to £74m</span></div>
-              <div class="kpi"><small>Benefit-cost ratio</small><b>1.7</b><span>range 0.9 to 2.6</span></div>
-              <div class="kpi"><small>Benefits exceed costs</small><b>81%</b><span>of 2,000 draws</span></div>
-            </div>
-            <p style="font-size:13px;color:var(--muted)">Benefits stop exceeding costs if take-up falls below <b style="color:var(--ink)">47%</b>.</p>
-          </div>
-        </div>
-      </div>
-
-      <div class="glimpse">
-        <div class="cap"><h3>Critical review</h3><p>Claims highlighted in the text; sources and quotes at the side</p></div>
-        <div class="screen">
-          <div class="screen-bar"><b>Draft ministerial speech.docx</b> · 9 claims found · 6 checked</div>
-          <div class="screen-body review">
-            <div class="doc">
-              <mark class="ok">Children who start school behind in language are more likely to stay behind at age 11.</mark>
-              <mark class="mixed">Structured oral language programmes close most of that gap within a year.</mark>
-              Our plan builds on this. <mark class="no">No country has seen lasting effects from home-visiting schemes.</mark>
-              <mark class="na">This will be the most ambitious early years plan in a generation.</mark>
-            </div>
-            <div class="side">
-              <span class="eyebrow">Claim 2 · illustrative sources</span>
-              <span class="pill warn" style="justify-self:start">Partly supported</span>
-              <div class="src-row"><span><b>Supports</b> · randomised trial, England</span><q>…improvements in oral language skills, with an effect size of about a quarter of a standard deviation…</q></div>
-              <div class="src-row"><span><b>Does not settle it</b> · follow-up study</span><q>…effects on language were smaller at the second follow-up…</q></div>
-              <span class="from">"Most of the gap" is not in the sources we found.</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="glimpse">
-        <div class="cap"><h3>Expert map</h3><p>From the papers the search found; every suggestion shows its reasons</p></div>
-        <div class="screen">
-          <div class="screen-bar"><b>Experts · early oral language</b> · 38 authors from 64 sources</div>
-          <div class="screen-body" style="gap:0">
-            <div class="expert">
-              <span class="avatar" aria-hidden="true">R1</span>
-              <div><b>Researcher A</b> <span class="pill done">ORCID</span><div class="why">7 papers on this topic since 2019; cited 2.4× the field average</div><div class="signals"><span>topic works 7</span><span>FWCI 2.4</span><span>policy cites 41</span></div></div>
-              <span class="pill grey">Known</span>
-            </div>
-            <div class="expert">
-              <span class="avatar" aria-hidden="true">R2</span>
-              <div><b>Researcher B</b> <span class="pill done">ORCID</span><div class="why">Strong recent trials, cited 1.9× the field average, but rarely cited in policy documents</div><div class="signals"><span>topic works 5</span><span>FWCI 1.9</span><span>policy cites 2</span></div></div>
-              <span class="pill run">Overlooked</span>
-            </div>
-            <div class="expert">
-              <span class="avatar" aria-hidden="true">R3</span>
-              <div><b>Researcher C</b> <span class="pill warn">Identity not confirmed</span><div class="why">Bridges speech therapy and education research; early career</div><div class="signals"><span>topic works 3</span><span>FWCI 1.6</span><span>policy cites 0</span></div></div>
-              <span class="pill run">Overlooked</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="glimpse" style="grid-column:1/-1">
-        <div class="cap"><h3>Collaboration</h3><p>A comment anchored to a sentence; the agent answers with a proposal, not a silent edit</p></div>
-        <div class="screen">
-          <div class="screen-bar"><b>Options report</b> · 3 people here · 2 open comments</div>
-          <div class="screen-body" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr));align-items:start">
-            <p class="para">Health-visitor support for families of two-year-olds reaches children earlier, but <span class="hl">the evidence for lasting effects on language at school entry is weaker than for classroom programmes</span>, and take-up varies widely between areas.</p>
-            <div class="thread">
-              <div class="cmt"><span class="who">Analyst <em>· 10:42</em></span>Is this still true with the two 2025 UK trials we added yesterday? @Policy Agent can you re-check?</div>
-              <div class="cmt agent"><span class="who">Policy Agent <em>· on behalf of Analyst · 10:44</em></span>One of the new trials found effects at age 5 that lasted, the other did not. I propose changing "weaker" to "mixed" and citing both trials.</div>
-              <div class="acts" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" type="button">Accept proposal</button><button class="btn ghost" type="button">Reply</button></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
+    <div class="cols">
+      <div class="card"><h3>Published evaluations</h3><p class="muted">Publish our performance on search, synthesis, evidence assessment and options, through the open evaluations collaborative. Build each new capability's test set at its start: published UK appraisals for value for money, policy claims for critical review, a hand-labelled list for stakeholder mapping. Beyond tool performance, track whether outputs feed into real decisions.</p></div>
+      <div class="card"><h3>Monitoring and observability</h3><p class="muted">See how people use Policy Atlas, and watch technical health and model costs per run, per user and per capability. Langfuse traces exist; add usage and cost views on top.</p></div>
+      <div class="card"><h3>Scaling</h3><p class="muted">Runs move from threads inside the API process to a job queue in Postgres with separate workers, before agents and outside assistants start many long runs.</p></div>
+      <div class="card"><h3>Security</h3><p class="muted">More penetration testing and hardening; expect a steep rise in AI-driven attacks. MCP adds sign-in from outside (OAuth) and new paths for project data, so it gets its own review.</p></div>
     </div>
   </div>
 </section>
 
 <section>
   <div class="wrap">
-    <div class="read" style="display:grid;gap:12px">
+    <div class="head read">
       <span class="eyebrow">Sequence</span>
       <h2>2027, quarter by quarter</h2>
-      <p class="lede">Value for money first, then the Policy Agent and MCP, then editing. Critical review and expert maps are small because they reuse what exists. Collaboration comes last, but the data decisions for it are made in the first quarter.</p>
+      <p class="lede">Value for money first, then the Policy Agent and MCP. Critical review and stakeholder mapping are small because they reuse what exists. Collaboration comes last, but its data decisions are made in Q1.</p>
     </div>
     <div class="tl-scroll">
       <div class="tl" role="table" aria-label="Roadmap by quarter">
-        <div class="qh" role="columnheader">Programme</div>
-        <div class="qh" role="columnheader">Q1<small>Jan – Mar</small></div>
-        <div class="qh" role="columnheader">Q2<small>Apr – Jun</small></div>
-        <div class="qh" role="columnheader">Q3<small>Jul – Sep</small></div>
-        <div class="qh" role="columnheader">Q4<small>Oct – Dec</small></div>
+        <div class="qh">Programme</div>
+        <div class="qh">Q1<small>Jan – Mar</small></div>
+        <div class="qh">Q2<small>Apr – Jun</small></div>
+        <div class="qh">Q3<small>Jul – Sep</small></div>
+        <div class="qh">Q4<small>Oct – Dec</small></div>
 
         <div class="prog">Value for money<small>priority 1</small></div>
-        <div><span class="blk p1">V1 · value model from a ToC; ToC from an option</span></div>
-        <div><span class="blk p1">V2 · compare options, packages, number extraction, money-value library</span></div>
+        <div><span class="blk p1">V1 · value model from a theory of change</span></div>
+        <div><span class="blk p1">V2 · compare options, packages, number extraction, money values</span></div>
         <div><span class="blk p2">V3 · price years, spreadsheet export</span></div>
         <div><span class="blk p2">V3 · backtests on published appraisals</span></div>
 
         <div class="prog">Policy Agent and MCP<small>priority 2</small></div>
-        <div><span class="blk p1">A1 · operation layer; MCP pilot in Claude Code and Desktop</span><span class="blk gate">Gate · OAuth with Cognito</span></div>
-        <div><span class="blk p1">A2 · in-app Policy Agent, project chats</span><span class="blk gate">ADR · reverses ADR 0029</span></div>
-        <div><span class="blk p2">A3 · MCP public beta, Tasks, in-chat views</span></div>
+        <div><span class="blk p1">A1 · operation layer; MCP pilot in Claude</span><span class="blk gate">Gate · OAuth sign-in</span></div>
+        <div><span class="blk p1">A2 · Policy Agent in the app</span></div>
+        <div><span class="blk p2">A3 · MCP public beta</span></div>
         <div></div>
 
-        <div class="prog">Iterative editing<small>priority 3</small></div>
-        <div><span class="blk p2">Change log, proposals, stable IDs on value models</span></div>
-        <div><span class="blk p2">Evidence search: remove/add sources, another round</span></div>
-        <div><span class="blk p3">Staleness across capabilities</span></div>
+        <div class="prog">Iteration<small>across all</small></div>
+        <div><span class="blk p2">Change log and proposals on value models</span></div>
+        <div><span class="blk p2">Evidence search: remove and add sources</span></div>
+        <div><span class="blk p3">Out-of-date marks across capabilities</span></div>
         <div></div>
 
         <div class="prog">Critical review<small>small</small></div>
         <div><span class="blk p3">Policy claim test set</span></div>
-        <div><span class="blk p2">Review v1 · paste or upload</span></div>
+        <div><span class="blk p2">Critical review v1</span></div>
         <div></div>
         <div></div>
 
-        <div class="prog">Expert map<small>small</small></div>
+        <div class="prog">Stakeholder mapping<small>small</small></div>
         <div><span class="blk p3">Keep author IDs and ORCIDs</span></div>
-        <div><span class="blk gate">Privacy review with the DPO</span></div>
-        <div><span class="blk p2">Expert map v1</span></div>
+        <div><span class="blk gate">Privacy review</span></div>
+        <div><span class="blk p2">Stakeholder mapping v1</span></div>
         <div></div>
 
-        <div class="prog">Collaboration<small>later, decided now</small></div>
+        <div class="prog">Collaboration<small>later</small></div>
         <div></div>
         <div></div>
-        <div><span class="blk p2">B1 · roles, anchored comments, mentions</span></div>
-        <div><span class="blk p2">B2 · agent acts on comments, presence, catch-up</span></div>
+        <div><span class="blk p2">B1 · roles, comments, mentions</span></div>
+        <div><span class="blk p2">B2 · agent acts on comments</span></div>
 
         <div class="prog">Platform</div>
-        <div style="grid-column:2/4"><span class="blk p3">Durable job queue and workers outside the API process, before MCP opens to outside users</span></div>
-        <div></div>
+        <div style="grid-column:2/4"><span class="blk p3">Job queue and workers outside the API process, before MCP opens to outside users</span></div>
+        <div><span class="blk p3">Pen test</span></div>
         <div></div>
       </div>
     </div>
   </div>
 </section>
+</div>
 
+<!-- ============================================================ VALUE FOR MONEY -->
+<div role="tabpanel" id="value-for-money" hidden>
 <section>
   <div class="wrap">
-    <div class="read" style="display:grid;gap:12px">
-      <span class="eyebrow">Hard parts</span>
-      <h2>The challenges, and how we handle them</h2>
+    <div class="head read">
+      <span class="eyebrow">Spending decisions · priority 1</span>
+      <h2>Value for money</h2>
+      <p class="lede">From a theory of change for an option, Policy Atlas drafts a value model: how many people it reaches, how many take part, what changes for them, how much would have happened anyway, what that is worth and what it costs. You see the theory of change with numbers on it, move any number and see the result change at once. A first big test could be a project around the Spending Review with Nesta's policy team.</p>
     </div>
-    <div class="challenges">
-      <div class="ch"><h3>Runs live inside the API process</h3><p class="hard">Agents and outside assistants will start more and longer runs. A restart kills them.</p><p class="fix"><b>Handle:</b> a job queue in Postgres and a separate worker service. No new broker.</p></div>
-      <div class="ch"><h3>Assistants give up after 60 to 240 seconds</h3><p class="hard">Our runs take minutes.</p><p class="fix"><b>Handle:</b> start tools return a handle at once; the assistant checks progress. Tasks extension where supported.</p></div>
-      <div class="ch"><h3>Signing in from outside</h3><p class="hard">Only our own web app can sign in today.</p><p class="fix"><b>Handle:</b> Cognito as the OAuth server (it supports MCP client registration since Nov 2026). Separate permission for budget-spending tools. Live test first.</p></div>
-      <div class="ch"><h3>LLM numbers are unreliable</h3><p class="hard">Published evaluations show extracting numbers is the weakest step.</p><p class="fix"><b>Handle:</b> code checks each quote, unit and price year; "assumed" labels; reproduce published figures where they exist.</p></div>
-      <div class="ch"><h3>Two engines could disagree</h3><p class="hard">Python stores results; the browser needs instant sliders.</p><p class="fix"><b>Handle:</b> one tiny formula language and shared test cases in both languages. The prototype checks this on load.</p></div>
-      <div class="ch"><h3>Text from outside carries instructions</h3><p class="hard">Abstracts, web pages and pasted text can try to steer the agent.</p><p class="fix"><b>Handle:</b> mark it as data; writes go through proposals; costly runs need a yes.</p></div>
-      <div class="ch"><h3>Knowing what a change breaks</h3><p class="hard">Dependencies are worked out on screen today, not stored.</p><p class="fix"><b>Handle:</b> stored dependency edges and an explicit "out of date" state.</p></div>
-      <div class="ch"><h3>Profiling researchers</h3><p class="hard">UK GDPR duties apply to public data about people.</p><p class="fix"><b>Handle:</b> privacy review first; compute lists per run; no standing scores; a route to correct or opt out.</p></div>
+    <div class="status"><b>Prototype</b><span>Working in the app behind the Labs switch: draft a value model from a finished theory of change, change numbers, copy variants, appraise. The explorer below is the stand-alone version.</span></div>
+    <div class="embed"><iframe title="Value model explorer" data-src="explorer.html"></iframe></div>
+    <p class="muted" style="font-size:14px">Illustrative numbers, not checked. <a href="https://claude.ai/artifact/HMjLCXCjf3by1CxkSficzJ">Open the explorer full screen</a>.</p>
+  </div>
+</section>
+<section>
+  <div class="wrap">
+    <h2>Design</h2>
+    <div class="cols">
+      <div class="card"><h3>A fixed chain, not free-form</h3><p class="muted">Reach × take-up × fidelity × effect × (1 − deadweight) × (1 − displacement) × value − costs. The model fills the numbers; it does not invent the structure. Models stay comparable and recognisably Green Book.</p></div>
+      <div class="card"><h3>Every number shows where it came from</h3><p class="muted">Value, low, high and unit, plus either a quote that code checks against the source, or the label "assumed" with a reason.</p></div>
+      <div class="card"><h3>Exact first, ranges second</h3><p class="muted">Net present social value, benefit-cost ratio, the "in full → likely" waterfall, what drives the result, and the point where it stops paying back. A seeded simulation adds the chance that benefits exceed costs.</p></div>
+      <div class="card"><h3>One formula language, two engines</h3><p class="muted">Python stores the results; the browser gives instant sliders. Shared test cases keep them in step (624 of 624 checks agree today).</p></div>
+      <div class="card"><h3>Green Book settings are data</h3><p class="muted">The 2026 discount rate (3.00% for years 1–30) and the 2% health uprating are stored with their source, never hard-coded.</p></div>
+      <div class="card"><h3>Packages</h3><p class="muted">Combine options that work on the same outcome without counting the same child twice; show the package next to the sum of its parts.</p></div>
     </div>
   </div>
 </section>
-
 <section>
   <div class="wrap">
-    <div class="read" style="display:grid;gap:12px">
-      <span class="eyebrow">Your call</span>
-      <h2>The decisions that unblock Q1</h2>
-      <p class="lede">The full list of 40 questions, each with a recommendation, is in <code>docs/tasks/075-roadmap-2027/open-questions.md</code>.</p>
+    <h2>Phases</h2>
+    <div class="phases">
+      <div class="phase"><span class="when">V1 · Q1</span><p>A value model from one theory of change, with numbers from its figures; change log and proposals from day one.</p></div>
+      <div class="phase"><span class="when">V2 · Q2</span><p>Compare options and build packages; extract effect sizes and costs with checked quotes; a first library of money values (QALY, WELLBY, unit costs).</p></div>
+      <div class="phase"><span class="when">V3 · Q3–Q4</span><p>Price years, optimism bias, who gains, export to a spreadsheet with live formulas, backtests against published UK appraisals.</p></div>
     </div>
-    <div class="decisions">
-      <div class="decision"><div><p>Adopt "one operation layer, several front doors" as the organising idea for 2027.</p><small>Recommended: yes.</small></div></div>
-      <div class="decision"><div><p>A value model is a separate result derived from a fixed theory-of-change revision, built from one template chain the LLM fills.</p><small>Recommended: yes; free-form steps later.</small></div></div>
-      <div class="decision"><div><p>Test Cognito as the OAuth server for MCP clients in Q1 (auth hard gate).</p><small>Recommended: yes; internal pilot with Claude Code and Claude Desktop.</small></div></div>
-      <div class="decision"><div><p>Move runs to a durable job queue with workers outside the API process before outside users reach MCP.</p><small>Recommended: yes, Q1 to Q2.</small></div></div>
-      <div class="decision"><div><p>Start keeping OpenAlex author IDs and ORCIDs now, and book the privacy review for the expert map.</p><small>Recommended: yes; cheap, and data builds up from then on.</small></div></div>
-      <div class="decision"><div><p>Allow the spec and ADR changes: chat that acts (ADR 0029), an agent with tools (product scope), value for money in scope.</p><small>Recommended: one ADR per programme, as it starts.</small></div></div>
+    <h2>Hard parts</h2>
+    <div class="hard">
+      <div><b>Numbers from a model are unreliable</b><span>Code checks each quote, unit and price year; "assumed" labels; reproduce published figures where they exist.</span></div>
+      <div><b>The theory of change moves on</b><span>A model is drawn from a fixed revision of it. A later change marks the model out of date and offers a redraft.</span></div>
+      <div><b>Licences for money values</b><span>Check reuse terms before we ship a library (some unit cost databases state none).</span></div>
     </div>
   </div>
 </section>
+</div>
+
+<!-- ============================================================ CRITICAL REVIEW -->
+<div role="tabpanel" id="critical-review" hidden>
+<section>
+  <div class="wrap">
+    <div class="head read">
+      <span class="eyebrow">Scrutinising proposals · small</span>
+      <h2>Critical review</h2>
+      <p class="lede">Paste or upload a text: a briefing, a speech, a business case. Policy Atlas finds the claims, checks each against the evidence, and shows the text with claims highlighted and the sources and quotes beside it. It can also run on Policy Atlas's own reports.</p>
+    </div>
+    <div class="status"><b>Prototype</b><span>Working in the app behind the Labs switch: paste a text, optionally use an evidence search's sources, get claims with verdicts and quotes.</span></div>
+    <div class="screen">
+      <div class="screen-bar"><b>Draft ministerial speech</b> · 9 claims found · 6 checked</div>
+      <div class="screen-body review">
+        <div class="doc">
+          <mark class="ok">Children who start school behind in language are more likely to stay behind at age 11.</mark>
+          <mark class="mixed">Structured oral language programmes close most of that gap within a year.</mark>
+          Our plan builds on this. <mark class="no">No country has seen lasting effects from home-visiting schemes.</mark>
+          <mark class="na">This will be the most ambitious early years plan in a generation.</mark>
+        </div>
+        <div class="side">
+          <span class="eyebrow">Claim 2 · illustrative</span>
+          <span class="pill warn" style="justify-self:start">Partly supported</span>
+          <div class="src-row"><span><b>Supports</b> · randomised trial, England</span><q>…improvements in oral language skills, with an effect size of about a quarter of a standard deviation…</q></div>
+          <div class="src-row"><span><b>Does not settle it</b> · follow-up study</span><q>…effects on language were smaller at the second follow-up…</q></div>
+          <span class="from">"Most of the gap" is not in the sources we found.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<section>
+  <div class="wrap">
+    <h2>Design</h2>
+    <div class="cols">
+      <div class="card"><h3>Claims you can check</h3><p class="muted">Split the text into sentence-level claims with their context. Show "ambiguous" and "not checkable" openly; the user picks which claims to check.</p></div>
+      <div class="card"><h3>Retrieval matters most</h3><p class="muted">Reuse the evidence search (OpenAlex, Overton) for each claim. "We did not find enough evidence" is the honest default.</p></div>
+      <div class="card"><h3>Stance with a quote</h3><p class="muted">For each source: supports, contradicts or does not settle it, with a verbatim quote and the study type. No automatic certainty grade.</p></div>
+      <div class="card"><h3>A natural MCP tool</h3><p class="muted">"Check the claims in this draft" from inside Claude or Copilot, next to the document.</p></div>
+    </div>
+    <h2>Phases</h2>
+    <div class="phases">
+      <div class="phase"><span class="when">Q1</span><p>A small test set of policy claims (published sets are mostly medical).</p></div>
+      <div class="phase"><span class="when">Q2</span><p>Critical review v1: paste or upload, claims, stances, quotes, side panel.</p></div>
+    </div>
+    <h2>Hard parts</h2>
+    <div class="hard">
+      <div><b>Uploaded texts are new data</b><span>A new kind of upload (a schema change); the quote matcher and grounding check are reused.</span></div>
+      <div><b>Text can carry instructions</b><span>Pasted text reaches the model as marked data, never as instructions.</span></div>
+    </div>
+  </div>
+</section>
+</div>
+
+<!-- ============================================================ STAKEHOLDER MAPPING -->
+<div role="tabpanel" id="stakeholder-mapping" hidden>
+<section>
+  <div class="wrap">
+    <div class="head read">
+      <span class="eyebrow">Who to ask · small</span>
+      <h2>Stakeholder mapping</h2>
+      <p class="lede">For a policy question, Policy Atlas lists people with real expertise, including overlooked ones: researchers whose work is relevant and well cited by other researchers, but rarely cited in policy documents. Every suggestion shows the work behind it.</p>
+    </div>
+    <div class="status"><b>Prototype</b><span>Working in the app behind the Labs switch: builds a map from the papers a finished evidence search found.</span></div>
+    <div class="screen">
+      <div class="screen-bar"><b>Early oral language</b> · 38 authors from 64 sources</div>
+      <div class="screen-body" style="gap:0">
+        <div class="expert"><span class="avatar" aria-hidden="true">R1</span><div><b>Researcher A</b> <span class="pill done">ORCID</span><div class="why">7 papers on this topic since 2019; cited 2.4× the field average</div><div class="signals"><span>topic works 7</span><span>FWCI 2.4</span><span>policy cites 41</span></div></div><span class="pill grey">Known</span></div>
+        <div class="expert"><span class="avatar" aria-hidden="true">R2</span><div><b>Researcher B</b> <span class="pill done">ORCID</span><div class="why">Strong recent trials, but rarely cited in policy documents</div><div class="signals"><span>topic works 5</span><span>FWCI 1.9</span><span>policy cites 2</span></div></div><span class="pill run">Overlooked</span></div>
+        <div class="expert"><span class="avatar" aria-hidden="true">R3</span><div><b>Researcher C</b> <span class="pill warn">Identity not confirmed</span><div class="why">Bridges speech therapy and education research; early career</div><div class="signals"><span>topic works 3</span><span>FWCI 1.6</span><span>policy cites 0</span></div></div><span class="pill run">Overlooked</span></div>
+      </div>
+    </div>
+    <p class="muted" style="font-size:14px">FWCI: field-weighted citation impact, the citation count compared with similar papers. Illustrative people and numbers.</p>
+  </div>
+</section>
+<section>
+  <div class="wrap">
+    <h2>Design</h2>
+    <div class="cols">
+      <div class="card"><h3>Start from the literature</h3><p class="muted">Group the papers an evidence search found by author; rank by work on the topic, field-weighted citations and recency.</p></div>
+      <div class="card"><h3>"Overlooked" is explained</h3><p class="muted">High relevance with few policy citations, labelled as partly a gap in coverage. Optional lenses: early career, less usual institutions, people who bridge fields.</p></div>
+      <div class="card"><h3>Fair signals</h3><p class="muted">Never rank by raw h-index or total citations (both favour long careers). Flag "identity not confirmed" when there is no ORCID.</p></div>
+      <div class="card"><h3>Beyond researchers, later</h3><p class="muted">Organisations, practitioners and people with lived experience need other sources; start with researchers.</p></div>
+    </div>
+    <h2>Phases</h2>
+    <div class="phases">
+      <div class="phase"><span class="when">Q1</span><p>Keep OpenAlex author IDs and ORCIDs with every search. Cheap, and the data builds up.</p></div>
+      <div class="phase"><span class="when">Q2</span><p>Privacy review with the data protection officer.</p></div>
+      <div class="phase"><span class="when">Q3</span><p>Stakeholder mapping v1.</p></div>
+    </div>
+    <h2>Hard parts</h2>
+    <div class="hard">
+      <div><b>Profiling people</b><span>UK GDPR applies to public data about people: legitimate interests assessment, a notice to researchers, a correction and opt-out route. Compute lists per run; keep no standing scores.</span></div>
+      <div><b>Coverage gaps</b><span>Policy citation data misses some documents, so "overlooked" can be our gap, not theirs. Say so on the page.</span></div>
+    </div>
+  </div>
+</section>
+</div>
+
+<!-- ============================================================ POLICY AGENT AND MCP -->
+<div role="tabpanel" id="policy-agent" hidden>
+<section>
+  <div class="wrap">
+    <div class="head read">
+      <span class="eyebrow">Flexibility · priority 2</span>
+      <h2>Policy Agent and MCP</h2>
+      <p class="lede">The Policy Agent is a chat that chooses and combines capabilities and their parts to reach the user's goal (what we called "meta-analysis" before). The same operations are offered over MCP (Model Context Protocol), so Claude, Copilot and other assistants can use Policy Atlas as a policy evidence harness: the tool that makes them use evidence in a robust way.</p>
+    </div>
+    <div class="status"><b>Prototype</b><span>Working in the app behind the Labs switch: a Policy Agent chat on the New page and on each task, and a local-only MCP server that Claude Code can call. Agent changes arrive as proposals.</span></div>
+    <div class="screen">
+      <div class="screen-bar"><b>Early language at school entry</b> · Policy Agent</div>
+      <div class="screen-body">
+        <div class="msg user">What would it take to close early-language gaps at school entry, and is it value for money?</div>
+        <div class="msg agent">I'll search the evidence, scope options, then build value models for the two strongest options. Building the value models spends budget, so I'll ask before that step.</div>
+        <div class="runcard"><b>Evidence search · 64 sources</b><span class="pill done">Done</span></div>
+        <div class="runcard"><b>Value model · Oral language programme</b><span class="pill run">Running</span></div>
+        <div class="proposal">
+          <span><b>Proposal:</b> remove 1 source (a non-UK pilot with no control group) and rewrite the 2 sections that cite it.</span>
+          <div class="acts"><span class="btn">Accept</span><span class="btn ghost">Dismiss</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<section>
+  <div class="wrap">
+    <h2>Design</h2>
+    <div class="cols">
+      <div class="card"><h3>Few, coarse tools</h3><p class="muted">About 8–12: one start per capability, get and list results, a few refine tools, and search and fetch over the user's results. Smaller steps are options on these tools.</p></div>
+      <div class="card"><h3>Never block for minutes</h3><p class="muted">Assistants give up after 60–240 seconds; our runs take minutes. A start returns a handle at once and the assistant checks back.</p></div>
+      <div class="card"><h3>Results live in Policy Atlas</h3><p class="muted">Every result has an address and links back. Start in Claude, finish in Policy Atlas, come back next week.</p></div>
+      <div class="card"><h3>Costs are visible and capped</h3><p class="muted">Tools that spend budget are labelled; the agent asks first; the same per-user limits apply (3 runs at once).</p></div>
+      <div class="card"><h3>A thin loop we own</h3><p class="muted">Any model provider; each message and tool call stored. Not tied to one vendor's agent framework.</p></div>
+      <div class="card"><h3>Views inside the assistant, later</h3><p class="muted">MCP Apps can show a theory of change or a value model chart inside Claude or ChatGPT. Text and structured results come first.</p></div>
+    </div>
+    <h2>Phases</h2>
+    <div class="phases">
+      <div class="phase"><span class="when">A1 · Q1–Q2</span><p>Operation layer over the existing capabilities; MCP pilot inside Nesta with Claude Code and Claude Desktop; OAuth sign-in.</p></div>
+      <div class="phase"><span class="when">A2 · Q2</span><p>Policy Agent in the app: chats, tools, cost confirmations, proposals.</p></div>
+      <div class="phase"><span class="when">A3 · Q3</span><p>MCP public beta, long-running tasks, views inside the assistant, listing in connector directories.</p></div>
+    </div>
+    <h2>Hard parts</h2>
+    <div class="hard">
+      <div><b>Signing in from outside</b><span>Only our web app signs in today. Use Cognito as the OAuth server (it now supports how MCP clients register); test it live first. A hard gate.</span></div>
+      <div><b>Text from outside carries instructions</b><span>Abstracts, web pages and pasted text are marked as data; writes go through proposals; costly runs need a yes.</span></div>
+      <div><b>Project data leaves Policy Atlas</b><span>The user picks the assistant, but it is still data leaving us: update the privacy notice, return only what the user can read, an organisation switch to turn MCP off.</span></div>
+      <div><b>Many long runs</b><span>Move runs to the job queue before outside users connect.</span></div>
+      <div><b>Changes to our own rules</b><span>Chat today is read-only and tied to one task, and the product spec rules out a free-form agent. Both need a decision record.</span></div>
+    </div>
+  </div>
+</section>
+</div>
+
+<!-- ============================================================ COLLABORATION -->
+<div role="tabpanel" id="collaboration" hidden>
+<section>
+  <div class="wrap">
+    <div class="head read">
+      <span class="eyebrow">Policy work is collaborative · later</span>
+      <h2>Collaboration</h2>
+      <p class="lede">Colleagues comment on and edit results, the Policy Agent can act on a comment ("re-check this claim"), and everyone sees who changed what. It comes last, but the decisions that make it possible are made in Q1.</p>
+    </div>
+    <div class="screen">
+      <div class="screen-bar"><b>Options report</b> · 3 people here · 2 open comments</div>
+      <div class="screen-body" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));align-items:start">
+        <p class="para">Health-visitor support for families of two-year-olds reaches children earlier, but <span class="hl">the evidence for lasting effects on language at school entry is weaker than for classroom programmes</span>, and take-up varies widely between areas.</p>
+        <div class="thread">
+          <div class="cmt"><span class="who">Analyst <em>· 10:42</em></span>Is this still true with the two UK trials we added yesterday? @Policy Agent can you re-check?</div>
+          <div class="cmt agent"><span class="who">Policy Agent <em>· for Analyst · 10:44</em></span>One of the new trials found effects at age 5 that lasted, the other did not. I propose changing "weaker" to "mixed" and citing both trials.</div>
+          <div class="acts"><span class="btn">Accept proposal</span><span class="btn ghost">Reply</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<section>
+  <div class="wrap">
+    <h2>Decide now, build later</h2>
+    <div class="cols">
+      <div class="card"><h3>Stable IDs</h3><p class="muted">Comments anchor to parts that keep their identity across re-runs.</p></div>
+      <div class="card"><h3>Actors and "on behalf of"</h3><p class="muted">Every change says who made it, person or agent, and for whom.</p></div>
+      <div class="card"><h3>One change log</h3><p class="muted">Written in the same database transaction as the change, so history is never wrong.</p></div>
+      <div class="card"><h3>Revision numbers</h3><p class="muted">Every editable object has one, so two people saving at once cannot overwrite each other silently.</p></div>
+    </div>
+    <h2>Phases</h2>
+    <div class="phases">
+      <div class="phase"><span class="when">B1 · Q3</span><p>Collaborators with roles (viewer, commenter, editor); comments anchored to a passage; threads, resolve, mentions with email.</p></div>
+      <div class="phase"><span class="when">B2 · Q4</span><p>The Policy Agent acts on comments, as proposals; who is here; "what changed since you were here".</p></div>
+      <div class="phase"><span class="when">B3 · if needed</span><p>Typing together in the same text field. Until users ask, a check on save is enough.</p></div>
+    </div>
+    <h2>Hard parts</h2>
+    <div class="hard">
+      <div><b>Only the owner can write today</b><span>The access rules change to roles. A security-sensitive change, reviewed as one.</span></div>
+      <div><b>Comments on generated text</b><span>A re-run rewrites the text; anchors use the stable ID plus a quote, so a comment finds its place or says it lost it.</span></div>
+    </div>
+  </div>
+</section>
+</div>
+
+</main>
 
 <footer>
   <div class="wrap">
-    <span>Draft for discussion. Research notes, roadmap and prototypes are in <code>docs/tasks/075-roadmap-2027/</code> on branch <code>task/075-roadmap-2027</code>.</span>
+    <span>Draft for discussion. Details, research notes and open questions are in <code>docs/tasks/075-roadmap-2027/</code>.</span>
     <span>Every number in the sketches is illustrative and not checked.</span>
   </div>
 </footer>
+
+<script>
+(() => {
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  const ids = tabs.map((t) => t.dataset.tab);
+  function show(id) {
+    if (!ids.includes(id)) id = "overview";
+    for (const t of tabs) {
+      const on = t.dataset.tab === id;
+      t.setAttribute("aria-selected", on);
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.dataset.tab).hidden = !on;
+    }
+    const frame = document.querySelector(`#${id} iframe[data-src]`);
+    if (frame && !frame.src) frame.src = frame.dataset.src;
+  }
+  tabs.forEach((t, i) => {
+    t.setAttribute("aria-controls", t.dataset.tab);
+    t.addEventListener("click", () => {
+      if (location.hash !== "#" + t.dataset.tab) location.hash = t.dataset.tab;
+      else show(t.dataset.tab);
+      window.scrollTo({ top: 0 });
+    });
+    t.addEventListener("keydown", (e) => {
+      const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (!step) return;
+      const next = tabs[(i + step + tabs.length) % tabs.length];
+      next.focus();
+      next.click();
+    });
+  });
+  addEventListener("hashchange", () => show(location.hash.slice(1)));
+  show(location.hash.slice(1));
+})();
+</script>

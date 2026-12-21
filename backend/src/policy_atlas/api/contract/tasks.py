@@ -28,7 +28,22 @@ TASK_NAME_MAX = 200
 #: creation and never changed — turning one task into another is what a Link
 #: is for. ``theory_of_change`` is refused on create unless the
 #: server setting is on.
-Capability = Literal["evidence_search", "options_scoping", "theory_of_change"]
+Capability = Literal[
+    "evidence_search",
+    "options_scoping",
+    "theory_of_change",
+    "critical_review",
+    "stakeholder_mapping",
+    "value_for_money",
+]
+
+#: The kinds made in Labs (prototypes, offered only when ``POLICY_ATLAS_LABS=1``),
+#: each mapped to the kind of task it may start from.
+LABS_KINDS: dict[str, str] = {
+    "critical_review": "evidence_search",
+    "stakeholder_mapping": "evidence_search",
+    "value_for_money": "theory_of_change",
+}
 
 
 class TaskCreate(BaseModel):
@@ -87,7 +102,8 @@ class TaskCreate(BaseModel):
                 FastAPI renders this as the contract's 422
                 `validation_error`.
         """
-        if self.capability != "options_scoping" and self.from_task_ids:
+        starts_from = self.capability == "options_scoping" or self.capability in LABS_KINDS
+        if not starts_from and self.from_task_ids:
             raise ValueError(
                 "from_task_ids is for options-scoping tasks — an Evidence "
                 "search does not start from another task in this release"

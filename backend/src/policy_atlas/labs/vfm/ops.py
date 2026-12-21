@@ -14,7 +14,7 @@ from pydantic import BaseModel, model_validator
 from sqlalchemy.engine import Engine
 
 from policy_atlas.labs import store
-from policy_atlas.labs.operations import OpContext, operation, start_run
+from policy_atlas.labs.operations import OpContext, data_task_id, operation, start_run
 from policy_atlas.labs.store import LabsError
 from policy_atlas.labs.vfm import draft, engine
 
@@ -177,7 +177,7 @@ class _NoInput(BaseModel):
 
 
 def _toc_dependency(ctx: OpContext, fingerprint: str) -> list[dict[str, Any]]:
-    return [{"kind": "toc", "id": str(ctx.task_id), "revision": fingerprint}]
+    return [{"kind": "toc", "id": str(data_task_id(ctx)), "revision": fingerprint}]
 
 
 @operation(
@@ -188,7 +188,7 @@ def _toc_dependency(ctx: OpContext, fingerprint: str) -> list[dict[str, Any]]:
     "start",
 )
 def draft_from_toc(ctx: OpContext, data: DraftIn) -> dict[str, Any]:
-    theory = draft.read_theory(ctx.conn, ctx.task_id, data.pathway_id)
+    theory = draft.read_theory(ctx.conn, data_task_id(ctx), data.pathway_id)
     depends_on = _toc_dependency(ctx, theory.fingerprint)
     task_id, user_id, agent = ctx.task_id, ctx.user_id, ctx.agent
 
@@ -221,7 +221,7 @@ def draft_from_toc(ctx: OpContext, data: DraftIn) -> dict[str, Any]:
     "read",
 )
 def check_stale(ctx: OpContext, data: _NoInput) -> dict[str, Any]:
-    fingerprint = draft.toc_fingerprint(ctx.conn, ctx.task_id)
+    fingerprint = draft.toc_fingerprint(ctx.conn, data_task_id(ctx))
     out = []
     for row in store.list_objects(ctx.conn, ctx.task_id, KIND):
         drafted = next((d["revision"] for d in row["depends_on"] if d.get("kind") == "toc"), None)

@@ -13,7 +13,6 @@ from importlib import import_module
 CAPABILITY_MODULES = (
     "policy_atlas.labs.vfm.ops",
     "policy_atlas.labs.agent.ops",
-    "policy_atlas.labs.editing.ops",
     "policy_atlas.labs.collab.ops",
     "policy_atlas.labs.review.ops",
     "policy_atlas.labs.experts.ops",

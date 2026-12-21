@@ -37,14 +37,17 @@ from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPASGIApp, StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
-from sqlalchemy import select
-from sqlalchemy.engine import Engine
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from policy_atlas.api.auth import get_current_user
-from policy_atlas.core.schema import task
-from policy_atlas.labs.operations import REGISTRY, Operation, jsonable, run_operation
+from policy_atlas.labs.operations import (
+    REGISTRY,
+    Operation,
+    list_my_tasks,
+    run_operation,
+    task_scoped_schema,
+)
 from policy_atlas.labs.store import LabsError
 
 METADATA_PATH = "/.well-known/oauth-protected-resource/mcp"
@@ -78,12 +81,6 @@ def offered() -> dict[str, Operation]:
 
 
 def _tool(op: Operation) -> types.Tool:
-    schema = op.input_model.model_json_schema()
-    schema["properties"] = {
-        "task_id": {"type": "string", "description": "The Policy Atlas task id."},
-        **schema.get("properties", {}),
-    }
-    schema["required"] = ["task_id", *schema.get("required", [])]
     annotations = types.ToolAnnotations(
         read_only_hint=op.effect == "read",
         destructive_hint=False if op.effect != "read" else None,
@@ -92,20 +89,11 @@ def _tool(op: Operation) -> types.Tool:
     )
     description = op.summary + (_WRITE_NOTE if op.effect == "write" else "")
     return types.Tool(
-        name=op.name, description=description, input_schema=schema, annotations=annotations
+        name=op.name,
+        description=description,
+        input_schema=task_scoped_schema(op),
+        annotations=annotations,
     )
-
-
-def _list_tasks(engine: Engine, user_id: str) -> dict[str, Any]:
-    with engine.connect() as conn:
-        rows = conn.execute(
-            select(task.c.task_id, task.c.name, task.c.capability)
-            .where(task.c.owner_user_id == user_id, task.c.status == "active")
-            .order_by(task.c.updated_at.desc())
-            .limit(50)
-        ).mappings()
-        out: dict[str, Any] = jsonable({"tasks": [dict(row) for row in rows]})
-    return out
 
 
 def _error(message: str) -> types.CallToolResult:
@@ -141,7 +129,7 @@ def build_server(app: FastAPI) -> Server[Any]:
         state = app.state
         args = dict(params.arguments or {})
         if params.name == "list_tasks":
-            result = await anyio.to_thread.run_sync(_list_tasks, state.engine, user_id)
+            result = await anyio.to_thread.run_sync(list_my_tasks, state.engine, user_id)
             return types.CallToolResult(
                 content=[types.TextContent(text=json.dumps(result))], structured_content=result
             )

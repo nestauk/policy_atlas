@@ -2,7 +2,11 @@
 
 Labs is the in-app space for trying new features before they get tables of their
 own. Every Labs object (a value model, a chat, a run, a proposal, a comment) is
-one row here, owned by a task. Nothing else reads the table.
+one row here. Most belong to a task; a Policy Agent chat started from the New page
+belongs to its person alone (no task).
+
+It also allows three more task kinds, made from Labs: critical review, stakeholder
+mapping and value for money.
 
 Revision ID: 7e8330e54e13
 Revises: 9c5cdd050525
@@ -22,8 +26,18 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+_KINDS = "'evidence_search', 'options_scoping', 'theory_of_change'"
+_LABS_KINDS = "'critical_review', 'stakeholder_mapping', 'value_for_money'"
+
+
+def _task_kinds(kinds: str) -> None:
+    op.drop_constraint("ck_task_capability", "task", type_="check")
+    op.create_check_constraint("ck_task_capability", "task", f"capability IN ({kinds})")
+
+
 def upgrade() -> None:
-    """Create the table and its (task, kind) index."""
+    """Allow the Labs task kinds; create the table and its (task, kind) index."""
+    _task_kinds(f"{_KINDS}, {_LABS_KINDS}")
     op.create_table(
         "labs_object",
         sa.Column("id", sa.Text(), primary_key=True),
@@ -31,7 +45,7 @@ def upgrade() -> None:
             "task_id",
             postgresql.UUID(as_uuid=True),
             sa.ForeignKey("task.task_id"),
-            nullable=False,
+            nullable=True,
         ),
         sa.Column("kind", sa.Text(), nullable=False),
         sa.Column(
@@ -62,12 +76,17 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Drop the index and the table, refusing while any Labs object is stored.
+    """Drop the index and the table, refusing while any Labs object or Labs task is stored.
 
     Raises:
-        RuntimeError: When the table holds rows; the downgrade would lose them.
+        RuntimeError: When the table holds rows or a task is of a Labs kind; the
+            downgrade would lose them.
     """
-    if op.get_bind().execute(sa.text("SELECT 1 FROM labs_object LIMIT 1")).first():
+    bind = op.get_bind()
+    if bind.execute(sa.text("SELECT 1 FROM labs_object LIMIT 1")).first():
         raise RuntimeError("labs_object holds rows; delete them before downgrading")
+    if bind.execute(sa.text(f"SELECT 1 FROM task WHERE capability IN ({_LABS_KINDS})")).first():
+        raise RuntimeError("tasks of a Labs kind exist; delete them before downgrading")
+    _task_kinds(_KINDS)
     op.drop_index("ix_labs_object_task_kind", table_name="labs_object")
     op.drop_table("labs_object")

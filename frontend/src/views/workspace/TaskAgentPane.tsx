@@ -313,29 +313,31 @@ export function Composer({
             <span className="sr-only">Upload your own theory of change</span>
           </AttachFileButton>
         )}
-        <Button
-          type="submit"
-          aria-label="Send"
-          className="cutout-2 h-10 w-12 justify-center p-0"
-          disabled={sendDisabled || value.trim().length === 0}
-        >
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            className="h-5 w-5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2.5}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M12 19V5" />
-            <path d="m5 12 7-7 7 7" />
-          </svg>
-        </Button>
+        <SendButton disabled={sendDisabled || value.trim().length === 0} />
       </form>
       <p className="mt-1 text-meta text-grey">Enter to send · Shift+Enter for a new line</p>
     </div>
+  );
+}
+
+/** The composer's submit: the double-cut primary with the up arrow. */
+export function SendButton({ disabled }: { disabled: boolean }) {
+  return (
+    <Button type="submit" aria-label="Send" className="cutout-2 h-10 w-12 justify-center p-0" disabled={disabled}>
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 24 24"
+        className="h-5 w-5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M12 19V5" />
+        <path d="m5 12 7-7 7 7" />
+      </svg>
+    </Button>
   );
 }
 

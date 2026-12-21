@@ -359,6 +359,7 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
     from policy_atlas.api.routers.email_preferences import (
         router as email_preferences_router,
     )
+    from policy_atlas.api.routers.labs import home_router as labs_home_router
     from policy_atlas.api.routers.labs import router as labs_router
     from policy_atlas.api.routers.longlist import router as longlist_router
     from policy_atlas.api.routers.me import router as me_router
@@ -392,6 +393,7 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         waitlist_router,
         email_preferences_router,
         labs_router,
+        labs_home_router,
         *routers,
     ):
         app.include_router(router)

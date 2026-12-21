@@ -90,7 +90,7 @@ from policy_atlas.evidence_search.synthesis.grounding_judge import (
 )
 from policy_atlas.evidence_search.synthesis.synthesis_backend import OpenAISynthesisBackend
 from policy_atlas.labs.agent import loop as labs_agent
-from policy_atlas.labs.labs_prompt import AGENT_SYSTEM_PROMPT
+from policy_atlas.labs.labs_prompt import AGENT_SYSTEM_PROMPT, HOME_AGENT_SYSTEM_PROMPT
 from policy_atlas.labs.review import ops as labs_review
 from policy_atlas.labs.vfm import draft as vfm_draft
 from policy_atlas.options_scoping.assess.analyst_prompt import (
@@ -1043,6 +1043,13 @@ ENTRIES: tuple[Entry, ...] = (
         labs_agent.tool_schemas(),
         force_emit=False,
     ), answers=({"text": "None yet."},)),
+    Entry("labs_agent", "home", lambda: labs_agent.ask_model(
+        labs_agent.make_client(),
+        [{"role": "system", "content": HOME_AGENT_SYSTEM_PROMPT},
+         {"role": "user", "content": "Is tutoring worth the money?"}],
+        labs_agent.tool_schemas(home=True),
+        force_emit=False,
+    ), answers=({"text": "Start a theory of change first."},)),
 )
 
 

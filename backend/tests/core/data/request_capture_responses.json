@@ -836,13 +836,8 @@
     "vfm__update": "7ae96c51bd121e76",
     "vfm__appraise": "195a5c5742714632",
     "vfm__draft_from_toc": "dae8418549845571",
-    "vfm__check_stale": "9cec4bc8a121d625",
+    "vfm__check_stale": "7ad69e1999edc5ac",
     "vfm__duplicate": "c49be8fefc1916ee",
-    "edit__exclude_source": "9247d60560a447e9",
-    "edit__include_source": "137ed0ccf52a2f6b",
-    "edit__add_source": "42e29d0892f3657d",
-    "edit__get": "83862e1e4783f7c4",
-    "edit__run_round": "ba4a6d41b9fb7920",
     "comment__reply": "aa07e83cbe183b26",
     "comment__resolve": "6f29dd015c99cd34",
     "comment__reopen": "ffba9bba56dc31ec",
@@ -861,6 +856,50 @@
    "write": 120.0
   },
   "variant": ""
+ },
+ {
+  "body": {
+   "input": [
+    "system:c214df21639488db",
+    "user:d6f99e07d4a6973c"
+   ],
+   "model": "global.openai.gpt-6.1-terra",
+   "reasoning": {
+    "effort": "none"
+   },
+   "store": false,
+   "tool_choice": "auto",
+   "tools": {
+    "list_tasks": "8115dc40295c682b",
+    "suggest_task": "f39832ce15442674",
+    "list_operations": "2c9d43cbad33129a",
+    "list_objects": "bf0374df15c424dc",
+    "get_object": "99ec8461e3c4260b",
+    "add_comment": "db09654c787d9cc3",
+    "vfm__create": "e6389fb13a6fdf39",
+    "vfm__update": "f80f1160707b4039",
+    "vfm__appraise": "04d65951782e5957",
+    "vfm__draft_from_toc": "fe37448ff104ed63",
+    "vfm__check_stale": "fbf789ddb686df5a",
+    "vfm__duplicate": "058f4ecf3bdbd47c",
+    "comment__reply": "8b44c0fe5d015a2d",
+    "comment__resolve": "ecab050ef60b4b6d",
+    "comment__reopen": "1c16d7ffc4c99202",
+    "comment__list": "d41f5721ce45b065",
+    "activity__list": "e2a143fce224e94f",
+    "review__start": "3f7cee9bd5b40778",
+    "experts__build": "78bd01d6dd50e174"
+   }
+  },
+  "path": "/openai/v1/responses",
+  "step": "labs_agent",
+  "timeout": {
+   "connect": 120.0,
+   "pool": 120.0,
+   "read": 120.0,
+   "write": 120.0
+  },
+  "variant": "home"
  },
  {
   "body": {

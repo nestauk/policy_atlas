@@ -5,7 +5,7 @@ import { useFinishAlerts } from "./finishAlerts";
 import { useArchiveTask, useUpdateTask } from "../api/mutations";
 import { useCheckIns, useMe, useProject, useTask } from "../api/queries";
 import { useAuth } from "../auth";
-import { capabilityLabel } from "../lib/capabilities";
+import { capabilityLabel, isLabsKind } from "../lib/capabilities";
 import { TitleMarkerProvider } from "../lib/title";
 import { scrub } from "../lib/scrub";
 import { StatusMark } from "../ui/brand/Card";
@@ -321,13 +321,17 @@ export function AppShell() {
   // a public Task briefly opened the run stream and mounted the chat panel
   // before access was known. Both gate on the query having resolved.
   const taskResolved = task.data !== undefined;
+  // A Labs task runs Labs operations, not capability runs: no run stream, no
+  // Task Agent, no check-ins, no Agent overlay (their reads do not exist for it).
+  const labsTask = isLabsKind(task.data?.capability);
   // Browser alerts when a task's work finishes, on any page.
   useFinishAlerts();
-  const inWorkspace = base !== null && location.pathname === base;
+  // A Labs task's Agent tab is a page like any other, scrolling in the pane.
+  const inWorkspace = base !== null && location.pathname === base && !labsTask;
   // Every task tab but Agent: the Agent
   // tab lists the same conversations in its own sidebar and shows the
   // selected one in its main column, so the overlay would be a second copy.
-  const showChatPanel = base !== null && !inWorkspace && taskResolved && !publicAccess;
+  const showChatPanel = base !== null && !inWorkspace && taskResolved && !publicAccess && !labsTask;
   // With a chat open beside the view, the two columns scroll independently —
   // the workspace's own two-pane behaviour (fixed viewport height, each
   // column owns its scroll). Closed, the page keeps its normal scroll.
@@ -357,16 +361,15 @@ export function AppShell() {
   // A scoping task's Result tab unlocks on its baseline, not
   // on the walk's ending (`ArtefactView` shares the read's cache entry).
   const tabOptions = useTabOptions(taskId ?? "");
-  const me = useMe();
   const pendingCheckIns = useCheckIns(taskId ?? "", "pending", {
-    enabled: base !== null && !inWorkspace && isOwner,
+    enabled: base !== null && !inWorkspace && isOwner && !labsTask,
     refetchInterval: 15_000,
   });
   const hasPendingCheckIn =
     base !== null && !inWorkspace && isOwner && (pendingCheckIns.data?.data.length ?? 0) > 0;
   // The live layer (tab dots, the title's finish, the reconnecting banner)
   // belongs to the signed-in shell only; the public task shell has no stream.
-  const liveShell = base !== null && taskResolved && !publicAccess;
+  const liveShell = base !== null && taskResolved && !publicAccess && !labsTask;
 
   // A lifecycle tab opens at its top (`lib/openAtTop`'s
   // rule): the tabs share one scrolling pane, which would otherwise keep the
@@ -416,10 +419,6 @@ export function AppShell() {
               }
             : item,
         ),
-        // Labs: prototypes, shown only when this server has Labs switched on.
-        ...(me.data?.labs === true && !publicAccess
-          ? [{ tab: "labs", label: "Labs", to: `${base}/labs`, locked: false, activePrefix: `${base}/labs` }]
-          : []),
       ];
 
   const shellChrome = (
@@ -448,7 +447,8 @@ export function AppShell() {
               auth.user !== null && "md:mr-5",
             )}
           >
-            <NavItem to="/new" end>
+            {/* A Policy Agent chat starts on New, so New stays current on it. */}
+            <NavItem to="/new" match={(path) => path === "/new" || path.startsWith("/chats/")}>
               {COPY.navNew}
             </NavItem>
             <NavItem
@@ -572,7 +572,7 @@ export function AppShell() {
               // entitled readers it flips true and stays there. Before that
               // resolution, access is unknown, so this must not connect
               // either.
-              <RunStreamProvider taskId={taskId} connect={taskResolved && !publicAccess}>
+              <RunStreamProvider taskId={taskId} connect={taskResolved && !publicAccess && !labsTask}>
                 <TaskLiveProvider
                   taskId={taskId}
                   enabled={liveShell}

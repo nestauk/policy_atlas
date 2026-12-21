@@ -1,13 +1,15 @@
 import { useState } from "react";
 import { blobUrl } from "../lib/blobUrl";
-import { useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 
-import { useMe, useProjects, useTasks } from "../api/queries";
+import { useApiClient, useMe, useProjects, useTasks } from "../api/queries";
 import { useCreateTask } from "../api/mutations";
 import {
   type CapabilityRow,
+  type LabsCapabilityKey,
   type SelectableCapabilityKey,
   capabilityRows,
+  isLabsKind,
   isSelectableCapability,
 } from "../lib/capabilities";
 import { actionFailedNotice } from "../lib/errors";
@@ -18,13 +20,16 @@ import { Card } from "../ui/brand/Card";
 import { CloseButton } from "../ui/brand/CloseButton";
 import { PaperclipIcon } from "../ui/brand/icons";
 import { MultiSelect } from "../ui/brand/MultiSelect";
+import { Select } from "../ui/brand/Select";
 import { cn } from "../ui/brand/cn";
 import { LINK_CLASS } from "../ui/brand/inlineActions";
 import { CAPTION_LABEL_CLASS } from "../ui/brand/label";
 import { useMakeProject } from "./projectActions";
 import { ProjectPicker } from "./ProjectPicker";
+import { useHomeChats, useSendHomeChat } from "./labs/agent/homeChats";
+import { labsStartOp } from "./labs/labsApi";
 import { AttachFileButton } from "./toc/uploads";
-import type { TocUploadHandOff } from "./workspace/TaskAgentPane";
+import { SendButton, type TocUploadHandOff } from "./workspace/TaskAgentPane";
 
 /** Step one: pick a kind of work. A row that is off reads "Coming soon". */
 function CapabilityList({
@@ -35,7 +40,7 @@ function CapabilityList({
   onPick: (key: SelectableCapabilityKey) => void;
 }) {
   return (
-    <ul role="list" className="mt-10 flex flex-col">
+    <ul role="list" className="flex flex-col">
       {rows.map((capability) =>
         capability.available ? (
           <li key={capability.key}>
@@ -45,8 +50,11 @@ function CapabilityList({
               className="flex w-full cursor-pointer items-center justify-between gap-4 border-b border-line px-0.5 py-3.5 text-left text-lead font-normal leading-[25px] text-navy max-md:text-body max-md:leading-snug hover:text-blue"
             >
               <span>{capability.name}</span>
-              <span aria-hidden="true" className="shrink-0 text-blue">
-                →
+              <span className="flex shrink-0 items-center gap-4">
+                {capability.labs === true && <span className={CAPTION_LABEL_CLASS}>Labs</span>}
+                <span aria-hidden="true" className="text-blue">
+                  →
+                </span>
               </span>
             </button>
           </li>
@@ -79,9 +87,10 @@ export const START_FROM_HELP =
 const FIELD_LABEL_CLASS = "block text-body font-semibold text-navy";
 const FIELD_HELP_CLASS = "mt-1 max-w-prose text-body font-normal text-grey";
 
-/** A finished Evidence search a scoping task can start from:
- *  one the reader owns whose latest walk finished. The page offers the
- *  chosen project's only. */
+/** A finished task another can start from: one the reader owns whose latest
+ *  walk finished. An Evidence search for scoping (the chosen project's only),
+ *  critical review and stakeholder mapping; a theory of change for value for
+ *  money. */
 type LinkableSearch = { task_id: string; name: string; project_ids: string[] };
 
 function linkableSearches(
@@ -93,11 +102,12 @@ function linkableSearches(
     project_ids?: string[] | null;
     latest_run?: { status: string } | null;
   }>,
+  capability = "evidence_search",
 ): LinkableSearch[] {
   return rows
     .filter(
       (task) =>
-        task.capability === "evidence_search" &&
+        task.capability === capability &&
         task.is_owner !== false &&
         (task.latest_run?.status === "succeeded" || task.latest_run?.status === "degraded"),
     )
@@ -136,6 +146,54 @@ const FORM_COPY: Record<
       "Describe the change you want, the intervention you have in mind, or paste a theory of change you already have.",
     submitLabel: "Start",
   },
+  critical_review: {
+    heading: "What text should be checked?",
+    blurb:
+      "Paste a briefing, report or speech. Policy Atlas finds the claims in it and checks each one against evidence, quoting the sources.",
+    placeholder: "Paste the text here.",
+    submitLabel: "Check claims",
+  },
+  stakeholder_mapping: {
+    heading: "Whose expertise do you need?",
+    blurb:
+      "Policy Atlas finds the experts behind the sources of a finished evidence search, including people who are often overlooked.",
+    placeholder: "e.g. Researchers and practitioners on early language development",
+    submitLabel: "Find experts",
+  },
+  value_for_money: {
+    heading: "Which intervention should be costed?",
+    blurb:
+      "Policy Atlas drafts a value-for-money model from a finished theory of change. Each number is marked as sourced from a study or assumed, and you can change it.",
+    placeholder: "e.g. Oral language programme in reception classes",
+    submitLabel: "Draft model",
+  },
+};
+
+/** What a Labs kind starts from: the kind of finished task, the field's
+ *  label and help, and whether a pick is needed to start. */
+const LABS_FROM: Record<
+  LabsCapabilityKey,
+  { source: string; label: string; help?: string; required: boolean; empty: string }
+> = {
+  critical_review: {
+    source: "evidence_search",
+    label: "Evidence search to check against",
+    help: "Optional. Check the claims against the sources of one of your finished evidence searches first. Without one, Policy Atlas searches OpenAlex.",
+    required: false,
+    empty: "No finished evidence searches",
+  },
+  stakeholder_mapping: {
+    source: "evidence_search",
+    label: "Evidence search to start from",
+    required: true,
+    empty: "No finished evidence searches",
+  },
+  value_for_money: {
+    source: "theory_of_change",
+    label: "Theory of change to start from",
+    required: true,
+    empty: "No finished theories of change",
+  },
 };
 
 /** Upload your own theory of change: a paperclip, then the picked file with a way to remove it. */
@@ -165,11 +223,15 @@ function AttachTheory({ file, onFile }: { file: File | null; onFile: (file: File
 function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
   const [searchParams] = useSearchParams();
   const presetProject = searchParams.get("project") ?? "";
-  const [question, setQuestion] = useState("");
+  // `?question=` and `?from=` fill the form in (the Policy Agent's suggestions link here).
+  const [question, setQuestion] = useState(searchParams.get("question") ?? "");
   const [projectId, setProjectId] = useState(presetProject);
-  // Options scoping only: the Evidence searches it starts from, none by
-  // default (several again, `from_task_ids` is a list).
-  const [fromTaskIds, setFromTaskIds] = useState<string[]>([]);
+  // Options scoping: the Evidence searches it starts from, none by
+  // default (several again, `from_task_ids` is a list). A Labs kind: one.
+  const presetFrom = searchParams.get("from");
+  const [fromTaskIds, setFromTaskIds] = useState<string[]>(presetFrom ? [presetFrom] : []);
+  const labsKind = isLabsKind(capability) ? capability : null;
+  const labsFrom = labsKind === null ? null : LABS_FROM[labsKind];
   // The projects the task menu's "Add to project" offers (one cached query).
   // Every task this caller can read is a valid target: assignment resolves
   // under the colleague-mutation grade.
@@ -179,7 +241,14 @@ function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
   // Evidence searches. Owned is
   // read off the rows (`is_owner`), so a caller without an organisation
   // sends no `scope` (organisations stay invisible to such a caller).
-  const tasks = useTasks({ status: "active", page_size: 200 }, { enabled: capability === "options_scoping" });
+  const tasks = useTasks(
+    { status: "active", page_size: 200 },
+    { enabled: capability === "options_scoping" || labsKind !== null },
+  );
+  // A Labs kind starts from any of the reader's own finished tasks of its
+  // source kind, whatever their project.
+  const labsSources = labsFrom === null ? [] : linkableSearches(tasks.data?.data ?? [], labsFrom.source);
+  const chosenFrom = labsSources.find((source) => fromTaskIds.includes(source.task_id));
   // While a new project is being named (`ProjectPicker`'s field is open),
   // the typed name; null otherwise.
   const [namingProject, setNamingProject] = useState<string | null>(null);
@@ -194,6 +263,7 @@ function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
     : linkableSearches(tasks.data?.data ?? []).filter((search) => search.project_ids.includes(projectId));
   const chooseProject = (next: string) => {
     setProjectId(next);
+    if (labsKind !== null) return;
     setFromTaskIds((ids) =>
       ids.filter((id) => {
         const search = linkableSearches(tasks.data?.data ?? []).find((candidate) => candidate.task_id === id);
@@ -208,20 +278,32 @@ function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
   const navigate = useNavigate();
   // A theory of change can start from the user's own diagram.
   const [file, setFile] = useState<File | null>(null);
-  const pending = create.isPending || makeProject.isPending;
-  const canSend = (question.trim().length > 0 || file !== null) && !pending;
+  // A Labs task's work starts once it exists; the page waits for that call.
+  const client = useApiClient();
+  const [starting, setStarting] = useState(false);
+  const pending = create.isPending || makeProject.isPending || starting;
+  const asked = question.trim().length > 0;
+  const ready =
+    labsKind === "value_for_money"
+      ? chosenFrom !== undefined
+      : labsKind === "stakeholder_mapping"
+        ? asked && chosenFrom !== undefined
+        : asked || file !== null;
+  const canSend = ready && !pending;
   const copy = FORM_COPY[capability];
 
   // Create the task and open it. `draw` goes straight to the empty canvas: the user
   // draws the theory without the Task Agent. An upload opens with its file.
   const createTask = (taskProjectId: string | null, draw: boolean) => {
     const upload = draw ? null : file;
+    // A value-for-money task asked nothing is named after its theory.
+    const taskQuestion = question.trim() !== "" ? question : labsKind !== null ? (chosenFrom?.name ?? "") : null;
     create.mutate(
       {
-        question: question.trim() !== "" ? question : upload !== null ? `My own theory of change (${upload.name})` : "My own theory of change",
+        question: taskQuestion ?? (upload !== null ? `My own theory of change (${upload.name})` : "My own theory of change"),
         projectId: taskProjectId,
         capability,
-        fromTaskIds,
+        fromTaskIds: labsKind !== null ? (chosenFrom === undefined ? [] : [chosenFrom.task_id]) : fromTaskIds,
       },
       {
         // A drawn theory opens on the empty canvas; an upload opens with its
@@ -229,6 +311,20 @@ function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
         // the words the person typed travel with the navigation, with
         // the turn id minted here so a repeated mount can never post it twice.
         onSuccess: (task) => {
+          // A Labs task: start its work, then open its Result. A start that
+          // fails still opens it; the Result can start the work again.
+          if (labsKind !== null) {
+            const op = labsStartOp(labsKind, question.trim());
+            setStarting(true);
+            void client
+              .POST("/api/v1/tasks/{task_id}/labs/operations/{name}", {
+                params: { path: { task_id: task.task_id, name: op.name } },
+                body: op.args,
+              })
+              .catch(() => undefined)
+              .finally(() => void navigate(`/tasks/${task.task_id}/result`));
+            return;
+          }
           if (draw) void navigate(`/tasks/${task.task_id}/result`);
           else if (upload !== null)
             void navigate(`/tasks/${task.task_id}`, {
@@ -295,12 +391,16 @@ function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
             event.target.style.height = `${event.target.scrollHeight}px`;
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
+            // A pasted text keeps its paragraphs: Enter is a new line there.
+            if (event.key === "Enter" && !event.shiftKey && capability !== "critical_review") {
               event.preventDefault();
               submit();
             }
           }}
-          className="block max-h-[50vh] min-h-[5.5rem] w-full resize-none overflow-y-auto border-0 bg-transparent p-0 text-lead leading-[25px] text-ink focus-visible:outline-none"
+          className={cn(
+            "block max-h-[50vh] w-full resize-none overflow-y-auto border-0 bg-transparent p-0 text-lead leading-[25px] text-ink focus-visible:outline-none",
+            capability === "critical_review" ? "min-h-[16rem]" : "min-h-[5.5rem]",
+          )}
         />
         {/* A theory of change can start from the user's own diagram, or from an empty canvas. */}
         {capability === "theory_of_change" && (
@@ -320,9 +420,11 @@ function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
           </div>
         )}
       </div>
-      <p className="mt-2 text-meta font-normal leading-5 text-grey">
-        Enter to send · Shift+Enter for a new line
-      </p>
+      {capability !== "critical_review" && (
+        <p className="mt-2 text-meta font-normal leading-5 text-grey">
+          Enter to send · Shift+Enter for a new line
+        </p>
+      )}
 
       {/* Two plain optional fields, each a label, one line of help and its
           control, 24 px apart. The create call
@@ -344,8 +446,8 @@ function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
             noneLabel="None"
             onChange={chooseProject}
             onNaming={(name) => {
-              // Naming a new project clears the picks: it holds none.
-              if (name !== null) setFromTaskIds([]);
+              // Naming a new project clears the scoping picks: it holds none.
+              if (name !== null && labsKind === null) setFromTaskIds([]);
               setNamingProject(name);
             }}
           />
@@ -378,6 +480,28 @@ function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
         </div>
       )}
 
+      {labsFrom !== null && (
+        <div className="mt-6 max-w-md">
+          <label className={FIELD_LABEL_CLASS} htmlFor="new-task-from">
+            {labsFrom.label}
+          </label>
+          {labsFrom.help !== undefined && <p className={FIELD_HELP_CLASS}>{labsFrom.help}</p>}
+          <Select
+            id="new-task-from"
+            label={labsFrom.label}
+            value={chosenFrom?.task_id ?? ""}
+            options={[
+              ...(labsFrom.required ? [] : [{ value: "", label: "None" }]),
+              ...labsSources.map((source) => ({ value: source.task_id, label: source.name })),
+            ]}
+            onChange={(value) => setFromTaskIds(value === "" ? [] : [value])}
+            disabled={labsSources.length === 0}
+            placeholder={labsSources.length === 0 ? labsFrom.empty : labsFrom.required ? "Choose one" : "None"}
+            className="mt-2 w-full"
+          />
+        </div>
+      )}
+
       {(create.isError || projectFailed) && (
         <Card role="alert" className="mt-6 max-w-md p-4 text-body text-navy">
           {projectFailed
@@ -395,6 +519,79 @@ function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
   );
 }
 
+/**
+ * Labs: the Policy Agent's box at the top of New. The person says what they
+ * want in their own words; sending starts a chat (no task) and opens it.
+ * Their last five chats follow, newest first.
+ */
+function AgentChatBox() {
+  const [text, setText] = useState("");
+  const start = useSendHomeChat(null);
+  const chats = useHomeChats();
+  const navigate = useNavigate();
+  const send = () => {
+    if (text.trim() === "" || start.isPending) return;
+    start.mutate(text.trim(), { onSuccess: (out) => void navigate(`/chats/${out.chat.id}`) });
+  };
+  const recent = (chats.data ?? []).slice(0, 5);
+  return (
+    <section aria-label="Policy Agent" className="mt-6">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          send();
+        }}
+        className="flex items-end gap-3 border border-navy bg-paper py-3.5 pr-3.5 pl-[18px] focus-within:outline-2 focus-within:outline-blue"
+      >
+        <label className="sr-only" htmlFor="new-agent-message">
+          Message the Policy Agent
+        </label>
+        <textarea
+          id="new-agent-message"
+          autoFocus
+          rows={3}
+          placeholder="Tell the Policy Agent what you want to do, in your own words."
+          value={text}
+          disabled={start.isPending}
+          onChange={(event) => {
+            setText(event.target.value);
+            event.target.style.height = "auto";
+            event.target.style.height = `${event.target.scrollHeight}px`;
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              send();
+            }
+          }}
+          className="block max-h-[50vh] min-h-[5.5rem] flex-1 resize-none overflow-y-auto border-0 bg-transparent p-0 text-lead leading-[25px] text-ink focus-visible:outline-none disabled:text-grey max-md:text-body"
+        />
+        <SendButton disabled={start.isPending || text.trim() === ""} />
+      </form>
+      <p className="mt-2 text-meta font-normal leading-5 text-grey">Enter to send · Shift+Enter for a new line</p>
+      {start.isError && (
+        <Card role="alert" className="mt-4 max-w-md p-4 text-body text-navy">
+          {start.error.message}
+        </Card>
+      )}
+      {recent.length > 0 && (
+        <div className="mt-6">
+          <h2 className={CAPTION_LABEL_CLASS}>Recent chats</h2>
+          <ul className="mt-1 flex flex-col">
+            {recent.map((chat) => (
+              <li key={chat.id} className="min-w-0">
+                <Link to={`/chats/${chat.id}`} className={cn(LINK_CLASS, "block truncate py-1 text-meta max-md:py-2.5")}>
+                  {chat.title ?? "Policy Agent chat"}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** New task: choose a kind of work, then ask the question. */
 export function NewTaskView() {
   useDocumentTitle(COPY.newTask);
@@ -404,7 +601,9 @@ export function NewTaskView() {
   // falls back to the picker rather than rendering a form for work the
   // server would refuse to create. Until `/me` answers only Evidence search
   // counts, so a link to another kind shows the picker, then its form.
-  const rows = capabilityRows(useMe().data?.features);
+  const me = useMe().data;
+  const labs = me?.labs === true;
+  const rows = capabilityRows(me?.features, labs);
   const requested = searchParams.get("capability");
   // A form once shown stays while the URL names it, even if `/me` now says
   // the feature is off: a refused create keeps the question and its notice.
@@ -422,6 +621,15 @@ export function NewTaskView() {
             <h1 className="text-display font-extrabold tracking-[-0.5px] text-navy text-pretty max-md:text-title">
               {COPY.newTaskPrompt}
             </h1>
+            {/* Labs: say it in words first, or pick a kind of work below. */}
+            {labs ? (
+              <>
+                <AgentChatBox />
+                <h2 className={cn(CAPTION_LABEL_CLASS, "mt-10 mb-1")}>Or choose one</h2>
+              </>
+            ) : (
+              <div className="mt-10" />
+            )}
             <CapabilityList
               rows={rows}
               onPick={(key) => {

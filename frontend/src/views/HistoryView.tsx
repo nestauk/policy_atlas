@@ -3,6 +3,7 @@ import { useParams } from "react-router";
 
 import { useDecisions, useTaskAgentTurns, useTask, useToc } from "../api/queries";
 import { formatDate } from "../lib/dates";
+import { isLabsKind } from "../lib/capabilities";
 import { errorCode } from "../lib/errors";
 import { scrub } from "../lib/scrub";
 import { useDocumentTitle } from "../lib/title";
@@ -70,7 +71,9 @@ export function HistoryView() {
   const { taskId = "" } = useParams();
   const task = useTask(taskId);
   const decisions = useDecisions(taskId, { page_size: PAGE_SIZE });
-  const turns = useTaskAgentTurns(taskId, { page_size: PAGE_SIZE });
+  // A Labs task has no Task Agent: its record is the decision log alone.
+  const labs = isLabsKind(task.data?.capability);
+  const turns = useTaskAgentTurns(labs ? "" : taskId, { page_size: PAGE_SIZE });
   const toc = useToc(isToc(task.data) ? taskId : "");
   // Only an editor reads a theory's edits: the list names people.
   const { editor, toast, dismissToast, undoLast, error: editError, history: edits } = useTocEditor(
@@ -83,8 +86,8 @@ export function HistoryView() {
   // Rows only once both reads have landed: a half list beside the
   // skeleton, or a partial list under an error, would present part of the
   // record as the whole of it.
-  const isError = decisions.isError || turns.isError;
-  const isPending = !isError && (decisions.isPending || turns.isPending);
+  const isError = decisions.isError || (!labs && turns.isError);
+  const isPending = !isError && (decisions.isPending || (!labs && turns.isPending));
 
   if (isError && errorCode(decisions.error ?? turns.error) === "unauthenticated") {
     return <ReauthRedirect />;

@@ -39,8 +39,18 @@ from policy_atlas.evidence_search.synthesis.synthesis_tools import (
     run_tool_loop,
 )
 from policy_atlas.labs import store
-from policy_atlas.labs.labs_prompt import AGENT_SYSTEM_PROMPT
-from policy_atlas.labs.operations import REGISTRY, Operation, run_operation
+from policy_atlas.labs.labs_prompt import (
+    AGENT_SYSTEM_PROMPT,
+    HOME_AGENT_SYSTEM_PROMPT,
+    SuggestTask,
+)
+from policy_atlas.labs.operations import (
+    REGISTRY,
+    Operation,
+    list_my_tasks,
+    run_operation,
+    task_scoped_schema,
+)
 from policy_atlas.labs.store import LabsError
 
 AGENT = "policy_agent"
@@ -72,15 +82,31 @@ def offered_operations() -> list[Operation]:
     ]
 
 
-def _tool_schema(op: Operation) -> dict[str, Any]:
+def _function(name: str, description: str, parameters: dict[str, Any]) -> dict[str, Any]:
     return {
         "type": "function",
-        "function": {
-            "name": tool_name(op.name),
-            "description": op.summary,
-            "parameters": op.input_model.model_json_schema(),
-        },
+        "function": {"name": name, "description": description, "parameters": parameters},
     }
+
+
+def _tool_schema(op: Operation, *, home: bool = False) -> dict[str, Any]:
+    parameters = task_scoped_schema(op) if home else op.input_model.model_json_schema()
+    return _function(tool_name(op.name), op.summary, parameters)
+
+
+#: The New-page agent's two tools of its own, beside the task operations.
+HOME_TOOLS = [
+    _function(
+        "list_tasks",
+        "List the person's own tasks (id, name, kind), newest first.",
+        {"type": "object", "properties": {}},
+    ),
+    _function(
+        "suggest_task",
+        "Offer the person a button that starts a new task of one kind with this question.",
+        SuggestTask.model_json_schema(),
+    ),
+]
 
 
 def _clip(value: Any, limit: int) -> str:
@@ -155,9 +181,15 @@ def _exchange_messages(transcript: list[ToolExchange]) -> list[dict[str, Any]]:
     return out
 
 
-def tool_schemas() -> list[dict[str, Any]]:
-    """The tools the model is offered: one per operation the agent may call."""
-    return [_tool_schema(op) for op in offered_operations()]
+def tool_schemas(*, home: bool = False) -> list[dict[str, Any]]:
+    """The tools the model is offered: one per operation the agent may call.
+
+    Args:
+        home: True for a chat outside any task: each operation then takes a
+            ``task_id``, and ``list_tasks`` and ``suggest_task`` are added.
+    """
+    ops = [_tool_schema(op, home=home) for op in offered_operations()]
+    return [*HOME_TOOLS, *ops] if home else ops
 
 
 def ask_model(
@@ -213,7 +245,7 @@ def answer(
     *,
     executor: Executor,
     settings: Settings,
-    task_id: uuid.UUID,
+    task_id: uuid.UUID | None,
     user_id: str,
     chat_id: str,
 ) -> dict[str, Any]:
@@ -223,7 +255,8 @@ def answer(
         engine: Database engine.
         executor: Background pool, for ``start`` operations the agent calls.
         settings: Application settings.
-        task_id: The task.
+        task_id: The task, or ``None`` for a chat on the New page: each tool
+            call then names its task.
         user_id: The person who sent the message; tools run as them.
         chat_id: The chat.
 
@@ -232,12 +265,13 @@ def answer(
     """
     with engine.connect() as conn:
         rows = store.list_objects(conn, task_id, "message", parent_id=chat_id)
+    home = task_id is None
     base = [
-        {"role": "system", "content": AGENT_SYSTEM_PROMPT},
+        {"role": "system", "content": HOME_AGENT_SYSTEM_PROMPT if home else AGENT_SYSTEM_PROMPT},
         *history_messages(list(reversed(rows))),
     ]
     ops = offered_operations()
-    schemas = tool_schemas()
+    schemas = tool_schemas(home=home)
     client = make_client()
 
     def save(role: str, text: str, **extra: Any) -> dict[str, Any]:
@@ -255,12 +289,17 @@ def answer(
 
     def tool(op: Operation) -> Callable[[dict[str, Any]], dict[str, Any]]:
         def call(arguments: dict[str, Any]) -> dict[str, Any]:
+            arguments = dict(arguments)
+            try:
+                on_task = task_id or uuid.UUID(str(arguments.pop("task_id", "")))
+            except ValueError:
+                return {"error": "task_id is required: a task id from list_tasks."}
             try:
                 result = run_operation(
                     engine=engine,
                     executor=executor,
                     settings=settings,
-                    task_id=task_id,
+                    task_id=on_task,
                     user_id=user_id,
                     agent=AGENT,
                     name=op.name,
@@ -292,9 +331,29 @@ def answer(
             return {"emission": None, "tool_calls": calls, "malformed": 0}, reply.usage
         return {"emission": scrub_nul(reply.text), "tool_calls": [], "malformed": 0}, reply.usage
 
+    def own(name: str, work: Callable[[dict[str, Any]], dict[str, Any]]) -> Any:
+        def call(arguments: dict[str, Any]) -> dict[str, Any]:
+            result = work(arguments)
+            extra = {"suggestion": result["suggestion"]} if "suggestion" in result else {}
+            stored = _clip(result, STORED_RESULT_CHARS)
+            save("tool", name, operation=name, arguments=arguments, result=stored, **extra)
+            return result
+
+        return call
+
+    def suggest(arguments: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return {"suggestion": SuggestTask.model_validate(arguments).model_dump()}
+        except ValueError as exc:
+            return {"error": str(exc)}
+
+    tools = {tool_name(op.name): tool(op) for op in ops}
+    if home:
+        tools["list_tasks"] = own("list_tasks", lambda _: list_my_tasks(engine, user_id))
+        tools["suggest_task"] = own("suggest_task", suggest)
     result = run_tool_loop(
         turn,
-        tools={tool_name(op.name): tool(op) for op in ops},
+        tools=tools,
         turn_cap=TOOL_ROUNDS + 1,
         emit_label="answer",
         langfuse_client=tracing.get_langfuse(),

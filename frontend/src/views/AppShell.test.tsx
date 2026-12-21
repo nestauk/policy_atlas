@@ -204,20 +204,22 @@ describe("AppShell — pending check-in nav badge (027 strand 14)", () => {
   });
 });
 
-describe("AppShell — the Labs tab", () => {
+describe("AppShell — a Labs task", () => {
   afterEach(() => {
-    meState.data.labs = false;
+    taskState.capability = "evidence_search";
   });
 
-  it("hides the Labs tab when the server has Labs off", () => {
-    renderShell(`/tasks/${TASK_ID}/sources`);
-    expect(within(screen.getByRole("navigation", { name: "Task stages" })).queryByText("Labs")).not.toBeInTheDocument();
-  });
-
-  it("shows the Labs tab when the server has Labs on", () => {
-    meState.data.labs = true;
-    renderShell(`/tasks/${TASK_ID}/sources`);
-    expect(within(screen.getByRole("navigation", { name: "Task stages" })).getByText("Labs")).toBeInTheDocument();
+  it("opens every tab but Sources, which it has none of, and never asks for the Task Agent's chats", () => {
+    taskState.capability = "value_for_money";
+    useConversationsState.mock.mockClear();
+    renderShell(`/tasks/${TASK_ID}/history`);
+    const stages = screen.getByRole("navigation", { name: "Task stages" });
+    expect(within(stages).queryByText("Sources")).not.toBeInTheDocument();
+    for (const label of ["Agent", "Result", "Share", "History"]) {
+      // Open: a link, not the locked stage's inert span.
+      expect(within(stages).getByText(label).closest("a")).not.toBeNull();
+    }
+    expect(useConversationsState.mock).not.toHaveBeenCalled();
   });
 });
 

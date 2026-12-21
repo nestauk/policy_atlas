@@ -81,7 +81,9 @@ function safeAppraise(model: Model): Appraisal | string {
 /** Value models on the task: the list, drafting, examples, compare, and one model in detail. */
 export function ValueModelsPanel() {
   const taskId = useParams().taskId ?? "";
-  const isToc = useTask(taskId).data?.capability === "theory_of_change";
+  // A theory of change drafts from itself; a Value for money task from the theory it starts from.
+  const capability = useTask(taskId).data?.capability;
+  const isToc = capability === "theory_of_change" || capability === "value_for_money";
   const models = useLabsObjects(taskId, "value_model");
   const draft = useLabsOp(taskId, "vfm.draft_from_toc");
   const create = useLabsOp(taskId, "vfm.create");

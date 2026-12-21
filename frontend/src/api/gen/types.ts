@@ -144,6 +144,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/labs/chats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Home Chats
+         * @description List the signed-in person's Policy Agent chats from the New page, newest first.
+         */
+        get: operations["list_home_chats_api_v1_labs_chats_get"];
+        put?: never;
+        /**
+         * Start Home Chat
+         * @description Start a chat with its first message; the agent answers in a background run.
+         */
+        post: operations["start_home_chat_api_v1_labs_chats_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labs/chats/{chat_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Home Chat
+         * @description Read one chat with its messages (oldest first) and its runs.
+         */
+        get: operations["read_home_chat_api_v1_labs_chats__chat_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labs/chats/{chat_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Home Chat
+         * @description Send the next message to a chat.
+         */
+        post: operations["send_home_chat_api_v1_labs_chats__chat_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -3117,6 +3181,17 @@ export interface components {
             type: "characterise.themes";
         };
         /**
+         * ChatSend
+         * @description A message to the Policy Agent.
+         *
+         *     Args:
+         *         text: What the person wrote.
+         */
+        ChatSend: {
+            /** Text */
+            text: string;
+        };
+        /**
          * ChatTurnCreate
          * @description One idempotent question submitted to an active chat conversation.
          */
@@ -4523,7 +4598,7 @@ export interface components {
          *
          *     Args:
          *         id: Short id prefixed by the kind's initials.
-         *         task_id: The task it belongs to.
+         *         task_id: The task it belongs to; none for a chat from the New page.
          *         kind: What it is.
          *         parent_id: The object it hangs off, if any.
          *         status: E.g. ``running``, ``succeeded``, ``pending``, ``accepted``.
@@ -4567,11 +4642,8 @@ export interface components {
             stale: boolean;
             /** Status */
             status?: string | null;
-            /**
-             * Task Id
-             * Format: uuid
-             */
-            task_id: string;
+            /** Task Id */
+            task_id: string | null;
             /** Title */
             title?: string | null;
             /**
@@ -8172,7 +8244,7 @@ export interface components {
              * @default evidence_search
              * @enum {string}
              */
-            capability: "evidence_search" | "options_scoping" | "theory_of_change";
+            capability: "evidence_search" | "options_scoping" | "theory_of_change" | "critical_review" | "stakeholder_mapping" | "value_for_money";
             /** From Task Ids */
             from_task_ids?: string[];
             /** Name */
@@ -8291,7 +8363,7 @@ export interface components {
              * @default evidence_search
              * @enum {string}
              */
-            capability: "evidence_search" | "options_scoping" | "theory_of_change";
+            capability: "evidence_search" | "options_scoping" | "theory_of_change" | "critical_review" | "stakeholder_mapping" | "value_for_money";
             /**
              * Created At
              * Format: date-time
@@ -10238,6 +10310,131 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_home_chats_api_v1_labs_chats_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabsObjectOut"][];
+                };
+            };
+        };
+    };
+    start_home_chat_api_v1_labs_chats_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatSend"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_home_chat_api_v1_labs_chats__chat_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_home_chat_api_v1_labs_chats__chat_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatSend"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

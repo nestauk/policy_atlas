@@ -1418,6 +1418,22 @@
         "title": "CharacteriseThemesFrame",
         "type": "object"
       },
+      "ChatSend": {
+        "description": "A message to the Policy Agent.\n\nArgs:\n    text: What the person wrote.",
+        "properties": {
+          "text": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "ChatSend",
+        "type": "object"
+      },
       "ChatTurnCreate": {
         "additionalProperties": false,
         "description": "One idempotent question submitted to an active chat conversation.",
@@ -4324,7 +4340,7 @@
         "type": "object"
       },
       "LabsObjectOut": {
-        "description": "One Labs object (a value model, run, proposal, comment\u2026).\n\nArgs:\n    id: Short id prefixed by the kind's initials.\n    task_id: The task it belongs to.\n    kind: What it is.\n    parent_id: The object it hangs off, if any.\n    status: E.g. ``running``, ``succeeded``, ``pending``, ``accepted``.\n    title: A short label.\n    payload: The content; its shape depends on ``kind``.\n    created_by_user_id: The person, or the person an agent acted for.\n    created_by_agent: The agent that made it, or ``None`` for a person.\n    depends_on: What it was built from (``kind``, ``id``, ``revision``).\n    stale: Whether something it depends on has changed since.\n    revision: Edit counter; send it back to change the object.\n    created_at: When it was made.\n    updated_at: When it last changed.",
+        "description": "One Labs object (a value model, run, proposal, comment\u2026).\n\nArgs:\n    id: Short id prefixed by the kind's initials.\n    task_id: The task it belongs to; none for a chat from the New page.\n    kind: What it is.\n    parent_id: The object it hangs off, if any.\n    status: E.g. ``running``, ``succeeded``, ``pending``, ``accepted``.\n    title: A short label.\n    payload: The content; its shape depends on ``kind``.\n    created_by_user_id: The person, or the person an agent acted for.\n    created_by_agent: The agent that made it, or ``None`` for a person.\n    depends_on: What it was built from (``kind``, ``id``, ``revision``).\n    stale: Whether something it depends on has changed since.\n    revision: Edit counter; send it back to change the object.\n    created_at: When it was made.\n    updated_at: When it last changed.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -4398,9 +4414,16 @@
             "title": "Status"
           },
           "task_id": {
-            "format": "uuid",
-            "title": "Task Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
           },
           "title": {
             "anyOf": [
@@ -11756,7 +11779,10 @@
             "enum": [
               "evidence_search",
               "options_scoping",
-              "theory_of_change"
+              "theory_of_change",
+              "critical_review",
+              "stakeholder_mapping",
+              "value_for_money"
             ],
             "title": "Capability",
             "type": "string"
@@ -11884,7 +11910,10 @@
             "enum": [
               "evidence_search",
               "options_scoping",
-              "theory_of_change"
+              "theory_of_change",
+              "critical_review",
+              "stakeholder_mapping",
+              "value_for_money"
             ],
             "title": "Capability",
             "type": "string"
@@ -16500,6 +16529,194 @@
         "summary": "Unarchive Conversation",
         "tags": [
           "conversations"
+        ]
+      }
+    },
+    "/api/v1/labs/chats": {
+      "get": {
+        "description": "List the signed-in person's Policy Agent chats from the New page, newest first.",
+        "operationId": "list_home_chats_api_v1_labs_chats_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LabsObjectOut"
+                  },
+                  "title": "Response List Home Chats Api V1 Labs Chats Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Home Chats",
+        "tags": [
+          "labs"
+        ]
+      },
+      "post": {
+        "description": "Start a chat with its first message; the agent answers in a background run.",
+        "operationId": "start_home_chat_api_v1_labs_chats_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatSend"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Start Home Chat Api V1 Labs Chats Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start Home Chat",
+        "tags": [
+          "labs"
+        ]
+      }
+    },
+    "/api/v1/labs/chats/{chat_id}": {
+      "get": {
+        "description": "Read one chat with its messages (oldest first) and its runs.",
+        "operationId": "read_home_chat_api_v1_labs_chats__chat_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Home Chat Api V1 Labs Chats  Chat Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Home Chat",
+        "tags": [
+          "labs"
+        ]
+      }
+    },
+    "/api/v1/labs/chats/{chat_id}/messages": {
+      "post": {
+        "description": "Send the next message to a chat.",
+        "operationId": "send_home_chat_api_v1_labs_chats__chat_id__messages_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatSend"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Send Home Chat Api V1 Labs Chats  Chat Id  Messages Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Send Home Chat",
+        "tags": [
+          "labs"
         ]
       }
     },

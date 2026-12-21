@@ -14,7 +14,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, select, update
 from sqlalchemy.engine import Connection
 
 from policy_atlas.core import events
@@ -37,6 +37,17 @@ class LabsError(Exception):
         self.message = message
 
 
+def _of_task(task_id: uuid.UUID | None) -> ColumnElement[bool]:
+    """Rows of this task, or the task-less rows (a person's own chats) for ``None``.
+
+    Task-less rows carry no grade of their own: the caller checks that the person
+    made the row (``created_by_user_id``) before acting on it.
+    """
+    if task_id is None:
+        return labs_object.c.task_id.is_(None)
+    return labs_object.c.task_id == task_id
+
+
 def _new_id(kind: str) -> str:
     """A short unguessable id prefixed by the kind's initials, e.g. ``vm_3f9a0c1b2d4e``."""
     prefix = "".join(word[0] for word in kind.split("_") if word) or "x"
@@ -52,6 +63,8 @@ def _event(
     agent: str | None,
     extra: dict[str, Any] | None = None,
 ) -> None:
+    if row["task_id"] is None:  # the event log is per task; a task-less row has none
+        return
     events.append(
         conn,
         task_id=row["task_id"],
@@ -69,7 +82,7 @@ def _event(
 def create(
     conn: Connection,
     *,
-    task_id: uuid.UUID,
+    task_id: uuid.UUID | None,
     kind: str,
     user_id: str,
     agent: str | None = None,
@@ -83,7 +96,7 @@ def create(
 
     Args:
         conn: Open connection inside the caller's transaction.
-        task_id: The task the object belongs to.
+        task_id: The task the object belongs to, or ``None`` for a person's own chat.
         kind: Free-text kind, e.g. ``value_model`` or ``proposal``.
         user_id: The person acting (or the person an agent acts for).
         agent: The agent acting, or ``None`` for the person.
@@ -124,7 +137,7 @@ def create(
     return out
 
 
-def get(conn: Connection, task_id: uuid.UUID, object_id: str) -> dict[str, Any]:
+def get(conn: Connection, task_id: uuid.UUID | None, object_id: str) -> dict[str, Any]:
     """Return one object of this task.
 
     Raises:
@@ -132,9 +145,7 @@ def get(conn: Connection, task_id: uuid.UUID, object_id: str) -> dict[str, Any]:
     """
     row = (
         conn.execute(
-            select(labs_object).where(
-                labs_object.c.task_id == task_id, labs_object.c.id == object_id
-            )
+            select(labs_object).where(_of_task(task_id), labs_object.c.id == object_id)
         )
         .mappings()
         .one_or_none()
@@ -146,7 +157,7 @@ def get(conn: Connection, task_id: uuid.UUID, object_id: str) -> dict[str, Any]:
 
 def list_objects(
     conn: Connection,
-    task_id: uuid.UUID,
+    task_id: uuid.UUID | None,
     kind: str | None = None,
     *,
     status: str | None = None,
@@ -164,7 +175,7 @@ def list_objects(
     Returns:
         Rows as dicts.
     """
-    query = select(labs_object).where(labs_object.c.task_id == task_id)
+    query = select(labs_object).where(_of_task(task_id))
     if kind is not None:
         query = query.where(labs_object.c.kind == kind)
     if status is not None:
@@ -177,7 +188,7 @@ def list_objects(
 
 def update_object(
     conn: Connection,
-    task_id: uuid.UUID,
+    task_id: uuid.UUID | None,
     object_id: str,
     *,
     user_id: str,
@@ -208,7 +219,7 @@ def update_object(
     """
     query = (
         update(labs_object)
-        .where(labs_object.c.task_id == task_id, labs_object.c.id == object_id)
+        .where(_of_task(task_id), labs_object.c.id == object_id)
         .values(**values, revision=labs_object.c.revision + 1, updated_at=datetime.now(UTC))
         .returning(labs_object)
     )
@@ -231,7 +242,7 @@ def update_object(
 
 def mark_stale_dependants(
     conn: Connection,
-    task_id: uuid.UUID,
+    task_id: uuid.UUID | None,
     object_id: str,
     *,
     user_id: str,
@@ -252,7 +263,7 @@ def mark_stale_dependants(
             conn.execute(
                 update(labs_object)
                 .where(
-                    labs_object.c.task_id == task_id,
+                    _of_task(task_id),
                     labs_object.c.stale.is_(False),
                     labs_object.c.depends_on.contains([{"id": parent}]),
                 )

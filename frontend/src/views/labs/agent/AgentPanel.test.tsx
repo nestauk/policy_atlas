@@ -32,9 +32,9 @@ describe("AgentPanel", () => {
   it("shows the thread with the agent's proposal and holds the composer while a turn runs", async () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter initialEntries={["/tasks/t1/labs/agent"]}>
+        <MemoryRouter initialEntries={["/tasks/t1"]}>
           <Routes>
-            <Route path="/tasks/:taskId/labs/agent" element={<AgentPanel />} />
+            <Route path="/tasks/:taskId" element={<AgentPanel />} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>,
@@ -42,7 +42,7 @@ describe("AgentPanel", () => {
 
     expect(await screen.findByText("Make me a value model")).toBeInTheDocument();
     expect(screen.getByText("vfm.create")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "proposal p_1" })).toHaveAttribute("href", "/tasks/t1/labs/proposals");
+    expect(screen.getByRole("link", { name: "proposal p_1" })).toHaveAttribute("href", "/tasks/t1/result");
     expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
     expect(screen.getByText("The agent is working…")).toBeInTheDocument();
     expect(screen.getByLabelText("Message the Policy Agent")).toBeDisabled();

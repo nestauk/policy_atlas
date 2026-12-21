@@ -70,6 +70,7 @@ def tenancy_client(
     *,
     count: int = 3,
     overrides: dict[Callable[..., object], Callable[..., object]] | None = None,
+    labs: bool = False,
 ) -> Iterator[tuple[TestClient, list[Principal]]]:
     """Yield an application client plus ``count`` distinct signed-in callers.
 
@@ -85,6 +86,7 @@ def tenancy_client(
             real route end to end, which means substituting the provider
             backends, while still driving *named* subjects this file can
             enrol.
+        labs: Switch Labs on (``POLICY_ATLAS_LABS=1``).
 
     Yields:
         The client and the minted principals, in order.
@@ -100,6 +102,7 @@ def tenancy_client(
         # Every feature on, as in `make dev`; the server's own default is
         # Evidence search only.
         features_on=frozenset(FEATURE_KEYS),
+        labs_enabled=labs,
     )
     # Unique subs per client for the same reason `resource_support` mints
     # them: the test database is shared across the suite and listings would
