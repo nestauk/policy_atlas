@@ -393,7 +393,7 @@ footer { padding-block: 26px 40px; font-size: 13px; color: var(--muted); border-
           <tr><td><code>task_summary</code></td><td><span class="chip read-c">Read</span></td><td>A short version of a task's result: the report of an evidence search, the options of a scoping task, the boxes and links of a theory of change, and any review, expert map or value model. It also lists the tasks the task builds on.</td></tr>
           <tr><td><code>list_objects</code>, <code>get_object</code></td><td><span class="chip read-c">Read</span></td><td>Lists or reads the Labs results and runs of a task.</td></tr>
           <tr><td><code>list_operations</code></td><td><span class="chip read-c">Read</span></td><td>Lists every operation with its inputs.</td></tr>
-          <tr><td><code>activity.list</code></td><td><span class="chip read-c">Read</span></td><td>Shows who did what on a task, and whether it was a person or an agent.</td></tr>
+          <tr><td><code>activity.list</code></td><td><span class="chip read-c">Read</span></td><td>Shows who did what on a task, and whether it was a person or an agent. The History tab shows the same record.</td></tr>
 
           <tr class="group"><td colspan="3">Searching publications</td></tr>
           <tr><td><code>search_publications</code></td><td><span class="chip read-c">Read</span></td><td>A quick search for one point, such as a cost or a claim. It looks in the sources of the context tasks and in OpenAlex, and returns up to 20 abstracts or passages.</td></tr>
@@ -414,7 +414,7 @@ footer { padding-block: 26px 40px; font-size: 13px; color: var(--muted); border-
           <tr><td><code>experts.build</code></td><td><span class="chip start-c">Start</span></td><td>Builds a map of the researchers behind the sources of the context tasks, or researchers found in OpenAlex for the question.</td></tr>
 
           <tr class="group"><td colspan="3">Comments and proposals</td></tr>
-          <tr><td><code>add_comment</code>, <code>comment.reply</code>, <code>comment.resolve</code>, <code>comment.reopen</code>, <code>comment.list</code></td><td><span class="chip comment-c">Comment</span></td><td>Comment threads on any result. A comment can point at one part, such as one number.</td></tr>
+          <tr><td><code>add_comment</code>, <code>comment.reply</code>, <code>comment.resolve</code>, <code>comment.reopen</code>, <code>comment.list</code></td><td><span class="chip comment-c">Comment</span></td><td>Comment threads on any result. A comment can point at one part, such as one number. In the app, a Labs task's History tab shows the threads, with a box to add a comment on the whole result. It has no way yet to comment on one part.</td></tr>
           <tr><td><code>accept_proposal</code>, <code>dismiss_proposal</code></td><td><span class="chip person-c">People only</span></td><td>Applies or dismisses a change that an agent proposed.</td></tr>
           <tr><td><code>agent.send</code>, <code>agent.chat_create</code>, <code>agent.set_edits</code></td><td><span class="chip person-c">People only</span></td><td>Sends a message to the Policy Agent, starts a chat and sets its mode. We do not offer these to agents.</td></tr>
 
