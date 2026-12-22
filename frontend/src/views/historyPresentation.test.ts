@@ -39,7 +39,7 @@ describe("mergeHistory", () => {
       },
     ];
     expect(mergeHistory(decisions, []).map((row) => [row.sentence, row.failed])).toEqual([
-      ["Policy Agent created the value model “Reception classes”.", false],
+      ["Policy Agent created the cost-benefit model “Reception classes”.", false],
       ["You accepted the proposal.", false],
       ["The critical review “Budget speech” failed.", true],
     ]);

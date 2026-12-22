@@ -90,6 +90,7 @@ from policy_atlas.evidence_search.synthesis.grounding_judge import (
 )
 from policy_atlas.evidence_search.synthesis.synthesis_backend import OpenAISynthesisBackend
 from policy_atlas.labs.agent import loop as labs_agent
+from policy_atlas.labs.experts import ops as labs_experts
 from policy_atlas.labs.labs_prompt import AGENT_SYSTEM_PROMPT, HOME_AGENT_SYSTEM_PROMPT
 from policy_atlas.labs.review import ops as labs_review
 from policy_atlas.labs.vfm import draft as vfm_draft
@@ -1032,6 +1033,16 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("toc_import", "", lambda: _toc().import_theory(pages=[_PAGE])),
     Entry("toc_verdict", "", lambda: _toc().theory_verdict(theory=_THEORY, sense_check=None)),
     Entry("labs_vfm_draft", "", lambda: vfm_draft.ask_model(_vfm_theory())),
+    Entry("labs_vfm_draft", "sketch", lambda: vfm_draft.sketch_theory(
+        uuid.UUID(int=1), "Is tutoring worth it?", ""
+    ), answers=({"text": json.dumps({
+        "title": "Tutoring",
+        "boxes": [
+            {"key": "B1", "layer": "input", "text": "Tutors"},
+            {"key": "B2", "layer": "output", "text": "Pupils tutored"},
+        ],
+        "links": [{"key": "L1", "source": "B1", "target": "B2", "text": "schools hire"}],
+    })},)),
     Entry("labs_claims", "", lambda: labs_review._claims(
         "Free school meals raised attainment by two months.", uuid.UUID(int=1)
     ), answers=({"claims": []},)),
@@ -1043,11 +1054,23 @@ ENTRIES: tuple[Entry, ...] = (
             "source": {"title": "Pilot"},
         }],
         uuid.UUID(int=1),
-    ), answers=({"stances": []},)),
+    ), answers=(
+        {"negated": False, "judged_claim": "The claim.", "judgements": [], "summary": "s"},
+    )),
+    Entry("labs_expert_summary", "", lambda: labs_experts._summaries(
+        [{
+            "name": "A. Researcher",
+            "institution": "University of Somewhere",
+            "profile": {"key_works": [{"title": "Early language intervention: a trial"}]},
+            "works": [],
+            "summary": None,
+        }],
+        uuid.UUID(int=1),
+    ), answers=({"summaries": []},)),
     Entry("labs_agent", "", lambda: labs_agent.ask_model(
         labs_agent.make_client(),
         [{"role": "system", "content": AGENT_SYSTEM_PROMPT},
-         {"role": "user", "content": "Which value models does this task have?"}],
+         {"role": "user", "content": "Which cost-benefit models does this task have?"}],
         labs_agent.tool_schemas(),
         force_emit=False,
     ), answers=({"text": "None yet."},)),

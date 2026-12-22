@@ -51,6 +51,7 @@ from policy_atlas.core import events, run_status
 from policy_atlas.core.schema import (
     app_user,
     capability_run,
+    option,
     project,
     project_membership,
     task,
@@ -304,6 +305,7 @@ def _write_task_links(
     user_id: str,
     now: datetime,
     capability: str = "options_scoping",
+    source_option_id: uuid.UUID | None = None,
 ) -> None:
     """Write the new task's Links, or refuse the whole create (C10, C11, C12).
 
@@ -336,8 +338,11 @@ def _write_task_links(
         assigned_project_ids: The projects the new task just joined.
         user_id: The calling subject.
         now: The create timestamp, shared with the task row.
-        capability: The new task's kind. A Labs kind starts from the kind
-            ``LABS_KINDS`` names and needs no shared project.
+        capability: The new task's kind. Only Options scoping needs an Evidence
+            search in a shared project; a theory of change and the Labs kinds take
+            any finished tasks as context.
+        source_option_id: The option, of one of the sources, that the new task is
+            about; recorded on the Link to that source.
 
     Raises:
         HTTPException: 404 when a source is not readable by the caller.
@@ -347,9 +352,23 @@ def _write_task_links(
             ``link_source_unfinished`` when its latest walk has not finished.
     """
     shared = set(assigned_project_ids)
+    # The chosen option's own task, among the sources; the Link to it records the option.
+    option_task = None
+    if source_option_id is not None:
+        option_task = conn.execute(
+            select(option.c.task_id).where(
+                option.c.option_id == source_option_id, option.c.task_id.in_(source_task_ids)
+            )
+        ).scalar()
+        if option_task is None:
+            raise ApiUnprocessable(
+                "link_option_unknown", "that option is not on any task this one starts from"
+            )
     for source_id in dict.fromkeys(source_task_ids):
         source = accessible_task(conn, task_id=source_id, user_id=user_id)
-        if source.row["capability"] != LABS_KINDS.get(capability, EVIDENCE_SEARCH):
+        # A Labs task takes any finished task as context; Options scoping starts
+        # from an Evidence search.
+        if capability == "options_scoping" and source.row["capability"] != EVIDENCE_SEARCH:
             raise ApiConflict(
                 "link_source_capability",
                 "this kind of task cannot start from that task",
@@ -363,7 +382,7 @@ def _write_task_links(
             ).all()
         }
         # A Labs prototype may start from any of the person's tasks, project or not.
-        if capability not in LABS_KINDS and not (shared & source_projects):
+        if capability == "options_scoping" and not (shared & source_projects):
             raise ApiConflict(
                 "link_project_mismatch",
                 "a task can only start from a task it shares a project with — "
@@ -390,10 +409,89 @@ def _write_task_links(
                 source_task_id=source_id,
                 target_task_id=target_task_id,
                 source_capability_run_id=latest["capability_run_id"],
+                source_option_id=source_option_id if source_id == option_task else None,
                 created_by=user_id,
                 created_at=now,
             )
         )
+
+
+def new_task(
+    conn: Connection, *, payload: TaskCreate, user_id: str, settings: Settings
+) -> tuple[uuid.UUID, list[uuid.UUID]]:
+    """Write one new task with its projects and Links (the body of ``POST /tasks``).
+
+    The route and the Labs MCP (Model Context Protocol) server both create tasks
+    through here, so both apply the same feature, quota, project and Link rules.
+
+    Args:
+        conn: The create transaction; any raise rolls everything back.
+        payload: The validated create body.
+        user_id: The creator's token subject.
+        settings: Application settings.
+
+    Returns:
+        The new task's id and the projects it joined.
+
+    Raises:
+        HTTPException: 404 when a named source task is not readable by the caller.
+        ApiUnprocessable: 422 ``capability_not_enabled`` or ``link_option_unknown``.
+        ApiConflict: 409 ``task_quota``, ``visibility_conflict``,
+            ``link_source_capability``, ``link_project_mismatch`` or
+            ``link_source_unfinished``.
+    """
+    # A capability with no feature entry is off: a missing value never grants access.
+    # A Labs kind has no feature entry: the server's Labs switch decides.
+    if payload.capability in LABS_KINDS:
+        enabled = settings.labs_enabled
+    else:
+        access = feature_access(conn, user_id, settings=settings).get(payload.capability)
+        enabled = access is not None and access.enabled
+    if not enabled:
+        raise ApiUnprocessable(
+            "capability_not_enabled", f"{payload.capability} is not enabled for you"
+        )
+    limits = effective_limits(conn, user_id, settings=settings)
+    if limits.task_quota is not None and tasks_created_since(
+        conn, user_id, days=365
+    ) >= limits.task_quota:
+        raise ApiConflict(
+            "task_quota",
+            f"you have reached the limit of {limits.task_quota} tasks per year",
+        )
+    now = datetime.now(UTC)
+    task_id = uuid.uuid4()
+    conn.execute(
+        task.insert().values(
+            task_id=task_id,
+            name=payload.name,
+            question=payload.question,
+            status="active",
+            capability=payload.capability,
+            owner_user_id=user_id,
+            created_at=now,
+            updated_at=now,
+            archived_at=None,
+            org_id=creator_org_id(conn, user_id),
+        )
+    )
+    # Projects first: the same-project rule below reads the membership this
+    # write creates, so a create that assigns and links in one body is judged
+    # against the state it is asking for, not the state before it.
+    assigned_ids = assign_projects(
+        conn, task_id=task_id, project_ids=payload.project_ids, user_id=user_id
+    )
+    _write_task_links(
+        conn,
+        target_task_id=task_id,
+        source_task_ids=payload.from_task_ids,
+        assigned_project_ids=assigned_ids,
+        user_id=user_id,
+        now=now,
+        capability=payload.capability,
+        source_option_id=payload.from_option_id,
+    )
+    return task_id, assigned_ids
 
 
 @router.post("", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
@@ -433,55 +531,8 @@ def create_task(
             ``link_source_capability``, ``link_project_mismatch`` or
             ``link_source_unfinished``.
     """
-    # A capability with no feature entry is off: a missing value never grants access.
-    # A Labs kind has no feature entry: the server's Labs switch decides.
-    if payload.capability in LABS_KINDS:
-        enabled = settings.labs_enabled
-    else:
-        access = feature_access(conn, user.user_id, settings=settings).get(payload.capability)
-        enabled = access is not None and access.enabled
-    if not enabled:
-        raise ApiUnprocessable(
-            "capability_not_enabled", f"{payload.capability} is not enabled for you"
-        )
-    limits = effective_limits(conn, user.user_id, settings=settings)
-    if limits.task_quota is not None and tasks_created_since(
-        conn, user.user_id, days=365
-    ) >= limits.task_quota:
-        raise ApiConflict(
-            "task_quota",
-            f"you have reached the limit of {limits.task_quota} tasks per year",
-        )
-    now = datetime.now(UTC)
-    task_id = uuid.uuid4()
-    conn.execute(
-        task.insert().values(
-            task_id=task_id,
-            name=payload.name,
-            question=payload.question,
-            status="active",
-            capability=payload.capability,
-            owner_user_id=user.user_id,
-            created_at=now,
-            updated_at=now,
-            archived_at=None,
-            org_id=creator_org_id(conn, user.user_id),
-        )
-    )
-    # Projects first: the same-project rule below reads the membership this
-    # write creates, so a create that assigns and links in one body is judged
-    # against the state it is asking for, not the state before it.
-    assigned_ids = assign_projects(
-        conn, task_id=task_id, project_ids=payload.project_ids, user_id=user.user_id
-    )
-    _write_task_links(
-        conn,
-        target_task_id=task_id,
-        source_task_ids=payload.from_task_ids,
-        assigned_project_ids=assigned_ids,
-        user_id=user.user_id,
-        now=now,
-        capability=payload.capability,
+    task_id, assigned_ids = new_task(
+        conn, payload=payload, user_id=user.user_id, settings=settings
     )
     row = conn.execute(select(task).where(task.c.task_id == task_id)).mappings().one()
     capture_event(

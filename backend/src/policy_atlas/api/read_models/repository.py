@@ -1908,7 +1908,8 @@ def _event_decision(
         decided_by = "agent" if agent else "user"
         _, kind, verb = (event_type.split(".", 2) + ["", ""])[:3]
         title = payload.get("title")
-        thing = f"Labs {kind.replace('_', ' ')}{f' “{title}”' if title else ''}"
+        word = {"value_model": "cost-benefit model"}.get(kind, kind.replace("_", " "))
+        thing = f"Labs {word}{f' “{title}”' if title else ''}"
         happened = {"succeeded": "finished", "failed": "failed", "stale": "is out of date"}
         if verb in happened:
             summary = f"The {thing} {happened[verb]}."

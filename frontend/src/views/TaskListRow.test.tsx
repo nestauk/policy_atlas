@@ -214,6 +214,12 @@ describe("TaskListRow — words and layout", () => {
     expect(screen.getByText("—")).toBeInTheDocument();
   });
 
+  it("reads a Labs task's finished work as Complete, not Not started, when it has no run", () => {
+    renderRow({ capabilityKey: "critical_review", latestRun: null, labsStatus: "succeeded" });
+    expect(screen.getByTitle("Complete")).toBeInTheDocument();
+    expect(screen.queryByText("Not started")).not.toBeInTheDocument();
+  });
+
   it("reads Archived for an archived task, whatever its last run", () => {
     renderRow({ archived: true, latestRun: { ...RUN_DEFAULTS, capability_run_id: "r1", status: "succeeded", started_at: "2026-01-01T00:00:00Z" } });
     expect(screen.getByTitle("Archived")).toBeInTheDocument();

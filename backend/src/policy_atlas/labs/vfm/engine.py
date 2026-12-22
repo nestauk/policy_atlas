@@ -1,6 +1,6 @@
-"""Value model engine: a theory of change (ToC) with numbers.
+"""Cost-benefit model engine: a theory of change (ToC) with numbers.
 
-A value model is a JSON dict holding parameters, steps (formulas over parameters
+A cost-benefit model is a JSON dict holding parameters, steps (formulas over parameters
 and earlier steps) and money streams; ``models/`` holds three examples and
 ``appraisal.json`` the shared discounting settings. Every function here is a pure
 function of the model dict, so the same model always gives the same numbers.
@@ -21,7 +21,7 @@ from typing import Any
 
 HERE = Path(__file__).parent
 
-#: A value model, as JSON.
+#: A cost-benefit model, as JSON.
 Model = dict[str, Any]
 
 # ---------------------------------------------------------------- formulas

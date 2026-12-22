@@ -216,17 +216,41 @@ describe("AppShell — a Labs task", () => {
     taskState.capability = "evidence_search";
   });
 
-  it("opens every tab but Sources, which it has none of, and never asks for the Task Agent's chats", () => {
+  it("opens every tab, Sources included, and never asks for the Task Agent's chats", () => {
     taskState.capability = "value_for_money";
     useConversationsState.mock.mockClear();
     renderShell(`/tasks/${TASK_ID}/history`);
     const stages = screen.getByRole("navigation", { name: "Task stages" });
-    expect(within(stages).queryByText("Sources")).not.toBeInTheDocument();
-    for (const label of ["Agent", "Result", "Share", "History"]) {
+    for (const label of ["Agent", "Result", "Sources", "Share", "History"]) {
       // Open: a link, not the locked stage's inert span.
       expect(within(stages).getByText(label).closest("a")).not.toBeNull();
     }
     expect(useConversationsState.mock).not.toHaveBeenCalled();
+  });
+});
+
+describe("AppShell — a task started in a Policy Agent chat", () => {
+  beforeEach(() => {
+    projectsState.rows = [{ project_id: "p_chat", name: "Costing a reading scheme", chat_id: "ch_1" } as never];
+    taskState.projectIds = ["p_chat"];
+  });
+  afterEach(() => {
+    meState.data.labs = false;
+    projectsState.rows = [];
+    taskState.projectIds = [];
+  });
+
+  it("says so under the task's name, with the way back to the chat, when Labs is on", () => {
+    meState.data.labs = true;
+    renderShell(`/tasks/${TASK_ID}/sources`);
+    const task = screen.getByRole("navigation", { name: TASK.one });
+    expect(within(task).getByText("Started in a Policy Agent chat")).toBeInTheDocument();
+    expect(within(task).getByRole("link", { name: "Open the chat" })).toHaveAttribute("href", "/chats/ch_1");
+  });
+
+  it("says nothing of the chat when Labs is off", () => {
+    renderShell(`/tasks/${TASK_ID}/sources`);
+    expect(screen.queryByRole("link", { name: "Open the chat" })).not.toBeInTheDocument();
   });
 });
 

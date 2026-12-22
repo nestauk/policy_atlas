@@ -16,6 +16,7 @@ CAPABILITY_MODULES = (
     "policy_atlas.labs.collab.ops",
     "policy_atlas.labs.review.ops",
     "policy_atlas.labs.experts.ops",
+    "policy_atlas.labs.context",
 )
 
 for _module in CAPABILITY_MODULES:

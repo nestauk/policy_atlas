@@ -94,23 +94,31 @@ main section > .wrap { display: grid; gap: 20px; }
 .node { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 14px; background: var(--bg); min-width: 0; }
 .node b { display: block; color: var(--navy); }
 .node small { color: var(--muted); font-size: 12px; display: block; line-height: 1.4; }
-.node.layer { background: var(--blue); border-color: var(--blue); text-align: center; padding: 14px; }
-.node.layer b { color: #fff; font-size: 16px; }
-.node.layer small { color: #dcdcff; font-family: var(--font-mono); }
+.node.layer { background: var(--blue-tint); border: 2px dashed var(--blue); text-align: center; padding: 14px; }
+.node.layer b { font-size: 16px; }
+.node.layer small { font-family: var(--font-mono); }
+.arch-row.base2 { grid-template-columns: repeat(2, 1fr); }
+.prose { display: grid; gap: 14px; }
+.prose h3 { margin-top: 8px; }
+.design { gap: 12px; }
+.design li { padding-left: 4px; }
+.tl-scroll, .x-scroll { scrollbar-width: none; }
 .node.base { background: var(--band); color: var(--band-ink); border-color: var(--band); text-align: center; }
 .node.base b { color: var(--band-ink); }
 .node.base small { color: var(--band-soft); }
 .node.new { background: var(--blue-tint); border-color: var(--blue-edge); }
 .flow { text-align: center; color: var(--muted); font-size: 12px; font-family: var(--font-mono); }
-@media (max-width: 760px) { .arch-row.doors { grid-template-columns: 1fr; } .arch-row.caps { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 760px) { .arch-row.base2, .arch-row.doors { grid-template-columns: 1fr; } .arch-row.caps { grid-template-columns: repeat(2, 1fr); } }
 .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .sw { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line); background: var(--bg); display: inline-block; }
 .sw.new { background: var(--blue-tint); border-color: var(--blue-edge); }
+.sw.part, .node.part { background: repeating-linear-gradient(135deg, var(--bg) 0 8px, var(--blue-tint) 8px 16px); border-color: var(--blue-edge); }
+.node.part { text-align: center; }
 
 /* iteration table */
 .iter { display: grid; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-.iter > div { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 16px; padding: 10px 16px; border-top: 1px solid var(--line); font-size: 15px; }
+.iter > div { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 16px; padding: 10px 16px; border-top: 1px solid var(--line); font-size: 15px; }
 .iter > div:first-child { border-top: 0; }
 .iter b { color: var(--navy); }
 @media (max-width: 640px) { .iter > div { grid-template-columns: 1fr; gap: 2px; } }
@@ -183,9 +191,8 @@ footer .wrap { display: grid; gap: 4px; }
 
 <header class="band">
   <div class="wrap">
-    <span class="meta">Technical strategy · draft · 21 December 2026</span>
-    <h1>Policy Atlas in 2027</h1>
-    <p>What we build next, one tab per capability. 2027 is the year Policy Atlas moves from a well-received pilot tool to software that policy teams rely on.</p>
+    <h1>Policy Atlas 2027</h1>
+    <p>Sketches for new capabilities and features</p>
   </div>
 </header>
 <nav class="tabs" aria-label="Sections">
@@ -206,18 +213,17 @@ footer .wrap { display: grid; gap: 4px; }
 <section>
   <div class="wrap">
     <div class="head read">
-      <span class="eyebrow">Capabilities</span>
-      <h2>Three jobs, six capabilities</h2>
-      <p class="lede">User research found three high-impact jobs: scoping policy options, scrutinising proposals and making spending decisions. Evidence search, Options scoping and Theory of change serve scoping today. Critical review serves scrutiny, value for money serves spending, and Stakeholder mapping finds the people to ask.</p>
+      <h2>Overview</h2>
+      <p class="lede">Our user research points to three high-impact jobs: scoping policy options, scrutinising proposals and making spending decisions. Evidence search, Options scoping and Theory of change cover scoping. In 2027 we extend Policy Atlas to spending and scrutiny: first Value for money, then more iterative editing across all capabilities, then Critical review and Stakeholder mapping. Collaboration is implemented in parallel.</p>
     </div>
     <div class="arch" aria-label="Architecture diagram">
       <div class="arch-row doors">
-        <div class="node"><b>Web app</b><small>Pages, canvases, editors</small></div>
+        <div class="node"><b>Capabilities</b><small>Planning agent, results</small></div>
         <div class="node new"><b>Policy Agent</b><small>Chat that chooses and combines capabilities</small></div>
-        <div class="node new"><b>MCP server</b><small>Claude, Copilot, ChatGPT, signed in with OAuth</small></div>
+        <div class="node new"><b>MCP server</b><small>Claude, ChatGPT, Copilot, Codex, signed in with OAuth</small></div>
       </div>
       <div class="flow">all call</div>
-      <div class="node layer new"><b>One operation layer</b><small>start · get · list · change · propose · accept</small></div>
+      <div class="node layer"><b>One operation layer</b><small>start · get · list · change · propose · accept</small></div>
       <div class="flow">which runs</div>
       <div class="arch-row caps">
         <div class="node"><b>Evidence search</b><small>scoping</small></div>
@@ -225,12 +231,12 @@ footer .wrap { display: grid; gap: 4px; }
         <div class="node"><b>Theory of change</b><small>scoping</small></div>
         <div class="node new"><b>Value for money</b><small>spending</small></div>
         <div class="node new"><b>Critical review</b><small>scrutiny</small></div>
-        <div class="node new"><b>Stakeholder mapping</b><small>who to ask</small></div>
+        <div class="node new"><b>Stakeholder mapping</b><small>scrutiny</small></div>
       </div>
       <div class="flow">and records in</div>
-      <div class="node base"><b>Change log · proposals · dependencies · job queue</b><small>Postgres; workers outside the API process</small></div>
+      <div class="node part"><b>Change history · proposals · Undo</b><small>Exist for the theory of change today; made general for every capability</small></div>
     </div>
-    <div class="legend"><span><i class="sw"></i>Exists today</span><span><i class="sw new"></i>New in 2027</span></div>
+    <div class="legend"><span><i class="sw"></i>Exists today</span><span><i class="sw part"></i>Exists in part, to be made general</span><span><i class="sw new"></i>New in 2027</span></div>
     <p class="read muted">The Policy Agent and the MCP server are not separate products. They are two more callers of the operations our own pages use, so each capability is built once.</p>
   </div>
 </section>
@@ -238,23 +244,15 @@ footer .wrap { display: grid; gap: 4px; }
 <section>
   <div class="wrap">
     <div class="head read">
-      <span class="eyebrow">Across every capability</span>
-      <h2>Iteration: every result can change after its run</h2>
-      <p class="lede">Today a result is mostly final: to change an evidence search report, you start a new run. In 2027 every result can be changed after its run, by a person or an agent, and Policy Atlas keeps track of what each change affects. The theory of change already works this way; we make its pattern general.</p>
+      <h2>More powerful capabilities</h2>
     </div>
-    <div class="cols">
-      <div class="card"><span class="tag">change log</span><h3>Every change is recorded</h3><p class="muted">Who made it (person, Policy Agent or outside assistant), on whose behalf, and what it replaced. One log gives history and Undo.</p></div>
-      <div class="card"><span class="tag">proposals</span><h3>Agents propose, people decide</h3><p class="muted">After a first run, an agent's change to someone's work arrives as a proposal to accept or dismiss.</p></div>
-      <div class="card"><span class="tag">dependencies</span><h3>Results know what they depend on</h3><p class="muted">A claim depends on its sources; a value model on a revision of a theory of change. Change one and only what depends on it is marked out of date.</p></div>
-      <div class="card"><span class="tag">stable IDs</span><h3>Parts keep their identity</h3><p class="muted">Sources, claims, boxes and parameters keep their IDs across re-runs, so comments, links and edits stay attached.</p></div>
-    </div>
-    <div class="iter" aria-label="What iteration means per capability">
-      <div><b>Evidence search</b><span>Remove or add sources, search again for one gap; only the sections that cite a changed source are redone.</span></div>
-      <div><b>Options scoping</b><span>Change one option; its theory of change and value model are marked out of date.</span></div>
-      <div><b>Theory of change</b><span>Already has revisions, Undo and proposals. Becomes the reference pattern.</span></div>
-      <div><b>Value for money</b><span>Change any number, copy a model to try a variant, redraft when the theory of change moves on.</span></div>
-      <div><b>Critical review</b><span>Pick which claims to check, re-check one with more sources.</span></div>
-      <div><b>Stakeholder mapping</b><span>Edit the list; your edits are kept when the map is rebuilt.</span></div>
+    <div class="read prose">
+      <p>Three new capabilities take Policy Atlas beyond scoping to the other high-impact policy design tasks: making spending decisions and scrutinising proposals.</p>
+      <ul>
+        <li><a href="#value-for-money">Value for money</a>: a model of each option's costs and benefits, with ranges, so officials can compare options and spend well.</li>
+        <li><a href="#critical-review">Critical review</a>: checks the claims in a draft, such as a submission or a speech, against the evidence.</li>
+        <li><a href="#stakeholder-mapping">Stakeholder mapping</a>: finds people with real expertise on a topic, including overlooked ones.</li>
+      </ul>
     </div>
   </div>
 </section>
@@ -262,74 +260,23 @@ footer .wrap { display: grid; gap: 4px; }
 <section>
   <div class="wrap">
     <div class="head read">
-      <span class="eyebrow">Platform</span>
-      <h2>Evaluation, observability and security</h2>
+      <h2>More flexibility: iterative results and Policy Agent</h2>
     </div>
-    <div class="cols">
-      <div class="card"><h3>Published evaluations</h3><p class="muted">Publish our performance on search, synthesis, evidence assessment and options, through the open evaluations collaborative. Build each new capability's test set at its start: published UK appraisals for value for money, policy claims for critical review, a hand-labelled list for stakeholder mapping. Beyond tool performance, track whether outputs feed into real decisions.</p></div>
-      <div class="card"><h3>Monitoring and observability</h3><p class="muted">See how people use Policy Atlas, and watch technical health and model costs per run, per user and per capability. Langfuse traces exist; add usage and cost views on top.</p></div>
-      <div class="card"><h3>Scaling</h3><p class="muted">Runs move from threads inside the API process to a job queue in Postgres with separate workers, before agents and outside assistants start many long runs.</p></div>
-      <div class="card"><h3>Security</h3><p class="muted">More penetration testing and hardening; expect a steep rise in AI-driven attacks. MCP adds sign-in from outside (OAuth) and new paths for project data, so it gets its own review.</p></div>
+    <div class="read prose">
+      <p>Each capability runs a robust, prescriptive workflow. That rigour is a strength, but users also need flexibility: to adapt results, iterate, and build on earlier outputs, and to combine capabilities in ways we did not plan for.</p>
+      <p>Iterative editing could come first, as a small set of improvements. Today, changing an evidence search report means starting a new run. Users should be able to remove or add sources easily, run further rounds of revisions and potentially edit outputs by hand.</p>
+      <p>Next build is a <a href="#policy-agent">Policy Agent</a>: a chat that could choose and combine capabilities, and their components, to reach the user's goal. An <a href="#policy-agent">MCP (Model Context Protocol) server</a> is another entry point to the Policy Agent. Assistants such as Claude, ChatGPT, Copilot and Codex can start tasks or smaller sub-tasks in Policy Atlas, and the results land back on the platform. Each chat keeps its results, so a user could start in Claude and pick up the work in Policy Atlas a week later. An MCP server may be an important bet for future relevance: a year from now many users may run tens or hundreds of general-purpose AI agents, and we want Policy Atlas to be the evidence harness those agents rely on.</p>
+      <p>People and agents are both recorded as actors, and their actions are saved in an audit trail. A user chooses between an "auto" mode, where agents make changes directly, and an "accept edits" mode, where agents propose and people accept or reject, as in our theory of change today. <a href="#collaboration">Collaboration features</a> (commenting on, editing and highlighting results) should also be open to both people and agents, which moves us closer to <a href="https://www.oneusefulthing.org/p/the-organizational-ai-gap">multi-player AI</a>.</p>
+      <p>All of this needs one general set of editing functions that every capability shares, rather than a new set for each: edit any part of a result, undo an edit, propose a change for someone to accept or reject, exclude or add a source, and re-run one step instead of the whole task. Most of these already exist for one capability each: the theory of change has edit history, Undo and proposals, and evidence search lets users exclude a document or override how strongly it supports a claim.</p>
     </div>
-  </div>
-</section>
-
-<section>
-  <div class="wrap">
-    <div class="head read">
-      <span class="eyebrow">Sequence</span>
-      <h2>2027, quarter by quarter</h2>
-      <p class="lede">Value for money first, then the Policy Agent and MCP. Critical review and stakeholder mapping are small because they reuse what exists. Collaboration comes last, but its data decisions are made in Q1.</p>
-    </div>
-    <div class="tl-scroll">
-      <div class="tl" role="table" aria-label="Roadmap by quarter">
-        <div class="qh">Programme</div>
-        <div class="qh">Q1<small>Jan – Mar</small></div>
-        <div class="qh">Q2<small>Apr – Jun</small></div>
-        <div class="qh">Q3<small>Jul – Sep</small></div>
-        <div class="qh">Q4<small>Oct – Dec</small></div>
-
-        <div class="prog">Value for money<small>priority 1</small></div>
-        <div><span class="blk p1">V1 · value model from a theory of change</span></div>
-        <div><span class="blk p1">V2 · compare options, packages, number extraction, money values</span></div>
-        <div><span class="blk p2">V3 · price years, spreadsheet export</span></div>
-        <div><span class="blk p2">V3 · backtests on published appraisals</span></div>
-
-        <div class="prog">Policy Agent and MCP<small>priority 2</small></div>
-        <div><span class="blk p1">A1 · operation layer; MCP pilot in Claude</span><span class="blk gate">Gate · OAuth sign-in</span></div>
-        <div><span class="blk p1">A2 · Policy Agent in the app</span></div>
-        <div><span class="blk p2">A3 · MCP public beta</span></div>
-        <div></div>
-
-        <div class="prog">Iteration<small>across all</small></div>
-        <div><span class="blk p2">Change log and proposals on value models</span></div>
-        <div><span class="blk p2">Evidence search: remove and add sources</span></div>
-        <div><span class="blk p3">Out-of-date marks across capabilities</span></div>
-        <div></div>
-
-        <div class="prog">Critical review<small>small</small></div>
-        <div><span class="blk p3">Policy claim test set</span></div>
-        <div><span class="blk p2">Critical review v1</span></div>
-        <div></div>
-        <div></div>
-
-        <div class="prog">Stakeholder mapping<small>small</small></div>
-        <div><span class="blk p3">Keep author IDs and ORCIDs</span></div>
-        <div><span class="blk gate">Privacy review</span></div>
-        <div><span class="blk p2">Stakeholder mapping v1</span></div>
-        <div></div>
-
-        <div class="prog">Collaboration<small>later</small></div>
-        <div></div>
-        <div></div>
-        <div><span class="blk p2">B1 · roles, comments, mentions</span></div>
-        <div><span class="blk p2">B2 · agent acts on comments</span></div>
-
-        <div class="prog">Platform</div>
-        <div style="grid-column:2/4"><span class="blk p3">Job queue and workers outside the API process, before MCP opens to outside users</span></div>
-        <div><span class="blk p3">Pen test</span></div>
-        <div></div>
-      </div>
+    <p class="read"><b>Examples of iterative editing:</b></p>
+    <div class="iter" aria-label="Examples of iterative editing">
+      <div><b>Evidence search</b><span>You remove a weak source or add one you know about, and Policy Atlas rewrites only the sections that cited it. You can also ask it to search again for one gap and add what it finds.</span></div>
+      <div><b>Options scoping</b><span>You change one option, then choose whether to update its theory of change and value model.</span></div>
+      <div><b>Theory of change</b><span>This already works: every edit can be undone, and the agent's suggestions wait for your yes. It is the pattern the other capabilities can copy.</span></div>
+      <div><b>Value for money</b><span>You change any number and see the result at once, or copy a model to try a variant. When the theory of change it came from changes, Policy Atlas offers to redraft it.</span></div>
+      <div><b>Critical review</b><span>You choose which claims to check, and you can ask for one claim to be checked again with more sources.</span></div>
+      <div><b>Stakeholder mapping</b><span>You add, remove or reorder people. When the map is rebuilt from a newer search, your changes are kept.</span></div>
     </div>
   </div>
 </section>
@@ -340,44 +287,779 @@ footer .wrap { display: grid; gap: 4px; }
 <section>
   <div class="wrap">
     <div class="head read">
-      <span class="eyebrow">Spending decisions · priority 1</span>
       <h2>Value for money</h2>
-      <p class="lede">From a theory of change for an option, Policy Atlas drafts a value model: how many people it reaches, how many take part, what changes for them, how much would have happened anyway, what that is worth and what it costs. You see the theory of change with numbers on it, move any number and see the result change at once. A first big test could be a project around the Spending Review with Nesta's policy team.</p>
+      <p class="lede">From a theory of change for an option, Policy Atlas drafts a value model: how many people it reaches, how many take part, what changes for them, how much would have happened anyway, what that is worth and what it costs. You see the theory of change with numbers on it, change any number and see the result change at once.</p>
     </div>
-    <div class="status"><b>Prototype</b><span>Working in the app behind the Labs switch: draft a value model from a finished theory of change, change numbers, copy variants, appraise. The explorer below is the stand-alone version.</span></div>
-    <div class="embed"><iframe title="Value model explorer" data-src="explorer.html"></iframe></div>
-    <p class="muted" style="font-size:14px">Illustrative numbers, not checked. <a href="https://claude.ai/artifact/HMjLCXCjf3by1CxkSficzJ">Open the explorer full screen</a>.</p>
+<!--CBX:START-->
+<!-- Cost-benefit explorer, inlined into vision.html by build_explorer.py. Everything is scoped under #cbx. -->
+<style>
+#cbx { --x-line2: #d3d3d8; --x-paper2: #fafafa; --x-violet: #a59bee; --x-green: #18a48c; --x-red: #eb003b; display: grid; gap: 16px; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #cbx { --x-line2: #2a4a6c; --x-paper2: #182233; --x-violet: #8f85e0; --x-green: #4fd1b5; --x-red: #ff6b8a; } }
+:root[data-theme="dark"] #cbx { --x-line2: #2a4a6c; --x-paper2: #182233; --x-violet: #8f85e0; --x-green: #4fd1b5; --x-red: #ff6b8a; }
+#cbx .x-intro { display: grid; gap: 8px; max-width: 72ch; }
+#cbx .x-title { font-size: 21px; margin-top: 8px; }
+#cbx .x-small { font-size: 14px; color: var(--muted); }
+#cbx .x-num, #cbx td, #cbx .x-big { font-variant-numeric: tabular-nums; }
+#cbx .x-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+#cbx .x-opts button, #cbx .x-btn { font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; padding: 7px 14px; border: 1px solid var(--x-line2); border-radius: 8px; background: var(--paper); color: var(--ink); }
+#cbx .x-opts button[aria-pressed="true"] { background: var(--blue); color: #fff; border-color: var(--blue); }
+#cbx .x-block { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 18px; display: grid; gap: 10px; align-content: start; min-width: 0; }
+#cbx .x-block h3 { font-size: 18px; }
+#cbx #x-top, #cbx #x-bottom { display: grid; gap: 20px; }
+#cbx .x-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 18px 0; }
+#cbx .x-kpi { padding: 0 18px; display: grid; gap: 4px; align-content: start; min-width: 0; border-left: 1px solid var(--line); }
+#cbx .x-kpi:first-child { border-left: 0; }
+@media (max-width: 900px) {
+  #cbx .x-kpis { grid-template-columns: minmax(0, 1fr); padding: 0 18px; }
+  #cbx .x-kpi { padding: 14px 0; border-left: 0; border-top: 1px solid var(--line); }
+  #cbx .x-kpi:first-child { border-top: 0; }
+}
+#cbx .x-kpis-wrap { display: grid; gap: 6px; }
+#cbx .x-kpi .x-label { font-size: 14px; font-weight: 700; color: var(--navy); }
+#cbx .x-big { font-family: var(--font-display); font-size: 28px; font-weight: 800; color: var(--navy); line-height: 1.2; }
+#cbx .x-big.neg { color: var(--red); }
+#cbx .x-how { font-size: 12.5px; line-height: 1.45; color: var(--muted); background: var(--bg); border-radius: 6px; padding: 6px 8px; margin: 2px 0 4px; }
+#cbx .x-how::before { content: "= "; font-weight: 700; color: var(--navy); }
+#cbx .x-mid.cost { color: var(--red); }
+#cbx .x-mid.gain { color: var(--green); }
+#cbx .x-mid { font-family: var(--font-display); font-size: 19px; font-weight: 800; color: var(--navy); font-variant-numeric: tabular-nums; }
+#cbx .x-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; }
+#cbx .x-scroll { overflow-x: auto; scrollbar-width: none; }
+#cbx .x-scroll::-webkit-scrollbar { display: none; }
+#cbx .x-canvas { position: relative; display: grid; grid-template-columns: repeat(5, minmax(170px, 1fr)); gap: 32px; min-width: 980px; padding: 4px; }
+#cbx .x-canvas svg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+#cbx .x-canvas svg path { fill: none; stroke: var(--x-line2); stroke-width: 2; }
+#cbx .x-col { display: flex; flex-direction: column; gap: 14px; position: relative; z-index: 1; min-width: 0; }
+#cbx .x-col h4 { margin: 0; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+#cbx .x-box { background: var(--x-paper2); border: 1px solid var(--x-line2); border-top: 4px solid var(--navy); border-radius: 6px; padding: 10px; font-size: 14px; }
+#cbx .x-box[data-layer="impact"] { border-top-color: var(--x-green); }
+#cbx .x-box[data-layer="input"] { border-top-color: var(--x-violet); }
+#cbx .x-box .x-tag { font-size: 12px; font-weight: 700; color: var(--muted); }
+#cbx .x-box p.x-text { margin: 0 0 6px; font-weight: 700; color: var(--navy); line-height: 1.3; }
+#cbx .x-step { border-top: 1px dashed var(--x-line2); padding-top: 3px; margin-bottom: 6px; }
+#cbx .x-row { display: flex; justify-content: space-between; gap: 8px; }
+#cbx .x-row span { color: var(--muted); } #cbx .x-row b { text-align: right; }
+#cbx .x-box .x-how { font-size: 11.5px; padding: 4px 6px; margin-top: 3px; }
+#cbx .x-via { font-size: 12px; color: var(--muted); margin-top: 6px; }
+#cbx .x-via b { color: var(--ink); font-weight: 600; }
+#cbx .x-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+#cbx .x-chip { font: inherit; font-size: 12px; line-height: 1.3; cursor: pointer; text-align: left; padding: 3px 6px; border-radius: 4px; border: 1px solid var(--blue-edge); background: var(--blue-tint); color: var(--ink); max-width: 100%; }
+#cbx .x-chip.src { border-color: var(--green); background: var(--green-tint); }
+#cbx .x-chip.edited { outline: 2px solid var(--blue); }
+#cbx .x-chip[aria-expanded="true"] { outline: 3px solid var(--blue); }
+#cbx .x-key { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); }
+#cbx .x-key i { display: inline-block; width: 12px; height: 12px; vertical-align: -2px; margin-right: 4px; border-radius: 2px; }
+#cbx .x-bars { display: grid; gap: 10px; }
+#cbx .x-bar-label { font-size: 14px; overflow-wrap: anywhere; }
+#cbx .x-bar-line { display: flex; align-items: center; gap: 8px; }
+#cbx .x-track { position: relative; flex: 1; height: 18px; background: var(--bg); min-width: 0; }
+#cbx .x-seg { position: absolute; top: 0; bottom: 0; }
+#cbx .x-seg.keep { background: var(--blue); } #cbx .x-seg.lost { background: var(--red-tint); border: 1px solid var(--x-red); }
+#cbx .x-seg.lowside { background: var(--x-violet); } #cbx .x-seg.highside { background: var(--x-green); }
+#cbx .x-mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); }
+#cbx .x-mark.zero { background: var(--x-red); }
+#cbx .x-bar-num { font-size: 14px; font-weight: 700; min-width: 76px; text-align: right; white-space: nowrap; }
+#cbx ul.x-switch { margin: 0; }
+#cbx table { border-collapse: collapse; width: 100%; font-size: 14px; }
+#cbx th, #cbx td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+#cbx th { font-size: 12px; color: var(--muted); }
+#cbx td.r, #cbx th.r { text-align: right; } #cbx td.r { white-space: nowrap; } #cbx tr.pkg td { font-weight: 700; background: var(--blue-tint); }
+/* the number editor opens below the diagram, so the diagram stays in view */
+#cbx .x-panel { background: var(--paper); border: 2px solid var(--blue); border-radius: 12px; padding: 18px; display: grid; gap: 10px; }
+#cbx .x-panel-head { display: flex; justify-content: space-between; gap: 12px; align-items: start; }
+#cbx .x-panel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px 24px; }
+#cbx .x-evidence { padding: 10px 12px; border-left: 4px solid var(--green); background: var(--green-tint); border-radius: 0 8px 8px 0; font-size: 14px; }
+#cbx .x-evidence.assumed { border-left-color: var(--blue); background: var(--blue-tint); }
+#cbx .x-evidence blockquote { margin: 6px 0; font-style: italic; }
+#cbx { --x-track: #e4e4e7; --x-band: #a9b2ff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #cbx { --x-track: #27405f; --x-band: #4f5fc9; } }
+:root[data-theme="dark"] #cbx { --x-track: #27405f; --x-band: #4f5fc9; }
+#cbx input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 22px; margin: 4px 0; background: transparent; --b0: 0%; --b1: 100%; }
+#cbx input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--x-track) var(--b0), var(--x-band) var(--b0), var(--x-band) var(--b1), var(--x-track) var(--b1)); }
+#cbx input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--x-track) var(--b0), var(--x-band) var(--b0), var(--x-band) var(--b1), var(--x-track) var(--b1)); }
+#cbx input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%; background: var(--blue); border: 2px solid var(--paper); box-shadow: 0 0 0 1px var(--blue); cursor: pointer; }
+#cbx input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--blue); border: 2px solid var(--paper); box-shadow: 0 0 0 1px var(--blue); cursor: pointer; }
+#cbx input[type="range"]:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+#cbx .x-numbox { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+#cbx .x-numbox input { font: inherit; font-family: var(--font-display); font-size: 22px; font-weight: 800; width: 9ch; padding: 2px 8px; border: 1px solid var(--x-line2); border-radius: 6px; background: var(--paper); color: var(--navy); text-align: right; font-variant-numeric: tabular-nums; }
+#cbx .x-numbox input.moved { border-color: var(--blue); color: var(--blue); }
+#cbx .x-numbox .u { font-size: 14px; color: var(--muted); }
+#cbx .x-out { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--yellow-tint); color: var(--yellow); }
+#cbx .x-bandkey { font-size: 13px; color: var(--muted); }
+#cbx .x-bandkey i { display: inline-block; width: 18px; height: 6px; border-radius: 3px; background: var(--x-band); vertical-align: 2px; margin-right: 6px; }
+#cbx .x-effect { font-size: 14px; background: var(--bg); border-radius: 8px; padding: 8px 12px; }
+</style>
+
+<div id="cbx">
+  <div class="x-intro">
+    <h3 class="x-title">Example: cost-benefit explorer</h3>
+    <p>A working example. The problem: fewer children in England should start school behind in early language. Each option is a theory of change with numbers attached. Change any number and everything recalculates.</p>
+  </div>
+  <nav class="x-opts" aria-label="Choose an option" id="x-opts"></nav>
+  <div id="x-top"></div>
+  <div id="x-panel" class="x-panel" hidden aria-labelledby="x-panel-title"></div>
+  <div id="x-bottom"></div>
+</div>
+
+<script>
+// Value model engine, JavaScript mirror of engine.py. Same grammar, same maths, same
+// random draws. Runs in the browser (inlined by build_explorer.py) and under node:
+//   node engine.js        -> re-runs golden.json and reports parity with Python
+"use strict";
+const VfM = (() => {
+  // ------------------------------------------------------------ formulas
+  const FUNCS = {
+    min: [2, Infinity, Math.min], max: [2, Infinity, Math.max], abs: [1, 1, Math.abs],
+    exp: [1, 1, Math.exp], log: [1, 1, (x) => (x > 0 ? Math.log(x) : NaN)],
+    sqrt: [1, 1, Math.sqrt], clip: [3, 3, (x, lo, hi) => Math.max(lo, Math.min(hi, x))],
+  };
+  class FormulaError extends Error {}
+  const TOKEN = /\s*(?:(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)|([A-Za-z_]\w*)|(\*\*|[-+*/(),]))/y;
+  const cache = new Map();
+
+  function parse(text) {
+    if (cache.has(text)) return cache.get(text);
+    const toks = [];
+    TOKEN.lastIndex = 0;
+    let m;
+    while (TOKEN.lastIndex < text.length) {
+      const at = TOKEN.lastIndex;
+      if (/^\s*$/.test(text.slice(at))) break;
+      if (!(m = TOKEN.exec(text))) throw new FormulaError(`"${text.slice(at).trim()[0]}" is not allowed in "${text}"`);
+      toks.push(m[1] !== undefined ? { num: parseFloat(m[1]) } : m[2] !== undefined ? { name: m[2] } : { op: m[3] });
+    }
+    let i = 0;
+    const peek = (op) => toks[i] && toks[i].op === op;
+    const eat = (op) => { if (!peek(op)) throw new FormulaError(`expected "${op}" in "${text}"`); i++; };
+    const expr = () => { let n = term(); while (peek("+") || peek("-")) { const op = toks[i++].op; n = { op, a: n, b: term() }; } return n; };
+    const term = () => { let n = unary(); while (peek("*") || peek("/")) { const op = toks[i++].op; n = { op, a: n, b: unary() }; } return n; };
+    const unary = () => { if (peek("-")) { i++; return { op: "neg", a: unary() }; } if (peek("+")) { i++; return unary(); } return power(); };
+    const power = () => { const n = atom(); if (peek("**")) { i++; return { op: "**", a: n, b: unary() }; } return n; };
+    const atom = () => {
+      const t = toks[i++];
+      if (!t) throw new FormulaError(`"${text}" ends too early`);
+      if (t.num !== undefined) return { num: t.num };
+      if (t.op === "(") { const n = expr(); eat(")"); return n; }
+      if (t.name !== undefined) {
+        if (!peek("(")) return { name: t.name };
+        const f = Object.hasOwn(FUNCS, t.name) ? FUNCS[t.name] : null;
+        if (!f) throw new FormulaError(`only ${Object.keys(FUNCS).sort().join(", ")} may be called in "${text}"`);
+        i++;
+        const args = [expr()];
+        while (peek(",")) { i++; args.push(expr()); }
+        eat(")");
+        if (args.length < f[0] || args.length > f[1]) throw new FormulaError(`${t.name} has the wrong number of arguments in "${text}"`);
+        return { fn: t.name, args };
+      }
+      throw new FormulaError(`unexpected "${t.op}" in "${text}"`);
+    };
+    const tree = expr();
+    if (i !== toks.length) throw new FormulaError(`cannot read "${text}"`);
+    cache.set(text, tree);
+    return tree;
+  }
+
+  function namesIn(text) {
+    const out = new Set();
+    const walk = (n) => { if (n.name) out.add(n.name); if (n.a) walk(n.a); if (n.b) walk(n.b); (n.args || []).forEach(walk); };
+    walk(parse(text));
+    return out;
+  }
+
+  function calc(text, env) {
+    const ev = (n) => {
+      let out;
+      if (n.num !== undefined) return n.num;
+      if (n.name !== undefined) {
+        if (!Object.hasOwn(env, n.name)) throw new FormulaError(`unknown name "${n.name}" in "${text}"`);
+        return env[n.name];
+      }
+      if (n.fn) out = FUNCS[n.fn][2](...n.args.map(ev));
+      else if (n.op === "neg") out = -ev(n.a);
+      else {
+        const a = ev(n.a), b = ev(n.b);
+        out = n.op === "+" ? a + b : n.op === "-" ? a - b : n.op === "*" ? a * b : n.op === "/" ? a / b : Math.pow(a, b);
+      }
+      if (!Number.isFinite(out)) throw new FormulaError(`result is not a finite number in "${text}"`);
+      return out;
+    };
+    return ev(parse(text));
+  }
+
+  // ------------------------------------------------------------ model
+  function evaluate(model, overrides = {}) {
+    const env = {};
+    for (const p of model.parameters) env[p.id] = p.id in overrides ? overrides[p.id] : p.value;
+    for (const s of model.steps) env[s.id] = calc(s.formula, env);
+    return env;
+  }
+
+  function discountFactors(settings) {
+    const sched = settings.discount.schedule;
+    const dfs = [1];
+    for (let t = 1; t < settings.appraisal_years; t++) {
+      const r = sched.find((x) => x.from_year <= t && t <= x.to_year);
+      dfs.push(dfs[t - 1] / (1 + (r ? r.rate : sched[sched.length - 1].rate)));
+    }
+    return dfs;
+  }
+
+  function appraise(model, values) {
+    const st = model.settings, years = st.appraisal_years, dfs = discountFactors(st);
+    const up = st.health_uprating.rate;
+    const rows = dfs.map((df, t) => ({ year: t, df, cost: 0, benefit: 0 }));
+    const pv = { cost: 0, benefit: 0 }, byWho = {};
+    for (const s of model.streams) {
+      const last = s.profile === "one_off" ? s.start_year : Math.min(s.end_year, years - 1);
+      for (let t = s.start_year; t <= Math.min(last, years - 1); t++) {
+        let amount = values[s.step];
+        if (s.health) amount *= Math.pow(1 + up, t);
+        rows[t][s.type] += amount;
+        pv[s.type] += amount * dfs[t];
+        const who = (byWho[s.who] ||= { cost: 0, benefit: 0 });
+        who[s.type] += amount * dfs[t];
+      }
+    }
+    return { years: rows, pv_costs: pv.cost, pv_benefits: pv.benefit, npsv: pv.benefit - pv.cost,
+      bcr: pv.cost ? pv.benefit / pv.cost : null, by_who: byWho };
+  }
+
+  function metric(model, overrides, name) {
+    const values = evaluate(model, overrides);
+    return name === "headline" ? values[model.headline] : appraise(model, values)[name];
+  }
+
+  const neutral = (p) => ("neutral" in p ? p.neutral : p.kind === "delivery" ? 1 : 0);
+
+  function waterfall(model) {
+    const factors = model.parameters.filter((p) => p.kind === "delivery" || p.kind === "additionality");
+    const over = Object.fromEntries(factors.map((p) => [p.id, neutral(p)]));
+    const out = [{ id: null, label: "In full", value: metric(model, over, "headline") }];
+    for (const p of factors) {
+      delete over[p.id];
+      out.push({ id: p.id, label: p.label, value: metric(model, over, "headline") });
+    }
+    return out;
+  }
+
+  function tornado(model, name = "npsv") {
+    const rows = model.parameters.map((p) => {
+      const low = metric(model, { [p.id]: p.low }, name), high = metric(model, { [p.id]: p.high }, name);
+      return { id: p.id, low, high, swing: Math.abs(high - low) };
+    });
+    return rows.sort((a, b) => b.swing - a.swing);
+  }
+
+  function mulberry32(seed) {
+    let a = seed | 0;
+    return () => {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), a | 1);
+      t = (t + Math.imul(t ^ (t >>> 7), t | 61)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function triangular(u, a, m, b) {
+    if (b === a) return a;
+    if (u < (m - a) / (b - a)) return a + Math.sqrt(u * (b - a) * (m - a));
+    return b - Math.sqrt((1 - u) * (b - a) * (b - m));
+  }
+
+  function pct(xs, p) {
+    xs = [...xs].sort((x, y) => x - y);
+    const k = (xs.length - 1) * p, f = Math.floor(k), c = Math.min(f + 1, xs.length - 1);
+    return xs[f] + (xs[c] - xs[f]) * (k - f);
+  }
+
+  function simulate(model, draws = 2000, seed = 20261219) {
+    const rnd = mulberry32(seed);
+    const uncertain = model.parameters.filter((p) => p.kind !== "choice");
+    const npsv = [], bcr = [], head = [];
+    for (let d = 0; d < draws; d++) {
+      const over = {};
+      for (const p of uncertain) over[p.id] = triangular(rnd(), p.low, p.value, p.high);
+      const values = evaluate(model, over), a = appraise(model, values);
+      npsv.push(a.npsv);
+      head.push(values[model.headline]);
+      if (a.bcr !== null) bcr.push(a.bcr);
+    }
+    const summ = {};
+    for (const [k, xs] of [["npsv", npsv], ["bcr", bcr], ["headline", head]])
+      if (xs.length) summ[k] = { p10: pct(xs, 0.1), p50: pct(xs, 0.5), p90: pct(xs, 0.9) };
+    summ.share_positive = npsv.filter((x) => x > 0).length / draws;
+    summ.draws = draws;
+    return summ;
+  }
+
+  function switching(model, paramId) {
+    const p = model.parameters.find((q) => q.id === paramId);
+    let lo = 0, hi = p.high > 0 ? 10 * p.high : 1;
+    const f = (x) => metric(model, { [paramId]: x }, "npsv");
+    let flo = f(lo);
+    const fhi = f(hi);
+    if (flo === 0) return { id: paramId, value: lo };
+    if (flo > 0 === fhi > 0) return { id: paramId, value: null };
+    for (let k = 0; k < 100; k++) {
+      const mid = (lo + hi) / 2, fm = f(mid);
+      if (fm > 0 === flo > 0) { lo = mid; flo = fm; } else hi = mid;
+    }
+    return { id: paramId, value: (lo + hi) / 2 };
+  }
+
+  // ------------------------------------------------------------ packages
+  function pyFloat(x) { return Number.isInteger(x) ? x.toFixed(1) : String(x); } // mirrors repr(float)
+
+  function pkg(models) {
+    // ponytail: multiplicative overlap only; add sourced interaction factors when needed
+    const params = [], steps = [], streams = [], boxes = [], links = [], channels = {};
+    for (const m of models) {
+      const pre = m.id + "__";
+      const ids = new Set([...m.parameters.map((p) => p.id), ...m.steps.map((s) => s.id)]);
+      const ren = (f) => f.replace(/\b[A-Za-z_]\w*/g, (g) => (ids.has(g) ? pre + g : g));
+      const retoc = (ref) => (ref ? Object.fromEntries(Object.entries(ref).map(([k, v]) => [k, pre + v])) : null);
+      m.parameters.forEach((p) => params.push({ ...p, id: pre + p.id, model: m.id, toc: retoc(p.toc) }));
+      m.steps.forEach((s) => steps.push({ ...s, id: pre + s.id, formula: ren(s.formula), toc: retoc(s.toc) }));
+      m.toc.boxes.forEach((b) => boxes.push({ ...b, id: pre + b.id, model: m.id }));
+      m.toc.links.forEach((k) => links.push({ ...k, id: pre + k.id, from: pre + k.from, to: pre + k.to }));
+      const ch = m.channel;
+      if (ch) (channels[ch.id] ||= { base: ch.base, heads: [], benefits: [] }).heads.push(pre + m.headline);
+      for (let s of m.streams) {
+        s = { ...s, step: pre + s.step };
+        if (ch && s.type === "benefit") channels[ch.id].benefits.push(s);
+        else streams.push(s);
+      }
+    }
+    const heads = models.filter((m) => !m.channel).map((m) => m.id + "__" + m.headline);
+    for (const [cid, c] of Object.entries(channels)) {
+      const b = pyFloat(c.base);
+      const pool = c.heads.map((h) => `(1 - clip(${h} / ${b}, 0, 1))`).join(" * ");
+      steps.push(
+        { id: `${cid}__combined`, label: "Combined effect, each child counted once", formula: `${b} * (1 - ${pool})`, unit: "children", toc: null },
+        { id: `${cid}__sum`, label: "Sum of the options' effects on their own", formula: c.heads.join(" + "), unit: "children", toc: null },
+        { id: `${cid}__overlap`, label: "Share of the summed effect left after overlap", formula: `${cid}__combined / max(${cid}__sum, 0.000000001)`, unit: "share", toc: null },
+      );
+      for (const s of c.benefits) {
+        steps.push({ id: s.step + "__in_package", label: "Benefit after overlap", formula: `${s.step} * ${cid}__overlap`, unit: "£", toc: null });
+        streams.push({ ...s, step: s.step + "__in_package" });
+      }
+      heads.push(`${cid}__combined`);
+    }
+    steps.push({ id: "package__headline", label: "Package outcome", formula: heads.join(" + "), unit: "children", toc: null });
+    return {
+      id: "package", title: "Package: " + models.map((m) => m.title).join(" + "),
+      plain: "All options run together, with overlap counted once.",
+      toc_ref: null, toc: { boxes, links }, channel: null, parameters: params, steps, streams,
+      headline: "package__headline", settings: models[0].settings, members: models.map((m) => m.id),
+    };
+  }
+
+  function report(model, draws = 2000, seed = 20261219) {
+    const values = evaluate(model), torn = tornado(model, "npsv");
+    return { evaluate: values, appraise: appraise(model, values), waterfall: waterfall(model), tornado: torn,
+      simulate: simulate(model, draws, seed), switching: torn.slice(0, 3).map((r) => switching(model, r.id)) };
+  }
+
+  // ------------------------------------------------------------ parity with Python
+  function compare(a, b, path, out) {
+    if (typeof a === "number" && typeof b === "number") {
+      out.checks++;
+      if (!(Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b), 1e-300))) out.failures.push(`${path}: python ${a}, js ${b}`);
+    } else if (Array.isArray(a) && Array.isArray(b) && a.length === b.length) {
+      // rows with ids match by id, so a near-tie in sort order is not a failure
+      const key = (x, i) => (x && typeof x === "object" && "id" in x ? x.id : i);
+      const bi = new Map(b.map((x, i) => [key(x, i), x]));
+      a.forEach((x, i) => compare(x, bi.get(key(x, i)), `${path}[${key(x, i)}]`, out));
+    } else if (a && b && typeof a === "object" && typeof b === "object") {
+      const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+      for (const k of keys) compare(a[k], b[k], `${path}.${k}`, out);
+    } else if (a !== b) {
+      out.checks++;
+      out.failures.push(`${path}: python ${JSON.stringify(a)}, js ${JSON.stringify(b)}`);
+    }
+    return out;
+  }
+
+  function selfCheck(golden) {
+    const out = { checks: 0, failures: [] };
+    const all = [...golden.models, pkg(golden.models)];
+    for (const m of all) compare(golden.results[m.id], report(m, golden.draws, golden.seed), m.id, out);
+    return out;
+  }
+
+  return { FormulaError, parse, namesIn, calc, evaluate, appraise, metric, waterfall, tornado, mulberry32,
+    triangular, pct, simulate, switching, package: pkg, report, selfCheck };
+})();
+
+if (typeof module !== "undefined") {
+  module.exports = VfM;
+  if (require.main === module) {
+    const golden = JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "golden.json"), "utf8"));
+    const r = VfM.selfCheck(golden);
+    console.log(`Matches Python engine: ${r.checks - r.failures.length}/${r.checks} checks`);
+    r.failures.slice(0, 20).forEach((f) => console.log("  " + f));
+    process.exit(r.failures.length ? 1 : 0);
+  }
+}
+
+</script>
+<script>
+const GOLDEN = {"models": [{"id": "a_oral_language", "title": "Oral language programme in reception", "plain": "Reception staff run short small-group talk sessions (like NELI, the Nuffield Early Language Intervention) for 4 and 5 year olds who are behind in language.", "toc_ref": {"task_id": "demo", "revision": 1}, "toc": {"boxes": [{"id": "funding", "layer": "input", "text": "Funding, materials and staff training"}, {"id": "eligible", "layer": "input", "text": "Children starting reception behind in language"}, {"id": "reached", "layer": "output", "text": "Children who get the programme as designed"}, {"id": "gain", "layer": "outcome_short", "text": "Language gain"}, {"id": "expected", "layer": "outcome_long", "text": "Extra children at the expected level at age 5"}, {"id": "value", "layer": "impact", "text": "Lifetime value of a better start"}], "links": [{"id": "l_signup", "from": "funding", "to": "reached", "text": "schools sign up and train staff"}, {"id": "l_select", "from": "eligible", "to": "reached", "text": "staff screen and pick children"}, {"id": "l_sessions", "from": "reached", "to": "gain", "text": "sessions build vocabulary and storytelling"}, {"id": "l_threshold", "from": "gain", "to": "expected", "text": "a bigger gain lifts more children over the line"}, {"id": "l_value", "from": "expected", "to": "value", "text": "better start carries into school and work"}]}, "channel": {"id": "children_behind_in_language", "base": 105536, "basis": "576,700 children assessed x (1 - 81.7% at the expected level in communication and language), 2025/26"}, "parameters": [{"id": "cohort", "label": "Children in a year group", "value": 576700, "low": 560000, "high": 589500, "unit": "children", "kind": "scale", "evidence": "sourced", "source": {"title": "Early years foundation stage profile results 2025/26 (Department for Education)", "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results", "quote": "For context, 576,700 children were assessed under the EYFS profile in 2025/26, down from 589,500 in 2024/25 and continuing the gradual decrease from 622,600 in 2021/22."}, "assumption": null, "toc": {"box": "eligible"}}, {"id": "share_expected_language", "label": "Share of children at the expected level in communication and language at age 5", "value": 0.817, "low": 0.793, "high": 0.83, "unit": "share", "kind": "scale", "evidence": "sourced", "source": {"title": "Early years foundation stage profile results 2025/26, Figure 3 (columns 2021/22 to 2025/26; the last is 2025/26)", "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results", "quote": "Communication and language All early learning goals 79.5% 79.7% 79.3% 79.5% 81.7%"}, "assumption": null, "toc": {"box": "eligible"}}, {"id": "school_take_up", "label": "Share of schools that take part", "value": 0.63, "low": 0.5, "high": 0.8, "unit": "share", "kind": "delivery", "evidence": "sourced", "source": {"title": "Early years education recovery (Department for Education, 2025)", "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-education-recovery", "quote": "As of March 2025, 10,644 schools continue to be registered."}, "assumption": "Out of about 16,800 primary schools in England (NFER, 2023), that is about 63%.", "toc": {"link": "l_signup"}}, {"id": "fidelity", "label": "Share of sessions delivered as designed", "value": 0.8, "low": 0.6, "high": 0.95, "unit": "share", "kind": "delivery", "evidence": "assumed", "source": null, "assumption": "Schools do not always run every session, for example when staff are off. We assume 80% of sessions happen as designed.", "toc": {"box": "reached"}}, {"id": "effect_sd", "label": "Language gain from the full programme", "value": 0.297, "low": 0.12, "high": 0.474, "unit": "SD", "kind": "effect", "evidence": "sourced", "source": {"title": "Impact evaluation of the Nuffield Early Language Intervention (NELI), wave two (EEF and NFER, 2023)", "url": "https://www.nfer.ac.uk/media/g0wlav3a/impact_evaluation_of_nuffield_early_language_intervention_wave_two_evaluation_report.pdf", "quote": "For all pupils within the bandwidth, we found a statistically significant (p < 0.001) effect of the NELI intervention on pupils’ oral language skills measured by LanguageScreen of 0.297 (CI: 0.120, 0.474), which equates to four additional months’ progress."}, "assumption": "SD means standard deviation, the usual way to measure the size of an effect. The range is the study's 95% confidence interval. An earlier randomised trial found 0.26.", "toc": {"box": "gain"}}, {"id": "sd_to_expected", "label": "Extra share of children over the expected-level line per 1 SD of gain", "value": 0.3, "low": 0.2, "high": 0.4, "unit": "share per SD", "kind": "effect", "evidence": "assumed", "source": null, "assumption": "No study links a gain in language scores to the share of children who reach the expected level. For children just below the line, a gain of 1 standard deviation lifts many over it; we assume 30%.", "toc": {"link": "l_threshold"}}, {"id": "deadweight", "label": "Share who would have caught up anyway", "value": 0.15, "low": 0.05, "high": 0.3, "unit": "share", "kind": "additionality", "evidence": "assumed", "source": null, "assumption": "Some children catch up without help. No study measures this for this group; we assume 15%.", "toc": {"box": "expected"}}, {"id": "value_per_child", "label": "Lifetime value of reaching the expected level at 5", "value": 11000, "low": 5000, "high": 20000, "unit": "£ per child", "kind": "value", "evidence": "sourced", "source": {"title": "SEED: the potential value for money of early education (Frontier Economics for the Department for Education, 2017)", "url": "https://assets.publishing.service.gov.uk/media/5a81c1c1ed915d74e33ffe46/Frontier_SEED_VfM_Report.pdf", "quote": "a change in these outcomes of a standard deviation is estimated to have a monetary value of around £8,000 (table 1)."}, "assumption": "This is for a 1 standard deviation gain in vocabulary at age 3, in 2015 prices, mostly from higher lifetime earnings. For a child just below the expected level, reaching it is roughly that size of change. We raise it to about £11,000 in today's prices. No study gives a value for reaching the expected level itself.", "toc": {"link": "l_value"}}, {"id": "setup_cost", "label": "Set-up cost (training and materials)", "value": 17000000, "low": 12000000, "high": 22000000, "unit": "£", "kind": "cost", "evidence": "sourced", "source": {"title": "Impact evaluation of the Nuffield Early Language Intervention (NELI), wave two (EEF and NFER, 2023)", "url": "https://www.nfer.ac.uk/media/g0wlav3a/impact_evaluation_of_nuffield_early_language_intervention_wave_two_evaluation_report.pdf", "quote": "£9 million—and then an additional £8 million—was provided to make NELI available to state-funded schools with reception pupils."}, "assumption": "This is what the Department for Education spent to roll NELI out nationally.", "toc": {"box": "funding"}}, {"id": "cost_per_child", "label": "Running cost per child in a taking-part school", "value": 350, "low": 250, "high": 450, "unit": "£ per child per year", "kind": "cost", "evidence": "assumed", "source": null, "assumption": "Materials and training cost £43 to £58 per child (EEF, 2020), but that leaves out teaching assistant time: about 20 hours per child. At about £15 an hour, the total is about £350 per child a year.", "toc": {"box": "funding"}}], "steps": [{"id": "children_behind", "label": "Children behind in language", "formula": "cohort * (1 - share_expected_language)", "unit": "children", "toc": {"box": "eligible"}}, {"id": "children_reached", "label": "Children reached as designed", "formula": "children_behind * school_take_up * fidelity", "unit": "children per year", "toc": {"box": "reached"}}, {"id": "extra_share", "label": "Extra share over the line", "formula": "effect_sd * sd_to_expected", "unit": "share", "toc": {"box": "gain"}}, {"id": "extra_children", "label": "Extra children at the expected level", "formula": "children_reached * extra_share * (1 - deadweight)", "unit": "children per year", "toc": {"box": "expected"}}, {"id": "lifetime_value", "label": "Value of the extra children", "formula": "extra_children * value_per_child", "unit": "£ per year", "toc": {"box": "value"}}, {"id": "setup", "label": "Set-up cost", "formula": "setup_cost", "unit": "£", "toc": {"box": "funding"}}, {"id": "running_cost", "label": "Running cost", "formula": "children_behind * school_take_up * cost_per_child", "unit": "£ per year", "toc": {"box": "funding"}}], "streams": [{"step": "setup", "type": "cost", "who": "public", "profile": "one_off", "start_year": 0, "end_year": 0, "health": false}, {"step": "running_cost", "type": "cost", "who": "public", "profile": "annual", "start_year": 1, "end_year": 9, "health": false}, {"step": "lifetime_value", "type": "benefit", "who": "individuals", "profile": "annual", "start_year": 1, "end_year": 9, "health": false}], "headline": "extra_children", "settings": {"status": "Check before use: copied from the gov.uk page on 2026-12-19 for a prototype.", "price_year": 2026, "appraisal_years": 10, "discount": {"schedule": [{"from_year": 0, "to_year": 30, "rate": 0.03}, {"from_year": 31, "to_year": 75, "rate": 0.025}], "source": {"title": "Green Book discount rate review 2026: HM Treasury response", "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response", "quote": "The discount rate for years 1 to 30 is reduced from 3.50% to 3.00%. The discount rate for years 31 to 75 is reduced from 3.00% to 2.50%."}, "status": "check before use"}, "health_uprating": {"rate": 0.02, "source": {"title": "Green Book discount rate review 2026: HM Treasury response", "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response", "quote": "Instead, the value of future real health effects should be uprated by 2% per annum over time."}, "status": "check before use"}}}, {"id": "b_home_learning", "title": "Health-visitor home learning support", "plain": "Health visitors spot 2 year olds who are behind at their check and coach parents in talking, reading and play at home.", "toc_ref": {"task_id": "demo", "revision": 1}, "toc": {"boxes": [{"id": "funding", "layer": "input", "text": "Funding and health-visitor training"}, {"id": "eligible", "layer": "input", "text": "2 year olds behind in language"}, {"id": "families", "layer": "output", "text": "Families who get the full set of visits"}, {"id": "gain", "layer": "outcome_short", "text": "Language gain"}, {"id": "parents", "layer": "outcome_short", "text": "Parents feel more confident"}, {"id": "expected", "layer": "outcome_long", "text": "Extra children at the expected level at age 5"}, {"id": "value", "layer": "impact", "text": "Lifetime value of a better start"}, {"id": "wellbeing", "layer": "impact", "text": "Parent wellbeing"}], "links": [{"id": "l_identify", "from": "eligible", "to": "families", "text": "spotted at the 2-year check"}, {"id": "l_offer", "from": "funding", "to": "families", "text": "families accept the offer"}, {"id": "l_coach", "from": "families", "to": "gain", "text": "more talk and reading at home"}, {"id": "l_confident", "from": "families", "to": "parents", "text": "coaching builds confidence"}, {"id": "l_threshold", "from": "gain", "to": "expected", "text": "a bigger gain lifts more children over the line"}, {"id": "l_value", "from": "expected", "to": "value", "text": "better start carries into school and work"}, {"id": "l_wellbeing", "from": "parents", "to": "wellbeing", "text": "less stress at home"}]}, "channel": {"id": "children_behind_in_language", "base": 105536, "basis": "576,700 children assessed x (1 - 81.7% at the expected level in communication and language), 2025/26"}, "parameters": [{"id": "cohort", "label": "Children in a year group (age-5 count used for 2 year olds)", "value": 576700, "low": 560000, "high": 589500, "unit": "children", "kind": "scale", "evidence": "sourced", "source": {"title": "Early years foundation stage profile results 2025/26 (Department for Education)", "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results", "quote": "For context, 576,700 children were assessed under the EYFS profile in 2025/26, down from 589,500 in 2024/25 and continuing the gradual decrease from 622,600 in 2021/22."}, "assumption": null, "toc": {"box": "eligible"}}, {"id": "share_expected_language", "label": "Share of children at the expected level in communication and language at age 5", "value": 0.817, "low": 0.793, "high": 0.83, "unit": "share", "kind": "scale", "evidence": "sourced", "source": {"title": "Early years foundation stage profile results 2025/26, Figure 3 (columns 2021/22 to 2025/26; the last is 2025/26)", "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results", "quote": "Communication and language All early learning goals 79.5% 79.7% 79.3% 79.5% 81.7%"}, "assumption": null, "toc": {"box": "eligible"}}, {"id": "identified", "label": "Share of children behind whom the 2-year check spots", "value": 0.6, "low": 0.45, "high": 0.75, "unit": "share", "kind": "delivery", "evidence": "sourced", "source": {"title": "Health visitor service delivery metrics, 2025 to 2026 (Office for Health Improvement and Disparities, 2026)", "url": "https://www.gov.uk/government/statistics/health-visitor-service-delivery-metrics-data-for-2025-to-2026/health-visitor-service-delivery-metrics-2025-to-2026-statistical-commentary", "quote": "81.3% of children received their 2-to-2-and-a-half-year health and development review"}, "assumption": "95% of those reviewed get the screening questionnaire. We assume it spots three in four of the children who are behind, so about 60% overall.", "toc": {"link": "l_identify"}}, {"id": "family_take_up", "label": "Share of offered families who take part", "value": 0.55, "low": 0.35, "high": 0.75, "unit": "share", "kind": "delivery", "evidence": "assumed", "source": null, "assumption": "Families offered extra home visits do not all accept. We assume just over half do.", "toc": {"link": "l_offer"}}, {"id": "visits_completed", "label": "Share of planned visits that happen", "value": 0.7, "low": 0.5, "high": 0.9, "unit": "share", "kind": "delivery", "evidence": "assumed", "source": null, "assumption": "Some planned visits do not happen. We assume 70% do.", "toc": {"box": "families"}}, {"id": "effect_sd", "label": "Language gain from the full set of visits", "value": 0.1, "low": 0.0, "high": 0.25, "unit": "SD", "kind": "effect", "evidence": "assumed", "source": null, "assumption": "The one UK trial we found of a similar home-visiting programme for 2-year-olds (ParentChild+, tested by the EEF) found no gain in vocabulary. We assume a small gain of 0.1 standard deviations, with a range down to none.", "toc": {"box": "gain"}}, {"id": "sd_to_expected", "label": "Extra share of children over the expected-level line per 1 SD of gain", "value": 0.3, "low": 0.2, "high": 0.4, "unit": "share per SD", "kind": "effect", "evidence": "assumed", "source": null, "assumption": "No study links a gain in language scores to the share of children who reach the expected level. For children just below the line, a gain of 1 standard deviation lifts many over it; we assume 30%.", "toc": {"link": "l_threshold"}}, {"id": "deadweight", "label": "Share who would have caught up anyway", "value": 0.2, "low": 0.1, "high": 0.35, "unit": "share", "kind": "additionality", "evidence": "assumed", "source": null, "assumption": "Some 2-year-olds who are behind catch up by age 5 without help. We assume 20%.", "toc": {"box": "expected"}}, {"id": "displacement", "label": "Share of the gain lost because health visitors spend less time on other families", "value": 0.1, "low": 0.0, "high": 0.25, "unit": "share", "kind": "additionality", "evidence": "assumed", "source": null, "assumption": "Health visitors' time spent on these families is time not spent on others. We assume this loses 10% of the gain.", "toc": {"link": "l_offer"}}, {"id": "value_per_child", "label": "Lifetime value of reaching the expected level at 5", "value": 11000, "low": 5000, "high": 20000, "unit": "£ per child", "kind": "value", "evidence": "sourced", "source": {"title": "SEED: the potential value for money of early education (Frontier Economics for the Department for Education, 2017)", "url": "https://assets.publishing.service.gov.uk/media/5a81c1c1ed915d74e33ffe46/Frontier_SEED_VfM_Report.pdf", "quote": "a change in these outcomes of a standard deviation is estimated to have a monetary value of around £8,000 (table 1)."}, "assumption": "This is for a 1 standard deviation gain in vocabulary at age 3, in 2015 prices, mostly from higher lifetime earnings. For a child just below the expected level, reaching it is roughly that size of change. We raise it to about £11,000 in today's prices. No study gives a value for reaching the expected level itself.", "toc": {"link": "l_value"}}, {"id": "wellbeing_value", "label": "Value of better parent wellbeing per family", "value": 200, "low": 0, "high": 500, "unit": "£ per family per year", "kind": "value", "evidence": "assumed", "source": null, "assumption": "Parents may feel more confident and less stressed. We found no money value for this; we assume £200 a family a year.", "toc": {"link": "l_wellbeing"}}, {"id": "setup_cost", "label": "Set-up cost (training)", "value": 3000000, "low": 2000000, "high": 5000000, "unit": "£", "kind": "cost", "evidence": "assumed", "source": null, "assumption": "Training health visitors in the coaching. We assume £3 million nationally.", "toc": {"box": "funding"}}, {"id": "cost_per_family", "label": "Cost per family offered and taking part", "value": 600, "low": 400, "high": 900, "unit": "£ per family per year", "kind": "cost", "evidence": "assumed", "source": null, "assumption": "Extra visits cost health-visitor time. We assume about 12 hours per family at about £50 an hour.", "toc": {"box": "funding"}}], "steps": [{"id": "children_behind", "label": "Children behind in language", "formula": "cohort * (1 - share_expected_language)", "unit": "children", "toc": {"box": "eligible"}}, {"id": "families_enrolled", "label": "Families taking part", "formula": "children_behind * identified * family_take_up", "unit": "families per year", "toc": {"box": "families"}}, {"id": "families_full", "label": "Families with the full set of visits", "formula": "families_enrolled * visits_completed", "unit": "families per year", "toc": {"box": "families"}}, {"id": "extra_share", "label": "Extra share over the line", "formula": "effect_sd * sd_to_expected", "unit": "share", "toc": {"box": "gain"}}, {"id": "extra_children", "label": "Extra children at the expected level", "formula": "families_full * extra_share * (1 - deadweight) * (1 - displacement)", "unit": "children per year", "toc": {"box": "expected"}}, {"id": "lifetime_value", "label": "Value of the extra children", "formula": "extra_children * value_per_child", "unit": "£ per year", "toc": {"box": "value"}}, {"id": "wellbeing_benefit", "label": "Value of parent wellbeing", "formula": "families_full * wellbeing_value", "unit": "£ per year", "toc": {"box": "wellbeing"}}, {"id": "setup", "label": "Set-up cost", "formula": "setup_cost", "unit": "£", "toc": {"box": "funding"}}, {"id": "running_cost", "label": "Running cost", "formula": "families_enrolled * cost_per_family", "unit": "£ per year", "toc": {"box": "funding"}}], "streams": [{"step": "setup", "type": "cost", "who": "public", "profile": "one_off", "start_year": 0, "end_year": 0, "health": false}, {"step": "running_cost", "type": "cost", "who": "public", "profile": "annual", "start_year": 1, "end_year": 9, "health": false}, {"step": "lifetime_value", "type": "benefit", "who": "individuals", "profile": "annual", "start_year": 4, "end_year": 9, "health": false}, {"step": "wellbeing_benefit", "type": "benefit", "who": "individuals", "profile": "annual", "start_year": 1, "end_year": 9, "health": true}], "headline": "extra_children", "settings": {"status": "Check before use: copied from the gov.uk page on 2026-12-19 for a prototype.", "price_year": 2026, "appraisal_years": 10, "discount": {"schedule": [{"from_year": 0, "to_year": 30, "rate": 0.03}, {"from_year": 31, "to_year": 75, "rate": 0.025}], "source": {"title": "Green Book discount rate review 2026: HM Treasury response", "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response", "quote": "The discount rate for years 1 to 30 is reduced from 3.50% to 3.00%. The discount rate for years 31 to 75 is reduced from 3.00% to 2.50%."}, "status": "check before use"}, "health_uprating": {"rate": 0.02, "source": {"title": "Green Book discount rate review 2026: HM Treasury response", "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response", "quote": "Instead, the value of future real health effects should be uprated by 2% per annum over time."}, "status": "check before use"}}}, {"id": "c_nursery_hours", "title": "Extra funded nursery hours", "plain": "Two year olds from low-income families get extra free nursery hours each week.", "toc_ref": {"task_id": "demo", "revision": 1}, "toc": {"boxes": [{"id": "funding", "layer": "input", "text": "Funding for places and new capacity"}, {"id": "eligible", "layer": "input", "text": "Children behind in language from low-income families"}, {"id": "places", "layer": "output", "text": "Children using the extra hours in a good setting"}, {"id": "gain", "layer": "outcome_short", "text": "Language gain"}, {"id": "work", "layer": "outcome_short", "text": "Parents work more hours"}, {"id": "expected", "layer": "outcome_long", "text": "Extra children at the expected level at age 5"}, {"id": "value", "layer": "impact", "text": "Lifetime value of a better start"}, {"id": "earnings", "layer": "impact", "text": "Higher family earnings"}], "links": [{"id": "l_take_up", "from": "eligible", "to": "places", "text": "families take up the hours"}, {"id": "l_capacity", "from": "funding", "to": "places", "text": "settings open enough places"}, {"id": "l_quality", "from": "places", "to": "gain", "text": "rich talk with trained staff"}, {"id": "l_childcare", "from": "places", "to": "work", "text": "childcare frees parents' time"}, {"id": "l_threshold", "from": "gain", "to": "expected", "text": "a bigger gain lifts more children over the line"}, {"id": "l_value", "from": "expected", "to": "value", "text": "better start carries into school and work"}, {"id": "l_earn", "from": "work", "to": "earnings", "text": "more paid hours"}]}, "channel": {"id": "children_behind_in_language", "base": 105536, "basis": "576,700 children assessed x (1 - 81.7% at the expected level in communication and language), 2025/26"}, "parameters": [{"id": "cohort", "label": "Children in a year group (age-5 count used for 2 year olds)", "value": 576700, "low": 560000, "high": 589500, "unit": "children", "kind": "scale", "evidence": "sourced", "source": {"title": "Early years foundation stage profile results 2025/26 (Department for Education)", "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results", "quote": "For context, 576,700 children were assessed under the EYFS profile in 2025/26, down from 589,500 in 2024/25 and continuing the gradual decrease from 622,600 in 2021/22."}, "assumption": null, "toc": {"box": "eligible"}}, {"id": "share_expected_language", "label": "Share of children at the expected level in communication and language at age 5", "value": 0.817, "low": 0.793, "high": 0.83, "unit": "share", "kind": "scale", "evidence": "sourced", "source": {"title": "Early years foundation stage profile results 2025/26, Figure 3 (columns 2021/22 to 2025/26; the last is 2025/26)", "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results", "quote": "Communication and language All early learning goals 79.5% 79.7% 79.3% 79.5% 81.7%"}, "assumption": null, "toc": {"box": "eligible"}}, {"id": "low_income_share", "label": "Share of children behind who qualify (low income)", "value": 0.4, "low": 0.3, "high": 0.5, "unit": "share", "kind": "scale", "evidence": "assumed", "source": null, "assumption": "Children behind in language are more often from low-income families. We assume 40% of them qualify.", "toc": {"box": "eligible"}}, {"id": "hours", "label": "Extra hours a week", "value": 15, "low": 5, "high": 15, "unit": "hours per week", "kind": "choice", "evidence": "assumed", "source": null, "assumption": "A design choice: up to 15 extra hours a week.", "toc": {"box": "funding"}}, {"id": "take_up", "label": "Share of qualifying families who use the hours", "value": 0.72, "low": 0.6, "high": 0.8, "unit": "share", "kind": "delivery", "evidence": "sourced", "source": {"title": "Education provision: children under 5 years of age (Department for Education, 2026)", "url": "https://explore-education-statistics.service.gov.uk/find-statistics/education-provision-children-under-5", "quote": "the proportion of eligible 2-year-olds registered for EL2 increased by 6.4 percentage points to 72%."}, "assumption": "This is the take-up of today's free 15 hours for 2-year-olds from low-income families.", "toc": {"link": "l_take_up"}}, {"id": "good_quality", "label": "Share of places in good-quality settings", "value": 0.8, "low": 0.6, "high": 0.95, "unit": "share", "kind": "delivery", "evidence": "assumed", "source": null, "assumption": "Gains depend on good-quality settings. We assume 80% of places are in one.", "toc": {"link": "l_quality"}}, {"id": "effect_sd_15h", "label": "Language gain from 15 extra hours a week", "value": 0.04, "low": 0.0, "high": 0.15, "unit": "SD", "kind": "effect", "evidence": "sourced", "source": {"title": "SEED: early education use and child outcomes up to age five, research brief (Department for Education, 2020)", "url": "https://assets.publishing.service.gov.uk/media/5e4e5c1ed3bf7f393c09149e/SEEDage5briefFEB.pdf", "quote": "Verbal ability +0.029 +0.058 +0.059 **"}, "assumption": "The first figure is the gain in verbal ability for 10 extra hours a week of group early education, about 0.04 for 15 hours. It is small, not statistically significant, and an association rather than a proven effect. The study found larger benefits for the 40% most disadvantaged children, so the range goes up to 0.15.", "toc": {"box": "gain"}}, {"id": "sd_to_expected", "label": "Extra share of children over the expected-level line per 1 SD of gain", "value": 0.3, "low": 0.2, "high": 0.4, "unit": "share per SD", "kind": "effect", "evidence": "assumed", "source": null, "assumption": "No study links a gain in language scores to the share of children who reach the expected level. For children just below the line, a gain of 1 standard deviation lifts many over it; we assume 30%.", "toc": {"link": "l_threshold"}}, {"id": "deadweight", "label": "Share who would have caught up anyway", "value": 0.3, "low": 0.15, "high": 0.45, "unit": "share", "kind": "additionality", "evidence": "assumed", "source": null, "assumption": "Many of these children would have used some nursery hours anyway. We assume 30%.", "toc": {"box": "expected"}}, {"id": "value_per_child", "label": "Lifetime value of reaching the expected level at 5", "value": 11000, "low": 5000, "high": 20000, "unit": "£ per child", "kind": "value", "evidence": "sourced", "source": {"title": "SEED: the potential value for money of early education (Frontier Economics for the Department for Education, 2017)", "url": "https://assets.publishing.service.gov.uk/media/5a81c1c1ed915d74e33ffe46/Frontier_SEED_VfM_Report.pdf", "quote": "a change in these outcomes of a standard deviation is estimated to have a monetary value of around £8,000 (table 1)."}, "assumption": "This is for a 1 standard deviation gain in vocabulary at age 3, in 2015 prices, mostly from higher lifetime earnings. For a child just below the expected level, reaching it is roughly that size of change. We raise it to about £11,000 in today's prices. No study gives a value for reaching the expected level itself.", "toc": {"link": "l_value"}}, {"id": "earnings_value", "label": "Extra family earnings per child using the hours", "value": 500, "low": 0, "high": 1500, "unit": "£ per family per year", "kind": "value", "evidence": "assumed", "source": null, "assumption": "Parents can work more while their child is at nursery. We assume £500 a family a year.", "toc": {"link": "l_earn"}}, {"id": "capacity_cost", "label": "One-off cost of new places", "value": 20000000, "low": 10000000, "high": 40000000, "unit": "£", "kind": "cost", "evidence": "assumed", "source": null, "assumption": "New places need some new rooms and staff. We assume £20 million one-off.", "toc": {"link": "l_capacity"}}, {"id": "cost_per_place_15h", "label": "Cost of 15 extra hours a week for one child", "value": 5070, "low": 4500, "high": 5700, "unit": "£ per child per year", "kind": "cost", "evidence": "sourced", "source": {"title": "2026 to 2027 early years national funding formulae: technical note (Department for Education, 2026)", "url": "https://www.gov.uk/government/publications/early-years-funding-2026-to-2027/2026-to-2027-early-years-national-funding-formulae-technical-note", "quote": "This results in a combined 2-year-old 2026 to 2027 average rate of £8.90."}, "assumption": "£8.90 an hour × 15 hours × 38 weeks is about £5,070 a year.", "toc": {"box": "funding"}}], "steps": [{"id": "children_behind", "label": "Children behind in language", "formula": "cohort * (1 - share_expected_language)", "unit": "children", "toc": {"box": "eligible"}}, {"id": "children_in_places", "label": "Children using the hours", "formula": "children_behind * low_income_share * take_up", "unit": "children per year", "toc": {"box": "places"}}, {"id": "children_good", "label": "In a good-quality setting", "formula": "children_in_places * good_quality", "unit": "children per year", "toc": {"box": "places"}}, {"id": "gain_sd", "label": "Language gain", "formula": "effect_sd_15h * hours / 15", "unit": "SD", "toc": {"box": "gain"}}, {"id": "extra_children", "label": "Extra children at the expected level", "formula": "children_good * gain_sd * sd_to_expected * (1 - deadweight)", "unit": "children per year", "toc": {"box": "expected"}}, {"id": "lifetime_value", "label": "Value of the extra children", "formula": "extra_children * value_per_child", "unit": "£ per year", "toc": {"box": "value"}}, {"id": "earnings_benefit", "label": "Extra family earnings", "formula": "children_in_places * earnings_value * hours / 15", "unit": "£ per year", "toc": {"box": "earnings"}}, {"id": "capacity", "label": "New places", "formula": "capacity_cost", "unit": "£", "toc": {"box": "funding"}}, {"id": "running_cost", "label": "Running cost", "formula": "children_in_places * cost_per_place_15h * hours / 15", "unit": "£ per year", "toc": {"box": "funding"}}], "streams": [{"step": "capacity", "type": "cost", "who": "public", "profile": "one_off", "start_year": 0, "end_year": 0, "health": false}, {"step": "running_cost", "type": "cost", "who": "public", "profile": "annual", "start_year": 1, "end_year": 9, "health": false}, {"step": "lifetime_value", "type": "benefit", "who": "individuals", "profile": "annual", "start_year": 4, "end_year": 9, "health": false}, {"step": "earnings_benefit", "type": "benefit", "who": "private", "profile": "annual", "start_year": 1, "end_year": 9, "health": false}], "headline": "extra_children", "settings": {"status": "Check before use: copied from the gov.uk page on 2026-12-19 for a prototype.", "price_year": 2026, "appraisal_years": 10, "discount": {"schedule": [{"from_year": 0, "to_year": 30, "rate": 0.03}, {"from_year": 31, "to_year": 75, "rate": 0.025}], "source": {"title": "Green Book discount rate review 2026: HM Treasury response", "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response", "quote": "The discount rate for years 1 to 30 is reduced from 3.50% to 3.00%. The discount rate for years 31 to 75 is reduced from 3.00% to 2.50%."}, "status": "check before use"}, "health_uprating": {"rate": 0.02, "source": {"title": "Green Book discount rate review 2026: HM Treasury response", "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response", "quote": "Instead, the value of future real health effects should be uprated by 2% per annum over time."}, "status": "check before use"}}}], "draws": 2000, "seed": 20261219};
+</script>
+<script>
+(() => {
+"use strict";
+const MODELS = GOLDEN.models;
+const LETTER = Object.fromEntries(MODELS.map((m, i) => [m.id, "ABCDEFG"[i]]));
+const LAYERS = [["input", "Inputs"], ["output", "Outputs"], ["outcome_short", "Short-term outcomes"], ["outcome_long", "Long-term outcomes"], ["impact", "Impact"]];
+const KIND = {
+  effect: "Effect: how much the programme changes things when it is delivered",
+  delivery: "Delivery: how well it is run in real life",
+  additionality: "What would have happened anyway, or moved from elsewhere",
+  cost: "Cost", value: "Money value", scale: "Scale: how many people",
+  choice: "Design choice: a decision, not an uncertainty",
+};
+const WHO = { public: "Paid by government", individuals: "Gained by children and families" };
+const YEARS = MODELS[0].settings.appraisal_years;
+const state = { tab: MODELS[0].id, overrides: Object.fromEntries(MODELS.map((m) => [m.id, {}])), panel: null };
+const $ = (id) => document.getElementById(id);
+
+// ---------------------------------------------------------------- formatting
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+function num(x) {
+  const a = Math.abs(x);
+  if (a >= 100) return Math.round(x).toLocaleString("en-GB");
+  if (a >= 1) return x.toLocaleString("en-GB", { maximumSignificantDigits: 3 });
+  return x.toLocaleString("en-GB", { maximumFractionDigits: 3 });
+}
+function money(x) {
+  const a = Math.abs(x), s = x < 0 ? "−" : "";
+  if (a >= 1e9) return `${s}£${(a / 1e9).toFixed(2)}bn`;
+  if (a >= 1e6) return `${s}£${(a / 1e6).toFixed(1)}m`;
+  return `${s}£${Math.round(a).toLocaleString("en-GB")}`;
+}
+function fmt(x, unit = "") {
+  if (x === null || x === undefined) return "–";
+  if (unit.startsWith("£")) return money(x) + unit.slice(1);
+  if (unit.startsWith("share")) return `${(x * 100).toLocaleString("en-GB", { maximumFractionDigits: x * 100 < 10 ? 1 : 0 })}%${unit.slice(5)}`;
+  if (unit === "SD") return `${x.toFixed(2)} SD`;
+  return `${num(x)} ${unit}`.trim();
+}
+const ratio = (x) => (x === null ? "–" : x.toFixed(2));
+const lc = (s) => s[0].toLowerCase() + s.slice(1);
+const optionOf = (model, pid) => { const p = model.parameters.find((q) => q.id === pid); return p.model ? `option ${LETTER[p.model]}'s ` : ""; };
+
+// ---------------------------------------------------------------- models with the reader's changes
+const base = (id) => MODELS.find((m) => m.id === id);
+function current(id) {
+  const m = base(id), o = state.overrides[id];
+  return { ...m, parameters: m.parameters.map((p) => (p.id in o ? { ...p, value: o[p.id] } : p)) };
+}
+const modelFor = (tab) => (tab === "package" ? VfM.package(MODELS.map((m) => current(m.id))) : current(tab));
+const memo = new Map();
+function results(tab) {
+  const key = tab + JSON.stringify(state.overrides);
+  if (!memo.has(key)) {
+    if (memo.size > 50) memo.clear();
+    const model = modelFor(tab);
+    memo.set(key, { model, r: VfM.report(model, GOLDEN.draws, GOLDEN.seed) });
+  }
+  return memo.get(key);
+}
+function owner(model, pid) {
+  const p = model.parameters.find((q) => q.id === pid);
+  return p.model ? { mid: p.model, pid: pid.slice(p.model.length + 2) } : { mid: model.id, pid };
+}
+function childYears(m, values, prefix = "", scale = 1) {
+  const s = m.streams.find((st) => st.type === "benefit" && VfM.namesIn(m.steps.find((x) => x.id === st.step).formula).has(m.headline));
+  if (!s) return null;
+  const n = Math.max(0, Math.min(s.end_year, YEARS - 1) - s.start_year + 1);
+  return values[prefix + m.headline] * scale * n;
+}
+function costPerChild(model, r) {
+  let kids;
+  if (model.id !== "package") kids = childYears(model, r.evaluate);
+  else kids = MODELS.reduce((sum, m) => sum + childYears(current(m.id), r.evaluate, m.id + "__", r.evaluate[m.channel.id + "__overlap"]), 0);
+  return kids ? r.appraise.pv_costs / kids : null;
+}
+
+// ---------------------------------------------------------------- views
+function renderOpts() {
+  const tabs = [...MODELS.map((m) => [m.id, `${LETTER[m.id]}. ${m.title}`]), ["package", "All three together"], ["compare", "Compare"]];
+  $("x-opts").innerHTML = tabs.map(([id, t]) => `<button type="button" data-opt="${id}" aria-pressed="${state.tab === id}">${esc(t)}</button>`).join("");
+}
+
+const RANGE_NOTE = "8 in 10 simulated results fall in this range";
+// A step's formula in words: each name becomes its label and current value.
+function inWords(model, values, stepId) {
+  const step = model.steps.find((x) => x.id === stepId);
+  const named = Object.fromEntries([...model.parameters, ...model.steps].map((x) => [x.id, x]));
+  return esc(step.formula).replace(/[A-Za-z_]\w*/g, (id) => {
+    const x = named[id];
+    return x ? `${esc(lc(x.label))} (${esc(fmt(values[id], x.unit))})` : id;
+  }).replace(/\*/g, "×").replace(/ - /g, " − ").replace(/\//g, "÷");
+}
+function kpis(model, r) {
+  const a = r.appraise, s = r.simulate, head = model.steps.find((x) => x.id === model.headline);
+  const range = (k, f) => `Range ${f(s[k].p10)} to ${f(s[k].p90)}`;
+  const rate = model.settings.discount.schedule[0].rate * 100;
+  const how = (text) => `<div class="x-how">${text}</div>`;
+  const headHow = model.id === "package"
+    ? "Each option's extra children added up, counting a child helped by more than one option only once"
+    : inWords(model, r.evaluate, model.headline);
+  const who = Object.entries(a.by_who).map(([w, v]) => `<div><div class="x-small">${esc(WHO[w] || w)}:</div><div class="x-mid ${v.cost ? "cost" : "gain"}">${money(v.cost + v.benefit)}</div></div>`).join("");
+  return `<div class="x-kpis-wrap"><div class="x-kpis">
+    <div class="x-kpi"><div class="x-label">${esc(head.label)} a year</div><div class="x-big">${num(r.evaluate[model.headline])}</div>${how(headHow)}<div class="x-small">${range("headline", num)}</div></div>
+    <div class="x-kpi"><div class="x-label">Net present social value (NPSV)</div><div class="x-big ${a.npsv < 0 ? "neg" : ""}">${money(a.npsv)}</div>${how(`benefits (${money(a.pv_benefits)}) − costs (${money(a.pv_costs)})`)}
+      <div class="x-small">${range("npsv", money)}</div><div class="x-small">Benefits minus costs over ${YEARS} years, in today's money. Future money counts for a little less than money now.</div></div>
+    <div class="x-kpi"><div class="x-label">Benefit-cost ratio (BCR)</div><div class="x-big">${ratio(a.bcr)}</div>${how(`benefits (${money(a.pv_benefits)}) ÷ costs (${money(a.pv_costs)})`)}
+      <div class="x-small">${range("bcr", ratio)}</div><div class="x-small">Pounds of benefit for each £1 of cost. Above 1 means benefits exceed costs.</div></div>
+    <div class="x-kpi"><div class="x-label">Who pays and who gains</div>${who}${how(`each year's costs and benefits added up over ${YEARS} years, with each later year counting ${rate}% less than the year before`)}</div>
+    <div class="x-kpi"><div class="x-label">Chance that benefits exceed costs</div><div class="x-big">${Math.round(s.share_positive * 100)}%</div>${how(`runs where benefits exceeded costs (${Math.round(s.share_positive * s.draws).toLocaleString("en-GB")}) ÷ all runs (${s.draws.toLocaleString("en-GB")})`)}<div class="x-small">We ran the model ${s.draws.toLocaleString("en-GB")} times, each time picking every uncertain number at random from its range.</div></div>
+  </div><p class="x-small">"Range" means ${RANGE_NOTE}.</p></div>`;
+}
+
+function chip(model, p, values) {
+  const { mid, pid } = owner(model, p.id);
+  const edited = pid in state.overrides[mid];
+  const open = state.panel && state.panel.mid === mid && state.panel.pid === pid;
+  const src = p.evidence === "sourced";
+  return `<button type="button" class="x-chip ${src ? "src" : ""} ${edited ? "edited" : ""}" data-mid="${mid}" data-pid="${pid}" aria-expanded="${!!open}"
+    aria-label="${esc(p.label)}: ${esc(fmt(values[p.id], p.unit))}${src ? ", from a publication" : ", our assumption"}. Open to change">${esc(p.label)} <b>${esc(fmt(values[p.id], p.unit))}</b></button>`;
+}
+
+function canvas(model, values) {
+  const at = (ref, kind, id) => ref && ref[kind] === id;
+  const col = ([layer, title]) => `<div class="x-col"><h4>${title}</h4>${model.toc.boxes.filter((b) => b.layer === layer).map((b) => {
+    const steps = model.steps.filter((s) => at(s.toc, "box", b.id));
+    const params = model.parameters.filter((p) => at(p.toc, "box", b.id));
+    const vias = model.toc.links.filter((k) => k.to === b.id).map((k) => {
+      const lp = model.parameters.filter((p) => at(p.toc, "link", k.id));
+      return `<div class="x-via">How we get here: <b>${esc(k.text)}</b>${lp.length ? `<div class="x-chips">${lp.map((p) => chip(model, p, values)).join("")}</div>` : ""}</div>`;
+    }).join("");
+    return `<div class="x-box" id="x-box-${b.id}" data-layer="${b.layer}">${b.model ? `<div class="x-tag">Option ${LETTER[b.model]}</div>` : ""}<p class="x-text">${esc(b.text)}</p>
+      ${steps.map((s) => `<div class="x-step"><div class="x-row"><span>${esc(s.label)}</span><b>${esc(fmt(values[s.id], s.unit))}</b></div>${/^[A-Za-z_]\w*$/.test(s.formula.trim()) ? "" : `<div class="x-how">${inWords(model, values, s.id)}</div>`}</div>`).join("")}
+      ${params.length ? `<div class="x-chips">${params.map((p) => chip(model, p, values)).join("")}</div>` : ""}${vias}</div>`;
+  }).join("")}</div>`;
+  return `<section class="x-block"><h3>The model, laid out as a theory of change</h3>
+    <p class="x-small">Read from left to right: what goes in, what it produces, and what changes as a result. Each box shows its computed numbers. "How we get here" says what has to happen for a box to follow from the one before. Click any tag to see where its number comes from and to change it.</p>
+    <div class="x-key"><span><i style="background:var(--green-tint);border:1px solid var(--green)"></i>from a publication</span><span><i style="background:var(--blue-tint);border:1px solid var(--blue-edge)"></i>our assumption</span></div>
+    <div class="x-scroll" id="x-canvas-scroll"><div class="x-canvas" id="x-canvas"><svg aria-hidden="true"></svg>${LAYERS.map(col).join("")}</div></div></section>`;
+}
+
+function drawWires(model) {
+  const c = $("x-canvas");
+  if (!c || !c.offsetWidth) return;
+  const svg = c.querySelector("svg");
+  svg.setAttribute("width", c.scrollWidth); svg.setAttribute("height", c.scrollHeight);
+  svg.innerHTML = model.toc.links.map((k) => {
+    const a = $("x-box-" + k.from), b = $("x-box-" + k.to);
+    if (!a || !b) return "";
+    const pos = (el) => { let x = 0, y = 0; for (let e = el; e && e !== c; e = e.offsetParent) { x += e.offsetLeft; y += e.offsetTop; } return { x, y, w: el.offsetWidth, h: el.offsetHeight }; };
+    const p = pos(a), q = pos(b);
+    const x1 = p.x + p.w, y1 = p.y + Math.min(p.h / 2, 40), x2 = q.x, y2 = q.y + Math.min(q.h / 2, 40);
+    const back = x2 <= x1;
+    const d = back ? `M${x1},${y1} C${x1 + 30},${y1} ${q.x + q.w + 30},${y2} ${q.x + q.w},${y2}` : `M${x1},${y1} C${(x1 + x2) / 2},${y1} ${(x1 + x2) / 2},${y2} ${x2},${y2}`;
+    return `<path d="${d}"/>`;
+  }).join("");
+}
+
+function waterfallChart(model, r) {
+  const w = r.waterfall, max = Math.max(...w.map((x) => x.value), 1e-9);
+  const rows = w.map((x, i) => {
+    const prev = i ? w[i - 1].value : x.value, keep = (100 * x.value) / max, lost = (100 * (prev - x.value)) / max;
+    const label = i === 0 ? "In full: everyone reached, delivered as designed, nothing would have happened anyway" : `after ${optionOf(model, x.id)}${lc(model.parameters.find((p) => p.id === x.id).label)} (${fmt(r.evaluate[x.id], "share")})`;
+    return `<div><div class="x-bar-label">${esc(label)}</div><div class="x-bar-line"><div class="x-track">
+      <div class="x-seg keep" style="left:0;width:${keep}%"></div>${lost > 0 ? `<div class="x-seg lost" style="left:${keep}%;width:${lost}%"></div>` : ""}</div>
+      <span class="x-bar-num">${num(x.value)}</span></div></div>`;
+  });
+  const head = model.steps.find((x) => x.id === model.headline);
+  return `<section class="x-block"><h3>Applying realistic delivery assumptions</h3>
+    <p class="x-small">${esc(head.label)} a year, as each real-world factor is switched on in turn.</p>
+    <div class="x-key"><span><i style="background:var(--blue)"></i>still counted</span><span><i style="background:var(--red-tint);border:1px solid var(--x-red)"></i>lost at this step</span></div>
+    <div class="x-bars">${rows.join("")}</div>
+    <p class="x-small">Likely: <b>${num(w[w.length - 1].value)}</b> a year, ${Math.round((100 * w[w.length - 1].value) / max)}% of the in-full figure.</p></section>`;
+}
+
+function tornadoChart(model, r) {
+  const rows = r.tornado.filter((t) => t.swing > 0).slice(0, 8), mid = r.appraise.npsv;
+  const lo = Math.min(mid, 0, ...rows.map((t) => Math.min(t.low, t.high))), hi = Math.max(mid, 0, ...rows.map((t) => Math.max(t.low, t.high)));
+  const x = (v) => (100 * (v - lo)) / (hi - lo || 1);
+  const seg = (a, b, cls) => `<div class="x-seg ${cls}" style="left:${Math.min(x(a), x(b))}%;width:${Math.abs(x(b) - x(a))}%"></div>`;
+  return `<section class="x-block"><h3>Which factors matter most</h3>
+    <p class="x-small">Net present social value when one number moves to the low or high end of its range and the rest stay the same. Longest bars first.</p>
+    <div class="x-key"><span><i style="background:var(--x-violet)"></i>number at its low end</span><span><i style="background:var(--x-green)"></i>number at its high end</span><span><i style="background:var(--ink)"></i>now</span><span><i style="background:var(--x-red)"></i>benefits equal costs</span></div>
+    <div class="x-bars">${rows.map((t) => {
+      const p = model.parameters.find((q) => q.id === t.id);
+      return `<div><div class="x-bar-label">${p.model ? `${LETTER[p.model]}: ` : ""}${esc(p.label)} <span class="x-small">(${esc(fmt(p.low, p.unit))} to ${esc(fmt(p.high, p.unit))})</span></div>
+        <div class="x-bar-line"><div class="x-track">${seg(mid, t.low, "lowside")}${seg(mid, t.high, "highside")}<div class="x-mark zero" style="left:${x(0)}%"></div><div class="x-mark" style="left:${x(mid)}%"></div></div>
+        <span class="x-bar-num">${money(Math.min(t.low, t.high))} to ${money(Math.max(t.low, t.high))}</span></div></div>`;
+    }).join("")}</div></section>`;
+}
+
+function switchingText(model, r) {
+  const items = r.switching.map((sw) => {
+    const p = model.parameters.find((q) => q.id === sw.id), name = (p.model ? `option ${LETTER[p.model]}'s ` : "") + lc(p.label);
+    if (sw.value === null) return `<li>No value of ${esc(name)} on its own brings benefits and costs level.</li>`;
+    const dir = sw.value < p.value ? "falls below" : "rises above";
+    const lead = r.appraise.npsv > 0 ? `Benefits stop exceeding costs if ${esc(name)} ${dir}` : `Benefits would only exceed costs if ${esc(name)} ${dir}`;
+    const outside = sw.value < p.low || sw.value > p.high ? " That is outside its plausible range." : "";
+    return `<li>${lead} <b>${esc(fmt(sw.value, p.unit))}</b>. <span class="x-small">Now ${esc(fmt(p.value, p.unit))}; plausible range ${esc(fmt(p.low, p.unit))} to ${esc(fmt(p.high, p.unit))}.${outside}</span></li>`;
+  });
+  return `<section class="x-block"><h3>Break-even points for the key assumptions</h3><ul class="x-switch">${items.join("")}</ul></section>`;
+}
+
+function overlapSentence(r) {
+  const ch = MODELS[0].channel, e = r.evaluate;
+  return `Run together, the options would lift about <b>${num(e[ch.id + "__combined"])}</b> extra children a year to the expected level, not the <b>${num(e[ch.id + "__sum"])}</b> you get by adding them up: some children would be helped by more than one option, and the package counts each child once.`;
+}
+
+function top(tab) {
+  if (tab === "compare") {
+    const rows = [...MODELS.map((m) => m.id), "package"].map((id) => {
+      const { model, r } = results(id), a = r.appraise, s = r.simulate;
+      return `<tr class="${id === "package" ? "pkg" : ""}"><td>${id === "package" ? "All three together" : `${LETTER[id]}. ${esc(model.title)}`}</td>
+        <td class="r">${num(r.evaluate[model.headline])}</td><td class="r">${money(a.pv_costs)}</td><td class="r">${money(a.npsv)}</td><td class="r">${ratio(a.bcr)}</td>
+        <td class="r">${money(s.npsv.p10)} to ${money(s.npsv.p90)}</td><td class="r">${Math.round(100 * s.share_positive)}%</td><td class="r">${money(costPerChild(model, r))}</td></tr>`;
+    });
+    return `<section class="x-block"><h3>Options side by side</h3>
+      <div class="x-scroll"><table><thead><tr><th>Option</th><th class="r">Extra children at the expected level a year</th><th class="r">Costs in today's money</th>
+        <th class="r">Net present social value</th><th class="r">Benefit-cost ratio</th><th class="r">Net present social value, range</th><th class="r">Chance benefits exceed costs</th><th class="r">Cost per extra child</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>
+      <p class="x-small">Range: ${RANGE_NOTE}. Cost per extra child is the cost in today's money divided by the extra children over the ${YEARS} years. It leaves out other benefits some options have, such as parent wellbeing or earnings.</p></section>
+      <section class="x-block"><h3>Why the package is not the sum of its parts</h3><p>${overlapSentence(results("package").r)}</p></section>`;
+  }
+  const { model, r } = results(tab);
+  const intro = tab === "package"
+    ? `<section class="x-block"><h3>All three options together</h3><p>${overlapSentence(r)}</p><p class="x-small">Changes made in each option apply here too.</p></section>`
+    : `<section class="x-block"><h3>Option ${LETTER[tab]}. ${esc(model.title)}</h3><p>${esc(model.plain)}</p>
+      ${Object.keys(state.overrides[tab]).length ? `<p><button type="button" class="x-btn" data-reset="${tab}">Reset all numbers</button></p>` : ""}</section>`;
+  return intro + kpis(model, r) + canvas(model, r.evaluate);
+}
+function bottom(tab) {
+  if (tab === "compare") return "";
+  const { model, r } = results(tab);
+  return `<div class="x-two">${waterfallChart(model, r)}${tornadoChart(model, r)}</div>` + switchingText(model, r);
+}
+
+// ---------------------------------------------------------------- number editor, below the diagram
+function effectLine() {
+  const { model, r } = results(state.tab === "compare" ? state.panel.mid : state.tab);
+  return `Now: net present social value <b>${money(r.appraise.npsv)}</b> · benefit-cost ratio <b>${ratio(r.appraise.bcr)}</b> · ${esc(lc(model.steps.find((x) => x.id === model.headline).label))} <b>${num(r.evaluate[model.headline])}</b> a year`;
+}
+// The editor shows shares as percentages; other units as they are.
+const scaleOf = (p) => (p.unit.startsWith("share") ? 100 : 1);
+const unitOf = (p) => (p.unit.startsWith("share") ? "%" + p.unit.slice(5) : p.unit.replace(/^£/, "£"));
+// The slider runs wider than the plausible range (shaded blue), as in policy_builder.
+function bounds(p) {
+  const span = p.high - p.low || Math.abs(p.value) || 1, cap = p.unit.startsWith("share") ? 1 : Infinity;
+  return { sMin: Math.max(0, p.low - span), sMax: Math.min(cap, p.high + span), cap };
+}
+const shown = (p, v) => String(Number((v * scaleOf(p)).toFixed(Math.abs(v * scaleOf(p)) >= 100 ? 0 : 2)));
+const outside = (p, v) => v < p.low - 1e-9 * Math.max(1, Math.abs(p.low)) || v > p.high + 1e-9 * Math.max(1, Math.abs(p.high));
+function panelHtml() {
+  const { mid, pid } = state.panel, p = current(mid).parameters.find((q) => q.id === pid), start = base(mid).parameters.find((q) => q.id === pid).value;
+  const ev = p.evidence === "sourced"
+    ? `<div class="x-evidence"><b>From a publication</b><blockquote>"${esc(p.source.quote)}"</blockquote><a href="${esc(p.source.url)}" target="_blank" rel="noopener">${esc(p.source.title)}</a>${p.assumption ? `<p class="x-small">${esc(p.assumption)}</p>` : ""}</div>`
+    : `<div class="x-evidence assumed"><b>Our assumption.</b> ${esc(p.assumption)}</div>`;
+  const { sMin, sMax, cap } = bounds(p), span = sMax - sMin || 1, frac = (v) => Math.max(0, Math.min(1, (v - sMin) / span));
+  const step = span / 200;
+  return `<div class="x-panel-head"><div><p class="x-small">Option ${LETTER[mid]} · ${esc(KIND[p.kind] || p.kind)}</p><h3 id="x-panel-title" tabindex="-1">${esc(p.label)}</h3></div>
+      <button type="button" class="x-btn" data-close>Close</button></div>
+    <div class="x-panel-grid">
+      <div>${ev}</div>
+      <div style="display:grid;gap:8px">
+        <label for="x-num"><b>Try a value</b></label>
+        <div class="x-numbox"><input id="x-num" type="number" inputmode="decimal" step="any" min="0" ${isFinite(cap) ? `max="${cap * scaleOf(p)}"` : ""} value="${shown(p, p.value)}" class="${Math.abs(p.value - start) > 1e-12 ? "moved" : ""}"><span class="u">${esc(unitOf(p))}</span><span class="x-out" id="x-out" ${outside(p, p.value) ? "" : "hidden"}>Outside the plausible range</span></div>
+        <input id="x-slider" type="range" aria-label="${esc(p.label)}" min="${sMin}" max="${sMax}" step="${step}" value="${Math.min(sMax, Math.max(sMin, p.value))}" style="--b0: calc(9px + (100% - 18px) * ${frac(p.low)}); --b1: calc(9px + (100% - 18px) * ${frac(p.high)})">
+        <p class="x-bandkey"><i></i>Plausible range: ${esc(fmt(p.low, p.unit))} to ${esc(fmt(p.high, p.unit))}. Starting value ${esc(fmt(start, p.unit))}.</p>
+        <p><button type="button" class="x-btn" data-reset-param>Reset</button></p>
+        <div class="x-effect" id="x-effect">${effectLine()}</div>
+      </div>
+    </div>`;
+}
+function openPanel(mid, pid) {
+  state.panel = { mid, pid };
+  const el = $("x-panel");
+  el.innerHTML = panelHtml(); el.hidden = false;
+  render();
+  el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  el.querySelector("#x-panel-title").focus({ preventScroll: true });
+}
+function closePanel() {
+  const from = state.panel;
+  state.panel = null;
+  $("x-panel").hidden = true;
+  render();
+  const back = from && document.querySelector(`#cbx .x-chip[data-mid="${from.mid}"][data-pid="${from.pid}"]`);
+  if (back) back.focus({ preventScroll: true });
+}
+
+// ---------------------------------------------------------------- wiring
+let queued = false;
+function render() {
+  renderOpts();
+  const sc = $("x-canvas-scroll"), left = sc && state.drawn === state.tab ? sc.scrollLeft : 0;
+  state.drawn = state.tab;
+  $("x-top").innerHTML = top(state.tab);
+  $("x-bottom").innerHTML = bottom(state.tab);
+  const sc2 = $("x-canvas-scroll");
+  if (sc2) { sc2.scrollLeft = left; drawWires(results(state.tab).model); }
+  if (state.panel && $("x-effect")) $("x-effect").innerHTML = effectLine();
+}
+const later = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; render(); }); } };
+const root = $("cbx");
+root.addEventListener("click", (e) => {
+  const t = e.target.closest("button");
+  if (!t) return;
+  if (t.dataset.opt) { state.tab = t.dataset.opt; if (state.panel) closePanel(); else render(); }
+  else if (t.dataset.pid) openPanel(t.dataset.mid, t.dataset.pid);
+  else if ("close" in t.dataset) closePanel();
+  else if (t.dataset.reset) { state.overrides[t.dataset.reset] = {}; if (state.panel) $("x-panel").innerHTML = panelHtml(); render(); }
+  else if ("resetParam" in t.dataset) { delete state.overrides[state.panel.mid][state.panel.pid]; $("x-panel").innerHTML = panelHtml(); render(); }
+});
+root.addEventListener("input", (e) => {
+  if (e.target.id !== "x-slider" && e.target.id !== "x-num") return;
+  const { mid, pid } = state.panel, p = base(mid).parameters.find((q) => q.id === pid);
+  let v = parseFloat(e.target.value);
+  if (!isFinite(v)) return;
+  if (e.target.id === "x-num") v /= scaleOf(p);
+  const { sMin, sMax, cap } = bounds(p);
+  v = Math.max(0, Math.min(cap, v));
+  state.overrides[mid][pid] = v;
+  if (e.target.id === "x-slider") $("x-num").value = shown(p, v);
+  else $("x-slider").value = String(Math.min(sMax, Math.max(sMin, v)));
+  $("x-num").classList.toggle("moved", Math.abs(v - p.value) > 1e-12);
+  $("x-out").hidden = !outside(p, v);
+  later();
+});
+root.addEventListener("keydown", (e) => { if (e.key === "Escape" && state.panel) closePanel(); });
+const redraw = () => { if (state.tab !== "compare") drawWires(results(state.tab).model); };
+window.addEventListener("resize", redraw);
+window.cbxRedraw = redraw;
+render();
+})();
+</script>
+
+<!--CBX:END-->
   </div>
 </section>
 <section>
   <div class="wrap">
-    <h2>Design</h2>
-    <div class="cols">
-      <div class="card"><h3>A fixed chain, not free-form</h3><p class="muted">Reach × take-up × fidelity × effect × (1 − deadweight) × (1 − displacement) × value − costs. The model fills the numbers; it does not invent the structure. Models stay comparable and recognisably Green Book.</p></div>
-      <div class="card"><h3>Every number shows where it came from</h3><p class="muted">Value, low, high and unit, plus either a quote that code checks against the source, or the label "assumed" with a reason.</p></div>
-      <div class="card"><h3>Exact first, ranges second</h3><p class="muted">Net present social value, benefit-cost ratio, the "in full → likely" waterfall, what drives the result, and the point where it stops paying back. A seeded simulation adds the chance that benefits exceed costs.</p></div>
-      <div class="card"><h3>One formula language, two engines</h3><p class="muted">Python stores the results; the browser gives instant sliders. Shared test cases keep them in step (624 of 624 checks agree today).</p></div>
-      <div class="card"><h3>Green Book settings are data</h3><p class="muted">The 2026 discount rate (3.00% for years 1–30) and the 2% health uprating are stored with their source, never hard-coded.</p></div>
-      <div class="card"><h3>Packages</h3><p class="muted">Combine options that work on the same outcome without counting the same child twice; show the package next to the sum of its parts.</p></div>
+    <div class="read prose">
+      <h2>Design</h2>
+      <ul class="design">
+        <li>Every model follows the same simple chain: how many people are reached, how many take part, how well it is delivered, how big the effect is, how much would have happened anyway, and what that is worth, minus what it costs. The AI fills in the numbers; it does not invent the structure. This keeps models comparable with each other and close to what HM Treasury's Green Book (the government's guidance on appraising policies) expects.</li>
+        <li>Every number shows where it came from: either a quote from a publication, which our code checks against the source, or a clear label saying it is our assumption, and why. AI is still weakest at pulling numbers out of papers, so we check rather than trust.</li>
+        <li>The AI drafts the model, but code does the sums. The same inputs always give the same answer, and anyone can check it.</li>
+        <li>The main results are the net present social value (benefits minus costs, in today's money) and the benefit-cost ratio (pounds of benefit for each £1 of cost). Around them: which numbers matter most, the point at which a policy stops paying back, and, from many simulated runs, a range and the chance that benefits exceed costs.</li>
+        <li>Government settings are stored with their source, so we can update them when HM Treasury does. For example, the discount rate (how much less money in the future counts than money today) was cut to 3% a year in 2026.</li>
+        <li>A model is drawn from a fixed version of an option's theory of change. If the theory of change changes later, Policy Atlas offers to redraft the model.</li>
+        <li>We start with one option at a time. Next come comparing options and combining them into packages without counting the same person twice. Later: a shared library of money values (for example, the value of a year in good health), export to a spreadsheet with live formulas, and tests of our models against published government appraisals.</li>
+      </ul>
     </div>
   </div>
 </section>
-<section>
-  <div class="wrap">
-    <h2>Phases</h2>
-    <div class="phases">
-      <div class="phase"><span class="when">V1 · Q1</span><p>A value model from one theory of change, with numbers from its figures; change log and proposals from day one.</p></div>
-      <div class="phase"><span class="when">V2 · Q2</span><p>Compare options and build packages; extract effect sizes and costs with checked quotes; a first library of money values (QALY, WELLBY, unit costs).</p></div>
-      <div class="phase"><span class="when">V3 · Q3–Q4</span><p>Price years, optimism bias, who gains, export to a spreadsheet with live formulas, backtests against published UK appraisals.</p></div>
-    </div>
-    <h2>Hard parts</h2>
-    <div class="hard">
-      <div><b>Numbers from a model are unreliable</b><span>Code checks each quote, unit and price year; "assumed" labels; reproduce published figures where they exist.</span></div>
-      <div><b>The theory of change moves on</b><span>A model is drawn from a fixed revision of it. A later change marks the model out of date and offers a redraft.</span></div>
-      <div><b>Licences for money values</b><span>Check reuse terms before we ship a library (some unit cost databases state none).</span></div>
-    </div>
-  </div>
-</section>
+
 </div>
 
 <!-- ============================================================ CRITICAL REVIEW -->
@@ -385,52 +1067,177 @@ footer .wrap { display: grid; gap: 4px; }
 <section>
   <div class="wrap">
     <div class="head read">
-      <span class="eyebrow">Scrutinising proposals · small</span>
       <h2>Critical review</h2>
-      <p class="lede">Paste or upload a text: a briefing, a speech, a business case. Policy Atlas finds the claims, checks each against the evidence, and shows the text with claims highlighted and the sources and quotes beside it. It can also run on Policy Atlas's own reports.</p>
+      <p class="lede">Upload or paste a text: a briefing, a ministerial letter, a business case. Policy Atlas finds the claims that matter, checks each against the evidence, and shows the text with its claims highlighted. Click a claim to see the verdict and the sources behind it.</p>
     </div>
-    <div class="status"><b>Prototype</b><span>Working in the app behind the Labs switch: paste a text, optionally use an evidence search's sources, get claims with verdicts and quotes.</span></div>
-    <div class="screen">
-      <div class="screen-bar"><b>Draft ministerial speech</b> · 9 claims found · 6 checked</div>
-      <div class="screen-body review">
-        <div class="doc">
-          <mark class="ok">Children who start school behind in language are more likely to stay behind at age 11.</mark>
-          <mark class="mixed">Structured oral language programmes close most of that gap within a year.</mark>
-          Our plan builds on this. <mark class="no">No country has seen lasting effects from home-visiting schemes.</mark>
-          <mark class="na">This will be the most ambitious early years plan in a generation.</mark>
+<style>
+.cr { --t-green: #18a48c; --t-yellow: #fdb633; --t-red: #eb003b; --t-grey: #d3d3d8; --t-green-bg: #e7f5f2; --t-yellow-bg: #fff6e3; --t-red-bg: #fde8ed; --t-grey-bg: #f0f0f3; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cr { --t-green: #4fd1b5; --t-yellow: #fdb633; --t-red: #ff6b8a; --t-grey: #5a6a80; --t-green-bg: #10302b; --t-yellow-bg: #33280f; --t-red-bg: #3a1520; --t-grey-bg: #1d2738; } }
+:root[data-theme="dark"] .cr { --t-green: #4fd1b5; --t-yellow: #fdb633; --t-red: #ff6b8a; --t-grey: #5a6a80; --t-green-bg: #10302b; --t-yellow-bg: #33280f; --t-red-bg: #3a1520; --t-grey-bg: #1d2738; }
+.cr .screen-body { padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.cr.open .screen-body { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+@media (max-width: 820px) { .cr.open .screen-body { grid-template-columns: minmax(0, 1fr); } }
+.cr .page-wrap { background: var(--bg); padding: 20px; min-width: 0; }
+.cr .letter { background: #fff; color: #1c1c1e; max-width: 640px; margin: 0 auto; padding: 36px 40px 40px; box-shadow: 0 1px 3px rgba(15, 41, 74, 0.18); font-family: Arial, "Helvetica Neue", sans-serif; font-size: 14.5px; line-height: 1.65; }
+@media (max-width: 520px) { .cr .letter { padding: 24px 20px; } .cr .page-wrap { padding: 12px; } }
+.cr .lh { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; border-bottom: 2px solid #1c1c1e; padding-bottom: 14px; margin-bottom: 18px; }
+.cr .lh-office { font-weight: 700; font-size: 17px; line-height: 1.3; }
+.cr .lh-dept { font-size: 13px; color: #505a5f; }
+.cr .lh-addr { font-size: 12px; color: #505a5f; text-align: right; line-height: 1.5; }
+.cr .letter p { margin: 0 0 12px; }
+.cr .ref { font-size: 12.5px; color: #505a5f; }
+.cr .sent { cursor: pointer; border-radius: 2px; }
+.cr .sent:hover { background: #f0f0f3; }
+.cr .claim { cursor: pointer; padding: 1px 0; border-radius: 2px; background: var(--bg-tone); box-shadow: inset 0 -2px 0 var(--tone); }
+.cr .claim:hover, .cr .claim.active { box-shadow: inset 0 -3px 0 var(--tone), 0 0 0 2px var(--tone); }
+.cr .claim:focus-visible, .cr .sent:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.cr [data-tone="green"] { --tone: var(--t-green); --bg-tone: var(--t-green-bg); }
+.cr [data-tone="yellow"] { --tone: var(--t-yellow); --bg-tone: var(--t-yellow-bg); }
+.cr [data-tone="red"] { --tone: var(--t-red); --bg-tone: var(--t-red-bg); }
+.cr [data-tone="grey"] { --tone: var(--t-grey); --bg-tone: var(--t-grey-bg); }
+.cr .claim.opinion { background: none; box-shadow: none; border-bottom: 2px dotted var(--t-grey); }
+.cr .sign { margin-top: 20px; }
+.cr .example { font-size: 11px; color: #6f777b; margin-top: 18px; border-top: 1px solid #e1e1e8; padding-top: 8px; }
+.cr .key { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); padding: 10px 20px; border-top: 1px solid var(--line); background: var(--paper); }
+.cr .sq { display: inline-block; width: 8px; height: 8px; background: var(--tone); margin-right: 6px; vertical-align: 1px; }
+/* the citation sidebar */
+.cr .sheet { display: none; border-left: 1px solid var(--line); background: var(--paper); padding: 20px; min-width: 0; align-content: start; gap: 16px; font-size: 14px; }
+.cr.open .sheet { display: grid; animation: slide-in 220ms cubic-bezier(.2, .8, .2, 1); }
+@media (max-width: 820px) { .cr .sheet { border-left: 0; border-top: 1px solid var(--line); } }
+@media (prefers-reduced-motion: reduce) { .cr.open .sheet { animation: none; } }
+@keyframes slide-in { from { opacity: 0; transform: translateX(16px); } }
+.cr .sheet-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.cr .sheet-head b { font-family: var(--font-display); color: var(--navy); font-size: 17px; }
+.cr .x { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+.cr .plabel { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.cr .claimtext { border-left: 2px solid var(--blue); padding-left: 12px; color: var(--navy); }
+.cr .verdict { padding: 8px 12px; background: var(--bg-tone); }
+.cr .verdict b { color: var(--navy); }
+.cr .verdict p { color: var(--muted); margin-top: 2px; }
+.cr .srcbox { border: 1px solid var(--line); padding: 14px; display: grid; gap: 8px; }
+.cr .srctitle { display: flex; gap: 6px; font-weight: 600; color: var(--navy); line-height: 1.35; }
+.cr .srctitle span { font-weight: 400; color: var(--muted); }
+.cr .byline { color: var(--muted); }
+.cr .marks { font-size: 13px; }
+.cr .passage mark { background: var(--yellow-tint); color: var(--navy); padding: 0 1px; }
+.cr .passage .ctx { color: var(--muted); }
+.cr .bal { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; align-items: end; }
+.cr .bal > div { min-height: 64px; display: flex; flex-direction: column-reverse; gap: 3px; border-bottom: 2px solid var(--t-grey); padding-bottom: 3px; }
+.cr .bal button { display: block; width: 100%; border: 0; padding: 0; cursor: pointer; background: var(--tone); }
+.cr .bal button:hover { filter: brightness(0.9); }
+.cr .bal button.weak { opacity: 0.55; }
+.cr .bal-labels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; font-size: 11.5px; color: var(--muted); text-align: center; margin-top: 4px; }
+.cr .srcbox.flash { box-shadow: 0 0 0 2px var(--blue); }
+.cr .addbtn { font: inherit; font-size: 14px; font-weight: 700; border: 1px solid var(--blue); background: var(--blue); color: #fff; border-radius: 6px; padding: 6px 12px; cursor: pointer; justify-self: start; }
+</style>
+    <div class="screen cr open" id="cr">
+      <div class="screen-bar"><b>Letter to the Education Committee.pdf</b> · Critical review · 7 claims checked</div>
+      <div class="screen-body">
+        <div class="page-wrap">
+          <article class="letter" aria-label="Example ministerial letter">
+            <div class="lh">
+              <div><div class="lh-office">Minister for Early Education</div><div class="lh-dept">Department for Children and Learning</div></div>
+              <div class="lh-addr">1 Example Street<br>London<br>12 December 2026</div>
+            </div>
+            <p class="ref">To: Chair of the Education Committee, House of Commons</p>
+            <p>Dear Chair,</p>
+            <p><span class="sent" tabindex="0" data-s="Thank you for your letter of 3 December about children's language when they start school.">Thank you for your letter of 3 December about children's language when they start school.</span> <span class="claim" tabindex="0" data-c="1">Almost one in five children in England still start Year 1 without the expected level in communication and language.</span> <span class="claim opinion" tabindex="0" data-c="7">Our plan is the most ambitious plan for the early years in a generation.</span></p>
+            <p><span class="sent" tabindex="0" data-s="We will keep funding the Nuffield Early Language Intervention in reception classes.">We will keep funding the Nuffield Early Language Intervention in reception classes.</span> <span class="claim" tabindex="0" data-c="8">Nine in ten primary schools in England already use it.</span> <span class="claim" tabindex="0" data-c="2">Children who take part make four months' extra progress in their language.</span> <span class="claim" tabindex="0" data-c="3">For children eligible for free school meals, the gain is almost double.</span></p>
+            <p><span class="sent" tabindex="0" data-s="We will also go further for younger children.">We will also go further for younger children.</span> <span class="claim" tabindex="0" data-c="4">Home visits that coach the parents of two-year-olds have been shown to transform children's vocabulary</span>, and we will offer them in every area. <span class="claim" tabindex="0" data-c="5">Take-up of free places for two-year-olds from low-income families has risen to 72%</span>, and <span class="claim" tabindex="0" data-c="6">extra funded hours at age two will close the gap before children start school.</span></p>
+            <p><span class="sent" tabindex="0" data-s="I am copying this letter to the Secretary of State.">I am copying this letter to the Secretary of State.</span></p>
+            <p class="sign">Yours sincerely,<br><br><b>Minister for Early Education</b></p>
+            <p class="example">An example letter written for this sketch, not a real letter. The sources and quotes in the side panel are real.</p>
+          </article>
         </div>
-        <div class="side">
-          <span class="eyebrow">Claim 2 · illustrative</span>
-          <span class="pill warn" style="justify-self:start">Partly supported</span>
-          <div class="src-row"><span><b>Supports</b> · randomised trial, England</span><q>…improvements in oral language skills, with an effect size of about a quarter of a standard deviation…</q></div>
-          <div class="src-row"><span><b>Does not settle it</b> · follow-up study</span><q>…effects on language were smaller at the second follow-up…</q></div>
-          <span class="from">"Most of the gap" is not in the sources we found.</span>
-        </div>
+        <aside class="sheet" id="cr-sheet" aria-live="polite"></aside>
       </div>
+      <div class="key"><span data-tone="green"><i class="sq"></i>Supported or leaning supports</span><span data-tone="yellow"><i class="sq"></i>Mixed</span><span data-tone="red"><i class="sq"></i>Leaning against or evidence against</span><span data-tone="grey"><i class="sq"></i>Not enough evidence</span><span>Dotted: an opinion, not checked</span><span>Click any other sentence to check it too</span></div>
     </div>
+<script>
+(() => {
+  const EYFSP = { t: "Early years foundation stage profile results: 2025/26", by: "Department for Education · 2026", url: "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results", type: "Official statistics" };
+  const NFER = { t: "Impact evaluation of the Nuffield Early Language Intervention (NELI): wave two", by: "Smith, Staunton, Sahasranaman and Worth · 2023 · Education Endowment Foundation", url: "https://www.nfer.ac.uk/media/g0wlav3a/impact_evaluation_of_nuffield_early_language_intervention_wave_two_evaluation_report.pdf", type: "Quasi-experimental study" };
+  const WEST = { t: "Early language screening and intervention can be delivered successfully at scale: evidence from a cluster randomized controlled trial", by: "West, Snowling, Lervåg and others · 2021 · Journal of Child Psychology and Psychiatry", url: "https://ora.ox.ac.uk/objects/uuid:5d4ea2cb-5201-40d7-b9e9-d4720b3d0d69", type: "Randomised controlled trial" };
+  const SEED = { t: "Study of Early Education and Development (SEED): early education use and child outcomes up to age five", by: "Melhuish and Gardiner · 2020 · Department for Education", url: "https://assets.publishing.service.gov.uk/media/5e4e5c1ed3bf7f393c09149e/SEEDage5briefFEB.pdf", type: "Longitudinal study" };
+  const NFERREG = { t: "Early years education recovery", by: "Department for Education · 2025", url: "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-education-recovery", type: "Official statistics" };
+  const EL2 = { t: "Education provision: children under 5 years of age", by: "Department for Education · 2026", url: "https://explore-education-statistics.service.gov.uk/find-statistics/education-provision-children-under-5", type: "Official statistics" };
+  const TONE = { "Supported": "green", "Leaning supports": "green", "Mixed": "yellow", "Leaning against": "red", "Evidence against": "red", "Not enough evidence": "grey", "Strongly supports": "green", "Weakly supports": "green", "Refutes": "red" };
+  const CLAIMS = {
+    1: { v: "Supported", why: "81.7% of children reached the expected level in communication and language in 2025/26, so 18.3%, almost one in five, did not.",
+      src: [[EYFSP, "Strongly supports", "", "Communication and language All early learning goals 79.5% 79.7% 79.3% 79.5% 81.7%", "The last column is 2025/26."]] },
+    2: { v: "Supported", why: "The national evaluation found four months' extra progress. An earlier randomised trial found three months.",
+      src: [[NFER, "Strongly supports", "", "For all pupils within the bandwidth, we found a statistically significant (p < 0.001) effect of the NELI intervention on pupils’ oral language skills measured by LanguageScreen of 0.297 (CI: 0.120, 0.474), which equates to four additional months’ progress.", ""],
+            [WEST, "Weakly supports", "", "on a latent variable reflecting standardized measures of language ability (d = .26)", "An effect of 0.26 equals about three months' progress."]] },
+    3: { v: "Leaning supports", why: "Seven months against four for all pupils, so close to double. But it is one subgroup in one study that was not randomised, and the range of likely values is wide.",
+      src: [[NFER, "Weakly supports", "", "Analysis for the FSM subgroup included 688 pupils from 220 classes within the bandwidth and found a statistically significant effect (p = 0.009) of participation in NELI of 0.569 (CI: 0.142, 0.997). This equates to seven additional months’ progress.", ""]] },
+    4: { v: "Not enough evidence", why: "We found no UK trial showing that coaching parents of two-year-olds improves their children's vocabulary. The one similar trial in England we found, of a home-visiting programme, did not find a gain.", src: [] },
+    5: { v: "Supported", why: "The latest figures show 72% of eligible two-year-olds registered.",
+      src: [[EL2, "Strongly supports", "", "the proportion of eligible 2-year-olds registered for EL2 increased by 6.4 percentage points to 72%.", "EL2 is the free early education for two-year-olds from low-income families."]] },
+    6: { v: "Mixed", why: "For children overall, extra hours had a very small effect on language that may be chance. For the most disadvantaged children, the study found a benefit. Nothing we found shows the gap closing.",
+      src: [[SEED, "Mixed", "Table 1, effect of 10 more hours a week of group early education:", "Verbal ability +0.029 +0.058 +0.059 **", "The first figure is the effect of group early education. It is very small and not statistically significant."],
+            [SEED, "Weakly supports", "", "For the 40% most disadvantaged children, starting to use a minimum of ten hours per week formal ECEC no later than age two, combined with a mean use of over twenty hours per week of formal ECEC between age two and the start of school, increases the chances of achieving expected EYFSP levels in school reception year and improves children’s verbal ability in school year one.", ""]] },
+    7: { opinion: true },
+    8: { v: "Evidence against", why: "The latest figures show 10,644 schools still signed up, out of about 16,800 primary schools in England: about two in three, not nine in ten.",
+      src: [[NFERREG, "Refutes", "", "As of March 2025, 10,644 schools continue to be registered.", "England had about 16,800 open primary schools in 2023 (NFER, 2023)."]] },
+  };
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const root = document.getElementById("cr"), sheet = document.getElementById("cr-sheet");
+  for (const el of root.querySelectorAll(".claim[data-c]")) { const c = CLAIMS[el.dataset.c]; el.dataset.tone = c.opinion ? "grey" : TONE[c.v]; }
+  const head = `<div class="sheet-head"><b>Evidence for this claim</b><button type="button" class="x" data-close>Close</button></div>`;
+  const claimBlock = (text) => `<div><p class="plabel">Claim</p><p class="claimtext">${esc(text)}</p></div>`;
+  function show(el) {
+    root.querySelectorAll(".active").forEach((a) => a.classList.remove("active"));
+    el.classList.add("active");
+    root.classList.add("open");
+    const text = el.textContent.trim();
+    if (el.dataset.s) {
+      sheet.innerHTML = head + claimBlock(text) + `<p class="byline">Policy Atlas did not pick this sentence as a claim to check.</p><button type="button" class="addbtn" data-add>Check this sentence</button>`;
+      return;
+    }
+    const c = CLAIMS[el.dataset.c];
+    if (c.opinion) {
+      sheet.innerHTML = head + claimBlock(text) + `<div class="verdict" data-tone="grey"><b><i class="sq"></i>Not checked</b><p>This is an opinion, not a factual claim, so there is nothing to check it against.</p></div>`;
+      return;
+    }
+    const COLS = ["Refutes", "Mixed", "Weakly supports", "Strongly supports"];
+    const WEIGHT = { "Randomised controlled trial": 1, "Official statistics": 1, "Quasi-experimental study": 0.8, "Longitudinal study": 0.6 };
+    const balance = c.src.length ? `<div><p class="plabel">Evidence balance</p><div class="bal" role="group" aria-label="Evidence balance">${COLS.map((col) => `<div>${c.src.map((x, i) => x[1] === col ? `<button type="button" data-goto="${i}" data-tone="${TONE[col]}" class="${col === "Weakly supports" ? "weak" : ""}" style="height:${Math.round(40 * (WEIGHT[x[0].type] || 0.6))}px" aria-label="Source ${i + 1}: ${col}" title="[${i + 1}] ${esc(x[0].t)}"></button>` : "").join("")}</div>`).join("")}</div><div class="bal-labels" aria-hidden="true">${COLS.map((col) => `<span>${col}</span>`).join("")}</div></div>` : "";
+    const boxes = c.src.map(([s, support, pre, quote, note], i) => `<div class="srcbox" id="cr-src-${i}">
+        <div><p class="srctitle"><span>[${i + 1}]</span><a href="${s.url}" target="_blank" rel="noopener">${esc(s.t)}</a></p><p class="byline">${esc(s.by)}</p>
+        <p class="marks">${esc(s.type)} · <span data-tone="${TONE[support]}"><i class="sq"></i></span>${esc(support)}</p></div>
+        <div><p class="plabel">Quote</p><p class="passage">${pre ? `<span class="ctx">${esc(pre)} </span>` : ""}<mark>${esc(quote)}</mark></p>${note ? `<p class="byline" style="margin-top:6px">${esc(note)}</p>` : ""}</div>
+      </div>`).join("");
+    sheet.innerHTML = head + claimBlock(text) + `<div><p class="plabel">Verdict</p><div class="verdict" data-tone="${TONE[c.v]}"><b><i class="sq"></i>${esc(c.v)}</b><p>${esc(c.why)}</p></div></div>` + balance
+      + (c.src.length ? `<div style="display:grid;gap:12px"><p class="plabel">${c.src.length === 1 ? "Source" : "Sources · " + c.src.length}</p>${boxes}</div>` : "");
+  }
+  root.addEventListener("click", (e) => {
+    const el = e.target.closest(".claim, .sent");
+    if (el) return show(el);
+    const g = e.target.closest("[data-goto]");
+    if (g) { const box = document.getElementById("cr-src-" + g.dataset.goto); box.scrollIntoView({ block: "nearest", behavior: "smooth" }); box.classList.add("flash"); setTimeout(() => box.classList.remove("flash"), 900); return; }
+    if (e.target.closest("[data-close]")) { root.classList.remove("open"); root.querySelectorAll(".active").forEach((a) => a.classList.remove("active")); }
+    if (e.target.closest("[data-add]")) e.target.closest("[data-add]").outerHTML = `<p class="byline">Added to the claims to check. Policy Atlas will search the evidence for it.</p>`;
+  });
+  root.addEventListener("keydown", (e) => { const el = e.target.closest(".claim, .sent"); if (el && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); show(el); } });
+  show(root.querySelector('.claim[data-c="6"]'));
+})();
+</script>
   </div>
 </section>
 <section>
   <div class="wrap">
-    <h2>Design</h2>
-    <div class="cols">
-      <div class="card"><h3>Claims you can check</h3><p class="muted">Split the text into sentence-level claims with their context. Show "ambiguous" and "not checkable" openly; the user picks which claims to check.</p></div>
-      <div class="card"><h3>Retrieval matters most</h3><p class="muted">Reuse the evidence search (OpenAlex, Overton) for each claim. "We did not find enough evidence" is the honest default.</p></div>
-      <div class="card"><h3>Stance with a quote</h3><p class="muted">For each source: supports, contradicts or does not settle it, with a verbatim quote and the study type. No automatic certainty grade.</p></div>
-      <div class="card"><h3>A natural MCP tool</h3><p class="muted">"Check the claims in this draft" from inside Claude or Copilot, next to the document.</p></div>
-    </div>
-    <h2>Phases</h2>
-    <div class="phases">
-      <div class="phase"><span class="when">Q1</span><p>A small test set of policy claims (published sets are mostly medical).</p></div>
-      <div class="phase"><span class="when">Q2</span><p>Critical review v1: paste or upload, claims, stances, quotes, side panel.</p></div>
-    </div>
-    <h2>Hard parts</h2>
-    <div class="hard">
-      <div><b>Uploaded texts are new data</b><span>A new kind of upload (a schema change); the quote matcher and grounding check are reused.</span></div>
-      <div><b>Text can carry instructions</b><span>Pasted text reaches the model as marked data, never as instructions.</span></div>
+    <div class="read prose">
+      <h2>Design</h2>
+      <ul class="design">
+        <li>Policy Atlas reads the document and picks out the claims that most need checking: facts, figures and statements about what works. Opinions, such as "the most ambitious plan in a generation", are marked but not checked. The user can add any other sentence to check.</li>
+        <li>It can reuse the sources of an existing evidence search, and run new searches for claims those sources do not cover.</li>
+        <li>Each claim gets the same verdicts as our theory of change: Supported, Leaning supports, Mixed, Leaning against, Evidence against, or Not enough evidence. Each source says how it bears on the claim (strongly supports, weakly supports, mixed or refutes), with a word-for-word quote and the type of study.</li>
+        <li>It also works from inside other tools: "check the claims in this draft" from Claude or Copilot, next to the document.</li>
+      </ul>
     </div>
   </div>
 </section>
+
 </div>
 
 <!-- ============================================================ STAKEHOLDER MAPPING -->
@@ -438,44 +1245,148 @@ footer .wrap { display: grid; gap: 4px; }
 <section>
   <div class="wrap">
     <div class="head read">
-      <span class="eyebrow">Who to ask · small</span>
       <h2>Stakeholder mapping</h2>
-      <p class="lede">For a policy question, Policy Atlas lists people with real expertise, including overlooked ones: researchers whose work is relevant and well cited by other researchers, but rarely cited in policy documents. Every suggestion shows the work behind it.</p>
+      <p class="lede">For a policy question, Policy Atlas lists the people and organisations worth talking to, sorted into groups, with a short dossier on each and the reason it was suggested. Click a name to open its dossier.</p>
     </div>
-    <div class="status"><b>Prototype</b><span>Working in the app behind the Labs switch: builds a map from the papers a finished evidence search found.</span></div>
-    <div class="screen">
-      <div class="screen-bar"><b>Early oral language</b> · 38 authors from 64 sources</div>
-      <div class="screen-body" style="gap:0">
-        <div class="expert"><span class="avatar" aria-hidden="true">R1</span><div><b>Researcher A</b> <span class="pill done">ORCID</span><div class="why">7 papers on this topic since 2019; cited 2.4× the field average</div><div class="signals"><span>topic works 7</span><span>FWCI 2.4</span><span>policy cites 41</span></div></div><span class="pill grey">Known</span></div>
-        <div class="expert"><span class="avatar" aria-hidden="true">R2</span><div><b>Researcher B</b> <span class="pill done">ORCID</span><div class="why">Strong recent trials, but rarely cited in policy documents</div><div class="signals"><span>topic works 5</span><span>FWCI 1.9</span><span>policy cites 2</span></div></div><span class="pill run">Overlooked</span></div>
-        <div class="expert"><span class="avatar" aria-hidden="true">R3</span><div><b>Researcher C</b> <span class="pill warn">Identity not confirmed</span><div class="why">Bridges speech therapy and education research; early career</div><div class="signals"><span>topic works 3</span><span>FWCI 1.6</span><span>policy cites 0</span></div></div><span class="pill run">Overlooked</span></div>
+<style>
+.sm .screen-body { padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.sm.open .screen-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+@media (max-width: 820px) { .sm.open .screen-body { grid-template-columns: minmax(0, 1fr); } }
+.sm .listcol { padding: 14px 16px; display: grid; gap: 10px; align-content: start; min-width: 0; }
+.sm .filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.sm .filters button { font: inherit; font-size: 13px; font-weight: 600; border: 1px solid var(--line); background: var(--paper); color: var(--ink); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
+.sm .filters button[aria-pressed="true"] { background: var(--navy); border-color: var(--navy); color: var(--paper); }
+.sm .group { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.sm .row { font: inherit; text-align: left; width: 100%; display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); cursor: pointer; }
+.sm .row:hover { border-color: var(--blue-edge); }
+.sm .row[aria-pressed="true"] { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+.sm .row b { color: var(--navy); }
+.sm .row .aff { font-size: 13px; color: var(--muted); display: block; }
+.sm .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.sm .tag2 { font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--bg); color: var(--muted); border: 1px solid var(--line); }
+.sm .tag2.prom { background: var(--blue-tint); color: var(--blue); border-color: var(--blue-edge); }
+.sm .tag2.core { background: var(--green-tint); color: var(--green); border-color: var(--green-tint); }
+.sm .av { width: 36px; height: 36px; border-radius: 50%; background: var(--violet-tint); color: var(--navy); display: grid; place-items: center; font-weight: 700; font-size: 12px; }
+.sm .av.org { border-radius: 8px; }
+.sm .dossier { display: none; border-left: 1px solid var(--line); background: var(--paper); padding: 18px 20px; min-width: 0; align-content: start; gap: 14px; font-size: 14px; }
+.sm.open .dossier { display: grid; animation: slide-in 220ms cubic-bezier(.2, .8, .2, 1); }
+@media (max-width: 820px) { .sm .dossier { border-left: 0; border-top: 1px solid var(--line); } }
+@media (prefers-reduced-motion: reduce) { .sm.open .dossier { animation: none; } }
+.sm .dhead { display: flex; justify-content: space-between; gap: 12px; align-items: start; }
+.sm .dhead h3 { font-size: 19px; }
+.sm .plabel { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.sm .facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--muted); }
+.sm .facts b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.sm .why { border-left: 2px solid var(--blue); padding-left: 12px; }
+.sm .work { border: 1px solid var(--line); padding: 10px 12px; display: grid; gap: 2px; }
+.sm .work a { font-weight: 600; }
+.sm .work span { font-size: 13px; color: var(--muted); }
+.sm .x { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+.sm .foot { font-size: 12px; color: var(--muted); padding: 10px 16px; border-top: 1px solid var(--line); background: var(--paper); }
+</style>
+    <div class="screen sm open" id="sm">
+      <div class="screen-bar"><b>Early language at school entry</b> · Stakeholder map · from the evidence search and the web</div>
+      <div class="screen-body">
+        <div class="listcol">
+          <div class="filters" role="group" aria-label="Show">
+            <button type="button" data-f="all" aria-pressed="true">All</button>
+            <button type="button" data-f="Research">Research</button>
+            <button type="button" data-f="Funders">Funders</button>
+            <button type="button" data-f="Civil society">Civil society</button>
+            <button type="button" data-f="core">Core only</button>
+          </div>
+          <div id="sm-list" style="display:grid;gap:8px"></div>
+        </div>
+        <aside class="dossier" id="sm-dossier" aria-live="polite"></aside>
       </div>
+      <p class="foot">Real people and organisations. Citation figures from OpenAlex, December 2026. "Prominent" means an h-index of 40 or more. Groups, relevance and the reasons for each suggestion are illustrative.</p>
     </div>
-    <p class="muted" style="font-size:14px">FWCI: field-weighted citation impact, the citation count compared with similar papers. Illustrative people and numbers.</p>
+<script>
+(() => {
+  const W = (t, y, c, doi) => ({ t, y, c, doi });
+  const P = [
+    { id: "hulme", n: "Charles Hulme", ini: "CH", aff: "University of Oxford and Oxford Brookes University", grp: "Research", rel: "Core", h: 113, nworks: 472, cites: 48405, orcid: "0000-0001-9499-5958",
+      sum: "Psychologist who studies how children learn to read and talk. With Margaret Snowling, he developed the Nuffield Early Language Intervention (NELI), now used in about two in three primary schools in England.",
+      why: "An author of the NELI trials that the evidence search found.",
+      works: [W("Ameliorating children's reading-comprehension difficulties: a randomized controlled trial", 2010, 553, "10.1177/0956797610375449"), W("The development of phonological awareness in preschool children", 2003, 695, "10.1037/0012-1649.39.5.913"), W("Genome-wide analyses of individual differences in quantitatively assessed reading- and language-related skills in up to 34,000 people", 2022, 166, "10.1073/pnas.2202764119")] },
+    { id: "snowling", n: "Margaret J. Snowling", ini: "MS", aff: "University of Oxford", grp: "Research", rel: "Core", h: 120, nworks: 527, cites: 59313, orcid: "0000-0003-0836-3861",
+      sum: "Psychologist who studies dyslexia and children's language difficulties. Co-developed NELI, and co-wrote CATALISE, the international agreement on how to describe language problems in children.",
+      why: "An author of the NELI trials that the evidence search found. OpenAlex lists her under two profiles; we merged them because they share one ORCID.",
+      works: [W("CATALISE: a multinational and multidisciplinary Delphi consensus study. Identifying language impairments in children", 2016, 1324, "10.1371/journal.pone.0158753"), W("Language-impaired preschoolers: a follow-up into adolescence", 1998, 1072, "10.1044/jslhr.4102.407"), W("Toward a consensus on dyslexia: findings from a Delphi study", 2025, 169, "10.1111/jcpp.14123")] },
+    { id: "norbury", n: "Courtenay Norbury", ini: "CN", aff: "University College London", grp: "Research", rel: "Core", h: 51, nworks: 358, cites: 13472, orcid: "0000-0002-5101-6120",
+      sum: "Studies language disorder in children. Her population study of children starting school in Surrey estimated how common language disorder is when children start school.",
+      why: "Her population study is cited by sources in the evidence search on how many children start school behind.",
+      works: [W("The impact of nonverbal ability on prevalence and clinical presentation of language disorder: evidence from a population study", 2016, 1639, "10.1111/jcpp.12573"), W("Oral language interventions can improve language outcomes in children with neurodevelopmental disorders: a systematic review and meta-analysis", 2023, 86, "10.1002/cl2.1368")] },
+    { id: "law", n: "James Law", ini: "JL", aff: "Newcastle University", grp: "Research", rel: "Core", h: 49, nworks: 183, cites: 9499, orcid: "0000-0002-1608-8970",
+      sum: "Studies speech and language difficulties in young children and what helps. Has developed a health-visitor-led programme for the 2 to 2½-year review, which fits option B in the cost-benefit explorer.",
+      why: "Wrote on the health visitor review at age 2, which the evidence search found little on.",
+      works: [W("'Making the most of together time': development of a health visitor-led intervention to support children's early language and communication development at the 2–2½-year-old review", 2022, 23, "10.1186/s40814-022-00978-5"), W("Modeling developmental language difficulties from school entry into adulthood: literacy, mental health, and employment outcomes", 2009, 521, "10.1044/1092-4388(2009/08-0142)"), W("The efficacy of treatment for children with developmental speech and language delay/disorder: a meta-analysis", 2004, 532, "10.1044/1092-4388(2004/069)")] },
+    { id: "dockrell", n: "Julie Dockrell", ini: "JD", aff: "University College London", grp: "Research", rel: "Related", h: 65, nworks: 374, cites: 13032, orcid: "0000-0003-3595-6064",
+      sum: "Studies language and learning difficulties in schools, and what teachers can do in the classroom for all children's talk.",
+      why: "Found by web search: works on whole-class approaches, a different route from small-group programmes like NELI.",
+      works: [W("Universal strategies for the improvement of expressive language skills in the primary classroom: a systematic review", 2021, 89, "10.1177/0142723721989471"), W("Evidence-based pathways to intervention for children with language disorders", 2018, 276, "10.1111/1460-6984.12387")] },
+    { id: "fricke", n: "Silke Fricke", ini: "SF", aff: "University of Sheffield", grp: "Research", rel: "Core", h: 15, nworks: 65, cites: 1098, orcid: "0000-0003-2706-121X",
+      sum: "Speech and language researcher. Ran the early randomised trials of language intervention in nursery and reception that NELI grew out of, and writes about delivering it at scale.",
+      why: "An author of two trials the evidence search found, and of a paper on scaling up language programmes.",
+      works: [W("Efficacy of language intervention in the early years", 2012, 366, "10.1111/jcpp.12010"), W("The efficacy of early language intervention in mainstream school settings: a randomized controlled trial", 2017, 123, "10.1111/jcpp.12737"), W("Delivering language intervention at scale: promises and pitfalls", 2022, 39, "10.1111/1467-9817.12391")] },
+    { id: "eef", n: "Education Endowment Foundation", ini: "EEF", org: true, aff: "Charity, London", grp: "Funders", rel: "Core",
+      sum: "Funds and evaluates education programmes in England, and publishes the Teaching and Learning Toolkit. Funded the NELI trials and the evaluation of its national roll-out.",
+      why: "Funder and publisher of several sources in the evidence search.", site: "https://educationendowmentfoundation.org.uk" },
+    { id: "nuffield", n: "Nuffield Foundation", ini: "NF", org: true, aff: "Charitable trust, London", grp: "Funders", rel: "Related",
+      sum: "Funds research on education, welfare and justice. Funded the development of NELI, which carries its name.",
+      why: "Named in the NELI sources as the funder of its development.", site: "https://www.nuffieldfoundation.org" },
+    { id: "slu", n: "Speech and Language UK", ini: "SL", org: true, aff: "Charity", grp: "Civil society", rel: "Core",
+      sum: "Charity for children with speech and language challenges, formerly called I CAN. Runs services and campaigns, and trains school staff.",
+      why: "Found by web search: works with families and schools on the problem in this question.", site: "https://speechandlanguage.org.uk" },
+  ];
+  const root = document.getElementById("sm"), list = document.getElementById("sm-list"), dos = document.getElementById("sm-dossier");
+  let filter = "all", open = "law";
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const fmt = (x) => x.toLocaleString("en-GB");
+  const tags = (p) => `<span class="tags">${p.h >= 40 ? `<span class="tag2 prom">Prominent</span>` : ""}<span class="tag2 ${p.rel === "Core" ? "core" : ""}">${p.rel}</span><span class="tag2">${p.grp}</span></span>`;
+  function renderList() {
+    const shown = P.filter((p) => filter === "all" || (filter === "core" ? p.rel === "Core" : p.grp === filter));
+    list.innerHTML = shown.map((p) => `<button type="button" class="row" data-p="${p.id}" aria-pressed="${p.id === open}"><span class="av ${p.org ? "org" : ""}" aria-hidden="true">${p.ini}</span><span><b>${esc(p.n)}</b><span class="aff">${esc(p.aff)}</span>${tags(p)}</span></button>`).join("");
+  }
+  function renderDossier() {
+    const p = P.find((q) => q.id === open);
+    if (!p) { root.classList.remove("open"); return; }
+    root.classList.add("open");
+    const facts = p.org ? `<a href="${p.site}" target="_blank" rel="noopener">${esc(p.site.replace("https://", ""))}</a>`
+      : `<span>h-index <b>${p.h}</b></span><span>works <b>${fmt(p.nworks)}</b></span><span>cited <b>${fmt(p.cites)}</b> times</span><a href="https://orcid.org/${p.orcid}" target="_blank" rel="noopener">ORCID</a>`;
+    const works = p.works ? `<div style="display:grid;gap:8px"><p class="plabel">Key works</p>${p.works.map((w) => `<div class="work"><a href="https://doi.org/${w.doi}" target="_blank" rel="noopener">${esc(w.t)}</a><span>${w.y} · cited ${fmt(w.c)} times</span></div>`).join("")}</div>` : "";
+    dos.innerHTML = `<div class="dhead"><div><h3>${esc(p.n)}</h3><p style="color:var(--muted)">${esc(p.aff)}</p></div><button type="button" class="x" data-close>Close</button></div>
+      <div class="facts">${facts}</div>${tags(p)}
+      <div><p class="plabel">Summary</p><p>${esc(p.sum)}</p></div>
+      <div><p class="plabel">Why suggested</p><p class="why">${esc(p.why)}</p></div>${works}`;
+  }
+  root.addEventListener("click", (e) => {
+    const f = e.target.closest("[data-f]"), r = e.target.closest("[data-p]");
+    if (f) { filter = f.dataset.f; root.querySelectorAll("[data-f]").forEach((b) => b.setAttribute("aria-pressed", b === f)); renderList(); }
+    else if (r) { open = r.dataset.p; renderList(); renderDossier(); }
+    else if (e.target.closest("[data-close]")) { open = null; renderList(); renderDossier(); }
+  });
+  renderList(); renderDossier();
+})();
+</script>
   </div>
 </section>
 <section>
   <div class="wrap">
-    <h2>Design</h2>
-    <div class="cols">
-      <div class="card"><h3>Start from the literature</h3><p class="muted">Group the papers an evidence search found by author; rank by work on the topic, field-weighted citations and recency.</p></div>
-      <div class="card"><h3>"Overlooked" is explained</h3><p class="muted">High relevance with few policy citations, labelled as partly a gap in coverage. Optional lenses: early career, less usual institutions, people who bridge fields.</p></div>
-      <div class="card"><h3>Fair signals</h3><p class="muted">Never rank by raw h-index or total citations (both favour long careers). Flag "identity not confirmed" when there is no ORCID.</p></div>
-      <div class="card"><h3>Beyond researchers, later</h3><p class="muted">Organisations, practitioners and people with lived experience need other sources; start with researchers.</p></div>
-    </div>
-    <h2>Phases</h2>
-    <div class="phases">
-      <div class="phase"><span class="when">Q1</span><p>Keep OpenAlex author IDs and ORCIDs with every search. Cheap, and the data builds up.</p></div>
-      <div class="phase"><span class="when">Q2</span><p>Privacy review with the data protection officer.</p></div>
-      <div class="phase"><span class="when">Q3</span><p>Stakeholder mapping v1.</p></div>
-    </div>
-    <h2>Hard parts</h2>
-    <div class="hard">
-      <div><b>Profiling people</b><span>UK GDPR applies to public data about people: legitimate interests assessment, a notice to researchers, a correction and opt-out route. Compute lists per run; keep no standing scores.</span></div>
-      <div><b>Coverage gaps</b><span>Policy citation data misses some documents, so "overlooked" can be our gap, not theirs. Say so on the page.</span></div>
+    <div class="read prose">
+      <h2>Design</h2>
+      <ul class="design">
+        <li>It starts from the evidence: the authors of the papers an evidence search found. Web search adds people and organisations outside research, such as government, funders, charities and businesses.</li>
+        <li>Each person or organisation gets a short dossier: their role and organisation, a summary of their work, and their key works or activities, each with a link. Quotes are checked word for word against the page they came from.</li>
+        <li>Our earlier Stakeholder Atlas prototype already does the sorting. It ranks stakeholders on any scale the user chooses, such as relevance (core, related, peripheral) or influence (low, medium, high). It sorts them into groups, such as research, government, funders and civil society, and plots two rankings against each other on a 2×2 grid, such as influence against interest. A web search with sources backs each placement.</li>
+        <li>"Prominent" is a simple mark: an h-index (a common citation score) of 40 or more. We show it but do not rank by it, because it favours people with long careers.</li>
+        <li>The same person can appear under several profiles in research databases. We merge them by ORCID (a researcher's unique ID) and say when we are not sure who someone is.</li>
+        <li>These are named people, so UK data protection law still applies, even though the information is public. The burden is light: use only professional, public information, record why we use it, mention it in our privacy notice, and offer a way to correct or remove an entry.</li>
+      </ul>
     </div>
   </div>
 </section>
+
 </div>
 
 <!-- ============================================================ POLICY AGENT AND MCP -->
@@ -483,11 +1394,9 @@ footer .wrap { display: grid; gap: 4px; }
 <section>
   <div class="wrap">
     <div class="head read">
-      <span class="eyebrow">Flexibility · priority 2</span>
       <h2>Policy Agent and MCP</h2>
-      <p class="lede">The Policy Agent is a chat that chooses and combines capabilities and their parts to reach the user's goal (what we called "meta-analysis" before). The same operations are offered over MCP (Model Context Protocol), so Claude, Copilot and other assistants can use Policy Atlas as a policy evidence harness: the tool that makes them use evidence in a robust way.</p>
+      <p class="lede">The Policy Agent is a chat that could choose and combine capabilities, and their components, to reach the user's goal (what we called "meta-analysis" before). The same operations are offered over MCP (Model Context Protocol), the open standard that lets AI assistants use other software. So Claude, ChatGPT, Copilot and other assistants can use Policy Atlas as a policy evidence harness: the tool that helps them use evidence in a robust way.</p>
     </div>
-    <div class="status"><b>Prototype</b><span>Working in the app behind the Labs switch: a Policy Agent chat on the New page and on each task, and a local-only MCP server that Claude Code can call. Agent changes arrive as proposals.</span></div>
     <div class="screen">
       <div class="screen-bar"><b>Early language at school entry</b> · Policy Agent</div>
       <div class="screen-body">
@@ -495,41 +1404,67 @@ footer .wrap { display: grid; gap: 4px; }
         <div class="msg agent">I'll search the evidence, scope options, then build value models for the two strongest options. Building the value models spends budget, so I'll ask before that step.</div>
         <div class="runcard"><b>Evidence search · 64 sources</b><span class="pill done">Done</span></div>
         <div class="runcard"><b>Value model · Oral language programme</b><span class="pill run">Running</span></div>
-        <div class="proposal">
-          <span><b>Proposal:</b> remove 1 source (a non-UK pilot with no control group) and rewrite the 2 sections that cite it.</span>
-          <div class="acts"><span class="btn">Accept</span><span class="btn ghost">Dismiss</span></div>
+        <div class="proposal" id="pa-prop">
+          <span><b>Proposal:</b> remove 1 source (a small pilot outside the UK with no comparison group) and rewrite the 2 sections that cite it.</span>
+          <div class="acts"><button type="button" class="btn" data-pa="Accepted. The source is removed and the 2 sections are rewritten. You can undo this in History.">Accept</button><button type="button" class="btn ghost" data-pa="Dismissed. Nothing changed.">Dismiss</button></div>
         </div>
+<script>
+document.getElementById("pa-prop").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-pa]");
+  if (b) b.closest(".acts").outerHTML = `<p class="from" style="font-size:13px">${b.dataset.pa}</p>`;
+});
+</script>
       </div>
     </div>
   </div>
 </section>
 <section>
   <div class="wrap">
-    <h2>Design</h2>
-    <div class="cols">
-      <div class="card"><h3>Few, coarse tools</h3><p class="muted">About 8–12: one start per capability, get and list results, a few refine tools, and search and fetch over the user's results. Smaller steps are options on these tools.</p></div>
-      <div class="card"><h3>Never block for minutes</h3><p class="muted">Assistants give up after 60–240 seconds; our runs take minutes. A start returns a handle at once and the assistant checks back.</p></div>
-      <div class="card"><h3>Results live in Policy Atlas</h3><p class="muted">Every result has an address and links back. Start in Claude, finish in Policy Atlas, come back next week.</p></div>
-      <div class="card"><h3>Costs are visible and capped</h3><p class="muted">Tools that spend budget are labelled; the agent asks first; the same per-user limits apply (3 runs at once).</p></div>
-      <div class="card"><h3>A thin loop we own</h3><p class="muted">Any model provider; each message and tool call stored. Not tied to one vendor's agent framework.</p></div>
-      <div class="card"><h3>Views inside the assistant, later</h3><p class="muted">MCP Apps can show a theory of change or a value model chart inside Claude or ChatGPT. Text and structured results come first.</p></div>
+    <div class="read prose">
+      <h2>The operation layer</h2>
+      <p>Today each part of Policy Atlas is reached one way: through our own web pages. The Policy Agent and outside assistants need to do the same things the pages do: start a task, check on it, read a result, change it.</p>
+      <p>An <b>operation</b> is one thing a user can do, written once, with a name, a description an AI can read, the inputs it needs, and what kind of action it is. The web app, the Policy Agent and the MCP server are three doors into the same list.</p>
     </div>
-    <h2>Phases</h2>
-    <div class="phases">
-      <div class="phase"><span class="when">A1 · Q1–Q2</span><p>Operation layer over the existing capabilities; MCP pilot inside Nesta with Claude Code and Claude Desktop; OAuth sign-in.</p></div>
-      <div class="phase"><span class="when">A2 · Q2</span><p>Policy Agent in the app: chats, tools, cost confirmations, proposals.</p></div>
-      <div class="phase"><span class="when">A3 · Q3</span><p>MCP public beta, long-running tasks, views inside the assistant, listing in connector directories.</p></div>
+    <div class="arch" aria-label="How the operation layer works">
+      <div class="arch-row doors">
+        <div class="node"><b>Web app</b><small>A person clicks "Start value model"</small></div>
+        <div class="node new"><b>Policy Agent</b><small>The agent decides to call vfm.draft_from_toc</small></div>
+        <div class="node new"><b>Claude, through MCP</b><small>The assistant calls the vfm.draft_from_toc tool</small></div>
+      </div>
+      <div class="flow">all three call the same operation</div>
+      <div class="node layer"><b>vfm.draft_from_toc: draft a value model from a theory of change</b><small>may this person use this task? · agent changes become proposals · who did it is recorded</small></div>
+      <div class="flow">which does the work once</div>
+      <div class="node base"><b>Value for money capability</b><small>The same result, with one link, whichever way it was initiated through</small></div>
     </div>
-    <h2>Hard parts</h2>
-    <div class="hard">
-      <div><b>Signing in from outside</b><span>Only our web app signs in today. Use Cognito as the OAuth server (it now supports how MCP clients register); test it live first. A hard gate.</span></div>
-      <div><b>Text from outside carries instructions</b><span>Abstracts, web pages and pasted text are marked as data; writes go through proposals; costly runs need a yes.</span></div>
-      <div><b>Project data leaves Policy Atlas</b><span>The user picks the assistant, but it is still data leaving us: update the privacy notice, return only what the user can read, an organisation switch to turn MCP off.</span></div>
-      <div><b>Many long runs</b><span>Move runs to the job queue before outside users connect.</span></div>
-      <div><b>Changes to our own rules</b><span>Chat today is read-only and tied to one task, and the product spec rules out a free-form agent. Both need a decision record.</span></div>
+    <div class="read prose">
+      <p>Every operation is one of four kinds, and the kind decides the rules:</p>
+      <ul class="design">
+        <li><b>Read</b>, such as "list my tasks" or "fetch a result". Anyone who can see the task can do it.</li>
+        <li><b>Comment</b>, such as "add a comment". It changes nothing in the result.</li>
+        <li><b>Change</b>, such as "change a number in a value model". A person's change applies at once; an agent's change becomes a proposal to accept or dismiss, unless the user has chosen "auto" mode.</li>
+        <li><b>Start</b>, such as "start an evidence search". It runs for minutes and costs money, so it answers at once with a link to follow, the usual limits per person apply, and the agent asks before it starts one.</li>
+      </ul>
+      <p>Adding a capability then means adding its operations, and all three doors get it at once. The Labs prototype in the app works this way, with about 20 operations across value for money, critical review and stakeholder mapping.</p>
     </div>
   </div>
 </section>
+<section>
+  <div class="wrap">
+    <div class="read prose">
+      <h2>Design</h2>
+      <ul class="design">
+                <li>A short list of broad tools (about ten), such as "start an evidence search" or "fetch a result", rather than dozens of narrow ones. Assistants choose better from a short list (to discuss).</li>
+        <li>Our tasks take minutes, but assistants stop waiting after one to four minutes. So starting a task answers at once, and the assistant checks back for the result.</li>
+        <li>Every result lives in Policy Atlas and has its own link, so work started in Claude can be picked up in Policy Atlas later.</li>
+                <li>Text from outside, such as paper abstracts, web pages or pasted text, is treated as material to read, never as instructions to follow. Any change it leads to arrives as a proposal.</li>
+        <li>People sign in from an assistant with their Policy Atlas account, through OAuth, the standard sign-in method these assistants use. Our sign-in service, Amazon Cognito, should support it.</li>
+        <li>Project data then reaches an assistant the user chooses. So we update the privacy notice, return only what that user can see, and let an organisation switch MCP off.</li>
+        <li>Later, assistants such as Claude and ChatGPT can show interactive views from Policy Atlas, such as a theory of change, inside the chat.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
 </div>
 
 <!-- ============================================================ COLLABORATION -->
@@ -537,55 +1472,91 @@ footer .wrap { display: grid; gap: 4px; }
 <section>
   <div class="wrap">
     <div class="head read">
-      <span class="eyebrow">Policy work is collaborative · later</span>
       <h2>Collaboration</h2>
-      <p class="lede">Colleagues comment on and edit results, the Policy Agent can act on a comment ("re-check this claim"), and everyone sees who changed what. It comes last, but the decisions that make it possible are made in Q1.</p>
+      <p class="lede">Colleagues comment on and edit results together. Policy Atlas can answer a comment ("can you check this?") with a proposed change, and everyone sees who changed what. Try accepting the proposal below.</p>
     </div>
-    <div class="screen">
-      <div class="screen-bar"><b>Options report</b> · 3 people here · 2 open comments</div>
-      <div class="screen-body" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));align-items:start">
-        <p class="para">Health-visitor support for families of two-year-olds reaches children earlier, but <span class="hl">the evidence for lasting effects on language at school entry is weaker than for classroom programmes</span>, and take-up varies widely between areas.</p>
+<style>
+.co .screen-body { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); align-items: start; gap: 16px; padding: 16px; }
+@media (max-width: 760px) { .co .screen-body { grid-template-columns: minmax(0, 1fr); } }
+.co .people { display: inline-flex; margin-left: auto; }
+.co .people span { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; color: var(--navy); background: var(--violet-tint); border: 2px solid var(--bg); margin-left: -6px; }
+.co .people span.ag { background: var(--blue-tint); color: var(--blue); }
+.co .rep { display: grid; gap: 10px; font-size: 14.5px; line-height: 1.7; }
+.co .rep h4 { margin: 0; font-family: var(--font-display); color: var(--navy); font-size: 16px; }
+.co .hl { background: var(--yellow-tint); border-bottom: 2px solid var(--yellow); }
+.co .hl.done { background: var(--green-tint); border-bottom-color: var(--green); }
+.co .cite { color: var(--blue); font-size: 12px; vertical-align: super; }
+.co .thread { border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: grid; gap: 10px; background: var(--paper); }
+.co .cmt { font-size: 13.5px; }
+.co .who { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--navy); }
+.co .who em { font-style: normal; font-weight: 500; color: var(--muted); }
+.co .who i { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 9px; background: var(--violet-tint); }
+.co .cmt.agent { border-left: 3px solid var(--blue); padding-left: 10px; }
+.co .cmt.agent .who i { background: var(--blue-tint); color: var(--blue); }
+.co .change { font-size: 13px; background: var(--bg); border-radius: 6px; padding: 8px 10px; }
+.co .change del { color: var(--red); }
+.co .change ins { color: var(--green); text-decoration: none; font-weight: 600; }
+.co .hist { font-size: 12.5px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 8px; }
+</style>
+    <div class="screen co" id="co">
+      <div class="screen-bar"><b>Options report · early language</b> · 1 open comment <span class="people" aria-label="Priya Shah, Tom Evans and Policy Atlas are here"><span>PS</span><span>TE</span><span class="ag">PA</span></span></div>
+      <div class="screen-body">
+        <div class="rep">
+          <h4>Option A. Oral language programme in reception</h4>
+          <p>The Nuffield Early Language Intervention (NELI) trains teaching assistants to run short small-group talk sessions in reception. <span class="hl" id="co-text">In the national roll-out, children made about four months' extra progress, a smaller gain than in the earlier trial.</span><span class="cite">[1, 2]</span></p>
+          <p>The programme is cheap to run once staff are trained, and about two in three primary schools in England have already signed up.<span class="cite">[3]</span></p>
+        </div>
         <div class="thread">
-          <div class="cmt"><span class="who">Analyst <em>· 10:42</em></span>Is this still true with the two UK trials we added yesterday? @Policy Agent can you re-check?</div>
-          <div class="cmt agent"><span class="who">Policy Agent <em>· for Analyst · 10:44</em></span>One of the new trials found effects at age 5 that lasted, the other did not. I propose changing "weaker" to "mixed" and citing both trials.</div>
-          <div class="acts"><span class="btn">Accept proposal</span><span class="btn ghost">Reply</span></div>
+          <div class="cmt"><span class="who"><i>TE</i>Tom Evans <em>· 10:42</em></span>Is "smaller than in the earlier trial" right? I thought the roll-out did better. @Policy Atlas can you check?</div>
+          <div class="cmt agent"><span class="who"><i>PA</i>Policy Atlas <em>· for Tom Evans · 10:43</em></span>The roll-out did better. The national evaluation found four months' extra progress [1] and the earlier randomised trial three months [2]. I propose this change:
+            <div class="change" style="margin-top:6px"><del>a smaller gain than</del> <ins>a larger gain than</ins> in the earlier trial</div></div>
+          <div class="acts" id="co-acts"><button type="button" class="btn" data-co="accept">Accept proposal</button><button type="button" class="btn ghost" data-co="dismiss">Dismiss</button></div>
+          <p class="hist" id="co-hist">History: Priya Shah wrote this section · 9 Dec</p>
         </div>
       </div>
     </div>
+<script>
+document.getElementById("co").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-co]");
+  if (!b) return;
+  const acts = document.getElementById("co-acts"), hist = document.getElementById("co-hist"), text = document.getElementById("co-text");
+  if (b.dataset.co === "accept") {
+    text.textContent = "In the national roll-out, children made about four months' extra progress, a larger gain than in the earlier trial.";
+    text.classList.add("done");
+    acts.outerHTML = `<p class="change">Accepted by Tom Evans. <button type="button" class="btn ghost" data-co="undo">Undo</button></p>`;
+    hist.innerHTML = "History: Policy Atlas changed \"smaller\" to \"larger\", accepted by Tom Evans · just now<br>Priya Shah wrote this section · 9 Dec";
+  } else if (b.dataset.co === "undo") {
+    text.textContent = "In the national roll-out, children made about four months' extra progress, a smaller gain than in the earlier trial.";
+    text.classList.remove("done");
+    b.closest("p").outerHTML = `<div class="acts" id="co-acts"><button type="button" class="btn" data-co="accept">Accept proposal</button><button type="button" class="btn ghost" data-co="dismiss">Dismiss</button></div>`;
+    hist.innerHTML = "History: Priya Shah wrote this section · 9 Dec";
+  } else {
+    acts.outerHTML = `<p class="change">Dismissed by Tom Evans. Nothing changed.</p>`;
+  }
+});
+</script>
   </div>
 </section>
 <section>
   <div class="wrap">
-    <h2>Decide now, build later</h2>
-    <div class="cols">
-      <div class="card"><h3>Stable IDs</h3><p class="muted">Comments anchor to parts that keep their identity across re-runs.</p></div>
-      <div class="card"><h3>Actors and "on behalf of"</h3><p class="muted">Every change says who made it, person or agent, and for whom.</p></div>
-      <div class="card"><h3>One change log</h3><p class="muted">Written in the same database transaction as the change, so history is never wrong.</p></div>
-      <div class="card"><h3>Revision numbers</h3><p class="muted">Every editable object has one, so two people saving at once cannot overwrite each other silently.</p></div>
-    </div>
-    <h2>Phases</h2>
-    <div class="phases">
-      <div class="phase"><span class="when">B1 · Q3</span><p>Collaborators with roles (viewer, commenter, editor); comments anchored to a passage; threads, resolve, mentions with email.</p></div>
-      <div class="phase"><span class="when">B2 · Q4</span><p>The Policy Agent acts on comments, as proposals; who is here; "what changed since you were here".</p></div>
-      <div class="phase"><span class="when">B3 · if needed</span><p>Typing together in the same text field. Until users ask, a check on save is enough.</p></div>
-    </div>
-    <h2>Hard parts</h2>
-    <div class="hard">
-      <div><b>Only the owner can write today</b><span>The access rules change to roles. A security-sensitive change, reviewed as one.</span></div>
-      <div><b>Comments on generated text</b><span>A re-run rewrites the text; anchors use the stable ID plus a quote, so a comment finds its place or says it lost it.</span></div>
+    <div class="read prose">
+      <h2>Design</h2>
+      <ul class="design">
+        <li>Colleagues join a task as viewers, commenters or editors. Today only the owner can change a task, so this changes our access rules and gets its own security review.</li>
+        <li>Comments and highlights attach to a specific passage, claim or box. When a result is re-run and its text changes, a comment finds its place again or says that it lost it.</li>
+        <li>Mentions, including "@Policy Atlas", send a notification. The agent answers a comment with a proposal, not a silent edit.</li>
+        <li>Everyone sees who changed what, people and agents alike, and what changed since they were last here.</li>
+        <li>Two people typing in the same text at the same time comes only if users ask for it. Until then, Policy Atlas warns when someone else has saved first.</li>
+        <li>The groundwork comes with iterative editing: every change records who made it, and parts of a result keep their identity across re-runs, so comments stay attached.</li>
+      </ul>
     </div>
   </div>
 </section>
+
 </div>
 
 </main>
 
-<footer>
-  <div class="wrap">
-    <span>Draft for discussion. Details, research notes and open questions are in <code>docs/tasks/075-roadmap-2027/</code>.</span>
-    <span>Every number in the sketches is illustrative and not checked.</span>
-  </div>
-</footer>
 
 <script>
 (() => {
@@ -599,8 +1570,7 @@ footer .wrap { display: grid; gap: 4px; }
       t.tabIndex = on ? 0 : -1;
       document.getElementById(t.dataset.tab).hidden = !on;
     }
-    const frame = document.querySelector(`#${id} iframe[data-src]`);
-    if (frame && !frame.src) frame.src = frame.dataset.src;
+    if (id === "value-for-money" && window.cbxRedraw) window.cbxRedraw();
   }
   tabs.forEach((t, i) => {
     t.setAttribute("aria-controls", t.dataset.tab);
@@ -617,7 +1587,7 @@ footer .wrap { display: grid; gap: 4px; }
       next.click();
     });
   });
-  addEventListener("hashchange", () => show(location.hash.slice(1)));
+  addEventListener("hashchange", () => { show(location.hash.slice(1)); window.scrollTo({ top: 0 }); });
   show(location.hash.slice(1));
 })();
 </script>

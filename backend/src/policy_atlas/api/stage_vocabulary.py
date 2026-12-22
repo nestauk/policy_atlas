@@ -376,7 +376,8 @@ STEP_VERBS: dict[str, str] = {
     "labs_agent": "Answering your message",
     "labs_claims": "Finding the claims",
     "labs_claim_check": "Checking the claims",
-    "labs_vfm_draft": "Drafting the value model",
+    "labs_expert_summary": "Summarising the researchers",
+    "labs_vfm_draft": "Drafting the cost-benefit model",
 }
 
 #: Activity-line templates. The loops format these with their

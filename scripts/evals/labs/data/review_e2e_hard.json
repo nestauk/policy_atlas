@@ -1,0 +1,24 @@
+{
+  "about": "Set R3 (hard). End to end with a live OpenAlex search, on harder claims: claims stated as a negative, claims the research is split on, and claims that overstate a small effect. 'side' lists the verdict sides that count as right: 'for', 'against' or 'mixed' (the verdict Mixed).",
+  "claims": [
+    {"claim": "Hot spots policing reduces crime in the places it targets.", "side": ["for"]},
+    {"claim": "Speed cameras reduce road traffic collisions and injuries.", "side": ["for"]},
+    {"claim": "Community water fluoridation reduces tooth decay in children.", "side": ["for"]},
+    {"claim": "Later school start times increase the amount of sleep that adolescents get.", "side": ["for"]},
+    {"claim": "Needle and syringe programmes reduce HIV transmission among people who inject drugs.", "side": ["for"]},
+    {"claim": "Unconditional cash transfers in low-income countries increase household consumption.", "side": ["for"]},
+    {"claim": "The MMR vaccine does not cause autism.", "side": ["for"]},
+    {"claim": "Minimum unit pricing had no effect on alcohol sales in Scotland.", "side": ["against"]},
+    {"claim": "Nicotine e-cigarettes do not help smokers to quit.", "side": ["against"]},
+    {"claim": "Abstinence-only sex education reduces teenage pregnancy.", "side": ["against"]},
+    {"claim": "Military-style boot camps reduce reoffending among young offenders.", "side": ["against"]},
+    {"claim": "Psychological debriefing after a traumatic event prevents post-traumatic stress disorder.", "side": ["against"]},
+    {"claim": "Homeopathy is more effective than placebo.", "side": ["against"]},
+    {"claim": "Brain training games improve general intelligence.", "side": ["against", "mixed"]},
+    {"claim": "Increasing the minimum wage causes large job losses.", "side": ["against", "mixed"]},
+    {"claim": "Growth mindset interventions substantially raise school attainment.", "side": ["against", "mixed"]},
+    {"claim": "Microcredit lifts poor households out of poverty.", "side": ["against", "mixed"]},
+    {"claim": "Body-worn cameras reduce police use of force.", "side": ["for", "against", "mixed"], "not": ["supported", "against"]},
+    {"claim": "Reducing class sizes raises pupil attainment.", "side": ["for", "mixed"]}
+  ]
+}

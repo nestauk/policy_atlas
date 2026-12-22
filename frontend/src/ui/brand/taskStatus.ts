@@ -264,7 +264,8 @@ export function isStale(latestRun: LatestRun, now: Date = new Date()): boolean {
  *  task's baseline walk, its longlist walk, an added option's own search,
  *  the shortlist walk, or the assessment of the shortlisted options (its
  *  option walks and the report it writes; a report rewrite too); and a theory of change's walks: the draft,
- *  an uploaded theory's read, the evidence check and "Update the report".
+ *  an uploaded theory's read, the evidence check and "Update the report";
+ *  and a Labs kind's one run, named for its capability.
  *  A finished run's words follow it ("the evidence base is ready" is wrong
  *  for a longlist). */
 export type WalkKind =
@@ -277,7 +278,10 @@ export type WalkKind =
   | "toc_draft"
   | "toc_read"
   | "toc_check"
-  | "toc_report_update";
+  | "toc_report_update"
+  | "critical_review"
+  | "stakeholder_mapping"
+  | "value_for_money";
 
 /** The words a run that finished well ends with, per walk: the trace's top
  *  line and the browser title's unseen finish ("● Report ready"). A theory
@@ -294,6 +298,9 @@ export const READY_WORDS: Record<WalkKind, string> = {
   toc_read: "Theory drafted",
   toc_check: "Evidence checked",
   toc_report_update: "Report ready",
+  critical_review: "Review ready",
+  stakeholder_mapping: "Expert map ready",
+  value_for_money: "Cost-benefit model ready",
 };
 
 /** The run trace's second line while a finished longlist or shortlist waits

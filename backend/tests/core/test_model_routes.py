@@ -127,6 +127,7 @@ STEP_TIER_AND_EFFORT: dict[str, tuple[str, str]] = {
     "labs_agent": ("standard", "none"),
     "labs_claims": ("standard", "none"),
     "labs_claim_check": ("fast", "medium"),
+    "labs_expert_summary": ("fast", "none"),
     "labs_vfm_draft": ("frontier", "medium"),
 }
 
@@ -193,7 +194,8 @@ STEP_TIMEOUT_S: dict[str, float] = {
     },
     "labs_agent": 120.0,
     "labs_claims": 60.0,
-    "labs_claim_check": 30.0,
+    "labs_claim_check": 60.0,
+    "labs_expert_summary": 60.0,
     "labs_vfm_draft": 90.0,
     "task_agent_toc": 180.0,
     "task_title": 20.0,
@@ -240,7 +242,7 @@ def test_every_step_resolves_todays_model_and_effort_on_every_route(name: str) -
     route = load_route(ROUTE_FILE, name, {})
     assert set(route.steps) == set(STEP_TIER_AND_EFFORT)
     # task 058 adds synthesise_section_emit, task_title, chat_title and shortlist_note
-    assert len(route.steps) == 101
+    assert len(route.steps) == 102
     for step, (tier, effort) in STEP_TIER_AND_EFFORT.items():
         assert route.model_for(step) == TIER_MODELS[name][tier], step
         if name == "bedrock" and step == "judge_grounding":

@@ -465,7 +465,7 @@ export function RunTrace(props: TraceProps) {
   return <TraceCard {...props} />;
 }
 
-type TraceProps = {
+export type TraceProps = {
   taskId: string;
   status: RunStatus | undefined;
   stages: StageEntry[];
@@ -526,9 +526,9 @@ type TraceProps = {
  * past run is the ended card, not a copy of it). `past` marks a run the
  * stream is not following: no landmark (the thread's one "Analysis run"
  * region is the run the stream follows) and no live region (nothing about
- * it changes).
+ * it changes). Labs runs draw it too, their updates as its steps.
  */
-function TraceCard({
+export function TraceCard({
   taskId,
   status,
   stages,

@@ -1,5 +1,5 @@
 /**
- * Value model engine: the browser copy of `backend/src/policy_atlas/labs/vfm/engine.py`.
+ * Cost-benefit model engine: the browser copy of `backend/src/policy_atlas/labs/vfm/engine.py`.
  *
  * Same formula grammar, same maths, same random draws (mulberry32), so a model gives the
  * same numbers here as on the server; `engine.test.ts` checks that against the Python
@@ -15,6 +15,8 @@ export interface Source {
   doi?: string | null;
   quote: string;
   reason?: string;
+  /** "overton": the quote is from Overton's summary of a policy document. */
+  origin?: string | null;
 }
 
 export interface Parameter {
@@ -26,11 +28,15 @@ export interface Parameter {
   unit: string;
   kind: string;
   evidence: Evidence;
+  /** For a sourced number: weak when its figure is a proxy or was adjusted by judgement. */
+  strength?: "strong" | "weak" | null;
   source: Source | null;
   assumption: string | null;
   toc: TocRef;
   neutral?: number;
   model?: string;
+  /** The range the evidence gave, kept once a value past it widened low and high. */
+  evidence_range?: { low: number; high: number };
 }
 
 export interface Step {
@@ -77,6 +83,8 @@ export interface Model {
   id: string;
   title: string;
   plain?: string;
+  /** What one unit of the outcome is, for a drafted model ("a pupil at the expected level"). */
+  outcome_unit?: string;
   toc: { boxes: TocBox[]; links: TocLink[] };
   channel: { id: string; base: number } | null;
   parameters: Parameter[];

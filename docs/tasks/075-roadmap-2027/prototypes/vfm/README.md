@@ -5,11 +5,11 @@ theory of change (ToC) with numbers**: a separate file, built from a ToC snapsho
 parameters and steps point at ToC boxes and links. So the explorer can draw the model in
 ToC layers and show the computed number inside each box.
 
-**The numbers are illustrative and have not been checked.** Only two figures are sourced:
-the year-group size (576,700) and the share of children at the expected level in
-communication and language (81.7%). Both are quoted from the Department for Education's
-early years foundation stage profile (EYFSP) statistics page, which was opened on
-2026-12-19. Every other parameter is marked `assumed`.
+**Some numbers come from publications, the rest are our assumptions.** Each sourced parameter
+carries the publication, its link and a word-for-word quote (found on 2026-12-21; the EEF and
+NFER sites refused automated access, so some quotes were read from PDF copies and a few from
+text extracted from web pages: check them by eye before relying on them). Each assumed
+parameter says why we chose its value. The research notes are not kept in the repository.
 
 ## Run it
 

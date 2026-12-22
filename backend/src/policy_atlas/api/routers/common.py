@@ -20,6 +20,7 @@ from sqlalchemy.engine import Connection, RowMapping
 
 from policy_atlas.api.contract import LatestRun, RunOut, StageKey, TaskLinkOut, TaskOut
 from policy_atlas.api.contract.runs import TocWalkKind, WaitingReason
+from policy_atlas.api.contract.tasks import LABS_KINDS
 from policy_atlas.api.identity import owner_display_for
 from policy_atlas.api.routers.access import readable_task_leg
 from policy_atlas.api.run_queue import run_end_facts, token_guard_holds, waiting_reason
@@ -37,6 +38,7 @@ from policy_atlas.core.schema import (
     event_log,
     evidence_scope,
     feature_default,
+    labs_object,
     longlist_result,
     option,
     option_assessment,
@@ -1006,6 +1008,32 @@ def task_out(
     )[0]
 
 
+def _labs_states(conn: Connection, task_ids: list[uuid.UUID]) -> dict[uuid.UUID, Any]:
+    """Where each Labs task's newest work stands: running, succeeded or failed.
+
+    A Labs task has no ``capability_run`` rows; its work is a ``labs_object`` of
+    kind ``run``. Chat turns are runs too (their parent is a chat) and are left out.
+    """
+    if not task_ids:
+        return {}
+    chats = select(labs_object.c.id).where(labs_object.c.kind == "chat")
+    rows = conn.execute(
+        select(labs_object.c.task_id, labs_object.c.status)
+        .where(
+            labs_object.c.task_id.in_(task_ids),
+            labs_object.c.kind == "run",
+            labs_object.c.parent_id.is_(None) | labs_object.c.parent_id.not_in(chats),
+        )
+        .distinct(labs_object.c.task_id)
+        .order_by(labs_object.c.task_id, labs_object.c.created_at.desc())
+    ).all()
+    return {
+        row.task_id: row.status
+        for row in rows
+        if row.status in ("running", "succeeded", "failed")
+    }
+
+
 def task_outs(
     conn: Connection,
     rows: Sequence[RowMapping | dict[str, Any]],
@@ -1044,6 +1072,9 @@ def task_outs(
     stages = _active_stages(conn, actives)
     pauses = _pauses_of_walks(
         conn, {active["capability_run_id"]: task_id for task_id, active in actives.items()}
+    )
+    labs_states = _labs_states(
+        conn, [row["task_id"] for row in rows if row["capability"] in LABS_KINDS]
     )
     scoping_ids = [row["task_id"] for row in rows if row["capability"] == OPTIONS_SCOPING]
     with_longlist = (
@@ -1115,6 +1146,7 @@ def task_outs(
                     if active is not None
                     else None
                 ),
+                labs_status=labs_states.get(task_id),
                 has_longlist=task_id in with_longlist,
                 awaiting_shortlist_review=task_id in awaiting,
                 project_ids=project_ids[task_id],

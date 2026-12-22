@@ -124,7 +124,7 @@ const RUN_NOUN: Record<string, string> = {
  *  listed (a chat's messages, the runs behind the work) is the work's own
  *  plumbing and stays out of the record. */
 const LABS_THING: Record<string, string> = {
-  value_model: "value model",
+  value_model: "cost-benefit model",
   review: "critical review",
   expert_map: "expert map",
   proposal: "proposal",
@@ -139,7 +139,7 @@ const LABS_STATE: Record<string, string> = { succeeded: "is ready", failed: "fai
 
 /**
  * A Labs event as a History sentence naming who acted: an agent by its name
- * ("Policy Agent created the value model “Reception classes”."), a person as
+ * ("Policy Agent created the cost-benefit model “Reception classes”."), a person as
  * the log names them ("You accepted the proposal."), or the work itself
  * ("The critical review “Budget speech” is ready."). `null` for the plumbing.
  */

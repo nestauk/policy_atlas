@@ -2,8 +2,8 @@ import { PaperclipIcon } from "../../ui/brand/icons";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 
-import { UPLOAD_MESSAGE, uploadMessage, useCancelRun, useTocUpload, useTocUploading } from "../../api/mutations";
-import { useCheckIns, useDecisions, useFunnel, usePlan, useRuns, useTask, useToc, useTocUploadFile, useTocUploads } from "../../api/queries";
+import { UPLOAD_MESSAGE, uploadMessage, useTocUpload, useTocUploading } from "../../api/mutations";
+import { useCheckIns, useDecisions, usePlan, useRuns, useTask, useToc, useTocUploadFile, useTocUploads } from "../../api/queries";
 import { useComposerSeed } from "../../lib/composerSeed";
 import { scrub } from "../../lib/scrub";
 import { COPY, TASK } from "../../lib/vocabulary";
@@ -50,11 +50,9 @@ import { DoneAnnouncer } from "../../ui/feedback/DoneAnnouncer";
 import { GrowBox } from "./GrowBox";
 import { PlanCard } from "./PlanCard";
 import type { PlanOverlay } from "./planOverlay";
-import { PastRunLine, RunTrace } from "./RunTrace";
-import { runRead, threadRunStages, WAITING_LINE_AFTER_MS, waitingReasonSentence } from "./runProgress";
+import { PastRunLine } from "./RunTrace";
+import { useLiveTrace } from "./liveTrace";
 import { usePacedText, PacedReply } from "./PacedReply";
-import { joinTocWalks, pendingLead, waitsForCheck } from "./tocWalks";
-import { useNow } from "../../lib/freshness";
 import { TocCodeText } from "../toc/codeLinks";
 import { CitationMarker } from "../toc/Documents";
 import { AttachFileButton, UploadPreview } from "../toc/uploads";
@@ -818,6 +816,48 @@ function RunBlock({
 }
 
 /**
+ * The planner's clarifying question and its quick replies, each a chip that
+ * sends its words as the next turn.
+ *
+ * Args:
+ *   arrivalId: The block's id in the thread's arrivals.
+ *   question: The planner's question, or none.
+ *   suggestions: The quick replies.
+ *   onSend: Sends a reply's words as a Task Agent turn.
+ */
+export function QuickReplies({
+  arrivalId,
+  question,
+  suggestions,
+  onSend,
+}: {
+  arrivalId: string;
+  question: string | null;
+  suggestions: readonly string[];
+  onSend: (text: string) => void;
+}) {
+  return (
+    <Arrival arrivalId={arrivalId} className="mr-8 space-y-2">
+      {question !== null && question !== "" && (
+        <p className="max-w-prose-measure text-body font-semibold text-navy">{scrub(question)}</p>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        {suggestions.map((suggestion) => (
+          <button
+            key={suggestion}
+            type="button"
+            onClick={() => onSend(suggestion)}
+            className="cursor-pointer border border-blue-tint bg-blue-tint px-2.5 py-1 text-caption font-semibold text-blue hover:bg-blue-tint-2"
+          >
+            {scrub(suggestion)}
+          </button>
+        ))}
+      </div>
+    </Arrival>
+  );
+}
+
+/**
  * The task_agent conversation, rendered from the durable transcript (strand 12):
  * it survives navigation and restarts. Message bubbles, the thinking row,
  * tappable suggestion chips, run blocks with their steering-decision echoes,
@@ -910,7 +950,6 @@ export function TaskAgentPane({
     wasLive.current = busy;
   }, [tocLive, tocReviewing, refetchDecisions, refetchRuns, refetchTranscript]);
   const checkInsQuery = useCheckIns(taskId, "all");
-  const funnel = useFunnel(taskId);
   const [message, setMessage] = useState("");
   useComposerSeed(setMessage);
 
@@ -1010,85 +1049,21 @@ export function TaskAgentPane({
       : (tocGraph.data?.check_status ?? "none") !== "none"
     : thread.slice(planCardAt).some((item) => item.type === "run_block");
   const liveRunId = stream.run?.id;
-  // The live walk's own purpose, once the walk list has it —
-  // an added option's search is not the baseline.
-  const liveRunPurpose =
-    (runsQuery.data?.data ?? []).find((run) => run.capability_run_id === liveRunId)?.purpose ?? null;
   const threadHasLiveRun = thread.some(
     (item) => item.type === "run_block" && item.run.capability_run_id === liveRunId,
   );
-  const hasFindings = typeof funnel.data?.findings === "number" && funnel.data.findings > 0;
-
-  // A theory of change's automatic chain is one card:
-  // a check the server started after a draft draws the draft's rows
-  // first and runs one timer from the draft's start; the draft gets no card
-  // of its own. Between the two walks the card stays "Running".
-  const threadRuns = runsQuery.data?.data ?? [];
-  const tocChain = joinTocWalks(isToc ? threadRuns : []);
-  const liveRead = threadRuns.find((run) => run.capability_run_id === liveRunId);
-  const liveLead = isToc
-    ? liveRunId !== undefined
-      ? (tocChain.leadOf.get(liveRunId) ?? pendingLead(threadRuns, stream.run, tocChain))
-      : null
-    : null;
-  const nowMs = useNow(isToc && stream.run !== null && hasResult(stream.run.status));
-  const holding =
-    isToc &&
-    waitsForCheck(stream.run, stream.stages, liveRead?.toc_walk, liveRunId !== undefined && tocChain.joined.has(liveRunId), nowMs);
-
-  // Stop, for the owner, until a stop is asked: a running run then finishes
-  // its step, and the trace and the run status bar say so. The run's read
-  // says whether a stop was asked and why the run ended, in every tab.
-  const cancel = useCancelRun(taskId);
-  const liveRunRead = runRead(taskQuery.data, liveRunId);
-  const stopAsked = liveRunRead?.stop_requested === true;
-  const stop =
-    isOwner && liveRunId !== undefined && runInProgress(stream.run?.status) && !stopAsked
-      ? {
-          onStop: () => cancel.mutate(liveRunId),
-          busy: cancel.isPending,
-          notice: cancel.isError ? actionFailedNotice(cancel.error, "The run could not be stopped. Try again.") : null,
-        }
-      : undefined;
-  // Why the run waits, once it has waited as long as the run status bar
-  // waits before it says so.
-  const waiting = stream.run?.status === "queued";
-  const waitedMs = useNow(waiting) - Date.parse(stream.run?.queuedAt ?? stream.run?.startedAt ?? "");
-  const waitingReason =
-    waiting && waitedMs >= WAITING_LINE_AFTER_MS ? waitingReasonSentence(liveRunRead?.waiting_reason) : null;
-
   // The run trace: the one place the live run
   // shows, in the Agent tab and the sidebar alike.
-  const liveTrace =
-    stream.run === null ? null : (
-      <RunTrace
-        taskId={taskId}
-        status={holding ? "running" : stream.run.status}
-        stages={liveLead !== null ? [...threadRunStages(liveLead), ...stream.stages] : stream.stages}
-        liveness={stream.liveness}
-        plan={stream.plan?.plan}
-        startedAt={liveLead?.started_at ?? stream.run.startedAt}
-        endedAt={holding ? undefined : stream.run.endedAt}
-        pausedAt={stream.run.pausedAt}
-        pausedMs={stream.run.pausedMs}
-        hasFindings={hasFindings}
-        capability={planQuery.data?.capability}
-        purpose={liveRunPurpose}
-        tocWalk={liveRead?.toc_walk ?? (liveLead !== null ? "check" : null)}
-        isOwner={isOwner}
-        ownerName={taskQuery.data?.owner_display ?? null}
-        checkInWaiting={stream.pendingCheckIn !== null}
-        onSeePlan={onReviewPlan}
-        streamOpen={stream.connectionStatus === "connected"}
-        awaitingShortlistReview={taskQuery.data?.awaiting_shortlist_review === true}
-        stop={stop}
-        stopping={stopAsked && stream.run.status === "running"}
-        waitingReason={waitingReason}
-        stoppedByYou={isOwner && liveRunRead?.end_reason === "cancelled"}
-        resumesExhausted={liveRunRead?.end_reason === "resumes_exhausted"}
-        resumes={stream.run.resumes}
-      />
-    );
+  const threadRuns = runsQuery.data?.data ?? [];
+  const { liveTrace, liveLead, tocChain, hasFindings } = useLiveTrace({
+    taskId,
+    stream,
+    isOwner,
+    capability: planQuery.data?.capability,
+    isToc,
+    runs: threadRuns,
+    onSeePlan: onReviewPlan,
+  });
   // The thread's block the live card stands in: its own walk's, or, for a
   // check the runs read has not caught up with, the draft's it follows.
   const liveBlockId = liveLead !== null && !threadHasLiveRun ? liveLead.capability_run_id : liveRunId;
@@ -1339,23 +1314,12 @@ export function TaskAgentPane({
             — owner-only, hidden for a colleague rather than left
             clickable to a 403. */}
         {isOwner && suggestions.length > 0 && !streaming && !composerFenced && (
-          <Arrival arrivalId={`suggestions:${askingTurn?.client_turn_id ?? ""}`} className="mr-8 space-y-2">
-            {question !== null && question !== "" && (
-              <p className="max-w-prose-measure text-body font-semibold text-navy">{scrub(question)}</p>
-            )}
-            <div className="flex flex-wrap gap-1.5">
-            {suggestions.map((suggestion) => (
-              <button
-                key={suggestion}
-                type="button"
-                onClick={() => send({ message: suggestion, clientTurnId: crypto.randomUUID() })}
-                className="cursor-pointer border border-blue-tint bg-blue-tint px-2.5 py-1 text-caption font-semibold text-blue hover:bg-blue-tint-2"
-              >
-                {scrub(suggestion)}
-              </button>
-            ))}
-            </div>
-          </Arrival>
+          <QuickReplies
+            arrivalId={`suggestions:${askingTurn?.client_turn_id ?? ""}`}
+            question={question}
+            suggestions={suggestions}
+            onSend={(text) => send({ message: text, clientTurnId: crypto.randomUUID() })}
+          />
         )}
 
         {liveTrace !== null && !threadHasLiveRun && !(isToc && liveLead !== null) && (

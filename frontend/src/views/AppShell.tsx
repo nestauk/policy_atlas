@@ -33,13 +33,15 @@ import { useReloadForNewRelease } from "../lib/release";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/radix/Popover";
 import { MENU_ITEM_CLASS, moveMenuFocus } from "../ui/radix/menu";
 import { ICON_HEADER, UserIcon } from "../ui/brand/icons";
-import { PROSE_LINK_CLASS } from "../ui/brand/inlineActions";
+import { LINK_CLASS, PROSE_LINK_CLASS } from "../ui/brand/inlineActions";
+import { CHAT_LABEL, useTaskHomeChat } from "./labs/agent/homeChats";
 import { AppFooter } from "./AppFooter";
 import { OnboardingGate } from "./feedback/OnboardingGate";
 import { ReportProblem } from "./feedback/ReportProblem";
 import { QuotaBanner } from "./QuotaBanner";
 import { SensitiveInfoBanner } from "./SensitiveInfoBanner";
 import { ChatSidePanel } from "./workspace/chat/ChatSidePanel";
+import { LabsChatSidePanel } from "./labs/agent/LabsChatSidePanel";
 import { PlanDocument } from "./workspace/PlanDocument";
 import { SHEET_SCRIM_CLASS } from "../ui/radix/Sheet";
 import { ToastProvider, useToast } from "../ui/radix/Toast";
@@ -84,7 +86,7 @@ function TaskName({
       label={COPY.taskSettings}
       fieldLabel={`${TASK.one} name`}
       titleClassName="text-heading font-bold text-navy max-md:text-lead max-md:font-bold"
-      below={<TaskKindLine capability={capability} projectIds={projectIds} />}
+      below={<TaskKindLine taskId={taskId} capability={capability} projectIds={projectIds} />}
       canEdit={isOwner}
       pending={update.isPending || archive.isPending}
       rename={(next, done) =>
@@ -117,29 +119,56 @@ function TaskName({
  * reader cannot read (or still loading) is left out rather than guessed.
  */
 function TaskKindLine({
+  taskId,
   capability,
   projectIds,
 }: {
+  taskId: string;
   capability: string | null | undefined;
   projectIds: readonly string[] | null | undefined;
 }) {
   const ids = projectIds ?? [];
   const first = ids[0] ?? "";
   const project = useProject(first);
+  const labs = useMe().data?.labs === true;
   const more = ids.length - 1;
   return (
-    <span className="block truncate text-meta leading-tight text-grey">
-      {capabilityLabel(capability)}
-      {project.data !== undefined && (
-        <>
-          {" · in "}
-          <Link to={`/projects/${first}`} className={PROSE_LINK_CLASS}>
-            {scrub(project.data.name)}
-          </Link>
-          {more > 0 && ` and ${more} more`}
-        </>
-      )}
+    // One line: the words truncate, never the way to the chat.
+    <span className="flex min-w-0 items-baseline text-meta leading-tight text-grey">
+      <span className="min-w-0 truncate">
+        {capabilityLabel(capability)}
+        {project.data !== undefined && (
+          <>
+            {" · in "}
+            <Link to={`/projects/${first}`} className={PROSE_LINK_CLASS}>
+              {scrub(project.data.name)}
+            </Link>
+            {more > 0 && ` and ${more} more`}
+          </>
+        )}
+      </span>
+      {labs && <TaskChatSignpost taskId={taskId} />}
     </span>
+  );
+}
+
+/** A task started in a Policy Agent chat says so, with the way back to the chat. */
+function TaskChatSignpost({ taskId }: { taskId: string }) {
+  const chatId = useTaskHomeChat(taskId);
+  if (!chatId) return null;
+  return (
+    <>
+      <span aria-hidden="true" className="shrink-0 whitespace-pre">
+        {" · "}
+      </span>
+      <span className="min-w-0 truncate">{`Started in a ${CHAT_LABEL}`}</span>
+      <span aria-hidden="true" className="shrink-0 whitespace-pre">
+        {" · "}
+      </span>
+      <Link to={`/chats/${chatId}`} className={`${LINK_CLASS} shrink-0 whitespace-nowrap`}>
+        Open the chat
+      </Link>
+    </>
   );
 }
 
@@ -306,7 +335,7 @@ function ShellPlanPanel({ taskId }: { taskId: string }) {
 
 /** App chrome: global controls always; task stages on a second bar. */
 export function AppShell() {
-  const { taskId } = useParams();
+  const { taskId, chatId } = useParams();
   // A reader who leaves the task and comes back gets a fresh collapsed
   // report; moving between its tabs keeps what they opened.
   useForgetReportExpandOnLeave(taskId);
@@ -344,6 +373,8 @@ export function AppShell() {
   // tab lists the same conversations in its own sidebar and shows the
   // selected one in its main column, so the overlay would be a second copy.
   const showChatPanel = base !== null && !inWorkspace && taskResolved && !publicAccess && !labsTask;
+  // A Labs task's Policy Agent, in the same place on every tab but its Agent tab.
+  const showLabsChatPanel = base !== null && location.pathname !== base && taskResolved && !publicAccess && labsTask;
   // With a chat open beside the view, the two columns scroll independently —
   // the workspace's own two-pane behaviour (fixed viewport height, each
   // column owns its scroll). Closed, the page keeps its normal scroll.
@@ -351,11 +382,14 @@ export function AppShell() {
   // matching `useActiveConversation`'s own non-empty check — otherwise a
   // bare `?chat=` opens a panel bound to conversation id "".
   const chatParam = new URLSearchParams(location.search).get("chat") || null;
-  const chatOpen = showChatPanel && chatParam !== null;
+  const chatOpen = (showChatPanel || showLabsChatPanel) && chatParam !== null;
   // Non-Plan task tabs: footer rides the shell scroll pane. Plan keeps its
   // own inner chat scroll, so the footer mounts there (TaskAgentPane) instead
   // of sticking under the composer.
-  const footerInScrollPane = base !== null && !inWorkspace;
+  // A Policy Agent chat (no task) is laid out as a Labs task's Agent tab:
+  // locked to the viewport, its page filling the scrolling pane.
+  const chatPage = chatId !== undefined;
+  const footerInScrollPane = (base !== null && !inWorkspace) || chatPage;
 
   // Pending check-in visibility outside the workspace (contract strand 14):
   // poll cheaply for a pending check-in only while the user isn't already on
@@ -405,10 +439,10 @@ export function AppShell() {
   // and only the panes below scroll. List pages keep normal document scroll.
   // So does a task view in a short viewport (`TASK_LOCK`).
   useLayoutEffect(() => {
-    if (base === null) return undefined;
+    if (base === null && !chatPage) return undefined;
     document.documentElement.classList.add(TASK_LOCK_ROOT_CLASS);
     return () => document.documentElement.classList.remove(TASK_LOCK_ROOT_CLASS);
-  }, [base]);
+  }, [base, chatPage]);
 
   // One tab list, two placements: in the task NavBar from `md` up,
   // in a bottom bar below it — computed once so the marker logic stays single.
@@ -440,7 +474,7 @@ export function AppShell() {
     <div
       className={cn(
         "flex w-full min-w-0 max-w-full flex-col",
-        base === null ? "min-h-svh" : TASK_LOCK_SHELL_CLASS,
+        base === null && !chatPage ? "min-h-svh" : TASK_LOCK_SHELL_CLASS,
       )}
     >
       {/* The banner landmark: what stands above the page on every page
@@ -534,7 +568,7 @@ export function AppShell() {
       <div
         className={cn(
           "relative flex min-w-0 flex-1",
-          base !== null && "min-h-0 overflow-hidden",
+          (base !== null || chatPage) && "min-h-0 overflow-hidden",
           chatOpen && "lg:min-h-0",
         )}
       >
@@ -545,6 +579,11 @@ export function AppShell() {
           <ErrorBoundary key={taskId} as="aside">
             {/* The Agent tab has no overlay. */}
             <ChatSidePanel taskId={taskId ?? ""} isOwner={isOwner} />
+          </ErrorBoundary>
+        )}
+        {showLabsChatPanel && (
+          <ErrorBoundary key={taskId} as="aside">
+            <LabsChatSidePanel taskId={taskId ?? ""} />
           </ErrorBoundary>
         )}
         {/* The page's column: the run status bar on top, then the routed view.
@@ -567,7 +606,7 @@ export function AppShell() {
               // Outside a task the document scrolls, not this pane: a scroll
               // container here that never scrolls would hold a page's sticky
               // contents list and take its scroll-to-section calls.
-              inWorkspace ? "overflow-hidden" : base !== null && "overflow-y-auto [scrollbar-gutter:stable]",
+              inWorkspace ? "overflow-hidden" : (base !== null || chatPage) && "overflow-y-auto [scrollbar-gutter:stable]",
               // The pane is a flex column only to pin the footer with
               // `mt-auto`; children must never flex-shrink, or a view
               // root with an explicit min-height (Sources' `min-h-full`)
@@ -616,7 +655,9 @@ export function AppShell() {
                   isOwner={isOwner}
                   ownerName={task.data?.owner_display ?? null}
                 >
-                  <PlanPanelProvider key={taskId}>{shellChrome}</PlanPanelProvider>
+                  <PlanPanelProvider key={taskId} openAtStart={(location.state as { openPlan?: boolean } | null)?.openPlan === true}>
+                    {shellChrome}
+                  </PlanPanelProvider>
                 </TaskLiveProvider>
               </RunStreamProvider>
             ) : (
@@ -626,7 +667,8 @@ export function AppShell() {
               // starts below it, reached by scrolling.
               <>
                 {shellChrome}
-                <AppFooter />
+                {/* A chat's footer rides its scrolling pane, as a task tab's does. */}
+                {!chatPage && <AppFooter />}
               </>
             )}
           </PublicViewProvider>

@@ -1,0 +1,449 @@
+<!-- Cost-benefit explorer, inlined into vision.html by build_explorer.py. Everything is scoped under #cbx. -->
+<style>
+#cbx { --x-line2: #d3d3d8; --x-paper2: #fafafa; --x-violet: #a59bee; --x-green: #18a48c; --x-red: #eb003b; display: grid; gap: 16px; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #cbx { --x-line2: #2a4a6c; --x-paper2: #182233; --x-violet: #8f85e0; --x-green: #4fd1b5; --x-red: #ff6b8a; } }
+:root[data-theme="dark"] #cbx { --x-line2: #2a4a6c; --x-paper2: #182233; --x-violet: #8f85e0; --x-green: #4fd1b5; --x-red: #ff6b8a; }
+#cbx .x-intro { display: grid; gap: 8px; max-width: 72ch; }
+#cbx .x-title { font-size: 21px; margin-top: 8px; }
+#cbx .x-small { font-size: 14px; color: var(--muted); }
+#cbx .x-num, #cbx td, #cbx .x-big { font-variant-numeric: tabular-nums; }
+#cbx .x-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+#cbx .x-opts button, #cbx .x-btn { font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; padding: 7px 14px; border: 1px solid var(--x-line2); border-radius: 8px; background: var(--paper); color: var(--ink); }
+#cbx .x-opts button[aria-pressed="true"] { background: var(--blue); color: #fff; border-color: var(--blue); }
+#cbx .x-block { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 18px; display: grid; gap: 10px; align-content: start; min-width: 0; }
+#cbx .x-block h3 { font-size: 18px; }
+#cbx #x-top, #cbx #x-bottom { display: grid; gap: 20px; }
+#cbx .x-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 18px 0; }
+#cbx .x-kpi { padding: 0 18px; display: grid; gap: 4px; align-content: start; min-width: 0; border-left: 1px solid var(--line); }
+#cbx .x-kpi:first-child { border-left: 0; }
+@media (max-width: 900px) {
+  #cbx .x-kpis { grid-template-columns: minmax(0, 1fr); padding: 0 18px; }
+  #cbx .x-kpi { padding: 14px 0; border-left: 0; border-top: 1px solid var(--line); }
+  #cbx .x-kpi:first-child { border-top: 0; }
+}
+#cbx .x-kpis-wrap { display: grid; gap: 6px; }
+#cbx .x-kpi .x-label { font-size: 14px; font-weight: 700; color: var(--navy); }
+#cbx .x-big { font-family: var(--font-display); font-size: 28px; font-weight: 800; color: var(--navy); line-height: 1.2; }
+#cbx .x-big.neg { color: var(--red); }
+#cbx .x-how { font-size: 12.5px; line-height: 1.45; color: var(--muted); background: var(--bg); border-radius: 6px; padding: 6px 8px; margin: 2px 0 4px; }
+#cbx .x-how::before { content: "= "; font-weight: 700; color: var(--navy); }
+#cbx .x-mid.cost { color: var(--red); }
+#cbx .x-mid.gain { color: var(--green); }
+#cbx .x-mid { font-family: var(--font-display); font-size: 19px; font-weight: 800; color: var(--navy); font-variant-numeric: tabular-nums; }
+#cbx .x-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; }
+#cbx .x-scroll { overflow-x: auto; scrollbar-width: none; }
+#cbx .x-scroll::-webkit-scrollbar { display: none; }
+#cbx .x-canvas { position: relative; display: grid; grid-template-columns: repeat(5, minmax(170px, 1fr)); gap: 32px; min-width: 980px; padding: 4px; }
+#cbx .x-canvas svg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+#cbx .x-canvas svg path { fill: none; stroke: var(--x-line2); stroke-width: 2; }
+#cbx .x-col { display: flex; flex-direction: column; gap: 14px; position: relative; z-index: 1; min-width: 0; }
+#cbx .x-col h4 { margin: 0; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+#cbx .x-box { background: var(--x-paper2); border: 1px solid var(--x-line2); border-top: 4px solid var(--navy); border-radius: 6px; padding: 10px; font-size: 14px; }
+#cbx .x-box[data-layer="impact"] { border-top-color: var(--x-green); }
+#cbx .x-box[data-layer="input"] { border-top-color: var(--x-violet); }
+#cbx .x-box .x-tag { font-size: 12px; font-weight: 700; color: var(--muted); }
+#cbx .x-box p.x-text { margin: 0 0 6px; font-weight: 700; color: var(--navy); line-height: 1.3; }
+#cbx .x-step { border-top: 1px dashed var(--x-line2); padding-top: 3px; margin-bottom: 6px; }
+#cbx .x-row { display: flex; justify-content: space-between; gap: 8px; }
+#cbx .x-row span { color: var(--muted); } #cbx .x-row b { text-align: right; }
+#cbx .x-box .x-how { font-size: 11.5px; padding: 4px 6px; margin-top: 3px; }
+#cbx .x-via { font-size: 12px; color: var(--muted); margin-top: 6px; }
+#cbx .x-via b { color: var(--ink); font-weight: 600; }
+#cbx .x-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+#cbx .x-chip { font: inherit; font-size: 12px; line-height: 1.3; cursor: pointer; text-align: left; padding: 3px 6px; border-radius: 4px; border: 1px solid var(--blue-edge); background: var(--blue-tint); color: var(--ink); max-width: 100%; }
+#cbx .x-chip.src { border-color: var(--green); background: var(--green-tint); }
+#cbx .x-chip.edited { outline: 2px solid var(--blue); }
+#cbx .x-chip[aria-expanded="true"] { outline: 3px solid var(--blue); }
+#cbx .x-key { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); }
+#cbx .x-key i { display: inline-block; width: 12px; height: 12px; vertical-align: -2px; margin-right: 4px; border-radius: 2px; }
+#cbx .x-bars { display: grid; gap: 10px; }
+#cbx .x-bar-label { font-size: 14px; overflow-wrap: anywhere; }
+#cbx .x-bar-line { display: flex; align-items: center; gap: 8px; }
+#cbx .x-track { position: relative; flex: 1; height: 18px; background: var(--bg); min-width: 0; }
+#cbx .x-seg { position: absolute; top: 0; bottom: 0; }
+#cbx .x-seg.keep { background: var(--blue); } #cbx .x-seg.lost { background: var(--red-tint); border: 1px solid var(--x-red); }
+#cbx .x-seg.lowside { background: var(--x-violet); } #cbx .x-seg.highside { background: var(--x-green); }
+#cbx .x-mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); }
+#cbx .x-mark.zero { background: var(--x-red); }
+#cbx .x-bar-num { font-size: 14px; font-weight: 700; min-width: 76px; text-align: right; white-space: nowrap; }
+#cbx ul.x-switch { margin: 0; }
+#cbx table { border-collapse: collapse; width: 100%; font-size: 14px; }
+#cbx th, #cbx td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+#cbx th { font-size: 12px; color: var(--muted); }
+#cbx td.r, #cbx th.r { text-align: right; } #cbx td.r { white-space: nowrap; } #cbx tr.pkg td { font-weight: 700; background: var(--blue-tint); }
+/* the number editor opens below the diagram, so the diagram stays in view */
+#cbx .x-panel { background: var(--paper); border: 2px solid var(--blue); border-radius: 12px; padding: 18px; display: grid; gap: 10px; }
+#cbx .x-panel-head { display: flex; justify-content: space-between; gap: 12px; align-items: start; }
+#cbx .x-panel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px 24px; }
+#cbx .x-evidence { padding: 10px 12px; border-left: 4px solid var(--green); background: var(--green-tint); border-radius: 0 8px 8px 0; font-size: 14px; }
+#cbx .x-evidence.assumed { border-left-color: var(--blue); background: var(--blue-tint); }
+#cbx .x-evidence blockquote { margin: 6px 0; font-style: italic; }
+#cbx { --x-track: #e4e4e7; --x-band: #a9b2ff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #cbx { --x-track: #27405f; --x-band: #4f5fc9; } }
+:root[data-theme="dark"] #cbx { --x-track: #27405f; --x-band: #4f5fc9; }
+#cbx input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 22px; margin: 4px 0; background: transparent; --b0: 0%; --b1: 100%; }
+#cbx input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--x-track) var(--b0), var(--x-band) var(--b0), var(--x-band) var(--b1), var(--x-track) var(--b1)); }
+#cbx input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--x-track) var(--b0), var(--x-band) var(--b0), var(--x-band) var(--b1), var(--x-track) var(--b1)); }
+#cbx input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%; background: var(--blue); border: 2px solid var(--paper); box-shadow: 0 0 0 1px var(--blue); cursor: pointer; }
+#cbx input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--blue); border: 2px solid var(--paper); box-shadow: 0 0 0 1px var(--blue); cursor: pointer; }
+#cbx input[type="range"]:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+#cbx .x-numbox { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+#cbx .x-numbox input { font: inherit; font-family: var(--font-display); font-size: 22px; font-weight: 800; width: 9ch; padding: 2px 8px; border: 1px solid var(--x-line2); border-radius: 6px; background: var(--paper); color: var(--navy); text-align: right; font-variant-numeric: tabular-nums; }
+#cbx .x-numbox input.moved { border-color: var(--blue); color: var(--blue); }
+#cbx .x-numbox .u { font-size: 14px; color: var(--muted); }
+#cbx .x-out { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--yellow-tint); color: var(--yellow); }
+#cbx .x-bandkey { font-size: 13px; color: var(--muted); }
+#cbx .x-bandkey i { display: inline-block; width: 18px; height: 6px; border-radius: 3px; background: var(--x-band); vertical-align: 2px; margin-right: 6px; }
+#cbx .x-effect { font-size: 14px; background: var(--bg); border-radius: 8px; padding: 8px 12px; }
+</style>
+
+<div id="cbx">
+  <div class="x-intro">
+    <h3 class="x-title">Example: cost-benefit explorer</h3>
+    <p>A working example. The problem: fewer children in England should start school behind in early language. Each option is a theory of change with numbers attached. Change any number and everything recalculates.</p>
+  </div>
+  <nav class="x-opts" aria-label="Choose an option" id="x-opts"></nav>
+  <div id="x-top"></div>
+  <div id="x-panel" class="x-panel" hidden aria-labelledby="x-panel-title"></div>
+  <div id="x-bottom"></div>
+</div>
+
+<script>
+/*ENGINE*/
+</script>
+<script>
+const GOLDEN = /*GOLDEN*/;
+</script>
+<script>
+(() => {
+"use strict";
+const MODELS = GOLDEN.models;
+const LETTER = Object.fromEntries(MODELS.map((m, i) => [m.id, "ABCDEFG"[i]]));
+const LAYERS = [["input", "Inputs"], ["output", "Outputs"], ["outcome_short", "Short-term outcomes"], ["outcome_long", "Long-term outcomes"], ["impact", "Impact"]];
+const KIND = {
+  effect: "Effect: how much the programme changes things when it is delivered",
+  delivery: "Delivery: how well it is run in real life",
+  additionality: "What would have happened anyway, or moved from elsewhere",
+  cost: "Cost", value: "Money value", scale: "Scale: how many people",
+  choice: "Design choice: a decision, not an uncertainty",
+};
+const WHO = { public: "Paid by government", individuals: "Gained by children and families" };
+const YEARS = MODELS[0].settings.appraisal_years;
+const state = { tab: MODELS[0].id, overrides: Object.fromEntries(MODELS.map((m) => [m.id, {}])), panel: null };
+const $ = (id) => document.getElementById(id);
+
+// ---------------------------------------------------------------- formatting
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+function num(x) {
+  const a = Math.abs(x);
+  if (a >= 100) return Math.round(x).toLocaleString("en-GB");
+  if (a >= 1) return x.toLocaleString("en-GB", { maximumSignificantDigits: 3 });
+  return x.toLocaleString("en-GB", { maximumFractionDigits: 3 });
+}
+function money(x) {
+  const a = Math.abs(x), s = x < 0 ? "−" : "";
+  if (a >= 1e9) return `${s}£${(a / 1e9).toFixed(2)}bn`;
+  if (a >= 1e6) return `${s}£${(a / 1e6).toFixed(1)}m`;
+  return `${s}£${Math.round(a).toLocaleString("en-GB")}`;
+}
+function fmt(x, unit = "") {
+  if (x === null || x === undefined) return "–";
+  if (unit.startsWith("£")) return money(x) + unit.slice(1);
+  if (unit.startsWith("share")) return `${(x * 100).toLocaleString("en-GB", { maximumFractionDigits: x * 100 < 10 ? 1 : 0 })}%${unit.slice(5)}`;
+  if (unit === "SD") return `${x.toFixed(2)} SD`;
+  return `${num(x)} ${unit}`.trim();
+}
+const ratio = (x) => (x === null ? "–" : x.toFixed(2));
+const lc = (s) => s[0].toLowerCase() + s.slice(1);
+const optionOf = (model, pid) => { const p = model.parameters.find((q) => q.id === pid); return p.model ? `option ${LETTER[p.model]}'s ` : ""; };
+
+// ---------------------------------------------------------------- models with the reader's changes
+const base = (id) => MODELS.find((m) => m.id === id);
+function current(id) {
+  const m = base(id), o = state.overrides[id];
+  return { ...m, parameters: m.parameters.map((p) => (p.id in o ? { ...p, value: o[p.id] } : p)) };
+}
+const modelFor = (tab) => (tab === "package" ? VfM.package(MODELS.map((m) => current(m.id))) : current(tab));
+const memo = new Map();
+function results(tab) {
+  const key = tab + JSON.stringify(state.overrides);
+  if (!memo.has(key)) {
+    if (memo.size > 50) memo.clear();
+    const model = modelFor(tab);
+    memo.set(key, { model, r: VfM.report(model, GOLDEN.draws, GOLDEN.seed) });
+  }
+  return memo.get(key);
+}
+function owner(model, pid) {
+  const p = model.parameters.find((q) => q.id === pid);
+  return p.model ? { mid: p.model, pid: pid.slice(p.model.length + 2) } : { mid: model.id, pid };
+}
+function childYears(m, values, prefix = "", scale = 1) {
+  const s = m.streams.find((st) => st.type === "benefit" && VfM.namesIn(m.steps.find((x) => x.id === st.step).formula).has(m.headline));
+  if (!s) return null;
+  const n = Math.max(0, Math.min(s.end_year, YEARS - 1) - s.start_year + 1);
+  return values[prefix + m.headline] * scale * n;
+}
+function costPerChild(model, r) {
+  let kids;
+  if (model.id !== "package") kids = childYears(model, r.evaluate);
+  else kids = MODELS.reduce((sum, m) => sum + childYears(current(m.id), r.evaluate, m.id + "__", r.evaluate[m.channel.id + "__overlap"]), 0);
+  return kids ? r.appraise.pv_costs / kids : null;
+}
+
+// ---------------------------------------------------------------- views
+function renderOpts() {
+  const tabs = [...MODELS.map((m) => [m.id, `${LETTER[m.id]}. ${m.title}`]), ["package", "All three together"], ["compare", "Compare"]];
+  $("x-opts").innerHTML = tabs.map(([id, t]) => `<button type="button" data-opt="${id}" aria-pressed="${state.tab === id}">${esc(t)}</button>`).join("");
+}
+
+const RANGE_NOTE = "8 in 10 simulated results fall in this range";
+// A step's formula in words: each name becomes its label and current value.
+function inWords(model, values, stepId) {
+  const step = model.steps.find((x) => x.id === stepId);
+  const named = Object.fromEntries([...model.parameters, ...model.steps].map((x) => [x.id, x]));
+  return esc(step.formula).replace(/[A-Za-z_]\w*/g, (id) => {
+    const x = named[id];
+    return x ? `${esc(lc(x.label))} (${esc(fmt(values[id], x.unit))})` : id;
+  }).replace(/\*/g, "×").replace(/ - /g, " − ").replace(/\//g, "÷");
+}
+function kpis(model, r) {
+  const a = r.appraise, s = r.simulate, head = model.steps.find((x) => x.id === model.headline);
+  const range = (k, f) => `Range ${f(s[k].p10)} to ${f(s[k].p90)}`;
+  const rate = model.settings.discount.schedule[0].rate * 100;
+  const how = (text) => `<div class="x-how">${text}</div>`;
+  const headHow = model.id === "package"
+    ? "Each option's extra children added up, counting a child helped by more than one option only once"
+    : inWords(model, r.evaluate, model.headline);
+  const who = Object.entries(a.by_who).map(([w, v]) => `<div><div class="x-small">${esc(WHO[w] || w)}:</div><div class="x-mid ${v.cost ? "cost" : "gain"}">${money(v.cost + v.benefit)}</div></div>`).join("");
+  return `<div class="x-kpis-wrap"><div class="x-kpis">
+    <div class="x-kpi"><div class="x-label">${esc(head.label)} a year</div><div class="x-big">${num(r.evaluate[model.headline])}</div>${how(headHow)}<div class="x-small">${range("headline", num)}</div></div>
+    <div class="x-kpi"><div class="x-label">Net present social value (NPSV)</div><div class="x-big ${a.npsv < 0 ? "neg" : ""}">${money(a.npsv)}</div>${how(`benefits (${money(a.pv_benefits)}) − costs (${money(a.pv_costs)})`)}
+      <div class="x-small">${range("npsv", money)}</div><div class="x-small">Benefits minus costs over ${YEARS} years, in today's money. Future money counts for a little less than money now.</div></div>
+    <div class="x-kpi"><div class="x-label">Benefit-cost ratio (BCR)</div><div class="x-big">${ratio(a.bcr)}</div>${how(`benefits (${money(a.pv_benefits)}) ÷ costs (${money(a.pv_costs)})`)}
+      <div class="x-small">${range("bcr", ratio)}</div><div class="x-small">Pounds of benefit for each £1 of cost. Above 1 means benefits exceed costs.</div></div>
+    <div class="x-kpi"><div class="x-label">Who pays and who gains</div>${who}${how(`each year's costs and benefits added up over ${YEARS} years, with each later year counting ${rate}% less than the year before`)}</div>
+    <div class="x-kpi"><div class="x-label">Chance that benefits exceed costs</div><div class="x-big">${Math.round(s.share_positive * 100)}%</div>${how(`runs where benefits exceeded costs (${Math.round(s.share_positive * s.draws).toLocaleString("en-GB")}) ÷ all runs (${s.draws.toLocaleString("en-GB")})`)}<div class="x-small">We ran the model ${s.draws.toLocaleString("en-GB")} times, each time picking every uncertain number at random from its range.</div></div>
+  </div><p class="x-small">"Range" means ${RANGE_NOTE}.</p></div>`;
+}
+
+function chip(model, p, values) {
+  const { mid, pid } = owner(model, p.id);
+  const edited = pid in state.overrides[mid];
+  const open = state.panel && state.panel.mid === mid && state.panel.pid === pid;
+  const src = p.evidence === "sourced";
+  return `<button type="button" class="x-chip ${src ? "src" : ""} ${edited ? "edited" : ""}" data-mid="${mid}" data-pid="${pid}" aria-expanded="${!!open}"
+    aria-label="${esc(p.label)}: ${esc(fmt(values[p.id], p.unit))}${src ? ", from a publication" : ", our assumption"}. Open to change">${esc(p.label)} <b>${esc(fmt(values[p.id], p.unit))}</b></button>`;
+}
+
+function canvas(model, values) {
+  const at = (ref, kind, id) => ref && ref[kind] === id;
+  const col = ([layer, title]) => `<div class="x-col"><h4>${title}</h4>${model.toc.boxes.filter((b) => b.layer === layer).map((b) => {
+    const steps = model.steps.filter((s) => at(s.toc, "box", b.id));
+    const params = model.parameters.filter((p) => at(p.toc, "box", b.id));
+    const vias = model.toc.links.filter((k) => k.to === b.id).map((k) => {
+      const lp = model.parameters.filter((p) => at(p.toc, "link", k.id));
+      return `<div class="x-via">How we get here: <b>${esc(k.text)}</b>${lp.length ? `<div class="x-chips">${lp.map((p) => chip(model, p, values)).join("")}</div>` : ""}</div>`;
+    }).join("");
+    return `<div class="x-box" id="x-box-${b.id}" data-layer="${b.layer}">${b.model ? `<div class="x-tag">Option ${LETTER[b.model]}</div>` : ""}<p class="x-text">${esc(b.text)}</p>
+      ${steps.map((s) => `<div class="x-step"><div class="x-row"><span>${esc(s.label)}</span><b>${esc(fmt(values[s.id], s.unit))}</b></div>${/^[A-Za-z_]\w*$/.test(s.formula.trim()) ? "" : `<div class="x-how">${inWords(model, values, s.id)}</div>`}</div>`).join("")}
+      ${params.length ? `<div class="x-chips">${params.map((p) => chip(model, p, values)).join("")}</div>` : ""}${vias}</div>`;
+  }).join("")}</div>`;
+  return `<section class="x-block"><h3>The model, laid out as a theory of change</h3>
+    <p class="x-small">Read from left to right: what goes in, what it produces, and what changes as a result. Each box shows its computed numbers. "How we get here" says what has to happen for a box to follow from the one before. Click any tag to see where its number comes from and to change it.</p>
+    <div class="x-key"><span><i style="background:var(--green-tint);border:1px solid var(--green)"></i>from a publication</span><span><i style="background:var(--blue-tint);border:1px solid var(--blue-edge)"></i>our assumption</span></div>
+    <div class="x-scroll" id="x-canvas-scroll"><div class="x-canvas" id="x-canvas"><svg aria-hidden="true"></svg>${LAYERS.map(col).join("")}</div></div></section>`;
+}
+
+function drawWires(model) {
+  const c = $("x-canvas");
+  if (!c || !c.offsetWidth) return;
+  const svg = c.querySelector("svg");
+  svg.setAttribute("width", c.scrollWidth); svg.setAttribute("height", c.scrollHeight);
+  svg.innerHTML = model.toc.links.map((k) => {
+    const a = $("x-box-" + k.from), b = $("x-box-" + k.to);
+    if (!a || !b) return "";
+    const pos = (el) => { let x = 0, y = 0; for (let e = el; e && e !== c; e = e.offsetParent) { x += e.offsetLeft; y += e.offsetTop; } return { x, y, w: el.offsetWidth, h: el.offsetHeight }; };
+    const p = pos(a), q = pos(b);
+    const x1 = p.x + p.w, y1 = p.y + Math.min(p.h / 2, 40), x2 = q.x, y2 = q.y + Math.min(q.h / 2, 40);
+    const back = x2 <= x1;
+    const d = back ? `M${x1},${y1} C${x1 + 30},${y1} ${q.x + q.w + 30},${y2} ${q.x + q.w},${y2}` : `M${x1},${y1} C${(x1 + x2) / 2},${y1} ${(x1 + x2) / 2},${y2} ${x2},${y2}`;
+    return `<path d="${d}"/>`;
+  }).join("");
+}
+
+function waterfallChart(model, r) {
+  const w = r.waterfall, max = Math.max(...w.map((x) => x.value), 1e-9);
+  const rows = w.map((x, i) => {
+    const prev = i ? w[i - 1].value : x.value, keep = (100 * x.value) / max, lost = (100 * (prev - x.value)) / max;
+    const label = i === 0 ? "In full: everyone reached, delivered as designed, nothing would have happened anyway" : `after ${optionOf(model, x.id)}${lc(model.parameters.find((p) => p.id === x.id).label)} (${fmt(r.evaluate[x.id], "share")})`;
+    return `<div><div class="x-bar-label">${esc(label)}</div><div class="x-bar-line"><div class="x-track">
+      <div class="x-seg keep" style="left:0;width:${keep}%"></div>${lost > 0 ? `<div class="x-seg lost" style="left:${keep}%;width:${lost}%"></div>` : ""}</div>
+      <span class="x-bar-num">${num(x.value)}</span></div></div>`;
+  });
+  const head = model.steps.find((x) => x.id === model.headline);
+  return `<section class="x-block"><h3>Applying realistic delivery assumptions</h3>
+    <p class="x-small">${esc(head.label)} a year, as each real-world factor is switched on in turn.</p>
+    <div class="x-key"><span><i style="background:var(--blue)"></i>still counted</span><span><i style="background:var(--red-tint);border:1px solid var(--x-red)"></i>lost at this step</span></div>
+    <div class="x-bars">${rows.join("")}</div>
+    <p class="x-small">Likely: <b>${num(w[w.length - 1].value)}</b> a year, ${Math.round((100 * w[w.length - 1].value) / max)}% of the in-full figure.</p></section>`;
+}
+
+function tornadoChart(model, r) {
+  const rows = r.tornado.filter((t) => t.swing > 0).slice(0, 8), mid = r.appraise.npsv;
+  const lo = Math.min(mid, 0, ...rows.map((t) => Math.min(t.low, t.high))), hi = Math.max(mid, 0, ...rows.map((t) => Math.max(t.low, t.high)));
+  const x = (v) => (100 * (v - lo)) / (hi - lo || 1);
+  const seg = (a, b, cls) => `<div class="x-seg ${cls}" style="left:${Math.min(x(a), x(b))}%;width:${Math.abs(x(b) - x(a))}%"></div>`;
+  return `<section class="x-block"><h3>Which factors matter most</h3>
+    <p class="x-small">Net present social value when one number moves to the low or high end of its range and the rest stay the same. Longest bars first.</p>
+    <div class="x-key"><span><i style="background:var(--x-violet)"></i>number at its low end</span><span><i style="background:var(--x-green)"></i>number at its high end</span><span><i style="background:var(--ink)"></i>now</span><span><i style="background:var(--x-red)"></i>benefits equal costs</span></div>
+    <div class="x-bars">${rows.map((t) => {
+      const p = model.parameters.find((q) => q.id === t.id);
+      return `<div><div class="x-bar-label">${p.model ? `${LETTER[p.model]}: ` : ""}${esc(p.label)} <span class="x-small">(${esc(fmt(p.low, p.unit))} to ${esc(fmt(p.high, p.unit))})</span></div>
+        <div class="x-bar-line"><div class="x-track">${seg(mid, t.low, "lowside")}${seg(mid, t.high, "highside")}<div class="x-mark zero" style="left:${x(0)}%"></div><div class="x-mark" style="left:${x(mid)}%"></div></div>
+        <span class="x-bar-num">${money(Math.min(t.low, t.high))} to ${money(Math.max(t.low, t.high))}</span></div></div>`;
+    }).join("")}</div></section>`;
+}
+
+function switchingText(model, r) {
+  const items = r.switching.map((sw) => {
+    const p = model.parameters.find((q) => q.id === sw.id), name = (p.model ? `option ${LETTER[p.model]}'s ` : "") + lc(p.label);
+    if (sw.value === null) return `<li>No value of ${esc(name)} on its own brings benefits and costs level.</li>`;
+    const dir = sw.value < p.value ? "falls below" : "rises above";
+    const lead = r.appraise.npsv > 0 ? `Benefits stop exceeding costs if ${esc(name)} ${dir}` : `Benefits would only exceed costs if ${esc(name)} ${dir}`;
+    const outside = sw.value < p.low || sw.value > p.high ? " That is outside its plausible range." : "";
+    return `<li>${lead} <b>${esc(fmt(sw.value, p.unit))}</b>. <span class="x-small">Now ${esc(fmt(p.value, p.unit))}; plausible range ${esc(fmt(p.low, p.unit))} to ${esc(fmt(p.high, p.unit))}.${outside}</span></li>`;
+  });
+  return `<section class="x-block"><h3>Break-even points for the key assumptions</h3><ul class="x-switch">${items.join("")}</ul></section>`;
+}
+
+function overlapSentence(r) {
+  const ch = MODELS[0].channel, e = r.evaluate;
+  return `Run together, the options would lift about <b>${num(e[ch.id + "__combined"])}</b> extra children a year to the expected level, not the <b>${num(e[ch.id + "__sum"])}</b> you get by adding them up: some children would be helped by more than one option, and the package counts each child once.`;
+}
+
+function top(tab) {
+  if (tab === "compare") {
+    const rows = [...MODELS.map((m) => m.id), "package"].map((id) => {
+      const { model, r } = results(id), a = r.appraise, s = r.simulate;
+      return `<tr class="${id === "package" ? "pkg" : ""}"><td>${id === "package" ? "All three together" : `${LETTER[id]}. ${esc(model.title)}`}</td>
+        <td class="r">${num(r.evaluate[model.headline])}</td><td class="r">${money(a.pv_costs)}</td><td class="r">${money(a.npsv)}</td><td class="r">${ratio(a.bcr)}</td>
+        <td class="r">${money(s.npsv.p10)} to ${money(s.npsv.p90)}</td><td class="r">${Math.round(100 * s.share_positive)}%</td><td class="r">${money(costPerChild(model, r))}</td></tr>`;
+    });
+    return `<section class="x-block"><h3>Options side by side</h3>
+      <div class="x-scroll"><table><thead><tr><th>Option</th><th class="r">Extra children at the expected level a year</th><th class="r">Costs in today's money</th>
+        <th class="r">Net present social value</th><th class="r">Benefit-cost ratio</th><th class="r">Net present social value, range</th><th class="r">Chance benefits exceed costs</th><th class="r">Cost per extra child</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>
+      <p class="x-small">Range: ${RANGE_NOTE}. Cost per extra child is the cost in today's money divided by the extra children over the ${YEARS} years. It leaves out other benefits some options have, such as parent wellbeing or earnings.</p></section>
+      <section class="x-block"><h3>Why the package is not the sum of its parts</h3><p>${overlapSentence(results("package").r)}</p></section>`;
+  }
+  const { model, r } = results(tab);
+  const intro = tab === "package"
+    ? `<section class="x-block"><h3>All three options together</h3><p>${overlapSentence(r)}</p><p class="x-small">Changes made in each option apply here too.</p></section>`
+    : `<section class="x-block"><h3>Option ${LETTER[tab]}. ${esc(model.title)}</h3><p>${esc(model.plain)}</p>
+      ${Object.keys(state.overrides[tab]).length ? `<p><button type="button" class="x-btn" data-reset="${tab}">Reset all numbers</button></p>` : ""}</section>`;
+  return intro + kpis(model, r) + canvas(model, r.evaluate);
+}
+function bottom(tab) {
+  if (tab === "compare") return "";
+  const { model, r } = results(tab);
+  return `<div class="x-two">${waterfallChart(model, r)}${tornadoChart(model, r)}</div>` + switchingText(model, r);
+}
+
+// ---------------------------------------------------------------- number editor, below the diagram
+function effectLine() {
+  const { model, r } = results(state.tab === "compare" ? state.panel.mid : state.tab);
+  return `Now: net present social value <b>${money(r.appraise.npsv)}</b> · benefit-cost ratio <b>${ratio(r.appraise.bcr)}</b> · ${esc(lc(model.steps.find((x) => x.id === model.headline).label))} <b>${num(r.evaluate[model.headline])}</b> a year`;
+}
+// The editor shows shares as percentages; other units as they are.
+const scaleOf = (p) => (p.unit.startsWith("share") ? 100 : 1);
+const unitOf = (p) => (p.unit.startsWith("share") ? "%" + p.unit.slice(5) : p.unit.replace(/^£/, "£"));
+// The slider runs wider than the plausible range (shaded blue), as in policy_builder.
+function bounds(p) {
+  const span = p.high - p.low || Math.abs(p.value) || 1, cap = p.unit.startsWith("share") ? 1 : Infinity;
+  return { sMin: Math.max(0, p.low - span), sMax: Math.min(cap, p.high + span), cap };
+}
+const shown = (p, v) => String(Number((v * scaleOf(p)).toFixed(Math.abs(v * scaleOf(p)) >= 100 ? 0 : 2)));
+const outside = (p, v) => v < p.low - 1e-9 * Math.max(1, Math.abs(p.low)) || v > p.high + 1e-9 * Math.max(1, Math.abs(p.high));
+function panelHtml() {
+  const { mid, pid } = state.panel, p = current(mid).parameters.find((q) => q.id === pid), start = base(mid).parameters.find((q) => q.id === pid).value;
+  const ev = p.evidence === "sourced"
+    ? `<div class="x-evidence"><b>From a publication</b><blockquote>"${esc(p.source.quote)}"</blockquote><a href="${esc(p.source.url)}" target="_blank" rel="noopener">${esc(p.source.title)}</a>${p.assumption ? `<p class="x-small">${esc(p.assumption)}</p>` : ""}</div>`
+    : `<div class="x-evidence assumed"><b>Our assumption.</b> ${esc(p.assumption)}</div>`;
+  const { sMin, sMax, cap } = bounds(p), span = sMax - sMin || 1, frac = (v) => Math.max(0, Math.min(1, (v - sMin) / span));
+  const step = span / 200;
+  return `<div class="x-panel-head"><div><p class="x-small">Option ${LETTER[mid]} · ${esc(KIND[p.kind] || p.kind)}</p><h3 id="x-panel-title" tabindex="-1">${esc(p.label)}</h3></div>
+      <button type="button" class="x-btn" data-close>Close</button></div>
+    <div class="x-panel-grid">
+      <div>${ev}</div>
+      <div style="display:grid;gap:8px">
+        <label for="x-num"><b>Try a value</b></label>
+        <div class="x-numbox"><input id="x-num" type="number" inputmode="decimal" step="any" min="0" ${isFinite(cap) ? `max="${cap * scaleOf(p)}"` : ""} value="${shown(p, p.value)}" class="${Math.abs(p.value - start) > 1e-12 ? "moved" : ""}"><span class="u">${esc(unitOf(p))}</span><span class="x-out" id="x-out" ${outside(p, p.value) ? "" : "hidden"}>Outside the plausible range</span></div>
+        <input id="x-slider" type="range" aria-label="${esc(p.label)}" min="${sMin}" max="${sMax}" step="${step}" value="${Math.min(sMax, Math.max(sMin, p.value))}" style="--b0: calc(9px + (100% - 18px) * ${frac(p.low)}); --b1: calc(9px + (100% - 18px) * ${frac(p.high)})">
+        <p class="x-bandkey"><i></i>Plausible range: ${esc(fmt(p.low, p.unit))} to ${esc(fmt(p.high, p.unit))}. Starting value ${esc(fmt(start, p.unit))}.</p>
+        <p><button type="button" class="x-btn" data-reset-param>Reset</button></p>
+        <div class="x-effect" id="x-effect">${effectLine()}</div>
+      </div>
+    </div>`;
+}
+function openPanel(mid, pid) {
+  state.panel = { mid, pid };
+  const el = $("x-panel");
+  el.innerHTML = panelHtml(); el.hidden = false;
+  render();
+  el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  el.querySelector("#x-panel-title").focus({ preventScroll: true });
+}
+function closePanel() {
+  const from = state.panel;
+  state.panel = null;
+  $("x-panel").hidden = true;
+  render();
+  const back = from && document.querySelector(`#cbx .x-chip[data-mid="${from.mid}"][data-pid="${from.pid}"]`);
+  if (back) back.focus({ preventScroll: true });
+}
+
+// ---------------------------------------------------------------- wiring
+let queued = false;
+function render() {
+  renderOpts();
+  const sc = $("x-canvas-scroll"), left = sc && state.drawn === state.tab ? sc.scrollLeft : 0;
+  state.drawn = state.tab;
+  $("x-top").innerHTML = top(state.tab);
+  $("x-bottom").innerHTML = bottom(state.tab);
+  const sc2 = $("x-canvas-scroll");
+  if (sc2) { sc2.scrollLeft = left; drawWires(results(state.tab).model); }
+  if (state.panel && $("x-effect")) $("x-effect").innerHTML = effectLine();
+}
+const later = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; render(); }); } };
+const root = $("cbx");
+root.addEventListener("click", (e) => {
+  const t = e.target.closest("button");
+  if (!t) return;
+  if (t.dataset.opt) { state.tab = t.dataset.opt; if (state.panel) closePanel(); else render(); }
+  else if (t.dataset.pid) openPanel(t.dataset.mid, t.dataset.pid);
+  else if ("close" in t.dataset) closePanel();
+  else if (t.dataset.reset) { state.overrides[t.dataset.reset] = {}; if (state.panel) $("x-panel").innerHTML = panelHtml(); render(); }
+  else if ("resetParam" in t.dataset) { delete state.overrides[state.panel.mid][state.panel.pid]; $("x-panel").innerHTML = panelHtml(); render(); }
+});
+root.addEventListener("input", (e) => {
+  if (e.target.id !== "x-slider" && e.target.id !== "x-num") return;
+  const { mid, pid } = state.panel, p = base(mid).parameters.find((q) => q.id === pid);
+  let v = parseFloat(e.target.value);
+  if (!isFinite(v)) return;
+  if (e.target.id === "x-num") v /= scaleOf(p);
+  const { sMin, sMax, cap } = bounds(p);
+  v = Math.max(0, Math.min(cap, v));
+  state.overrides[mid][pid] = v;
+  if (e.target.id === "x-slider") $("x-num").value = shown(p, v);
+  else $("x-slider").value = String(Math.min(sMax, Math.max(sMin, v)));
+  $("x-num").classList.toggle("moved", Math.abs(v - p.value) > 1e-12);
+  $("x-out").hidden = !outside(p, v);
+  later();
+});
+root.addEventListener("keydown", (e) => { if (e.key === "Escape" && state.panel) closePanel(); });
+const redraw = () => { if (state.tab !== "compare") drawWires(results(state.tab).model); };
+window.addEventListener("resize", redraw);
+window.cbxRedraw = redraw;
+render();
+})();
+</script>

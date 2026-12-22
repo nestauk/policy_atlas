@@ -23,9 +23,9 @@ const CAPABILITIES = [
  * not capability runs.
  */
 const LABS_CAPABILITIES = [
-  { key: "critical_review", name: "Critical review" },
-  { key: "stakeholder_mapping", name: "Stakeholder mapping" },
-  { key: "value_for_money", name: "Value for money" },
+  { key: "critical_review", name: "Critical review", status: "Prototyping" },
+  { key: "stakeholder_mapping", name: "Stakeholder mapping", status: "Prototyping" },
+  { key: "value_for_money", name: "Value for money", status: "Prototyping" },
 ] as const;
 
 /** One of the Labs task kinds. */
@@ -65,8 +65,6 @@ export type CapabilityRow = {
   /** Set while the capability is not final; the New page shows it as a chip. */
   status?: keyof typeof STATUS_MEANING;
   available: boolean;
-  /** A Labs prototype: the row carries the "Labs" tag. */
-  labs?: boolean;
 };
 
 type Feature = components["schemas"]["FeatureOut"];
@@ -94,7 +92,7 @@ type Feature = components["schemas"]["FeatureOut"];
  */
 export function capabilityRows(features: readonly Feature[] | undefined, labs = false): CapabilityRow[] {
   const comingSoon: CapabilityRow[] = labs
-    ? LABS_CAPABILITIES.map((c) => ({ ...c, available: true, labs: true }))
+    ? LABS_CAPABILITIES.map((c) => ({ ...c, available: true }))
     : [{ ...CAPABILITIES[3], available: false }];
   const features3 = CAPABILITIES.filter((c) => c.key !== "map_stakeholders");
   if (!features?.length) {

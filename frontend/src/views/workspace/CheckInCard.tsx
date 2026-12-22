@@ -96,7 +96,7 @@ export function SettledGateCard({ label }: { label: string }) {
 /** The waiting-on-you card: the one orange rule, and one 900 ms orange ring
  *  that blooms 150 ms after it arrives (reduced
  *  motion honoured by `anim-glow`). */
-const WAITING_CARD_CLASS = "anim-glow border-l-2 border-l-orange";
+export const WAITING_CARD_CLASS = "anim-glow border-l-2 border-l-orange";
 
 /**
  * The steering check-in card: the deterministic render is the content of

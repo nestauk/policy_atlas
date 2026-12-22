@@ -1,0 +1,15 @@
+{
+  "about": "Set E1. Does the map treat spellings of one person as one person, and keep different people apart? Each case lists authorships as (name, institution); 'groups' is how many people they are.",
+  "cases": [
+    {"id": "middle_initial", "authors": [["Margaret J. Snowling", "University of Oxford"], ["Margaret Snowling", "University of Oxford"]], "groups": 1},
+    {"id": "initials_only", "authors": [["James Law", "Newcastle University"], ["J. Law", "Newcastle University"]], "groups": 1},
+    {"id": "accents", "authors": [["Arne Lervåg", "University of Oslo"], ["Arne Lervag", "University of Oslo"]], "groups": 1},
+    {"id": "capitals", "authors": [["CHARLES HULME", "University of Oxford"], ["Charles Hulme", "University of Oxford"]], "groups": 1},
+    {"id": "no_institution", "authors": [["Silke Fricke", "University of Sheffield"], ["Silke Fricke", null]], "groups": 1},
+    {"id": "two_first_names", "authors": [["James Law", "Newcastle University"], ["Jane Law", "Newcastle University"]], "groups": 2},
+    {"id": "same_name_two_places", "authors": [["Wei Wang", "Tsinghua University"], ["Wei Wang", "Peking University"]], "groups": 2},
+    {"id": "initial_clash", "authors": [["J. Smith", "University of Leeds"], ["John Smith", "University of Leeds"], ["Jane Smith", "University of Leeds"]], "groups": 3},
+    {"id": "hyphen", "authors": [["Jamie Hartmann-Boyce", "University of Oxford"], ["Jamie Hartmann Boyce", "University of Oxford"]], "groups": 1},
+    {"id": "three_spellings", "authors": [["Courtenay Frazier Norbury", "University College London"], ["Courtenay F. Norbury", "University College London"], ["Courtenay Norbury", "University College London"]], "groups": 1}
+  ]
+}

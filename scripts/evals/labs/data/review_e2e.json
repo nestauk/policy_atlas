@@ -1,0 +1,17 @@
+{
+  "about": "Set R3. End to end with a live OpenAlex search: does a well-studied claim get a verdict that points the right way? 'side' is where the weight of published research lies: 'for' (supported or leaning supports) or 'against' (evidence against or leaning against).",
+  "claims": [
+    {"claim": "Smoke-free laws that ban smoking in public places reduce hospital admissions for heart attacks.", "side": "for"},
+    {"claim": "Minimum unit pricing for alcohol reduced alcohol sales in Scotland.", "side": "for"},
+    {"claim": "Taxes on sugar-sweetened drinks reduce purchases of those drinks.", "side": "for"},
+    {"claim": "Conditional cash transfers to poor families increase children's school attendance.", "side": "for"},
+    {"claim": "Housing First increases housing stability for homeless adults.", "side": "for"},
+    {"claim": "Nicotine e-cigarettes help adult smokers to stop smoking.", "side": "for"},
+    {"claim": "Small-group tutoring improves the reading of primary school pupils.", "side": "for"},
+    {"claim": "Scared Straight programmes reduce reoffending by young people.", "side": "against"},
+    {"claim": "The MMR vaccine causes autism.", "side": "against"},
+    {"claim": "Making pupils repeat a school year improves their attainment.", "side": "against"},
+    {"claim": "Teaching pupils according to their learning style improves their learning.", "side": "against"},
+    {"claim": "The DARE drug education programme in schools reduces drug use by young people.", "side": "against"}
+  ]
+}

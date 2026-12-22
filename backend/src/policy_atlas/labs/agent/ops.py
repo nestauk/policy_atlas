@@ -1,17 +1,19 @@
 """Policy Agent operations: start a chat, send it a message.
 
 A chat is a Labs object of kind ``chat``. Each message is a ``message`` object whose
-parent is the chat, with ``payload = {"role": "user" | "assistant" | "tool", "text", …}``.
+parent is the chat, with ``payload = {"role": "user" | "assistant" | "tool", "text", …}``
+(a New-page chat also holds ``"event"`` messages: a task it started has started or finished).
 Sending a message stores it and starts a background ``run`` (parent: the chat) in
 which the agent answers (``loop.py``). One turn at a time per chat.
 """
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 from concurrent.futures import Executor
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -56,6 +58,38 @@ def _chat_create(ctx: OpContext, data: ChatCreateIn) -> dict[str, Any]:
         ctx.conn, task_id=ctx.task_id, kind="chat", user_id=ctx.user_id, title=data.title
     )
     return {"object": chat}
+
+
+EditsMode = Literal["accept", "auto"]
+
+
+class EditsIn(BaseModel):
+    """How the agent's changes land in one chat."""
+
+    chat_id: str
+    edits: EditsMode
+
+
+@operation(
+    "agent.set_edits",
+    'Choose how the agent\'s changes land in one chat: "accept" (each change is a proposal '
+    'the person accepts or dismisses) or "auto" (changes apply at once).',
+    EditsIn,
+    "write",
+    person_only=True,
+)
+def _set_edits(ctx: OpContext, data: EditsIn) -> dict[str, Any]:
+    chat = store.get(ctx.conn, ctx.task_id, data.chat_id)
+    if chat["kind"] != "chat":
+        raise LabsError(404, "labs_not_found", f"No chat {data.chat_id!r} on this task.")
+    updated = store.update_object(
+        ctx.conn,
+        ctx.task_id,
+        chat["id"],
+        user_id=ctx.user_id,
+        payload={**chat["payload"], "edits": data.edits},
+    )
+    return {"object": updated}
 
 
 @operation(
@@ -165,6 +199,8 @@ def home_chat(engine: Engine, user_id: str, chat_id: str) -> dict[str, Any]:
     """
     with engine.connect() as conn:
         chat = _own_chat(conn, user_id, chat_id)
+    loop.note_task_events(engine, user_id, chat_id)  # what its tasks did since the last read
+    with engine.connect() as conn:
         children = store.list_objects(conn, None, parent_id=chat_id)
     children.reverse()
     return {
@@ -172,6 +208,21 @@ def home_chat(engine: Engine, user_id: str, chat_id: str) -> dict[str, Any]:
         "messages": [row for row in children if row["kind"] == "message"],
         "runs": [row for row in children if row["kind"] == "run"],
     }
+
+
+def home_set_edits(engine: Engine, user_id: str, chat_id: str, edits: EditsMode) -> dict[str, Any]:
+    """Set how the agent's changes land in one of the person's New-page chats.
+
+    Raises:
+        LabsError: 404 when the person has no such chat.
+    """
+    with engine.begin() as conn:
+        chat = _own_chat(conn, user_id, chat_id, lock=True)
+        updated = store.update_object(
+            conn, None, chat["id"], user_id=user_id, payload={**chat["payload"], "edits": edits}
+        )
+    out: dict[str, Any] = jsonable(updated)
+    return out
 
 
 def home_send(
@@ -182,6 +233,7 @@ def home_send(
     user_id: str,
     chat_id: str | None,
     text: str,
+    viewing_task_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     """Send a message to a New-page chat (a new chat when ``chat_id`` is None).
 
@@ -192,6 +244,8 @@ def home_send(
         user_id: The person.
         chat_id: The chat, or ``None`` to start one.
         text: The message.
+        viewing_task_id: The task whose page the person has open, if any; kept on
+            the message so the agent knows what "this" refers to.
 
     Returns:
         ``{"chat", "message", "run"}``.
@@ -220,7 +274,11 @@ def home_send(
             user_id=user_id,
             parent_id=chat["id"],
             title=text[:80],
-            payload={"role": "user", "text": text},
+            payload={
+                "role": "user",
+                "text": text,
+                **({"viewing_task_id": str(viewing_task_id)} if viewing_task_id else {}),
+            },
         )
         run = start_run_on(
             conn,

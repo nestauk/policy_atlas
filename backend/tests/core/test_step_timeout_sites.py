@@ -158,8 +158,9 @@ def test_the_scan_sees_the_sites() -> None:
     """Guard against a scan that silently finds nothing."""
     builders = [c for c in CALLS if c.callee == "resolve_openai_client"]
     # + OpenAITocBackend (054), the streamed intro (058, round 8) and the reads backend,
-    # then the three Labs sites (value-model draft, Policy Agent, critical review)
-    assert len(builders) == 27
+    # then the five Labs sites (value-model draft and sketch, Policy Agent, critical review,
+    # expert map)
+    assert len(builders) == 30
     assert any(c.callee == "parse_structured" for c in CALLS)
     assert any(c.callee == "traced_parse" for c in CALLS)
 

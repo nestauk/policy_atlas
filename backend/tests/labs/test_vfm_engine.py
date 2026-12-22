@@ -1,4 +1,4 @@
-"""Value model engine: hand-computed numbers, the formula grammar, and golden parity."""
+"""Cost-benefit model engine: hand-computed numbers, the formula grammar, and golden parity."""
 
 from __future__ import annotations
 

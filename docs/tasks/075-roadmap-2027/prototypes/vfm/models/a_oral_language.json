@@ -119,14 +119,18 @@
     {
       "id": "school_take_up",
       "label": "Share of schools that take part",
-      "value": 0.6,
-      "low": 0.4,
+      "value": 0.63,
+      "low": 0.5,
       "high": 0.8,
       "unit": "share",
       "kind": "delivery",
-      "evidence": "assumed",
-      "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "evidence": "sourced",
+      "source": {
+        "title": "Early years education recovery (Department for Education, 2025)",
+        "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-education-recovery",
+        "quote": "As of March 2025, 10,644 schools continue to be registered."
+      },
+      "assumption": "Out of about 16,800 primary schools in England (NFER, 2023), that is about 63%.",
       "toc": {
         "link": "l_signup"
       }
@@ -141,7 +145,7 @@
       "kind": "delivery",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "Schools do not always run every session, for example when staff are off. We assume 80% of sessions happen as designed.",
       "toc": {
         "box": "reached"
       }
@@ -149,14 +153,18 @@
     {
       "id": "effect_sd",
       "label": "Language gain from the full programme",
-      "value": 0.25,
-      "low": 0.1,
-      "high": 0.35,
+      "value": 0.297,
+      "low": 0.12,
+      "high": 0.474,
       "unit": "SD",
       "kind": "effect",
-      "evidence": "assumed",
-      "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "evidence": "sourced",
+      "source": {
+        "title": "Impact evaluation of the Nuffield Early Language Intervention (NELI), wave two (EEF and NFER, 2023)",
+        "url": "https://www.nfer.ac.uk/media/g0wlav3a/impact_evaluation_of_nuffield_early_language_intervention_wave_two_evaluation_report.pdf",
+        "quote": "For all pupils within the bandwidth, we found a statistically significant (p < 0.001) effect of the NELI intervention on pupils’ oral language skills measured by LanguageScreen of 0.297 (CI: 0.120, 0.474), which equates to four additional months’ progress."
+      },
+      "assumption": "SD means standard deviation, the usual way to measure the size of an effect. The range is the study's 95% confidence interval. An earlier randomised trial found 0.26.",
       "toc": {
         "box": "gain"
       }
@@ -171,7 +179,7 @@
       "kind": "effect",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "No study links a gain in language scores to the share of children who reach the expected level. For children just below the line, a gain of 1 standard deviation lifts many over it; we assume 30%.",
       "toc": {
         "link": "l_threshold"
       }
@@ -186,7 +194,7 @@
       "kind": "additionality",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "Some children catch up without help. No study measures this for this group; we assume 15%.",
       "toc": {
         "box": "expected"
       }
@@ -194,14 +202,18 @@
     {
       "id": "value_per_child",
       "label": "Lifetime value of reaching the expected level at 5",
-      "value": 15000,
+      "value": 11000,
       "low": 5000,
-      "high": 30000,
+      "high": 20000,
       "unit": "£ per child",
       "kind": "value",
-      "evidence": "assumed",
-      "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "evidence": "sourced",
+      "source": {
+        "title": "SEED: the potential value for money of early education (Frontier Economics for the Department for Education, 2017)",
+        "url": "https://assets.publishing.service.gov.uk/media/5a81c1c1ed915d74e33ffe46/Frontier_SEED_VfM_Report.pdf",
+        "quote": "a change in these outcomes of a standard deviation is estimated to have a monetary value of around £8,000 (table 1)."
+      },
+      "assumption": "This is for a 1 standard deviation gain in vocabulary at age 3, in 2015 prices, mostly from higher lifetime earnings. For a child just below the expected level, reaching it is roughly that size of change. We raise it to about £11,000 in today's prices. No study gives a value for reaching the expected level itself.",
       "toc": {
         "link": "l_value"
       }
@@ -209,14 +221,18 @@
     {
       "id": "setup_cost",
       "label": "Set-up cost (training and materials)",
-      "value": 8000000,
-      "low": 5000000,
-      "high": 12000000,
+      "value": 17000000,
+      "low": 12000000,
+      "high": 22000000,
       "unit": "£",
       "kind": "cost",
-      "evidence": "assumed",
-      "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "evidence": "sourced",
+      "source": {
+        "title": "Impact evaluation of the Nuffield Early Language Intervention (NELI), wave two (EEF and NFER, 2023)",
+        "url": "https://www.nfer.ac.uk/media/g0wlav3a/impact_evaluation_of_nuffield_early_language_intervention_wave_two_evaluation_report.pdf",
+        "quote": "£9 million—and then an additional £8 million—was provided to make NELI available to state-funded schools with reception pupils."
+      },
+      "assumption": "This is what the Department for Education spent to roll NELI out nationally.",
       "toc": {
         "box": "funding"
       }
@@ -224,14 +240,14 @@
     {
       "id": "cost_per_child",
       "label": "Running cost per child in a taking-part school",
-      "value": 250,
-      "low": 150,
-      "high": 400,
+      "value": 350,
+      "low": 250,
+      "high": 450,
       "unit": "£ per child per year",
       "kind": "cost",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "Materials and training cost £43 to £58 per child (EEF, 2020), but that leaves out teaching assistant time: about 20 hours per child. At about £15 an hour, the total is about £350 per child a year.",
       "toc": {
         "box": "funding"
       }

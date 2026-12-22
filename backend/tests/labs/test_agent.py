@@ -83,7 +83,7 @@ def test_a_turn_reads_then_proposes_and_stores_each_step_in_order(
     fake = FakeResponsesClient(
         tool_call_response(("list_objects", {"kind": "value_model"})),
         tool_call_response(("vfm__create", {"example": "a_oral_language"})),
-        text_response("I have proposed an example value model."),
+        text_response("I have proposed an example cost-benefit model."),
     )
     monkeypatch.setattr(loop, "make_client", lambda: fake)
     with ThreadPoolExecutor(max_workers=2) as executor:
@@ -94,7 +94,7 @@ def test_a_turn_reads_then_proposes_and_stores_each_step_in_order(
             executor,
             owned_task,
             "agent.send",
-            {"chat_id": chat["id"], "text": "Make me a value model"},
+            {"chat_id": chat["id"], "text": "Make me a cost-benefit model"},
         )
     task_id = owned_task[0]
     with engine.connect() as conn:
@@ -105,16 +105,41 @@ def test_a_turn_reads_then_proposes_and_stores_each_step_in_order(
 
     assert run["status"] == "succeeded"
     assert [(m["payload"]["role"], m["payload"]["text"]) for m in messages] == [
-        ("user", "Make me a value model"),
+        ("user", "Make me a cost-benefit model"),
         ("tool", "list_objects"),
         ("tool", "vfm.create"),
-        ("assistant", "I have proposed an example value model."),
+        ("assistant", "I have proposed an example cost-benefit model."),
     ]
     assert models == []
     [proposal] = proposals
     assert proposal["status"] == "pending"
     assert proposal["created_by_agent"] == "policy_agent"
     assert messages[2]["payload"]["touched"] == {"id": proposal["id"], "kind": "proposal"}
+
+
+class _Titles:
+    def write_title(self, kind: str, text: str, **_: Any) -> str:
+        return "Teenage vaping in England."
+
+
+def test_a_chats_first_message_gets_a_short_written_title(
+    engine: Engine,
+    settings: Settings,
+    owned_task: tuple[uuid.UUID, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(loop, "get_title_backend", _Titles)
+    executor = _NeverRuns()
+    chat = _call(engine, settings, executor, owned_task, "agent.chat_create", {})["object"]
+    text = "I want to look at vaping among teenagers in England: what drives it, and what works"
+    send = {"chat_id": chat["id"], "text": text}
+    _call(engine, settings, executor, owned_task, "agent.send", send)
+    task_id, owner = owned_task
+
+    loop.name_chat(engine, task_id=task_id, user_id=owner, chat_id=chat["id"], message=text)
+
+    with engine.connect() as conn:
+        assert store.get(conn, task_id, chat["id"])["title"] == "Teenage vaping in England"
 
 
 def test_a_second_message_while_the_agent_answers_is_refused(
@@ -129,3 +154,32 @@ def test_a_second_message_while_the_agent_answers_is_refused(
         _call(engine, settings, executor, owned_task, "agent.send", send)
 
     assert refused.value.status == 409
+
+
+def test_in_auto_mode_the_agents_change_applies_at_once_under_its_name(
+    engine: Engine,
+    settings: Settings,
+    owned_task: tuple[uuid.UUID, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeResponsesClient(
+        tool_call_response(("vfm__create", {"example": "a_oral_language"})),
+        text_response("I have added an example cost-benefit model."),
+    )
+    monkeypatch.setattr(loop, "make_client", lambda: fake)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        chat = _call(engine, settings, executor, owned_task, "agent.chat_create", {})["object"]
+        _call(
+            engine, settings, executor, owned_task, "agent.set_edits",
+            {"chat_id": chat["id"], "edits": "auto"},
+        )
+        _call(
+            engine, settings, executor, owned_task, "agent.send",
+            {"chat_id": chat["id"], "text": "Make me a cost-benefit model"},
+        )
+    with engine.connect() as conn:
+        proposals = store.list_objects(conn, owned_task[0], "proposal")
+        [model] = store.list_objects(conn, owned_task[0], "value_model")
+
+    assert proposals == []
+    assert model["created_by_agent"] == "policy_agent"

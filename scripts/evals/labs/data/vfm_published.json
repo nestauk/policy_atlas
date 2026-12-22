@@ -1,0 +1,75 @@
+{
+ "about": "Set V4. Does a model drafted from the question alone land near a published appraisal? Each case is a real UK programme with the benefit-cost ratio its official appraisal gives ('published': pounds of benefit for each pound spent). The check: the drafted ratio is within 3 times of the published one, above or below. The band is wide on purpose: the draft has no study figures, and the published ratios differ in what they count (society or the Exchequer) and over how many years. A researcher agent read each ratio in the source at 'url' on 21 December 2026; 'source' notes the ones that are derived.",
+ "cases": [
+  {
+   "id": "troubled_families",
+   "question": "Is the Troubled Families programme, which gave 124,000 families with several problems a key worker at a cost of about £286 million, value for money?",
+   "published": 2.28,
+   "source": "Ministry of Housing, Communities and Local Government, national evaluation 2015 to 2020 (economic benefit per £1)",
+   "url": "https://assets.publishing.service.gov.uk/government/uploads/system/uploads/attachment_data/file/786889/National_evaluation_of_the_Troubled_Families_Programme_2015_to_2020_evaluation_overview_policy_report.pdf"
+  },
+  {
+   "id": "housing_first",
+   "question": "Were the Housing First pilots in England, which supported 1,387 people with a history of rough sleeping at a cost of £27.6 million, value for money?",
+   "published": 2.1,
+   "source": "Housing First pilots cost-benefit analysis, October 2024 (expected; 1.1 at 12 months)",
+   "url": "https://assets.publishing.service.gov.uk/media/671a6fea603993b7a8f75db5/Housing_First_Cost_Benefit_Analysis_Report.pdf"
+  },
+  {
+   "id": "sure_start",
+   "question": "Was Sure Start, which offered children's centres to families with children under five at a cost of £2.7 billion for one cohort of children, value for money?",
+   "published": 2.1,
+   "source": "Institute for Fiscal Studies, May 2025 (derived from its table: £5.7bn of benefits against £2.7bn)",
+   "url": "https://ifs.org.uk/sites/default/files/2025-05/The%20effects%20of%20Sure%20Start%20on%20children%E2%80%99s%20outcomes%20NR.pdf"
+  },
+  {
+   "id": "free_school_meals",
+   "question": "Would giving free school meals to all pupils in state schools in England, at a cost of £24.2 billion over 20 years, be value for money?",
+   "published": 1.71,
+   "source": "PwC for Impact on Urban Health, 2022 (universal option)",
+   "url": "https://urbanhealth.org.uk/wp-content/uploads/2022/10/FSM-Executive-Summary.pdf"
+  },
+  {
+   "id": "breakfast_clubs",
+   "question": "Is a free breakfast club in 2,250 primary schools in England value for money?",
+   "published": 2.43,
+   "source": "Department for Education summary business case, March 2026 (a forecast; 1.19 with attainment benefits halved)",
+   "url": "https://www.gov.uk/government/publications/free-breakfast-clubs-summary-business-case/13-march-2026-free-breakfast-clubs-summary-business-case"
+  },
+  {
+   "id": "employment_support",
+   "question": "Is Individual Placement and Support, an employment support service in health settings for 1,837 people out of work with a health condition at about £3,000 a person, value for money?",
+   "published": 1.22,
+   "source": "Department for Work and Pensions, health-led employment trials (pooled out-of-work group; sites ranged from about 0 to 2.3)",
+   "url": "https://www.gov.uk/government/publications/health-led-trials-impact-evaluation-reports/economic-evaluation-12-month-outcomes-report-health-led-employment-trial"
+  },
+  {
+   "id": "work_programme",
+   "question": "Was the Work Programme, which gave nearly 2 million long-term unemployed people support from contracted providers at a cost of £2.9 billion, value for money?",
+   "published": 3.51,
+   "source": "Department for Work and Pensions, Work Programme evaluation 2020 (society; 3.21 for the Exchequer)",
+   "url": "https://www.gov.uk/government/publications/the-work-programme-evaluation-2020/the-work-programme-evaluation-2020-html"
+  },
+  {
+   "id": "kickstart",
+   "question": "Was the Kickstart scheme, which paid for 163,000 six-month job placements for young people on Universal Credit at about £6,845 a placement, value for money?",
+   "published": 3.15,
+   "source": "Department for Work and Pensions, October 2024 (society at 5 years; 1.18 at 2 years)",
+   "url": "https://www.gov.uk/government/publications/kickstart-scheme-a-quantitative-impact-assessment/kickstart-scheme-a-quantitative-impact-assessment"
+  },
+  {
+   "id": "violence_reduction",
+   "question": "Were Violence Reduction Units in 18 police force areas, at a cost of £122 million over 18 months, value for money?",
+   "published": 3.16,
+   "source": "Home Office evaluation, April 2022 (range 0.40 to 11.07)",
+   "url": "https://www.gov.uk/government/publications/violence-reduction-unit-year-ending-march-2021-evaluation-report/violence-reduction-unit-year-ending-march-2021-evaluation-report"
+  },
+  {
+   "id": "insulation",
+   "question": "Is insulating 114,000 low-income homes under the Energy Company Obligation, at a cost of £864 million, value for money?",
+   "published": 1.21,
+   "source": "Impact assessment of the mid-scheme changes, April 2025 (derived from its costs and benefits)",
+   "url": "https://www.gov.uk/government/consultations/energy-company-obligation-4-and-the-great-british-insulation-scheme-mid-scheme-changes/outcome/energy-company-obligation-4-and-the-great-british-insulation-scheme-mid-scheme-changes-final-stage-impact-assessment"
+  }
+ ]
+}

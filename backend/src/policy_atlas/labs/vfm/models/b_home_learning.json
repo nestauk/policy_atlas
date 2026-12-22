@@ -141,14 +141,18 @@
     {
       "id": "identified",
       "label": "Share of children behind whom the 2-year check spots",
-      "value": 0.5,
-      "low": 0.3,
-      "high": 0.7,
+      "value": 0.6,
+      "low": 0.45,
+      "high": 0.75,
       "unit": "share",
       "kind": "delivery",
-      "evidence": "assumed",
-      "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "evidence": "sourced",
+      "source": {
+        "title": "Health visitor service delivery metrics, 2025 to 2026 (Office for Health Improvement and Disparities, 2026)",
+        "url": "https://www.gov.uk/government/statistics/health-visitor-service-delivery-metrics-data-for-2025-to-2026/health-visitor-service-delivery-metrics-2025-to-2026-statistical-commentary",
+        "quote": "81.3% of children received their 2-to-2-and-a-half-year health and development review"
+      },
+      "assumption": "95% of those reviewed get the screening questionnaire. We assume it spots three in four of the children who are behind, so about 60% overall.",
       "toc": {
         "link": "l_identify"
       }
@@ -163,7 +167,7 @@
       "kind": "delivery",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "Families offered extra home visits do not all accept. We assume just over half do.",
       "toc": {
         "link": "l_offer"
       }
@@ -178,7 +182,7 @@
       "kind": "delivery",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "Some planned visits do not happen. We assume 70% do.",
       "toc": {
         "box": "families"
       }
@@ -186,14 +190,14 @@
     {
       "id": "effect_sd",
       "label": "Language gain from the full set of visits",
-      "value": 0.2,
-      "low": 0.05,
-      "high": 0.3,
+      "value": 0.1,
+      "low": 0.0,
+      "high": 0.25,
       "unit": "SD",
       "kind": "effect",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "The one UK trial we found of a similar home-visiting programme for 2-year-olds (ParentChild+, tested by the EEF) found no gain in vocabulary. We assume a small gain of 0.1 standard deviations, with a range down to none.",
       "toc": {
         "box": "gain"
       }
@@ -208,7 +212,7 @@
       "kind": "effect",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "No study links a gain in language scores to the share of children who reach the expected level. For children just below the line, a gain of 1 standard deviation lifts many over it; we assume 30%.",
       "toc": {
         "link": "l_threshold"
       }
@@ -223,7 +227,7 @@
       "kind": "additionality",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "Some 2-year-olds who are behind catch up by age 5 without help. We assume 20%.",
       "toc": {
         "box": "expected"
       }
@@ -238,7 +242,7 @@
       "kind": "additionality",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "Health visitors' time spent on these families is time not spent on others. We assume this loses 10% of the gain.",
       "toc": {
         "link": "l_offer"
       }
@@ -246,14 +250,18 @@
     {
       "id": "value_per_child",
       "label": "Lifetime value of reaching the expected level at 5",
-      "value": 15000,
+      "value": 11000,
       "low": 5000,
-      "high": 30000,
+      "high": 20000,
       "unit": "£ per child",
       "kind": "value",
-      "evidence": "assumed",
-      "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "evidence": "sourced",
+      "source": {
+        "title": "SEED: the potential value for money of early education (Frontier Economics for the Department for Education, 2017)",
+        "url": "https://assets.publishing.service.gov.uk/media/5a81c1c1ed915d74e33ffe46/Frontier_SEED_VfM_Report.pdf",
+        "quote": "a change in these outcomes of a standard deviation is estimated to have a monetary value of around £8,000 (table 1)."
+      },
+      "assumption": "This is for a 1 standard deviation gain in vocabulary at age 3, in 2015 prices, mostly from higher lifetime earnings. For a child just below the expected level, reaching it is roughly that size of change. We raise it to about £11,000 in today's prices. No study gives a value for reaching the expected level itself.",
       "toc": {
         "link": "l_value"
       }
@@ -268,7 +276,7 @@
       "kind": "value",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "Parents may feel more confident and less stressed. We found no money value for this; we assume £200 a family a year.",
       "toc": {
         "link": "l_wellbeing"
       }
@@ -283,7 +291,7 @@
       "kind": "cost",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "Training health visitors in the coaching. We assume £3 million nationally.",
       "toc": {
         "box": "funding"
       }
@@ -298,7 +306,7 @@
       "kind": "cost",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "Extra visits cost health-visitor time. We assume about 12 hours per family at about £50 an hour.",
       "toc": {
         "box": "funding"
       }

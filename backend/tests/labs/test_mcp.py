@@ -10,11 +10,13 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import delete
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.app import create_app
 from policy_atlas.api.dev_issuer import init, mint_token
 from policy_atlas.api.settings import Settings
+from policy_atlas.core.schema import labs_object
 from tests.api.org_support import make_task, seeded, unregistered_user
 
 _HEADERS = {
@@ -76,7 +78,7 @@ def test_every_operation_tool_asks_for_a_task_id(
     assert not any(name.startswith("agent.") for name in tools)
     assert tools["get_object"]["annotations"]["readOnlyHint"] is True
     for name, tool in tools.items():
-        if name != "list_tasks":
+        if name not in ("list_tasks", "create_task", "wait_for_run"):
             assert "task_id" in tool["inputSchema"]["required"], name
 
 
@@ -104,3 +106,33 @@ def test_a_read_tool_call_runs_the_operation_as_the_signed_in_person(
     assert [t["task_id"] for t in found["structuredContent"]["tasks"]] == [str(task_id)]
     assert listed["structuredContent"] == {"objects": []}
     assert other["isError"] is True
+
+
+def test_create_task_makes_a_labs_task_and_starts_its_work(
+    engine: Engine, mcp: tuple[TestClient, str, dict[str, str]]
+) -> None:
+    client, user_id, headers = mcp
+    made = _rpc(
+        client,
+        headers,
+        "tools/call",
+        {
+            "name": "create_task",
+            "arguments": {"kind": "value_for_money", "question": "Is tutoring worth it?"},
+        },
+    )
+    refused = _rpc(
+        client,
+        headers,
+        "tools/call",
+        {"name": "create_task", "arguments": {"kind": "evidence_search", "question": "Q?"}},
+    )
+
+    result = made["structuredContent"]
+    assert result["kind"] == "value_for_money"
+    assert result["run"]["kind"] == "run"
+    found = _rpc(client, headers, "tools/call", {"name": "list_tasks", "arguments": {}})
+    assert result["task_id"] in [t["task_id"] for t in found["structuredContent"]["tasks"]]
+    assert refused["isError"] is True
+    with engine.begin() as conn:
+        conn.execute(delete(labs_object).where(labs_object.c.created_by_user_id == user_id))

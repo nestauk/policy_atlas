@@ -1,0 +1,513 @@
+<title>How Policy Atlas Labs is built</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: one reading column of sections under a navy band, the same tokens as the strategy page;
+   diagrams are boxes in a grid, tables scroll inside their own container. */
+:root {
+  --bg: #f4f4f5; --paper: #ffffff; --ink: #1c1c1e; --navy: #0f294a; --muted: #5d5c66; --line: #e1e1e8;
+  --blue: #0000ff; --blue-tint: #ececff; --blue-edge: #c7c7ff;
+  --green: #0c6b5a; --green-tint: #e7f5f2; --yellow: #8a5a00; --yellow-tint: #fff6e3;
+  --red: #b8002e; --red-tint: #fde8ed; --violet: #4b3fb0; --violet-tint: #efedfc;
+  --band: #0f294a; --band-ink: #e8edf2; --band-soft: #a9b8ca;
+  --font-sans: "Manrope", "Averta", system-ui, sans-serif;
+  --font-display: "Archivo", "Zosia Display", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1420; --paper: #141d2b; --ink: #e8ecf2; --navy: #dbe5f3; --muted: #a2adbd; --line: #263247;
+    --blue: #8c8cff; --blue-tint: #1d1f4a; --blue-edge: #3a3d8a;
+    --green: #6fd3bd; --green-tint: #10302b; --yellow: #f3c873; --yellow-tint: #33280f;
+    --red: #ff8aa6; --red-tint: #3a1520; --violet: #b3aaff; --violet-tint: #221f3d;
+    --band: #0a1f38; --band-ink: #e8edf2; --band-soft: #97a8bc;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1420; --paper: #141d2b; --ink: #e8ecf2; --navy: #dbe5f3; --muted: #a2adbd; --line: #263247;
+  --blue: #8c8cff; --blue-tint: #1d1f4a; --blue-edge: #3a3d8a;
+  --green: #6fd3bd; --green-tint: #10302b; --yellow: #f3c873; --yellow-tint: #33280f;
+  --red: #ff8aa6; --red-tint: #3a1520; --violet: #b3aaff; --violet-tint: #221f3d;
+  --band: #0a1f38; --band-ink: #e8edf2; --band-soft: #97a8bc;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-sans); font-size: 16px; line-height: 1.6; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--band); }
+.wrap { max-width: 1000px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1, h2, h3 { font-family: var(--font-display); color: var(--navy); text-wrap: balance; line-height: 1.15; margin: 0; }
+h2 { font-size: clamp(23px, 3vw, 29px); font-weight: 800; letter-spacing: -0.01em; }
+h3 { font-size: 17px; font-weight: 700; }
+p, ul, ol { margin: 0; }
+ul, ol { padding-left: 20px; display: grid; gap: 6px; }
+a { color: var(--blue); }
+a:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; border-radius: 4px; }
+code { font-family: var(--font-mono); font-size: 0.86em; }
+.read { max-width: 72ch; }
+.muted { color: var(--muted); }
+.eyebrow { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+
+header.band { background: var(--band); color: var(--band-ink); padding-block: 36px 30px; }
+header.band .wrap { display: grid; gap: 10px; }
+header.band h1 { color: var(--band-ink); font-size: clamp(29px, 4.4vw, 42px); font-weight: 800; letter-spacing: -0.02em; }
+header.band p { color: var(--band-soft); font-size: 17px; max-width: 66ch; }
+header.band .meta { font-size: 13px; }
+header.band a { color: var(--band-ink); }
+nav.toc { background: var(--paper); border-bottom: 1px solid var(--line); }
+nav.toc .wrap { display: flex; flex-wrap: wrap; gap: 4px 18px; padding-block: 12px; font-size: 14px; font-weight: 600; }
+nav.toc a { text-decoration: none; }
+nav.toc a:hover { text-decoration: underline; }
+
+main section { padding-block: 38px; border-top: 1px solid var(--line); }
+main section:first-child { border-top: 0; }
+main section > .wrap { display: grid; gap: 18px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; }
+.card { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 18px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+.card p, .card li { font-size: 15px; }
+
+/* the operation layer diagram */
+.layer { display: grid; gap: 10px; }
+.doors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.box { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; font-size: 14px; display: grid; gap: 3px; align-content: start; }
+.box b { font-family: var(--font-display); color: var(--navy); font-size: 15px; }
+.box .who { font-family: var(--font-mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.core { background: var(--blue-tint); border-color: var(--blue-edge); text-align: center; }
+.core b { font-family: var(--font-mono); font-size: 15px; color: var(--blue); }
+.down { text-align: center; color: var(--muted); font-size: 18px; line-height: 1; }
+@media (max-width: 620px) { .doors { grid-template-columns: 1fr; } }
+
+/* tables */
+.scroll { overflow-x: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+th, td { text-align: left; vertical-align: top; padding: 9px 14px; border-top: 1px solid var(--line); }
+thead th { border-top: 0; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+td code, th code { white-space: nowrap; }
+tr.group td { background: var(--bg); font-weight: 700; color: var(--navy); font-size: 13.5px; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* effect chips */
+.chip { display: inline-block; font-family: var(--font-mono); font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.read-c { background: var(--green-tint); color: var(--green); }
+.comment-c { background: var(--violet-tint); color: var(--violet); }
+.write-c { background: var(--yellow-tint); color: var(--yellow); }
+.start-c { background: var(--blue-tint); color: var(--blue); }
+.person-c { background: var(--red-tint); color: var(--red); }
+
+/* the life of a chat */
+ol.steps { list-style: none; padding: 0; counter-reset: step; gap: 0; }
+ol.steps li { counter-increment: step; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+ol.steps li:first-child { border-top: 0; }
+ol.steps li::before { content: counter(step); font-family: var(--font-display); font-weight: 800; color: var(--blue); font-size: 18px; line-height: 1.4; }
+ol.steps .where { display: block; font-family: var(--font-mono); font-size: 12px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+/* flow diagrams: inline SVG coloured from the tokens; each scrolls inside its own container on a phone */
+.fig { margin: 0; display: grid; gap: 8px; }
+.fig .scroll { padding: 14px; }
+.fig figcaption { font-size: 14px; color: var(--muted); max-width: 72ch; }
+.dg { display: block; width: 100%; min-width: 780px; height: auto; font-family: var(--font-sans); }
+.dg rect { fill: var(--paper); stroke: var(--muted); stroke-width: 1; }
+.dg rect.io { fill: var(--bg); stroke: var(--line); }
+.dg rect.hl { fill: var(--blue-tint); stroke: var(--blue-edge); }
+.dg text { fill: var(--ink); font-size: 11.5px; text-anchor: middle; }
+.dg text.t { font-family: var(--font-display); font-weight: 700; font-size: 13px; fill: var(--navy); }
+.dg text.a { fill: var(--muted); font-size: 11px; }
+.dg text.l { text-anchor: start; }
+.dg text.r { text-anchor: end; }
+.dg text.op { font-size: 17px; fill: var(--muted); }
+.dg .ln { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+.dg .hd { fill: var(--muted); stroke: none; }
+.sub { display: grid; gap: 12px; padding-top: 10px; }
+
+footer { padding-block: 26px 40px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); }
+</style>
+
+<header class="band">
+  <div class="wrap">
+    <p class="eyebrow" style="color: var(--band-soft)">Technical notes</p>
+    <h1>How Policy Atlas Labs is built</h1>
+    <p>What we have built so far for the 2027 plans: the operation layer, how each capability connects to the Policy Agent chat, and the tools the agent can use.</p>
+    <p class="meta">Read this next to the strategy page, <a href="https://claude.ai/artifact/Qd3bERSsLBVWrhFeqGXuWB">Policy Atlas 2027</a>. It describes the Labs prototype on 22 December 2026. The prototype sits behind a flag and has not had a production review.</p>
+  </div>
+</header>
+<nav class="toc" aria-label="On this page">
+  <div class="wrap">
+    <a href="#layer">The operation layer</a>
+    <a href="#kinds">Capabilities and the chat</a>
+    <a href="#life">What happens in a chat</a>
+    <a href="#how">How each capability works</a>
+    <a href="#tools">The tools</a>
+    <a href="#rules">Rules</a>
+    <a href="#storage">What we store</a>
+    <a href="#vfm">Value model numbers</a>
+    <a href="#limits">Limits today</a>
+  </div>
+</nav>
+
+<main>
+<section id="layer">
+  <div class="wrap">
+    <h2>The operation layer</h2>
+    <p class="read">The strategy page describes an operation as one thing a user can do, written once, and three doors into the same list of operations. The Labs prototype works this way today for Value for money, Critical review and Stakeholder mapping. The web app, the Policy Agent and the MCP (Model Context Protocol) server all call the same function, so an operation we add shows up in all three.</p>
+    <div class="layer" role="img" aria-label="The web app, the Policy Agent and the MCP server all call the same function, which checks access, runs the operation and stores the result.">
+      <div class="doors">
+        <div class="box"><b>Web app</b><span>A person uses a Labs page, such as the value model.</span></div>
+        <div class="box"><b>Policy Agent</b><span>The chat in the app. Each operation is a tool the agent can call.</span></div>
+        <div class="box"><b>MCP server</b><span>An outside assistant such as Claude Code. It runs on a developer's machine only for now.</span></div>
+      </div>
+      <div class="down" aria-hidden="true">↓</div>
+      <div class="box core"><b>run_operation</b><span>May this person use this task? Is the input valid? Does it run now, or does it become a proposal?</span></div>
+      <div class="down" aria-hidden="true">↓</div>
+      <div class="doors">
+        <div class="box"><b>The capability's code</b><span>One module for each capability. Adding its name to one list registers its operations.</span></div>
+        <div class="box"><b>Runs</b><span>Work that takes minutes runs in the background and posts progress as it goes.</span></div>
+        <div class="box"><b>Results</b><span>Every result is a row in one table, with a revision number and who made it.</span></div>
+      </div>
+    </div>
+    <p class="read">There are 26 operations today, a few more than the "about 20" on the strategy page. Some names differ from the sketches there. For example, the operation that drafts a value model is <code>vfm.draft</code>, and it also works when the task has no theory of change.</p>
+    <p class="read muted">In the code: <code>backend/src/policy_atlas/labs/operations.py</code> holds the layer, <code>labs/agent/loop.py</code> the Policy Agent, <code>labs/mcp_server.py</code> the MCP server and <code>labs/store.py</code> the table.</p>
+  </div>
+</section>
+
+<section id="kinds">
+  <div class="wrap">
+    <h2>How capabilities connect to the Policy Agent chat</h2>
+    <p class="read">Our six capabilities are built in two different ways, and the Policy Agent can do different things with each. The three scoping capabilities were built before the operation layer, and each task has its own Task Agent that agrees a plan with the user. The three new capabilities were built on the operation layer from the start.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th></th><th>Evidence search, Options scoping, Theory of change</th><th>Value for money, Critical review, Stakeholder mapping</th></tr></thead>
+        <tbody>
+          <tr><th>How they run</th><td>A fixed workflow. The task's own Task Agent agrees a plan with the user first.</td><td>A set of operations. There is no plan conversation, and the first operation starts the work.</td></tr>
+          <tr><th>Where results are kept</th><td>In their own database tables.</td><td>In the one Labs table.</td></tr>
+          <tr><th>What the Policy Agent can do</th><td>Read the result and suggest a new task. It cannot start one, plan it or change its result.</td><td>Read the result, comment on it, propose changes and start further work. It can also suggest a new task.</td></tr>
+          <tr><th>Who starts a new task</th><td colspan="2">The user, with the Start button on the card the agent offers. The web app then creates the task in the same way as the New page.</td></tr>
+          <tr><th>What happens after Start</th><td>The question goes to the task's Task Agent as its first message.</td><td>The capability's first operation runs: a draft value model, a review or an expert map.</td></tr>
+          <tr><th>What the chat shows</th><td>The Task Agent's plan decisions, questions and check-ins. The user answers them in the chat, and the task's Agent tab keeps the record.</td><td>A card for the run, with its progress steps.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="read">So the Policy Agent does not yet "choose and combine capabilities" in the full sense of the strategy page. For the scoping capabilities it chooses the capability and words the question, the user starts the task, and the capability's own agent takes over. Moving these three capabilities onto the operation layer is what would let the Policy Agent start and steer them.</p>
+    <p class="read">Tasks are combined through context. When the agent suggests a task, it can name finished tasks to build on, and one option from a scoping task. A value model can then use the figures from a theory of change, and a critical review can check claims against the sources of an evidence search.</p>
+    <p class="read">Each chat has one project. The first task started from a chat creates a private project with the chat's name, and later tasks from that chat go into it. The project records which chat made it. This lets a task, and the project page, link back to the chat.</p>
+  </div>
+</section>
+
+<section id="life">
+  <div class="wrap">
+    <h2>What happens in a chat</h2>
+    <p class="read">The steps below follow one chat on the New page, from the first message to finished work.</p>
+    <ol class="steps">
+      <li><div>The user sends a message. We store it and start the agent's turn in the background, so the page does not wait for it.</div></li>
+      <li><div>The agent reads the recent conversation (the last 40 messages) and can call tools for up to 12 rounds before it answers. We store each tool call and the answer as messages in the chat, so the user can see what the agent did.</div></li>
+      <li><div>If the user wants new work, the agent first lists the user's tasks and then suggests a task: a capability, a question and any tasks to build on. The chat shows this as a card with a Start button.</div></li>
+      <li><div>The user presses Start. The web app creates the task in the chat's project and starts it. The user stays in the chat.</div></li>
+      <li><div>The card then shows the task's status and a link to it, in place of the button. If the agent later offers a newer suggestion for the same capability and the user starts that one, the older card loses its button and points to the running task.</div></li>
+      <li><div>The tasks run outside the chat, so the chat has to find out what happened to them. Each time the chat is opened, we compare the project's tasks with what the chat already knows and add a line for each task that started or finished.</div></li>
+      <li><div>On the next message the agent can read a finished result and build on it. It may suggest the next task with the finished ones as context, or work on a value model, review or expert map through its operations.</div></li>
+      <li><div>A task started in a chat says so in its header, with a link back to the chat. The project page has the same link, and the Projects list marks projects that belong to a chat.</div></li>
+    </ol>
+    <p class="read">A Labs task also has an Agent tab with a chat about that one task. If the task was started from a chat on the New page, the tab shows that same chat, so the user has one conversation to follow.</p>
+    <p class="read muted">In the code: the agent's turn and the task events are in <code>labs/agent/loop.py</code>; the cards are in <code>frontend/src/views/labs/agent/ChatView.tsx</code>.</p>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <h2>How each new capability works</h2>
+    <p class="read">The three new capabilities share one pattern. A language model does the reading and the judging, and plain code does the checking and the arithmetic. Each quote the model gives is looked up in the text it claims to come from, and each verdict or score is worked out by a fixed rule. In the diagrams, a blue box is a language model call and a white box is code.</p>
+
+    <div class="sub">
+      <h3>How tasks build on each other</h3>
+      <p class="read">A new task can name finished tasks as its context. Nothing is copied: the new task reads the earlier results as they are at that moment.</p>
+      <figure class="fig">
+        <div class="scroll">
+          <svg class="dg" viewBox="0 0 960 250" role="img" aria-label="An evidence search gives its sources to a critical review and a stakeholder map. An options scoping task gives one chosen option to a theory of change. A theory of change gives its boxes, links and figures to a value for money model.">
+            <defs><marker id="ah1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path class="hd" d="M0,0 L8,4 L0,8 z"/></marker></defs>
+            <rect x="40" y="20" width="220" height="56" rx="8"/><text class="t" x="150" y="53">Evidence search</text>
+            <rect x="370" y="20" width="220" height="56" rx="8"/><text class="t" x="480" y="53">Options scoping</text>
+            <rect x="700" y="20" width="220" height="56" rx="8"/><text class="t" x="810" y="53">Theory of change</text>
+            <rect class="hl" x="40" y="170" width="220" height="56" rx="8"/><text class="t" x="150" y="203">Critical review</text>
+            <rect class="hl" x="370" y="170" width="220" height="56" rx="8"/><text class="t" x="480" y="203">Stakeholder mapping</text>
+            <rect class="hl" x="700" y="170" width="220" height="56" rx="8"/><text class="t" x="810" y="203">Value for money</text>
+            <line class="ln" x1="90" y1="76" x2="90" y2="168" marker-end="url(#ah1)"/>
+            <text class="a l" x="100" y="120">its sources, to check</text><text class="a l" x="100" y="134">the claims against</text>
+            <line class="ln" x1="240" y1="76" x2="388" y2="168" marker-end="url(#ah1)"/>
+            <text class="a l" x="330" y="112">the authors of</text><text class="a l" x="330" y="126">its sources</text>
+            <line class="ln" x1="590" y1="48" x2="698" y2="48" marker-end="url(#ah1)"/>
+            <text class="a" x="644" y="38">one chosen option</text>
+            <line class="ln" x1="810" y1="76" x2="810" y2="168" marker-end="url(#ah1)"/>
+            <text class="a l" x="820" y="120">its boxes, links</text><text class="a l" x="820" y="134">and their figures</text>
+          </svg>
+        </div>
+        <figcaption>What each task passes on. The blue boxes are the new capabilities. Each of them also works with no context task: the review and the map then search OpenAlex, and the value model sketches a short theory of change from the question.</figcaption>
+      </figure>
+    </div>
+
+    <div class="sub">
+      <h3>Critical review</h3>
+      <p class="read">The user pastes a text, such as a draft briefing. The review finds the claims that can be checked and says what the research shows about each one.</p>
+      <figure class="fig">
+        <div class="scroll">
+          <svg class="dg" viewBox="0 0 960 270" role="img" aria-label="A critical review in six steps: the pasted text, a model call that picks the claims, a search for passages, a model call for each claim that judges the passages, a code check of the quotes, and a verdict worked out by a fixed rule. Passages come from the context tasks' sources first, and from OpenAlex and Overton only when those find nothing.">
+            <defs><marker id="ah2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path class="hd" d="M0,0 L8,4 L0,8 z"/></marker></defs>
+            <rect class="io" x="6" y="30" width="140" height="84" rx="8"/><text class="t" x="76" y="56">Pasted text</text><text x="76" y="78">up to 60,000</text><text x="76" y="94">characters</text>
+            <rect class="hl" x="168" y="30" width="140" height="84" rx="8"/><text class="t" x="238" y="56">Pick the claims</text><text x="238" y="78">1 model call: up to</text><text x="238" y="94">12 claims, 3 opinions</text>
+            <rect x="330" y="30" width="140" height="84" rx="8"/><text class="t" x="400" y="56">Find passages</text><text x="400" y="78">up to 5 for</text><text x="400" y="94">each claim</text>
+            <rect class="hl" x="492" y="30" width="140" height="84" rx="8"/><text class="t" x="562" y="56">Judge passages</text><text x="562" y="78">1 model call a claim,</text><text x="562" y="94">4 claims at a time</text>
+            <rect x="654" y="30" width="140" height="84" rx="8"/><text class="t" x="724" y="56">Check the quotes</text><text x="724" y="78">is each quote really</text><text x="724" y="94">in its passage?</text>
+            <rect x="816" y="30" width="140" height="84" rx="8"/><text class="t" x="886" y="56">Verdict</text><text x="886" y="78">study quality ×</text><text x="886" y="94">relevance, added up</text>
+            <line class="ln" x1="146" y1="72" x2="166" y2="72" marker-end="url(#ah2)"/>
+            <line class="ln" x1="308" y1="72" x2="328" y2="72" marker-end="url(#ah2)"/>
+            <line class="ln" x1="470" y1="72" x2="490" y2="72" marker-end="url(#ah2)"/>
+            <line class="ln" x1="632" y1="72" x2="652" y2="72" marker-end="url(#ah2)"/>
+            <line class="ln" x1="794" y1="72" x2="814" y2="72" marker-end="url(#ah2)"/>
+            <rect class="io" x="190" y="190" width="170" height="56" rx="8"/><text x="275" y="214">Sources of the</text><text x="275" y="230">context tasks</text>
+            <rect class="io" x="440" y="190" width="200" height="56" rx="8"/><text x="540" y="214">OpenAlex abstracts and</text><text x="540" y="230">Overton policy summaries</text>
+            <line class="ln" x1="300" y1="190" x2="372" y2="117" marker-end="url(#ah2)"/>
+            <text class="a r" x="318" y="158">searched first</text>
+            <line class="ln" x1="510" y1="190" x2="430" y2="117" marker-end="url(#ah2)"/>
+            <text class="a l" x="486" y="158">only when that finds nothing</text>
+            <rect class="hl" x="720" y="196" width="16" height="16" rx="3"/><text class="a l" x="744" y="208">language model call</text>
+            <rect x="720" y="222" width="16" height="16" rx="3"/><text class="a l" x="744" y="234">code</text>
+          </svg>
+        </div>
+        <figcaption>A critical review, from pasted text to a verdict on each claim. Claims appear on the page one at a time as they are checked.</figcaption>
+      </figure>
+      <ul class="read">
+        <li>Each claim comes with a quote copied from the text. Code finds the quote in the text to highlight it, and drops a claim whose quote is not there. Opinions are shown and not checked.</li>
+        <li>For each passage the model gives a support (strong, weak, mixed, refutes or not about the claim) and a relevance from 0 to 3. If its quote is not in the passage, the passage does not count.</li>
+        <li>The verdict uses the same rule as the evidence check of a theory of change. The verdicts are Supported, Leaning supports, Mixed, Leaning against, Evidence against and Not enough evidence. A claim needs at least one strong passage to be Supported.</li>
+        <li>A source from an evidence search carries the quality score that task gave it. An OpenAlex abstract counts with the lowest quality, 1.</li>
+      </ul>
+      <p class="read muted">In the code: <code>labs/review/ops.py</code>.</p>
+    </div>
+
+    <div class="sub">
+      <h3>Stakeholder mapping</h3>
+      <p class="read">The map lists the researchers who wrote the papers on a question and the organisations that published policy documents on it. It uses public publication data only and stores no contact details.</p>
+      <figure class="fig">
+        <div class="scroll">
+          <svg class="dg" viewBox="0 0 960 290" role="img" aria-label="A stakeholder map has two lanes. In the first, papers come from the context tasks or an OpenAlex search, code groups their authors and scores each one, the top 20 are looked up in OpenAlex and one model call writes their summaries. In the second, code searches Overton for policy documents and groups them by publisher. Both lanes end in the map.">
+            <defs><marker id="ah3" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path class="hd" d="M0,0 L8,4 L0,8 z"/></marker></defs>
+            <rect class="io" x="6" y="30" width="140" height="84" rx="8"/><text class="t" x="76" y="56">Papers</text><text x="76" y="78">context tasks' sources,</text><text x="76" y="94">or an OpenAlex search</text>
+            <rect x="168" y="30" width="140" height="84" rx="8"/><text class="t" x="238" y="56">Group authors</text><text x="238" y="78">by surname, first</text><text x="238" y="94">name and institution</text>
+            <rect x="330" y="30" width="140" height="84" rx="8"/><text class="t" x="400" y="56">Score relevance</text><text x="400" y="78">core, related</text><text x="400" y="94">or peripheral</text>
+            <rect x="492" y="30" width="140" height="84" rx="8"/><text class="t" x="562" y="56">Look up the top 20</text><text x="562" y="78">h-index, ORCID and</text><text x="562" y="94">most-cited works</text>
+            <rect class="hl" x="654" y="30" width="140" height="84" rx="8"/><text class="t" x="724" y="56">Write summaries</text><text x="724" y="78">1 model call, from</text><text x="724" y="94">work titles only</text>
+            <rect class="io" x="816" y="30" width="140" height="84" rx="8"/><text class="t" x="886" y="56">Stakeholder map</text><text x="886" y="78">researchers and</text><text x="886" y="94">organisations</text>
+            <line class="ln" x1="146" y1="72" x2="166" y2="72" marker-end="url(#ah3)"/>
+            <line class="ln" x1="308" y1="72" x2="328" y2="72" marker-end="url(#ah3)"/>
+            <line class="ln" x1="470" y1="72" x2="490" y2="72" marker-end="url(#ah3)"/>
+            <line class="ln" x1="632" y1="72" x2="652" y2="72" marker-end="url(#ah3)"/>
+            <line class="ln" x1="794" y1="72" x2="814" y2="72" marker-end="url(#ah3)"/>
+            <rect class="hl" x="6" y="186" width="140" height="84" rx="8"/><text class="t" x="76" y="212">Reword the question</text><text x="76" y="234">1 model call: up to 3</text><text x="76" y="250">researchers' phrases</text>
+            <line class="ln" x1="76" y1="186" x2="76" y2="117" marker-end="url(#ah3)"/>
+            <text class="a l" x="86" y="156">for the search only</text>
+            <rect x="330" y="186" width="140" height="84" rx="8"/><text class="t" x="400" y="212">Search Overton</text><text x="400" y="234">50 policy documents</text><text x="400" y="250">on the question</text>
+            <rect x="492" y="186" width="140" height="84" rx="8"/><text class="t" x="562" y="212">Group by publisher</text><text x="562" y="234">up to 30</text><text x="562" y="250">organisations</text>
+            <line class="ln" x1="470" y1="228" x2="490" y2="228" marker-end="url(#ah3)"/>
+            <polyline class="ln" points="632,228 886,228 886,117" marker-end="url(#ah3)"/>
+            <text class="a" x="760" y="220">organisations</text>
+          </svg>
+        </div>
+        <figcaption>A stakeholder map. The top lane finds researchers, the bottom lane finds organisations. The page shows the grouped list first and fills in the details as the look-ups finish.</figcaption>
+      </figure>
+      <ul class="read">
+        <li>With no context task, the search runs three ways and merges the results: the question by meaning, the reworded phrases by meaning, and the question's keywords. One way alone misses known researchers on some topics.</li>
+        <li>Relevance counts how many of the papers a person wrote. A paper counts for less if the evidence search screened it as not relevant, and for more if it was appraised as high quality.</li>
+        <li>Core means about two papers or more, and at least half the score of the most relevant person. This stops a large search from calling everyone core.</li>
+        <li>Prominent means an h-index of 40 or more. The map shows it and never ranks on it, because it favours long careers.</li>
+      </ul>
+      <p class="read muted">In the code: <code>labs/experts/ops.py</code>.</p>
+    </div>
+
+    <div class="sub">
+      <h3>Value for money</h3>
+      <p class="read">A value model is a theory of change with numbers. Every model has the same chain of numbers, read along one pathway of the theory. Each number points at the box or link it stands for and has a low and a high value.</p>
+      <figure class="fig">
+        <div class="scroll">
+          <svg class="dg" viewBox="0 0 960 220" role="img" aria-label="Eight numbers are multiplied: people reached, take-up, fidelity, effect, one minus deadweight, one minus displacement, persistence and value. The product is discounted over the years to give the benefits. Benefits minus costs give the net present social value and the benefit-cost ratio.">
+            <defs><marker id="ah4" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path class="hd" d="M0,0 L8,4 L0,8 z"/></marker></defs>
+            <rect x="8" y="24" width="104" height="44" rx="8"/><text x="60" y="50">People reached</text>
+            <text class="op" x="120" y="52">×</text>
+            <rect x="128" y="24" width="104" height="44" rx="8"/><text x="180" y="50">Take-up</text>
+            <text class="op" x="240" y="52">×</text>
+            <rect x="248" y="24" width="104" height="44" rx="8"/><text x="300" y="50">Fidelity</text>
+            <text class="op" x="360" y="52">×</text>
+            <rect x="368" y="24" width="104" height="44" rx="8"/><text x="420" y="50">Effect</text>
+            <text class="op" x="480" y="52">×</text>
+            <rect x="488" y="24" width="104" height="44" rx="8"/><text x="540" y="50">1 − deadweight</text>
+            <text class="op" x="600" y="52">×</text>
+            <rect x="608" y="24" width="104" height="44" rx="8"/><text x="660" y="50">1 − displacement</text>
+            <text class="op" x="720" y="52">×</text>
+            <rect x="728" y="24" width="104" height="44" rx="8"/><text x="780" y="50">Persistence</text>
+            <text class="op" x="840" y="52">×</text>
+            <rect x="848" y="24" width="104" height="44" rx="8"/><text x="900" y="50">Value (£)</text>
+            <polyline class="ln" points="8,84 952,84"/>
+            <line class="ln" x1="250" y1="84" x2="250" y2="140" marker-end="url(#ah4)"/>
+            <text class="a l" x="262" y="116">multiplied, then discounted over the years</text>
+            <rect class="io" x="160" y="142" width="180" height="54" rx="8"/><text class="t" x="250" y="174">Benefits</text>
+            <text class="op" x="372" y="175">−</text>
+            <rect class="io" x="404" y="142" width="180" height="54" rx="8"/><text class="t" x="494" y="174">Costs</text>
+            <line class="ln" x1="584" y1="169" x2="630" y2="169" marker-end="url(#ah4)"/>
+            <rect class="io" x="632" y="142" width="320" height="54" rx="8"/><text class="t" x="792" y="165">Net present social value</text><text x="792" y="183">and the benefit-cost ratio</text>
+          </svg>
+        </div>
+        <figcaption>The chain every value model uses. Deadweight is the share of the effect that would have happened anyway. Displacement is the share that is only moved from somewhere else. The benefits also include the value of taking part itself, for the people who get the intervention as designed.</figcaption>
+      </figure>
+      <ul class="read">
+        <li>A draft takes the theory of change from a context task. With none, one model call sketches a short theory from the question.</li>
+        <li>The draft then looks for each number in publications. <a href="#vfm">The example below</a> describes these steps and how many numbers they find.</li>
+        <li>The arithmetic is plain code with no model call, so the same model always gives the same result. The web app holds a copy of it, and the page recalculates as the user changes a number.</li>
+        <li>The code also draws 2,000 random sets of values from the ranges to show how uncertain the result is, and shows which numbers move the result most.</li>
+        <li>A model records which version of the theory of change it was drafted from. When the theory changes, the page says the model is out of date.</li>
+      </ul>
+      <p class="read muted">In the code: <code>labs/vfm/draft.py</code> drafts a model and <code>labs/vfm/engine.py</code> does the arithmetic.</p>
+    </div>
+  </div>
+</section>
+
+<section id="tools">
+  <div class="wrap">
+    <h2>The tools</h2>
+    <p class="read">A tool is something the model can call. Nearly every tool is an operation, and the model sees the operation's own name and description. As on the strategy page, every operation is one of four kinds, and the kind decides what happens when an agent calls it.</p>
+    <ul class="read">
+      <li><span class="chip read-c">Read</span> runs for anyone who can see the task.</li>
+      <li><span class="chip comment-c">Comment</span> runs, and changes nothing in the result.</li>
+      <li><span class="chip write-c">Change</span> applies at once for a person. For an agent it becomes a proposal, unless the user chose "auto" mode.</li>
+      <li><span class="chip start-c">Start</span> begins work that takes minutes and costs money. It answers at once with a run to follow.</li>
+    </ul>
+    <p class="read">A few operations are for <span class="chip person-c">people only</span>, such as accepting a proposal.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Tool</th><th>Kind</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr class="group"><td colspan="3">Only in a chat on the New page</td></tr>
+          <tr><td><code>list_tasks</code></td><td><span class="chip read-c">Read</span></td><td>Lists the user's tasks, with each one's capability and whether it has finished.</td></tr>
+          <tr><td><code>suggest_task</code></td><td><span class="chip read-c">Read</span></td><td>Offers the user a Start button for a new task: a capability, a question, and optionally tasks to build on and one option. It works for all six capabilities and starts nothing itself.</td></tr>
+
+          <tr class="group"><td colspan="3">Reading results</td></tr>
+          <tr><td><code>task_summary</code></td><td><span class="chip read-c">Read</span></td><td>A short version of a task's result: the report of an evidence search, the options of a scoping task, the boxes and links of a theory of change, and any review, expert map or value model. It also lists the tasks the task builds on.</td></tr>
+          <tr><td><code>list_objects</code>, <code>get_object</code></td><td><span class="chip read-c">Read</span></td><td>Lists or reads the Labs results and runs of a task.</td></tr>
+          <tr><td><code>list_operations</code></td><td><span class="chip read-c">Read</span></td><td>Lists every operation with its inputs.</td></tr>
+          <tr><td><code>activity.list</code></td><td><span class="chip read-c">Read</span></td><td>Shows who did what on a task, and whether it was a person or an agent.</td></tr>
+
+          <tr class="group"><td colspan="3">Searching publications</td></tr>
+          <tr><td><code>search_publications</code></td><td><span class="chip read-c">Read</span></td><td>A quick search for one point, such as a cost or a claim. It looks in the sources of the context tasks and in OpenAlex, and returns up to 20 abstracts or passages.</td></tr>
+          <tr><td><code>sift_publications</code></td><td><span class="chip start-c">Start</span></td><td>A wider search for a point that matters. It reads about 40 publications and keeps up to 12 that bear on the question.</td></tr>
+
+          <tr class="group"><td colspan="3">Value for money</td></tr>
+          <tr><td><code>vfm.draft</code></td><td><span class="chip start-c">Start</span></td><td>Drafts a value model for the task's question. It uses a theory of change from the context tasks, or sketches a short one when there is none.</td></tr>
+          <tr><td><code>vfm.appraise</code></td><td><span class="chip read-c">Read</span></td><td>Works out costs, benefits, net present social value and the benefit-cost ratio, and what drives them.</td></tr>
+          <tr><td><code>vfm.update</code></td><td><span class="chip write-c">Change</span></td><td>Changes a number in the model: its value, its range and what it rests on.</td></tr>
+          <tr><td><code>vfm.create</code>, <code>vfm.duplicate</code></td><td><span class="chip write-c">Change</span></td><td>Creates a model from a definition or an example, or copies one to try a variant.</td></tr>
+          <tr><td><code>vfm.check_stale</code></td><td><span class="chip read-c">Read</span></td><td>Says which models were drafted from an older version of the theory of change.</td></tr>
+
+          <tr class="group"><td colspan="3">Critical review</td></tr>
+          <tr><td><code>review.start</code></td><td><span class="chip start-c">Start</span></td><td>Finds the claims in a pasted text that can be checked, and what the sources say about each.</td></tr>
+          <tr><td><code>review.check_sentence</code></td><td><span class="chip start-c">Start</span></td><td>Checks one more sentence of a finished review.</td></tr>
+
+          <tr class="group"><td colspan="3">Stakeholder mapping</td></tr>
+          <tr><td><code>experts.build</code></td><td><span class="chip start-c">Start</span></td><td>Builds a map of the researchers behind the sources of the context tasks, or researchers found in OpenAlex for the question.</td></tr>
+
+          <tr class="group"><td colspan="3">Comments and proposals</td></tr>
+          <tr><td><code>add_comment</code>, <code>comment.reply</code>, <code>comment.resolve</code>, <code>comment.reopen</code>, <code>comment.list</code></td><td><span class="chip comment-c">Comment</span></td><td>Comment threads on any result. A comment can point at one part, such as one number.</td></tr>
+          <tr><td><code>accept_proposal</code>, <code>dismiss_proposal</code></td><td><span class="chip person-c">People only</span></td><td>Applies or dismisses a change that an agent proposed.</td></tr>
+          <tr><td><code>agent.send</code>, <code>agent.chat_create</code>, <code>agent.set_edits</code></td><td><span class="chip person-c">People only</span></td><td>Sends a message to the Policy Agent, starts a chat and sets its mode. We do not offer these to agents.</td></tr>
+
+          <tr class="group"><td colspan="3">Only through the MCP server</td></tr>
+          <tr><td><code>list_tasks</code></td><td><span class="chip read-c">Read</span></td><td>The same as in the chat.</td></tr>
+          <tr><td><code>create_task</code></td><td><span class="chip start-c">Start</span></td><td>Creates a Value for money, Critical review or Stakeholder mapping task and starts its work. It does not accept the three scoping capabilities, which the user starts in Policy Atlas.</td></tr>
+          <tr><td><code>wait_for_run</code></td><td><span class="chip read-c">Read</span></td><td>Waits up to 50 seconds for a run to finish and returns it. Assistants stop waiting after a few minutes, so they call it again while the run continues.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="read">The strategy page suggests a short list of about ten broad tools, because assistants choose better from a short list. The prototype offers each operation as its own tool, so the agent sees 23 in a chat on the New page: 21 operations and the two chat tools. We have not yet tested whether a shorter list works better.</p>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="wrap">
+    <h2>Rules</h2>
+    <p class="read">The operation layer applies the same rules whichever door a call comes through.</p>
+    <ul class="read">
+      <li>An agent's change becomes a proposal that the user accepts or dismisses. Each chat has a switch between "accept edits" mode, which is the default, and "auto" mode, where the agent's changes apply at once. In both modes we record that the agent made the change.</li>
+      <li>The agent acts as the user who wrote the message, so it can reach only what that user can. Reading and commenting need access to see the task. Changing and starting need the task's owner.</li>
+      <li>A user can have three Labs runs going at one time.</li>
+      <li>Text from outside, such as abstracts, pasted text and comments, goes into prompts marked as material to read. The MCP server gives outside assistants the same instruction.</li>
+      <li>Every call to a language model goes through one module, with a named step that sets the model, the time limit and the tracing. A test reads the code and fails if a new call skips this.</li>
+      <li>The MCP server is switched on by two flags, accepts connections from the same machine only, and uses the web app's sign-in. Sign-in through OAuth for outside assistants is not built.</li>
+    </ul>
+    <p class="read">One rule on the strategy page is not built yet. There, the agent asks before it starts work that costs money. In the prototype a Start operation called by an agent runs at once.</p>
+  </div>
+</section>
+
+<section id="storage">
+  <div class="wrap">
+    <h2>What we store</h2>
+    <p class="read">Everything Labs creates is a row in one table, <code>labs_object</code>. A row has a kind, its content, a revision number, the person who created it and, when an agent acted, the agent's name.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Kind</th><th>What it is</th></tr></thead>
+        <tbody>
+          <tr><td><code>chat</code></td><td>A Policy Agent conversation. It belongs to one task, or to no task when it was started on the New page.</td></tr>
+          <tr><td><code>message</code></td><td>One line in a chat: from the user, from the agent, a tool call with its result, or a note that a task started or finished.</td></tr>
+          <tr><td><code>run</code></td><td>One piece of background work, with its status and result. An agent's turn is a run, and so is a draft, a review or a map.</td></tr>
+          <tr><td><code>proposal</code></td><td>A change an agent wants to make. It waits until the user accepts or dismisses it.</td></tr>
+          <tr><td><code>value_model</code>, <code>review</code>, <code>expert_map</code>, <code>sift</code></td><td>The results of the capabilities.</td></tr>
+          <tr><td><code>comment</code></td><td>A comment or a reply on any result.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="read">An edit says which revision it was made against. If someone else has changed the result since, we refuse the edit, so people and agents cannot overwrite each other without noticing. A value model also records which version of the theory of change it was drafted from, so we can tell the user when it is out of date.</p>
+    <p class="read">The scoping capabilities do not use this table. Their change history, proposals and Undo exist for the theory of change only, as the strategy page says.</p>
+  </div>
+</section>
+
+<section id="vfm">
+  <div class="wrap">
+    <h2>Example: how a value model finds its numbers</h2>
+    <p class="read">A value model has eleven numbers, such as take-up, the effect, how long it lasts, its money value and the cost per participant. The first prototype searched for five of them, read 15 abstracts in one model call and marked almost every number as an assumption. On 22 December we changed the draft to find numbers in the way a theory of change finds the figures for a link.</p>
+    <ol class="steps">
+      <li><div>One model call plans the searches. It names the option and two wider groups of similar interventions: those with the same purpose and those delivered in the same way. It writes up to three searches for each number.</div></li>
+      <li><div>The searches run against the sources of the context tasks and against OpenAlex abstracts.</div></li>
+      <li><div>One small model call reads each publication and pulls out figures. We keep a figure only if its quote is in the text and its number is in the quote.</div></li>
+      <li><div>For each number, one model call judges whether each figure measures that number or is only a proxy for it, and what kind of study it comes from.</div></li>
+      <li><div>One model call fills in all eleven numbers from the figures we kept. It says whether each value is taken straight from a figure or adjusted by judgement.</div></li>
+      <li><div>The code then labels each sourced number as strong or weak. A number is weak if its value was adjusted, if a figure is a proxy, or if the study is observational. The value model page shows weak numbers with a dashed border.</div></li>
+    </ol>
+    <p class="read">We tested this on five questions. The table counts only the numbers that need evidence. A number with no range is left out, because the question or the model's design fixes it.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Version</th><th class="num">Numbers with a source</th><th class="num">Share</th></tr></thead>
+        <tbody>
+          <tr><td>First prototype (one question only)</td><td class="num">0 of 9</td><td class="num">0%</td></tr>
+          <tr><td>New draft with abstracts, which the app runs now</td><td class="num">17 of 38</td><td class="num">45%</td></tr>
+          <tr><td>Experiment that adds passages from full texts</td><td class="num">27 of 40</td><td class="num">68%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="read">Most of the sourced numbers are weak. The count changes by about one number between runs of the same question. Abstracts report effects and base rates but rarely costs, take-up or completion, and those sit in the full text. The experiment got its passages from Semantic Scholar. We have not added that to the app, because it would send search text to a new outside service and we need to decide on that first. A draft now takes about three minutes; the first prototype took under one.</p>
+    <p class="read muted">In the code: <code>labs/vfm/draft.py</code>. The test script is <code>scripts/evals/labs/vfm_sourcing.py</code>.</p>
+  </div>
+</section>
+
+<section id="limits">
+  <div class="wrap">
+    <h2>Limits today</h2>
+    <ul class="read">
+      <li>Labs is a prototype behind a flag. It has not had the reviews our production code gets, and we expect to rebuild each part as its programme starts.</li>
+      <li>The Policy Agent cannot start or steer Evidence search, Options scoping or Theory of change. It can suggest them and read their results.</li>
+      <li>An agent does not ask before it starts work that costs money.</li>
+      <li>Labs runs execute inside the API process, not in the worker queue the main capabilities use. A restart can leave a run shown as running.</li>
+      <li>The MCP server works on a developer's machine only. Sign-in for outside assistants, the privacy notice update and a switch for organisations are not built.</li>
+      <li>With abstracts only, under half of a value model's numbers have a source, and most of those are weak.</li>
+      <li>A task links to a chat through its first project. A task that is in several projects shows the chat of the first one.</li>
+    </ul>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">Written from the code on the branch <code>task/075-roadmap-2027</code>. If this page and the code differ, trust the code.</div>
+</footer>

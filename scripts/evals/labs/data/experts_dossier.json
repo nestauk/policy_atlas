@@ -1,0 +1,13 @@
+{
+  "about": "Set E3. Is the dossier about the right person, and is its summary sound? Each person has the name and institution as a paper lists them, one paper they wrote, and their real ORCID. Checks: the looked-up profile has that ORCID; the summary exists, is at most 55 words, and has no praise, titles or biography.",
+  "people": [
+    {"name": "Charles Hulme", "institution": "University of Oxford", "orcid": "0000-0001-9499-5958", "doi": "10.1111/jcpp.12737", "title": "The efficacy of early language intervention in mainstream school settings: a randomized controlled trial"},
+    {"name": "Margaret J. Snowling", "institution": "University of Oxford", "orcid": "0000-0003-0836-3861", "doi": "10.1111/jcpp.12737", "title": "The efficacy of early language intervention in mainstream school settings: a randomized controlled trial"},
+    {"name": "Courtenay Frazier Norbury", "institution": "University College London", "orcid": "0000-0002-5101-6120", "doi": "10.1111/jcpp.12573", "title": "The impact of nonverbal ability on prevalence and clinical presentation of language disorder: evidence from a population study"},
+    {"name": "James Law", "institution": "Newcastle University", "orcid": "0000-0002-1608-8970", "doi": "10.1186/s40814-022-00978-5", "title": "'Making the most of together time': development of a Health Visitor-led intervention to support children's early language and communication development at the 2-2½-year-old review"},
+    {"name": "Julie E. Dockrell", "institution": "University College London", "orcid": "0000-0003-3595-6064", "doi": "10.1177/0142723721989471", "title": "Universal strategies for the improvement of expressive language skills in the primary classroom: A systematic review"},
+    {"name": "Silke Fricke", "institution": "University of Sheffield", "orcid": "0000-0003-2706-121X", "doi": "10.1111/jcpp.12010", "title": "Efficacy of language intervention in the early years"},
+    {"name": "John Holmes", "institution": "University of Sheffield", "orcid": null, "doi": "10.1016/S0140-6736(13)62417-4", "title": "Effects of minimum unit pricing for alcohol on different income and socioeconomic groups: a modelling study"},
+    {"name": "Peter Hajek", "institution": "Queen Mary University of London", "orcid": null, "doi": "10.1056/NEJMoa1808779", "title": "A Randomized Trial of E-Cigarettes versus Nicotine-Replacement Therapy"}
+  ]
+}

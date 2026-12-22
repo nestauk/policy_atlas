@@ -435,8 +435,12 @@ project = Table(
     Column("visibility", Text, nullable=False, server_default="private"),
     # When the owner archived it; NULL while in use.
     Column("archived_at", DateTime(timezone=True), nullable=True),
+    # The Policy Agent chat (a labs_object id) that made the project to keep its
+    # tasks together; NULL for a project a person made.
+    Column("chat_id", Text, nullable=True),
     CheckConstraint("visibility IN ('org', 'private')", name="ck_project_visibility"),
     Index("ix_project_org_visibility", "org_id", "visibility"),
+    Index("ix_project_chat_id", "chat_id"),
 )
 
 project_membership = Table(
@@ -2081,6 +2085,15 @@ task_link = Table(
         ["option_id", "target_task_id"],
         ["option.option_id", "option.task_id"],
         name="fk_task_link_option_target",
+        match="SIMPLE",
+    ),
+    # The option of the SOURCE task that the target was started for (a theory of
+    # change for one scoped option). MATCH SIMPLE: NULL skips the guard.
+    Column("source_option_id", UUID(as_uuid=True), nullable=True),
+    ForeignKeyConstraint(
+        ["source_option_id", "source_task_id"],
+        ["option.option_id", "option.task_id"],
+        name="fk_task_link_option_source",
         match="SIMPLE",
     ),
     # The pinned walk must belong to the source task — the same cross-task FK

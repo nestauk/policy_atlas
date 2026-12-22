@@ -385,7 +385,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Set Home Chat Edits
+         * @description Choose whether the agent's changes in this chat are proposals or apply at once.
+         */
+        patch: operations["set_home_chat_edits_api_v1_labs_chats__chat_id__patch"];
         trace?: never;
     };
     "/api/v1/labs/chats/{chat_id}/messages": {
@@ -3713,15 +3717,33 @@ export interface components {
             type: "characterise.themes";
         };
         /**
+         * ChatEdits
+         * @description How the agent's changes land in a chat.
+         *
+         *     Args:
+         *         edits: ``accept`` (each change is a proposal) or ``auto`` (changes apply at once).
+         */
+        ChatEdits: {
+            /**
+             * Edits
+             * @enum {string}
+             */
+            edits: "accept" | "auto";
+        };
+        /**
          * ChatSend
          * @description A message to the Policy Agent.
          *
          *     Args:
          *         text: What the person wrote.
+         *         viewing_task_id: The task whose page the person has open, when the chat
+         *             sits beside one. The agent is told, so "this model" has a meaning.
          */
         ChatSend: {
             /** Text */
             text: string;
+            /** Viewing Task Id */
+            viewing_task_id?: string | null;
         };
         /**
          * ChatTurnCreate
@@ -7620,6 +7642,8 @@ export interface components {
              * @default 0
              */
             archived_task_count: number;
+            /** Chat Id */
+            chat_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -7711,10 +7735,14 @@ export interface components {
          *         last_activity_at: The newest of `created_at` and the `updated_at` of
          *             the members `task_count` counts (task 058, round 12). `GET
          *             /projects` lists newest activity first by it.
+         *         chat_id: The Policy Agent chat that made the project to keep its
+         *             tasks together, or `None` for a project a person made.
          */
         ProjectOut: {
             /** Archived At */
             archived_at?: string | null;
+            /** Chat Id */
+            chat_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -9624,7 +9652,11 @@ export interface components {
          *             turn, and the models' context windows carry that comfortably at
          *             today's sizes. Refused 422 on an `evidence_search` create: in this slice a
          *             Link is how a scoping task inherits an Evidence search, and the
-         *             reverse direction lands with task 5.
+         *             reverse direction lands with task 5. A theory of change and the
+         *             Labs kinds take any finished tasks as context.
+         *         from_option_id: The option this task is about, when it starts from an
+         *             options-scoping task for one of its options. The option must belong
+         *             to one of ``from_task_ids``; it is recorded on that Link.
          */
         TaskCreate: {
             /**
@@ -9633,6 +9665,8 @@ export interface components {
              * @enum {string}
              */
             capability: "evidence_search" | "options_scoping" | "theory_of_change" | "critical_review" | "stakeholder_mapping" | "value_for_money";
+            /** From Option Id */
+            from_option_id?: string | null;
             /** From Task Ids */
             from_task_ids?: string[];
             /** Name */
@@ -9701,6 +9735,10 @@ export interface components {
          *         created_at: When the task was created.
          *         updated_at: When the task row was last written.
          *         archived_at: When the task was archived, or `None` if active.
+         *         labs_status: For a task of a Labs kind (critical review, stakeholder
+         *             mapping, value for money), which has no runs of the usual kind:
+         *             where its newest Labs work stands. `None` before any has started,
+         *             and for every other kind.
          *         latest_run: The derived latest-run read model, or `None` before any
          *             run has been created. For an options-scoping task it is the
          *             latest walk that is neither an option search (a `targeted` walk)
@@ -9776,6 +9814,8 @@ export interface components {
             is_owner: boolean;
             /** Is Public */
             is_public: boolean;
+            /** Labs Status */
+            labs_status?: ("running" | "succeeded" | "failed") | null;
             latest_run?: components["schemas"]["LatestRun"] | null;
             /** Links */
             links?: components["schemas"]["TaskLinkOut"][];
@@ -12314,6 +12354,41 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_home_chat_edits_api_v1_labs_chats__chat_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatEdits"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabsObjectOut"];
                 };
             };
             /** @description Validation Error */

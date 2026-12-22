@@ -192,7 +192,8 @@ toc_verdict = { tier = "frontier", reasoning_effort = "medium", timeout_s = 45 }
 # --- Labs prototypes (POLICY_ATLAS_LABS, off by default) -------------------
 labs_agent = { tier = "standard", reasoning_effort = "none", timeout_s = 120 }   # Policy Agent tool turns; tools need effort "none" on Terra
 labs_claims = { tier = "standard", reasoning_effort = "none", timeout_s = 60 }   # find checkable claims in a pasted text
-labs_claim_check = { tier = "fast", reasoning_effort = "medium", timeout_s = 30 }   # stance of each passage towards one claim
+labs_claim_check = { tier = "fast", reasoning_effort = "medium", timeout_s = 60 }   # support and relevance of each passage for one claim
+labs_expert_summary = { tier = "fast", reasoning_effort = "none", timeout_s = 60 }   # two-sentence summary of each looked-up researcher
 labs_vfm_draft = { tier = "frontier", reasoning_effort = "medium", timeout_s = 90 }   # value-model parameters from a ToC and its figures
 
 # ---------------------------------------------------------------------------

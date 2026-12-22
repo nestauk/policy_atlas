@@ -8,6 +8,7 @@ import { FindingsView } from "./views/FindingsView";
 import { HistoryView } from "./views/HistoryView";
 import { ChatView } from "./views/labs/agent/ChatView";
 import { ByTaskKind, LabsAgentTab, LabsResultTab } from "./views/labs/LabsTask";
+import { LabsSources } from "./views/labs/LabsSources";
 import { LandscapeSkeleton } from "./views/LandscapeViewSkeleton";
 import { LifecycleRoute, RedirectToPath } from "./views/LifecycleRoute";
 import { OptionCard } from "./views/longlist/OptionCard";
@@ -175,7 +176,11 @@ export const authenticatedRouter = createBrowserRouter([
             path: "/tasks/:taskId/sources",
             element: (
               <LifecycleRoute tab="sources">
-                <SourcesLayout />
+                {/* A Labs task's Sources is one list from its Labs objects;
+                    it renders no outlet, so every Sources sub-path shows it. */}
+                <ByTaskKind labs={<LabsSources />}>
+                  <SourcesLayout />
+                </ByTaskKind>
               </LifecycleRoute>
             ),
             children: sourcesChildren,

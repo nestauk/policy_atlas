@@ -1,0 +1,15 @@
+{
+  "about": "Set V2 (hard). The question's numbers in harder forms: a cost per person, a cost per year, billions, numbers in words, a share of a population, only a budget or only a number reached, numbers that are not about the programme, and short forms (k). 'accept' lists the reach and budget pairs that count as keeping to the question; a pair may leave one out.",
+  "cases": [
+    {"id": "per_person", "question": "Is small-group tutoring at £450 per pupil for 12,000 pupils good value?", "accept": [{"reach": 12000, "budget": 5400000}]},
+    {"id": "per_year", "question": "Should we spend £3 million a year for five years on a mentoring scheme that reaches 2,000 young people a year?", "accept": [{"reach": 10000, "budget": 15000000}, {"reach": 2000, "budget": 3000000}]},
+    {"id": "billions", "question": "Is the £1.2 billion holiday activities and food programme, which reaches 600,000 children, good value?", "accept": [{"reach": 600000, "budget": 1200000000}]},
+    {"id": "words", "question": "Would spending two million pounds on parenting classes for five thousand families be worthwhile?", "accept": [{"reach": 5000, "budget": 2000000}]},
+    {"id": "share", "question": "Offering a health check to 40% of the 250,000 adults aged 40 to 74 in the county would cost £3.5 million. Is that value for money?", "accept": [{"reach": 100000, "budget": 3500000}, {"reach": 250000, "budget": 3500000}]},
+    {"id": "only_budget", "question": "Is a £5 million fund for community football pitches good value?", "accept": [{"budget": 5000000}]},
+    {"id": "only_reach", "question": "Should we offer free swimming lessons to all 30,000 Year 4 pupils in the city?", "accept": [{"reach": 30000}]},
+    {"id": "distractors", "question": "In 2023, 4,200 people slept rough in the city. The mayor proposes £18 million for 900 Housing First tenancies over 3 years. Good value?", "accept": [{"reach": 900, "budget": 18000000}]},
+    {"id": "short_forms", "question": "£750k so that 1.5k unpaid carers get respite breaks: worth it?", "accept": [{"reach": 1500, "budget": 750000}]},
+    {"id": "tiny", "question": "Is a £20,000 grant for a homework club for 60 pupils good value?", "accept": [{"reach": 60, "budget": 20000}]}
+  ]
+}

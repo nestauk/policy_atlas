@@ -132,6 +132,7 @@ CACHE_MODES: dict[str, PromptCache] = {
     "labs_agent": "auto",
     "labs_claims": "breakpoint",
     "labs_claim_check": "breakpoint",
+    "labs_expert_summary": "breakpoint",
 }
 
 

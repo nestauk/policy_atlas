@@ -1,38 +1,29 @@
-import { useEffect, useMemo, useState } from "react";
-import { useParams } from "react-router";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, useParams } from "react-router";
 
 import { useTask } from "../../../api/queries";
+import { BulletList } from "../../../ui/brand/BulletList";
 import { Button } from "../../../ui/brand/Button";
+import { Checkbox } from "../../../ui/brand/Checkbox";
 import { Chip } from "../../../ui/brand/Chip";
-import { ListEmpty, ListError, LIST_FRAME_CLASS } from "../../../ui/brand/list/ListStates";
-import { useLabsObject, useLabsObjects, useLabsOp, type LabsObject } from "../labsApi";
-import {
-  appraise,
-  evaluate,
-  packageModels,
-  switching,
-  tornado,
-  waterfall,
-  type Appraisal,
-  type Model,
-  type Parameter,
-} from "./engine";
+import { CloseButton } from "../../../ui/brand/CloseButton";
+import { cn } from "../../../ui/brand/cn";
+import { ToneSquare } from "../../../ui/brand/EvidenceMarks";
+import { ExternalLink } from "../../../ui/brand/ExternalLink";
+import { LINK_CLASS, PROSE_LINK_CLASS } from "../../../ui/brand/inlineActions";
+import { CAPTION_LABEL_CLASS } from "../../../ui/brand/label";
+import { ListError } from "../../../ui/brand/list/ListStates";
+import { SOURCE_TITLE_LINK_CLASS } from "../../../ui/brand/reference";
+import { Collapse } from "../../../ui/motion/Collapse";
+import { REPORT_SECTION_HEADING_CLASS } from "../../artefactPresentation";
+import { REPORT_TITLE_CLASS, ReportKindRow } from "../../reportPage";
+import { FIELD_LABEL_CLASS } from "../../toc/Editing";
+import { ActionLine } from "../../workspace/ActionLine";
+import { useLabsObjects, useLabsOp, useLabsProgress, type LabsObject } from "../labsApi";
+import { appraise, evaluate, packageModels, report, type Appraisal, type Model, type Parameter, type Values } from "./engine";
 
-const EXAMPLES = [
-  ["a_oral_language", "Oral language programme in reception"],
-  ["b_home_learning", "Health-visitor home learning support"],
-  ["c_nursery_hours", "Extra funded nursery hours"],
-] as const;
-
-const KINDS: [string, string][] = [
-  ["scale", "Scale: how many people"],
-  ["delivery", "Delivery: how well it is run (take-up, fidelity)"],
-  ["effect", "Effect: how much it changes things when delivered"],
-  ["additionality", "Additionality: what would have happened anyway, or moved from elsewhere"],
-  ["value", "Money value"],
-  ["cost", "Cost"],
-  ["choice", "Design choice: a decision, held fixed"],
-];
+/** The kind row's word over a cost-benefit model. */
+const KIND_WORD = "Cost-benefit model";
 
 /** Wait this long after the last keystroke before saving. */
 const SAVE_DELAY_MS = 600;
@@ -54,10 +45,12 @@ export function money(x: number): string {
   return `${s}£${Math.round(a).toLocaleString("en-GB")}`;
 }
 
-function fmt(x: number | null | undefined, unit = ""): string {
+/** A number in its unit, as the model shows it ("£1.2m", "40%", "0.12 SD"). */
+export function fmt(x: number | null | undefined, unit = ""): string {
   if (x === null || x === undefined) return "–";
   if (unit.startsWith("£")) return money(x) + unit.slice(1);
-  if (unit.startsWith("share")) return `${(x * 100).toLocaleString("en-GB", { maximumFractionDigits: 1 })}%${unit.slice(5)}`;
+  if (unit.startsWith("share")) return `${(x * 100).toLocaleString("en-GB", { maximumFractionDigits: x * 100 < 10 ? 1 : 0 })}%${unit.slice(5)}`;
+  if (unit === "SD") return `${x.toFixed(2)} SD`;
   return `${num(x)} ${unit}`.trim();
 }
 
@@ -77,20 +70,22 @@ function safeAppraise(model: Model): Appraisal | string {
 
 // ------------------------------------------------------------------ panel
 
-/** Value models on the task: the list, drafting, examples, compare, and one model in detail. */
+/**
+ * Cost-benefit models on the task, on the Result tab's paper: the newest open at
+ * once. With more than one, a list under the title switches between them
+ * and picks two or more to compare. A draft runs from the New page or the
+ * Policy Agent; its latest words show here until the model lands.
+ */
 export function ValueModelsPanel() {
   const taskId = useParams().taskId ?? "";
-  // A theory of change drafts from itself; a Value for money task from the theory it starts from.
-  const capability = useTask(taskId).data?.capability;
-  const isToc = capability === "theory_of_change" || capability === "value_for_money";
+  const task = useTask(taskId).data;
+  // A model drafted from a theory of change can go out of date with it.
+  const isToc = task?.capability === "theory_of_change" || task?.capability === "value_for_money";
   const models = useLabsObjects(taskId, "value_model");
-  const draft = useLabsOp(taskId, "vfm.draft_from_toc");
-  const create = useLabsOp(taskId, "vfm.create");
+  const progress = useLabsProgress(taskId);
   const staleCheck = useLabsOp(taskId, "vfm.check_stale");
   const checkStale = staleCheck.mutate;
   const [openId, setOpenId] = useState<string | null>(null);
-  const [runId, setRunId] = useState<string | null>(null);
-  const [example, setExample] = useState<string>(EXAMPLES[0][0]);
   const [compare, setCompare] = useState<string[]>([]);
 
   useEffect(() => {
@@ -104,168 +99,124 @@ export function ValueModelsPanel() {
       .map((model) => model.id),
   );
   const rows = (models.data ?? []).map((row) => (staleIds.has(row.id) ? { ...row, stale: true } : row));
-  const open = rows.find((row) => row.id === openId);
-  const failed = draft.error ?? create.error;
+  // Newest first: the reader's pick, else the newest.
+  const open = rows.find((row) => row.id === openId) ?? rows[0];
+  const working = progress.running ? (progress.latest ?? "Drafting a cost-benefit model…") : null;
 
-  return (
-    <div className="flex flex-col gap-6">
-      <p role="note" className="border border-yellow-tint-edge bg-yellow-tint px-3 py-2 text-meta font-semibold text-yellow-deep">
-        Prototype. Check every number before you use it.
-      </p>
-      <div className="flex flex-wrap items-end gap-3">
-        {isToc && (
-          <Button
-            disabled={draft.isPending || runId !== null}
-            onClick={() =>
-              draft.mutate({}, { onSuccess: (out) => setRunId(String((out.run as { id: string }).id)) })
-            }
-          >
-            Draft from theory of change
-          </Button>
-        )}
-        <label className="flex flex-col gap-1 text-meta text-grey">
-          Example
-          <select
-            value={example}
-            onChange={(event) => setExample(event.target.value)}
-            className="h-10 border border-line-2 bg-paper px-2 text-meta text-navy"
-          >
-            {EXAMPLES.map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Button
-          variant="outline"
-          disabled={create.isPending}
-          onClick={() =>
-            create.mutate(
-              { example },
-              { onSuccess: (out) => setOpenId(String((out.object as { id: string }).id)) },
-            )
-          }
-        >
-          Start from an example
-        </Button>
-      </div>
-      {runId !== null && (
-        <DraftRun
-          taskId={taskId}
-          runId={runId}
-          onDone={(modelId) => {
-            setRunId(null);
-            if (modelId !== null) setOpenId(modelId);
-          }}
-        />
-      )}
-      {failed !== null && (
-        <p role="alert" className="text-body text-red-deep">
-          {failed.message}
-        </p>
-      )}
-      <ModelList
-        rows={rows}
-        loading={models.isPending}
-        error={models.isError}
-        onRetry={() => void models.refetch()}
-        openId={openId}
-        onOpen={setOpenId}
-        compare={compare}
-        onCompare={setCompare}
-      />
-      {compare.length >= 2 && <Compare rows={rows.filter((row) => compare.includes(row.id))} />}
-      {open !== undefined && <ModelDetail key={open.id} taskId={taskId} row={open} onOpen={setOpenId} />}
-    </div>
-  );
-}
-
-/** Progress of one draft run; reports the new model when it finishes. */
-function DraftRun({ taskId, runId, onDone }: { taskId: string; runId: string; onDone: (modelId: string | null) => void }) {
-  const run = useLabsObject(taskId, runId);
-  const status = run.data?.status;
-  const result = run.data?.payload.result as { value_model_id?: string } | undefined;
-  useEffect(() => {
-    if (status === "succeeded") onDone(result?.value_model_id ?? null);
-  }, [status, result, onDone]);
-  if (status === "failed")
+  if (open === undefined) {
     return (
-      <p role="alert" className="text-body text-red-deep">
-        The draft failed: {String(run.data?.payload.error ?? "unknown error")}{" "}
-        <Button size="sm" variant="ghost" onClick={() => onDone(null)}>
-          Close
-        </Button>
-      </p>
+      <header>
+        <ReportKindRow kind={KIND_WORD} />
+        <h1 className={REPORT_TITLE_CLASS}>{task?.name ?? ""}</h1>
+        <div className="mt-6">
+          {models.isPending ? (
+            <p className="text-body text-grey">Loading…</p>
+          ) : models.isError ? (
+            <ListError actionLabel="Try again" onRetry={() => void models.refetch()}>
+              Cost-benefit models couldn't be loaded.
+            </ListError>
+          ) : working !== null ? (
+            <ActionLine label={working} live arrivalId="vfm:draft" />
+          ) : (
+            <p role="status" className="text-body text-grey">
+              {progress.failed ? "The draft failed." : "No cost-benefit model yet."} Ask the{" "}
+              <Link to={`/tasks/${taskId}`} className={PROSE_LINK_CLASS}>
+                Policy Agent
+              </Link>{" "}
+              {progress.failed ? "to try again." : "to draft one."}
+            </p>
+          )}
+        </div>
+      </header>
     );
+  }
+
+  const chosen = rows.filter((row) => compare.includes(row.id));
   return (
-    <p role="status" className="text-meta text-grey">
-      Drafting a value model from the theory of change… this takes up to a minute.
-    </p>
+    <ModelDetail
+      key={open.id}
+      taskId={taskId}
+      row={open}
+      onOpen={setOpenId}
+      working={working}
+      list={
+        rows.length > 1 && (
+          <div className="flex flex-col gap-8">
+            <ModelList rows={rows} openId={open.id} onOpen={setOpenId} compare={compare} onCompare={setCompare} />
+            {chosen.length >= 2 && <Compare rows={chosen} />}
+          </div>
+        )
+      }
+    />
   );
 }
 
+/** The task's models in one ruled table: the open one in Navy, the rest
+ *  open on a press; each with its headline figures and its compare box. */
 function ModelList(props: {
   rows: LabsObject[];
-  loading: boolean;
-  error: boolean;
-  onRetry: () => void;
-  openId: string | null;
+  openId: string;
   onOpen: (id: string) => void;
   compare: string[];
   onCompare: (ids: string[]) => void;
 }) {
   const { rows, compare, onCompare } = props;
-  if (props.loading) return <p className="text-meta text-grey">Loading…</p>;
-  if (props.error)
-    return (
-      <ListError actionLabel="Try again" onRetry={props.onRetry}>
-        Value models couldn't be loaded.
-      </ListError>
-    );
-  if (rows.length === 0) return <ListEmpty label="No value models yet." />;
+  const head = (label: ReactNode, right = false) => (
+    <th scope="col" className={cn(CAPTION_LABEL_CLASS, "px-3 py-2 align-bottom font-bold", right ? "text-right" : "text-left")}>
+      {label}
+    </th>
+  );
   return (
-    <table className={`${LIST_FRAME_CLASS} w-full text-left text-meta`}>
-      <thead>
-        <tr className="border-b border-line">
-          {["Compare", "Value model", "NPSV", "BCR", ""].map((heading) => (
-            <th key={heading} scope="col" className="px-3 py-2 font-semibold text-navy">
-              {heading === "NPSV" ? <abbr title="Net present social value: benefits minus costs, in today's money">NPSV</abbr> : heading === "BCR" ? <abbr title="Benefit-cost ratio: benefits per £1 of cost">BCR</abbr> : heading}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((row) => {
-          const result = safeAppraise(modelOf(row));
-          const title = row.title ?? row.id;
-          return (
-            <tr key={row.id} className="border-b border-line last:border-b-0">
-              <td className="px-3 py-2">
-                <input
-                  type="checkbox"
-                  aria-label={`Compare ${title}`}
-                  checked={compare.includes(row.id)}
-                  onChange={(event) =>
-                    onCompare(event.target.checked ? [...compare, row.id] : compare.filter((id) => id !== row.id))
-                  }
-                />
-              </td>
-              <td className="px-3 py-2 text-navy">
-                {title} {row.stale && <Chip tone="yellow">Out of date</Chip>}
-              </td>
-              <td className="px-3 py-2 tabular-nums">{typeof result === "string" ? "–" : money(result.npsv)}</td>
-              <td className="px-3 py-2 tabular-nums">{typeof result === "string" ? "–" : bcrText(result.bcr)}</td>
-              <td className="px-3 py-2 text-right">
-                <Button size="sm" variant="outline" disabled={props.openId === row.id} onClick={() => props.onOpen(row.id)}>
-                  Open
-                </Button>
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+    // A narrow screen scrolls the table, never the page.
+    <div className="overflow-x-auto">
+      <table className="w-full border-y border-line text-meta">
+        <thead>
+          <tr className="border-b border-line">
+            {head("Cost-benefit model")}
+            {head(<abbr title="Net present social value: benefits minus costs, in today's money">NPSV</abbr>, true)}
+            {head(<abbr title="Benefit-cost ratio: benefits per £1 of cost">BCR</abbr>, true)}
+            {head("Compare")}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            const result = safeAppraise(modelOf(row));
+            const title = row.title ?? row.id;
+            const isOpen = row.id === props.openId;
+            return (
+              <tr key={row.id} className="border-b border-line last:border-b-0">
+                <td className="px-3 py-2">
+                  {isOpen ? (
+                    <span aria-current="true" className="font-semibold text-navy">
+                      {title}
+                    </span>
+                  ) : (
+                    <button type="button" onClick={() => props.onOpen(row.id)} className={cn(LINK_CLASS, "text-left")}>
+                      {title}
+                    </button>
+                  )}
+                  {row.stale && (
+                    <span className="ml-3 inline-flex items-center gap-1.5 whitespace-nowrap text-grey">
+                      <ToneSquare colour="yellow" />
+                      Out of date
+                    </span>
+                  )}
+                </td>
+                <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">{typeof result === "string" ? "–" : money(result.npsv)}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{typeof result === "string" ? "–" : bcrText(result.bcr)}</td>
+                <td className="w-24 px-3 py-0">
+                  <Checkbox
+                    checked={compare.includes(row.id)}
+                    onChange={(on) => onCompare(on ? [...compare, row.id] : compare.filter((id) => id !== row.id))}
+                    label={<span className="sr-only">Compare {title}</span>}
+                  />
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -292,15 +243,16 @@ function Compare({ rows }: { rows: LabsObject[] }) {
     </tr>
   );
   return (
-    <section aria-labelledby="vfm-compare" className="flex flex-col gap-2">
-      <h2 id="vfm-compare" className="text-heading font-semibold text-navy">
+    <section aria-labelledby="vfm-compare" className="flex flex-col gap-3">
+      <h2 id="vfm-compare" className={REPORT_SECTION_HEADING_CLASS}>
         Compare
       </h2>
-      <table className={`${LIST_FRAME_CLASS} w-full text-left text-meta`}>
+      <div className="overflow-x-auto">
+      <table className="w-full border-y border-line text-meta">
         <thead>
           <tr className="border-b border-line">
-            {["Option", "Costs (present value)", "Benefits (present value)", "NPSV", "BCR"].map((h) => (
-              <th key={h} scope="col" className="px-3 py-2 font-semibold text-navy">
+            {["Option", "Costs (present value)", "Benefits (present value)", "NPSV", "BCR"].map((h, i) => (
+              <th key={h} scope="col" className={cn(CAPTION_LABEL_CLASS, "px-3 py-2 align-bottom", i === 0 ? "text-left" : "text-right")}>
                 {h}
               </th>
             ))}
@@ -311,6 +263,7 @@ function Compare({ rows }: { rows: LabsObject[] }) {
           {line("All together (overlap counted once)", pkg, true)}
         </tbody>
       </table>
+      </div>
     </section>
   );
 }
@@ -318,35 +271,121 @@ function Compare({ rows }: { rows: LabsObject[] }) {
 // ------------------------------------------------------------------ one model
 
 type Patch = Record<string, { value?: number; low?: number; high?: number }>;
+type Report = ReturnType<typeof report>;
 
-function ModelDetail({ taskId, row, onOpen }: { taskId: string; row: LabsObject; onOpen: (id: string) => void }) {
+/** What each kind of number is, as the number editor names it. */
+const KIND: Record<string, string> = {
+  effect: "Effect: how much the programme changes things when it is delivered",
+  delivery: "Delivery: how well it is run in real life",
+  additionality: "What would have happened anyway, or moved from elsewhere",
+  cost: "Cost",
+  value: "Money value",
+  scale: "Scale: how many people",
+  choice: "Design choice: a decision, not an uncertainty",
+};
+
+/** Who pays and who gains, by the streams' `who`. */
+const WHO: Record<string, string> = { public: "Paid by government", individuals: "Gained by children and families" };
+
+/** The theory of change's layers, left to right. */
+const LAYERS: [string, string][] = [
+  ["input", "Inputs"],
+  ["output", "Outputs"],
+  ["outcome_short", "Short-term outcomes"],
+  ["outcome_long", "Long-term outcomes"],
+  ["impact", "Impact"],
+];
+
+/** A box's top rule: inputs violet, impact green, the rest navy. */
+const LAYER_RULE: Record<string, string> = { input: "var(--color-violet)", impact: "var(--color-green)" };
+
+const RANGE_NOTE = "8 in 10 simulated results fall in this range";
+
+const lc = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
+/** A step's formula in words: each name becomes its label and current value. */
+export function inWords(model: Model, values: Values, stepId: string): string {
+  const step = model.steps.find((x) => x.id === stepId);
+  if (step === undefined) return "";
+  const named = new Map<string, { label: string; unit: string }>([...model.parameters, ...model.steps].map((x) => [x.id, x]));
+  return step.formula
+    .replace(/[A-Za-z_]\w*/g, (id) => {
+      const x = named.get(id);
+      return x ? `${lc(x.label)} (${fmt(values[id], x.unit)})` : id;
+    })
+    .replace(/\*/g, "×")
+    .replace(/ - /g, " − ")
+    .replace(/\//g, "÷");
+}
+
+/** A break-even point in words, as the explorer says it. */
+export function breakEven(p: Parameter, at: number | null, positive: boolean): string {
+  const name = lc(p.label);
+  if (at === null) return `No value of ${name} on its own brings benefits and costs level.`;
+  const dir = at < p.value ? "falls below" : "rises above";
+  return `${positive ? "Benefits stop exceeding costs if" : "Benefits would only exceed costs if"} ${name} ${dir} ${fmt(at, p.unit)}.`;
+}
+
+// The number editor shows shares as percentages, other units as they are.
+const scaleOf = (p: Parameter) => (p.unit.startsWith("share") ? 100 : 1);
+const unitOf = (p: Parameter) => (p.unit.startsWith("share") ? "%" + p.unit.slice(5) : p.unit);
+const shown = (p: Parameter, v: number) => String(Number((v * scaleOf(p)).toFixed(Math.abs(v * scaleOf(p)) >= 100 ? 0 : 2)));
+/** The plausible range from the evidence: before any value past it widened low and high. */
+const plausible = (p: Parameter) => p.evidence_range ?? { low: p.low, high: p.high };
+const outside = (p: Parameter, v: number) => {
+  const { low, high } = plausible(p);
+  return v < low - 1e-9 * Math.max(1, Math.abs(low)) || v > high + 1e-9 * Math.max(1, Math.abs(high));
+};
+
+/** The slider runs past the plausible range on both sides; shares stop at 100%. */
+function bounds(p: Parameter) {
+  const { low, high } = plausible(p);
+  const span = high - low || Math.abs(p.value) || 1;
+  const cap = p.unit.startsWith("share") ? 1 : Infinity;
+  return { min: Math.max(0, low - span), max: Math.min(cap, high + span), cap };
+}
+
+/**
+ * One model on the paper: its title block, the task's other models when
+ * there are any (`list`), then the headline, the diagram with its numbers,
+ * and the sensitivity sections. `working` is a draft's latest words while
+ * one runs.
+ */
+function ModelDetail({
+  taskId,
+  row,
+  onOpen,
+  working,
+  list,
+}: {
+  taskId: string;
+  row: LabsObject;
+  onOpen: (id: string) => void;
+  working: string | null;
+  list: ReactNode;
+}) {
   const save = useLabsOp(taskId, "vfm.update").mutate;
   const duplicate = useLabsOp(taskId, "vfm.duplicate");
   const [model, setModel] = useState<Model>(() => modelOf(row));
+  // The numbers as the model was opened: what Reset goes back to.
+  const [start, setStart] = useState<Model>(() => modelOf(row));
   const [revision, setRevision] = useState(row.revision);
   const [pending, setPending] = useState<Patch>({});
   const [saveState, setSaveState] = useState<"saved" | "saving" | "conflict" | string>("saved");
+  const [editing, setEditing] = useState<string | null>(null);
+  // Drag the slider and the numbers follow a beat behind, never the slider.
+  const shownModel = useDeferredValue(model);
 
   const out = useMemo(() => {
     try {
-      const values = evaluate(model);
-      const torn = tornado(model, "npsv");
-      return {
-        values,
-        appraisal: appraise(model, values),
-        waterfall: waterfall(model),
-        tornado: torn,
-        switching: torn.filter((r) => r.swing > 0).slice(0, 3).map((r) => ({ ...r, at: switching(model, r.id).value })),
-      };
+      return report(shownModel);
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
-  }, [model]);
-
-  const badRange = model.parameters.find((p) => !(p.low <= p.value && p.value <= p.high));
+  }, [shownModel]);
 
   useEffect(() => {
-    if (Object.keys(pending).length === 0 || badRange !== undefined || saveState === "conflict" || saveState === "saving")
+    if (Object.keys(pending).length === 0 || saveState === "conflict" || saveState === "saving")
       return;
     const timer = setTimeout(() => {
       setSaveState("saving");
@@ -364,13 +403,26 @@ function ModelDetail({ taskId, row, onOpen }: { taskId: string; row: LabsObject;
       );
     }, SAVE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [pending, badRange, saveState, revision, row.id, save]);
+  }, [pending, saveState, revision, row.id, save]);
 
-  function change(p: Parameter, field: "value" | "low" | "high", raw: string) {
-    const x = Number(raw);
-    if (raw.trim() === "" || !Number.isFinite(x)) return;
-    setModel((m) => ({ ...m, parameters: m.parameters.map((q) => (q.id === p.id ? { ...q, [field]: x } : q)) }));
-    setPending((now) => ({ ...now, [p.id]: { ...now[p.id], [field]: x } }));
+  // The stored model moved on without the reader (an accepted proposal, a
+  // colleague): with nothing of theirs unsaved, show it at once, as the new
+  // starting point. With unsaved numbers, their save meets the conflict line.
+  const unsaved = Object.keys(pending).length > 0 || saveState !== "saved";
+  if (row.revision > revision && !unsaved) {
+    setModel(modelOf(row));
+    setStart(modelOf(row));
+    setRevision(row.revision);
+  }
+
+  function setValue(id: string, value: number) {
+    // As the backend does: a value past the range widens it, and the evidence's range is kept.
+    const widen = (q: Parameter): Parameter =>
+      q.low <= value && value <= q.high
+        ? { ...q, value }
+        : { ...q, value, low: Math.min(q.low, value), high: Math.max(q.high, value), evidence_range: plausible(q) };
+    setModel((m) => ({ ...m, parameters: m.parameters.map((q) => (q.id === id ? widen(q) : q)) }));
+    setPending((now) => ({ ...now, [id]: { ...now[id], value } }));
   }
 
   function reload() {
@@ -380,251 +432,658 @@ function ModelDetail({ taskId, row, onOpen }: { taskId: string; row: LabsObject;
     setSaveState("saved");
   }
 
-  const label = (id: string) => model.parameters.find((p) => p.id === id)?.label ?? id;
-  const unit = (id: string) => model.parameters.find((p) => p.id === id)?.unit ?? "";
-  const tocText = (ref: { box?: string; link?: string } | null) => {
-    if (!ref) return null;
-    const hit = ref.box !== undefined ? model.toc.boxes.find((b) => b.id === ref.box) : model.toc.links.find((k) => k.id === ref.link);
-    return hit ? `${hit.code ? hit.code + " " : ""}${hit.text}` : null;
-  };
+  const startValue = (id: string) => start.parameters.find((p) => p.id === id)?.value;
+  const open = model.parameters.find((p) => p.id === editing);
 
   return (
-    <section aria-labelledby="vfm-detail" className="flex flex-col gap-5 border-t border-line pt-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 id="vfm-detail" className="text-heading font-semibold text-navy">
-            {model.title}
-          </h2>
-          {model.plain && <p className="max-w-prose-measure text-body text-grey">{model.plain}</p>}
-        </div>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={duplicate.isPending}
-          onClick={() => duplicate.mutate({ id: row.id }, { onSuccess: (r) => onOpen(String((r.object as { id: string }).id)) })}
-        >
-          Try a variant
-        </Button>
-      </div>
-      {row.stale && (
-        <p role="note" className="border border-yellow-tint-edge bg-yellow-tint px-3 py-2 text-meta text-yellow-deep">
-          The theory of change has changed since this model was drafted. Check the chain still fits, or draft again.
-        </p>
-      )}
-      <p role="status" className="text-meta text-grey">
-        {saveState === "saved" && Object.keys(pending).length === 0 && "All changes saved."}
-        {saveState === "saving" && "Saving…"}
-        {badRange !== undefined && `Not saved: keep low ≤ value ≤ high for “${badRange.label}”.`}
-        {saveState === "conflict" && (
-          <>
-            Not saved: someone changed this model since you opened it.{" "}
-            <Button size="sm" variant="ghost" onClick={reload}>
-              Load the latest
+    <section aria-labelledby="vfm-detail" className="flex flex-col gap-10">
+      <header>
+        <ReportKindRow kind={KIND_WORD}>
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-4 gap-y-1">
+            <p role="status" className="text-meta text-grey">
+              {saveState === "saved" && Object.keys(pending).length === 0 && "All changes saved."}
+              {saveState === "saving" && "Saving…"}
+              {saveState === "conflict" && (
+                <>
+                  Not saved: someone changed this model since you opened it.{" "}
+                  <Button size="sm" variant="ghost" onClick={reload}>
+                    Load the latest
+                  </Button>
+                </>
+              )}
+              {!["saved", "saving", "conflict"].includes(saveState) && `Not saved: ${saveState}`}
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={duplicate.isPending}
+              onClick={() => duplicate.mutate({ id: row.id }, { onSuccess: (r) => onOpen(String((r.object as { id: string }).id)) })}
+            >
+              Try a variant
             </Button>
-          </>
+          </div>
+        </ReportKindRow>
+        <h1 id="vfm-detail" className={REPORT_TITLE_CLASS}>
+          {model.title}
+        </h1>
+        {row.stale && (
+          <p role="note" className="mt-1 flex items-baseline gap-2 text-meta text-grey">
+            <ToneSquare colour="yellow" className="shrink-0 self-center" />
+            The theory of change has changed since this model was drafted. Check the chain still fits, or ask the Policy Agent to draft it again.
+          </p>
         )}
-        {!["saved", "saving", "conflict"].includes(saveState) && `Not saved: ${saveState}`}
-      </p>
+        {working !== null && (
+          <div className="mt-4">
+            <ActionLine label={working} live arrivalId="vfm:draft" />
+          </div>
+        )}
+      </header>
+      {list}
       {typeof out === "string" ? (
         <p role="alert" className="text-body text-red-deep">
           These numbers cannot be worked out: {out}
         </p>
       ) : (
         <>
-          <dl className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
-            {(
-              [
-                ["Net present social value (NPSV)", money(out.appraisal.npsv)],
-                ["Benefit-cost ratio (BCR)", bcrText(out.appraisal.bcr)],
-                ["Costs, present value", money(out.appraisal.pv_costs)],
-                ["Benefits, present value", money(out.appraisal.pv_benefits)],
-              ] as const
-            ).map(([term, value]) => (
-              <div key={term} className="border border-line bg-paper px-3 py-2">
-                <dt className="text-meta font-semibold text-grey">{term}</dt>
-                <dd className="text-heading font-semibold text-navy tabular-nums">{value}</dd>
-              </div>
-            ))}
-          </dl>
+          <Headline model={shownModel} r={out} />
+          {/* The number editor opens under the diagram, as part of it. */}
           <div>
-            <h3 className="mb-2 text-meta font-semibold text-navy">The chain</h3>
-            <ol className="flex flex-wrap items-stretch gap-2 text-meta">
-              {model.steps.map((s, i) => (
-                <li key={s.id} className="flex items-center gap-2">
-                  {i > 0 && <span aria-hidden="true">→</span>}
-                  <span className="border border-line-2 bg-paper px-2 py-1">
-                    <span className="block font-semibold text-navy">{s.label}</span>
-                    <span className="block tabular-nums">{fmt(out.values[s.id], s.unit)}</span>
-                    {tocText(s.toc) && <span className="block text-caption text-grey">ToC: {tocText(s.toc)}</span>}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          </div>
-          <ParameterTable model={model} onChange={change} tocText={tocText} />
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,420px),1fr))] gap-6">
-            <div>
-              <h3 className="mb-2 text-meta font-semibold text-navy">From “in full” to “likely”: {model.steps.find((s) => s.id === model.headline)?.label}</h3>
-              <HBars rows={out.waterfall.map((r) => ({ label: r.label, from: 0, to: r.value, text: num(r.value) }))} color="var(--color-blue)" />
-            </div>
-            <div>
-              <h3 className="mb-2 text-meta font-semibold text-navy">What moves NPSV most (each number from low to high)</h3>
-              <HBars
-                rows={out.tornado.slice(0, 8).map((r) => ({
-                  label: label(r.id),
-                  from: Math.min(r.low, r.high),
-                  to: Math.max(r.low, r.high),
-                  text: `${money(Math.min(r.low, r.high))} to ${money(Math.max(r.low, r.high))}`,
-                }))}
-                marks={[
-                  { at: out.appraisal.npsv, color: "var(--color-ink)", name: "NPSV" },
-                  { at: 0, color: "var(--color-red)", name: "zero" },
-                ]}
-                color="var(--color-violet)"
+          <Diagram model={model} values={out.evaluate} start={start} editing={editing} onEdit={setEditing} />
+          <Collapse show={open !== undefined} durationMs={200}>
+            {open !== undefined && (
+              <div className="pt-4">
+              <NumberEditor
+                key={open.id}
+                p={open}
+                start={startValue(open.id) ?? open.value}
+                kind={KIND[open.kind] ?? open.kind}
+                effect={<EffectLine model={shownModel} r={out} />}
+                onChange={(value) => setValue(open.id, value)}
+                onClose={() => {
+                  const id = open.id;
+                  setEditing(null);
+                  document.querySelector<HTMLElement>(`[data-param="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+                }}
               />
-            </div>
+              </div>
+            )}
+          </Collapse>
           </div>
-          <div>
-            <h3 className="mb-2 text-meta font-semibold text-navy">Where the answer flips</h3>
-            <ul className="list-disc pl-5 text-body">
-              {out.switching.map((r) => (
-                <li key={r.id}>{flipSentence(label(r.id), unit(r.id), r.at, r.high > r.low, out.appraisal.npsv > 0)}</li>
-              ))}
-            </ul>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,420px),1fr))] gap-x-10 gap-y-10">
+            <Waterfall model={shownModel} r={out} />
+            <Tornado model={shownModel} r={out} />
           </div>
+          <Block title="Break-even points for the key assumptions">
+            <BulletList
+              className="text-body"
+              items={out.switching.map((sw) => {
+                const p = shownModel.parameters.find((q) => q.id === sw.id)!;
+                return (
+                  <>
+                    {breakEven(p, sw.value, out.appraise.npsv > 0)}{" "}
+                    <span className="text-grey">
+                      Now {fmt(p.value, p.unit)}; plausible range {fmt(p.low, p.unit)} to {fmt(p.high, p.unit)}.
+                      {sw.value !== null && (sw.value < p.low || sw.value > p.high) && " That is outside its plausible range."}
+                    </span>
+                  </>
+                );
+              })}
+            />
+          </Block>
         </>
       )}
     </section>
   );
 }
 
-/** "BCR falls below 1 if effect per child is under 0.04 SD", in plain words. */
-export function flipSentence(label: string, unit: string, at: number | null, rises: boolean, positive: boolean): string {
-  if (at === null) return `${label}: the answer does not flip anywhere from 0 to ten times its high value.`;
-  const side = rises === positive ? "under" : "over";
-  const flip = positive ? "BCR falls below 1" : "BCR rises above 1";
-  return `${flip} if ${label.charAt(0).toLowerCase()}${label.slice(1)} is ${side} ${fmt(at, unit)}.`;
-}
-
-function ParameterTable({
-  model,
-  onChange,
-  tocText,
-}: {
-  model: Model;
-  onChange: (p: Parameter, field: "value" | "low" | "high", raw: string) => void;
-  tocText: (ref: Parameter["toc"]) => string | null;
-}) {
+/** One titled section of the model, under a report section heading. */
+function Block({ title, intro, children }: { title: string; intro?: string; children: ReactNode }) {
   return (
-    <table className={`${LIST_FRAME_CLASS} w-full text-left text-meta`}>
-      <thead>
-        <tr className="border-b border-line">
-          {["Parameter", "Low", "Value", "High", "Evidence"].map((h) => (
-            <th key={h} scope="col" className="px-3 py-2 font-semibold text-navy">
-              {h}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      {KINDS.map(([kind, heading]) => {
-        const params = model.parameters.filter((p) => p.kind === kind);
-        if (params.length === 0) return null;
-        return (
-          <tbody key={kind}>
-            <tr className="bg-paper-2">
-              <th colSpan={5} scope="colgroup" className="px-3 py-2 text-caption font-semibold text-grey">
-                {heading}
-              </th>
-            </tr>
-            {params.map((p) => (
-              <tr key={p.id} className="border-b border-line align-top">
-                <td className="px-3 py-2">
-                  <span className="block text-navy">{p.label}</span>
-                  <span className="block text-caption text-grey">
-                    {p.unit}
-                    {tocText(p.toc) && ` · ToC: ${tocText(p.toc)}`}
-                  </span>
-                </td>
-                {(["low", "value", "high"] as const).map((field) => (
-                  <td key={field} className="px-2 py-2">
-                    <input
-                      type="number"
-                      step="any"
-                      aria-label={`${p.label}: ${field}`}
-                      defaultValue={p[field]}
-                      onChange={(event) => onChange(p, field, event.target.value)}
-                      className="w-28 border border-line-2 bg-paper px-2 py-1 tabular-nums"
-                    />
-                  </td>
-                ))}
-                <td className="px-3 py-2">
-                  <details>
-                    <summary className="cursor-pointer">
-                      <Chip tone={p.evidence === "sourced" ? "green" : "yellow"}>{p.evidence === "sourced" ? "Sourced" : "Assumed"}</Chip>
-                    </summary>
-                    {p.source ? (
-                      <div className="mt-2 max-w-sm">
-                        <blockquote className="border-l-2 border-green pl-2 italic">“{p.source.quote}”</blockquote>
-                        <p className="mt-1 text-grey">
-                          {p.source.url ? (
-                            <a href={p.source.url} target="_blank" rel="noreferrer" className="text-blue underline">
-                              {p.source.title || p.source.url}
-                            </a>
-                          ) : (
-                            p.source.title
-                          )}
-                        </p>
-                        {p.source.reason && <p className="mt-1 text-grey">{p.source.reason}</p>}
-                      </div>
-                    ) : (
-                      <p className="mt-2 max-w-sm text-grey">{p.assumption}</p>
-                    )}
-                  </details>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        );
-      })}
-    </table>
+    <section className="flex min-w-0 flex-col gap-3">
+      <h2 className={REPORT_SECTION_HEADING_CLASS}>{title}</h2>
+      {intro && <p className="max-w-[44em] text-body text-grey">{intro}</p>}
+      {children}
+    </section>
   );
 }
 
-/** Horizontal bars, each from `from` to `to` on one shared scale, with its value as text. */
-function HBars({
-  rows,
-  marks = [],
-  color,
-}: {
-  rows: { label: string; from: number; to: number; text: string }[];
-  marks?: { at: number; color: string; name: string }[];
-  color: string;
-}) {
-  const points = [0, ...rows.flatMap((r) => [r.from, r.to]), ...marks.map((m) => m.at)];
-  const low = Math.min(...points);
-  const span = Math.max(...points) - low || 1;
-  const pct = (x: number) => `${((x - low) / span) * 100}%`;
+/** The formula behind a number, in words, on its own grey line after "=". */
+function How({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <ul className="flex flex-col gap-1.5">
-      {rows.map((r) => (
-        <li key={r.label} className="grid grid-cols-[minmax(0,180px)_1fr] items-center gap-3 text-caption">
-          <span className="truncate text-navy" title={r.label}>
-            {r.label}
-          </span>
-          <span className="relative block h-6" aria-label={`${r.label}: ${r.text}`}>
-            <span
-              className="absolute inset-y-1"
-              style={{ left: pct(Math.min(r.from, r.to)), width: `max(1px, calc(${pct(Math.max(r.from, r.to))} - ${pct(Math.min(r.from, r.to))}))`, background: color }}
+    <p className={cn("bg-ground px-2 py-1 text-meta text-grey", className)}>
+      <b className="font-bold text-navy">= </b>
+      {children}
+    </p>
+  );
+}
+
+/** A key's swatch and its words. */
+function Swatch({ className, children }: { className: string; children: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span aria-hidden="true" className={cn("inline-block size-3 shrink-0", className)} />
+      {children}
+    </span>
+  );
+}
+
+/** The five headline results in one box, each with its formula in words. */
+function Headline({ model, r }: { model: Model; r: Report }) {
+  const a = r.appraise;
+  const s = r.simulate;
+  const years = model.settings.appraisal_years;
+  const rate = (model.settings.discount.schedule[0]?.rate ?? 0) * 100;
+  const head = model.steps.find((x) => x.id === model.headline);
+  // What one of the headline's units is: the draft's outcome unit, or the step's own unit.
+  const unit = model.outcome_unit ?? head?.unit?.replace(/^×\s*/, "").replace(/[“”]/g, "");
+  const range = (spread: { p10: number; p90: number } | undefined, f: (x: number) => string) =>
+    spread === undefined ? null : <p className="text-meta text-grey">Range {f(spread.p10)} to {f(spread.p90)}</p>;
+  const runs = (x: number) => x.toLocaleString("en-GB");
+  const columns: { label: string; body: ReactNode }[] = [
+    {
+      label: `${head?.label ?? "Outcome"} a year`,
+      body: (
+        <>
+          <Big>{num(r.evaluate[model.headline])}</Big>
+          {unit && <p className="text-meta text-ink">Counted in: {unit}</p>}
+          <How>{inWords(model, r.evaluate, model.headline)}</How>
+          {range(s.headline, num)}
+        </>
+      ),
+    },
+    {
+      label: "Net present social value (NPSV)",
+      body: (
+        <>
+          <Big negative={a.npsv < 0}>{money(a.npsv)}</Big>
+          <How>
+            benefits ({money(a.pv_benefits)}) − costs ({money(a.pv_costs)})
+          </How>
+          {range(s.npsv, money)}
+          <p className="text-body text-grey">
+            Benefits minus costs over {years} years, in today's money. Future money counts for a little less than money now.
+          </p>
+        </>
+      ),
+    },
+    {
+      label: "Benefit-cost ratio (BCR)",
+      body: (
+        <>
+          <Big>{bcrText(a.bcr)}</Big>
+          <How>
+            benefits ({money(a.pv_benefits)}) ÷ costs ({money(a.pv_costs)})
+          </How>
+          {range(s.bcr, (x) => x.toFixed(2))}
+          <p className="text-body text-grey">Pounds of benefit for each £1 of cost. Above 1 means benefits exceed costs.</p>
+        </>
+      ),
+    },
+    {
+      label: "Who pays and who gains",
+      body: (
+        <>
+          {Object.entries(a.by_who).map(([who, v]) => (
+            <div key={who}>
+              <p className="text-meta text-grey">{WHO[who] ?? who}:</p>
+              <p className={cn("text-lead font-extrabold tabular-nums", v.cost ? "text-red-deep" : "text-green-deep")}>{money(v.cost + v.benefit)}</p>
+            </div>
+          ))}
+          <How>
+            each year's costs and benefits added up over {years} years, with each later year counting {rate}% less than the year before
+          </How>
+        </>
+      ),
+    },
+    {
+      label: "Chance that benefits exceed costs",
+      body: (
+        <>
+          <Big>{Math.round(s.share_positive * 100)}%</Big>
+          <How>
+            runs where benefits exceeded costs ({runs(Math.round(s.share_positive * s.draws))}) ÷ all runs ({runs(s.draws)})
+          </How>
+          <p className="text-body text-grey">
+            We ran the model {runs(s.draws)} times, each time picking every uncertain number at random from its range.
+          </p>
+        </>
+      ),
+    },
+  ];
+  return (
+    <section className="flex flex-col gap-3">
+      <h2 className={REPORT_SECTION_HEADING_CLASS}>Overview</h2>
+      {/* The paper's width, not the window's, sets the columns: the chat sidebar narrows the paper. */}
+      <dl className="grid border border-line bg-paper py-4 @min-[52rem]:grid-cols-5 @max-[52rem]:py-0">
+        {columns.map(({ label, body }) => (
+          <div
+            key={label}
+            className="flex min-w-0 flex-col gap-1.5 px-4 not-first:border-l not-first:border-line @max-[52rem]:py-3.5 @max-[52rem]:not-first:border-t @max-[52rem]:not-first:border-l-0"
+          >
+            <dt className="text-meta font-bold text-navy">{label}</dt>
+            <dd className="flex flex-col gap-1.5">{body}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="text-meta text-grey">"Range" means {RANGE_NOTE}.</p>
+    </section>
+  );
+}
+
+function Big({ negative = false, children }: { negative?: boolean; children: ReactNode }) {
+  return <p className={cn("text-title leading-tight font-extrabold tabular-nums", negative ? "text-red-deep" : "text-navy")}>{children}</p>;
+}
+
+/** The model as a theory of change, left to right: each box with its
+ *  computed steps and the numbers behind them, joined by its connections. */
+function Diagram({
+  model,
+  values,
+  start,
+  editing,
+  onEdit,
+}: {
+  model: Model;
+  values: Values;
+  start: Model;
+  editing: string | null;
+  onEdit: (id: string | null) => void;
+}) {
+  const canvas = useRef<HTMLDivElement>(null);
+  const wires = useRef<SVGSVGElement>(null);
+  // While a number is open, the tallest the canvas has been: it holds that
+  // height, so the editor under it stays put as the boxes' words reflow.
+  const held = useRef(0);
+  const at = (ref: Parameter["toc"], kind: "box" | "link", id: string) => ref?.[kind] === id;
+
+  // The connections are drawn from where the boxes landed, after every
+  // render and whenever the canvas changes size. The drawing fills the
+  // canvas and never sizes itself, so it cannot grow the canvas it measures.
+  useLayoutEffect(() => {
+    const root = canvas.current;
+    const svg = wires.current;
+    if (root === null || svg === null) return;
+    held.current = editing === null ? 0 : Math.max(held.current, root.offsetHeight);
+    root.style.minHeight = editing === null ? "" : `${held.current}px`;
+    const draw = () => {
+      const frame = root.getBoundingClientRect();
+      const box = (id: string) => root.querySelector<HTMLElement>(`[data-box="${CSS.escape(id)}"]`)?.getBoundingClientRect();
+      svg.innerHTML = model.toc.links
+        .map((k) => {
+          const a = box(k.from);
+          const b = box(k.to);
+          if (a === undefined || b === undefined) return "";
+          const x1 = a.right - frame.left;
+          const y1 = a.top - frame.top + Math.min(a.height / 2, 40);
+          const x2 = b.left - frame.left;
+          const y2 = b.top - frame.top + Math.min(b.height / 2, 40);
+          const d =
+            x2 <= x1
+              ? `M${x1},${y1} C${x1 + 30},${y1} ${b.right - frame.left + 30},${y2} ${b.right - frame.left},${y2}`
+              : `M${x1},${y1} C${(x1 + x2) / 2},${y1} ${(x1 + x2) / 2},${y2} ${x2},${y2}`;
+          return `<path d="${d}" fill="none" stroke="var(--color-line-2)" stroke-width="2"/>`;
+        })
+        .join("");
+    };
+    draw();
+    const observer = new ResizeObserver(draw);
+    observer.observe(root);
+    return () => observer.disconnect();
+  });
+
+  const tag = (p: Parameter) => {
+    const sourced = p.evidence === "sourced";
+    const edited = Math.abs(p.value - (start.parameters.find((q) => q.id === p.id)?.value ?? p.value)) > 1e-12;
+    const value = fmt(values[p.id], p.unit);
+    return (
+      <button
+        key={p.id}
+        type="button"
+        data-param={p.id}
+        aria-expanded={editing === p.id}
+        aria-label={`${p.label}: ${value}, ${sourced ? (p.strength === "weak" ? "from a publication, weak evidence" : "from a publication") : "our assumption"}. Open to change`}
+        onClick={() => onEdit(editing === p.id ? null : p.id)}
+        className={cn(
+          "pressable max-w-full cursor-pointer border px-1.5 py-0.5 text-left text-meta leading-snug text-ink transition-colors duration-150",
+          sourced ? "border-green-tint-edge bg-green-tint hover:border-green" : "border-blue-tint-edge bg-blue-tint hover:border-blue",
+          sourced && p.strength === "weak" && "border-dashed border-green",
+          editing === p.id && "outline-2 outline-offset-1 outline-blue",
+        )}
+      >
+        {p.label} <b className={cn("font-bold", edited && "text-blue")}>{value}</b>
+      </button>
+    );
+  };
+
+  // A number whose box or link is not in the diagram still needs a tag to open.
+  const drawn = new Set([...model.toc.boxes.map((b) => b.id), ...model.toc.links.map((k) => k.id)]);
+  const unplaced = model.parameters.filter((p) => !drawn.has(p.toc?.box ?? p.toc?.link ?? ""));
+
+  return (
+    <Block title="Model">
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-meta text-grey">
+        <Swatch className="border border-green bg-green-tint">from a publication</Swatch>
+        <Swatch className="border border-dashed border-green bg-green-tint">from a publication, weak evidence</Swatch>
+        <Swatch className="border border-blue-tint-edge bg-blue-tint">our assumption</Swatch>
+      </p>
+      <div className="overflow-x-auto [scrollbar-width:thin]">
+        <div ref={canvas} className="relative grid min-w-[980px] grid-cols-5 gap-8 p-1">
+          <svg ref={wires} aria-hidden="true" className="pointer-events-none absolute inset-0 size-full overflow-visible" />
+          {LAYERS.map(([layer, title]) => (
+            <div key={layer} className="relative z-10 flex min-w-0 flex-col gap-3.5">
+              <h3 className={CAPTION_LABEL_CLASS}>{title}</h3>
+              {model.toc.boxes
+                .filter((b) => b.layer === layer)
+                .map((b) => {
+                  const steps = model.steps.filter((s) => at(s.toc, "box", b.id));
+                  const params = model.parameters.filter((p) => at(p.toc, "box", b.id));
+                  const vias = model.toc.links.filter((k) => k.to === b.id);
+                  return (
+                    <div
+                      key={b.id}
+                      data-box={b.id}
+                      className="border border-t-[3px] border-line-2 bg-paper p-2.5 text-meta"
+                      style={{ borderTopColor: LAYER_RULE[b.layer] ?? "var(--color-navy)" }}
+                    >
+                      <p className="mb-1.5 font-semibold leading-snug text-navy">{b.text}</p>
+                      {steps.map((s) => (
+                        <div key={s.id} className="mb-1.5 border-t border-dashed border-line-2 pt-1">
+                          <p className="flex justify-between gap-2">
+                            <span className="text-grey">{s.label}</span>
+                            <b className="text-right font-bold text-ink">{fmt(values[s.id], s.unit)}</b>
+                          </p>
+                          {!/^[A-Za-z_]\w*$/.test(s.formula.trim()) && <How className="mt-1">{inWords(model, values, s.id)}</How>}
+                        </div>
+                      ))}
+                      {params.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{params.map(tag)}</div>}
+                      {vias.map((k) => {
+                        const linked = model.parameters.filter((p) => at(p.toc, "link", k.id));
+                        return (
+                          <div key={k.id} className="mt-1.5 text-grey">
+                            How we get here: <b className="font-semibold text-ink">{k.text}</b>
+                            {linked.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{linked.map(tag)}</div>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+            </div>
+          ))}
+        </div>
+      </div>
+      {unplaced.length > 0 && (
+        <div className="text-meta text-grey">
+          Other numbers in the model:
+          <div className="mt-1 flex flex-wrap gap-1">{unplaced.map(tag)}</div>
+        </div>
+      )}
+    </Block>
+  );
+}
+
+/** "Now: net present social value £1.2m · benefit-cost ratio 1.40 · … a year". */
+function EffectLine({ model, r }: { model: Model; r: Report }) {
+  const head = model.steps.find((x) => x.id === model.headline);
+  return (
+    <>
+      Now: net present social value <b className="tabular-nums">{money(r.appraise.npsv)}</b> · benefit-cost ratio{" "}
+      <b className="tabular-nums">{bcrText(r.appraise.bcr)}</b> · {lc(head?.label ?? "outcome")}{" "}
+      <b className="tabular-nums">{num(r.evaluate[model.headline])}</b> a year
+    </>
+  );
+}
+
+/** One number open below the diagram: where it comes from, a box and a
+ *  slider to try another value, and the results as they change. */
+function NumberEditor({
+  p,
+  start,
+  kind,
+  effect,
+  onChange,
+  onClose,
+}: {
+  p: Parameter;
+  start: number;
+  kind: string;
+  effect: ReactNode;
+  onChange: (value: number) => void;
+  onClose: () => void;
+}) {
+  const title = useRef<HTMLHeadingElement>(null);
+  // What the reader is typing ("0." on its way to "0.4"); the value otherwise.
+  const [typed, setTyped] = useState<string | null>(null);
+  const { min, max, cap } = bounds(p);
+  const span = max - min || 1;
+  const frac = (v: number) => Math.max(0, Math.min(1, (v - min) / span));
+  const set = (v: number) => onChange(Math.max(0, Math.min(cap, v)));
+  const root = useRef<HTMLElement>(null);
+  useEffect(() => {
+    title.current?.scrollIntoView?.({ block: "nearest" });
+    title.current?.focus({ preventScroll: true });
+  }, []);
+  // Escape inside the editor closes it, as the explorer does.
+  useEffect(() => {
+    const node = root.current;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    node?.addEventListener("keydown", onKey);
+    return () => node?.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <section
+      ref={root}
+      aria-labelledby="vfm-editor-title"
+      className="flex flex-col gap-4 border border-navy bg-paper p-5 max-md:p-4"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-meta text-grey">{kind}</p>
+          <h3 id="vfm-editor-title" ref={title} tabIndex={-1} className="text-lead font-bold text-navy outline-hidden">
+            {p.label}
+          </h3>
+        </div>
+        <CloseButton aria-label="Close" onClick={onClose} className="-mt-1 -mr-1.5" />
+      </div>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,320px),1fr))] gap-x-6 gap-y-4">
+        {p.evidence === "sourced" && p.source ? (
+          <div className="self-start bg-green-tint px-3 py-2.5 text-body">
+            <p className="font-bold text-navy">From a publication</p>
+            {p.strength === "weak" && (
+              <p className="text-meta text-ink">
+                Weak evidence: the study measures something close to this number, or the value was adjusted by judgement.
+              </p>
+            )}
+            <blockquote className="my-1.5 italic text-ink">“{p.source.quote}”</blockquote>
+            {p.source.url ? (
+              <ExternalLink href={p.source.url} className={SOURCE_TITLE_LINK_CLASS}>
+                {p.source.title || p.source.url}
+              </ExternalLink>
+            ) : (
+              <span className="text-navy">{p.source.title}</span>
+            )}
+            {p.source.origin === "overton" && (
+              <p className="mt-1.5 text-meta text-ink">Policy document. The quote is from Overton's summary of it, not from the document itself.</p>
+            )}
+            {p.source.reason && <p className="mt-1.5 text-meta text-ink">{p.source.reason}</p>}
+            {p.assumption && <p className="mt-1.5 text-meta text-grey">{p.assumption}</p>}
+          </div>
+        ) : (
+          <p className="self-start bg-blue-tint-2 px-3 py-2.5 text-body text-ink">
+            <b className="font-bold text-navy">Our assumption.</b> {p.assumption}
+          </p>
+        )}
+        <div className="flex flex-col gap-2">
+          <label htmlFor={`vfm-value-${p.id}`} className={FIELD_LABEL_CLASS}>
+            Try a value
+          </label>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+            <input
+              id={`vfm-value-${p.id}`}
+              type="number"
+              inputMode="decimal"
+              step="any"
+              min={0}
+              max={Number.isFinite(cap) ? cap * scaleOf(p) : undefined}
+              value={typed ?? shown(p, p.value)}
+              onChange={(event) => {
+                setTyped(event.target.value);
+                const v = Number.parseFloat(event.target.value);
+                if (Number.isFinite(v)) set(v / scaleOf(p));
+              }}
+              onBlur={() => setTyped(null)}
+              className={cn(
+                "w-[9ch] border bg-paper px-2 py-1 text-right text-lead font-bold tabular-nums",
+                Math.abs(p.value - start) > 1e-12 ? "border-blue text-blue" : "border-navy text-navy",
+              )}
             />
-            {marks.map((m) => (
-              <span key={m.name} aria-hidden="true" className="absolute inset-y-0 w-px" style={{ left: pct(m.at), background: m.color }} />
-            ))}
-            <span aria-hidden="true" className="absolute right-0 -top-0.5 text-grey tabular-nums">
-              {r.text}
-            </span>
-          </span>
-        </li>
-      ))}
-    </ul>
+            <span className="text-meta text-grey">{unitOf(p)}</span>
+            {/* Its place is kept while hidden, so the slider under it never moves mid-drag. */}
+            <Chip tone="yellow" aria-hidden={!outside(p, p.value) || undefined} className={cn(!outside(p, p.value) && "invisible")}>
+              Outside the plausible range
+            </Chip>
+          </div>
+          <div className="relative my-1 h-5">
+            <span aria-hidden="true" className="absolute inset-x-2 top-1/2 h-1.5 -translate-y-1/2 bg-line" />
+            <span
+              aria-hidden="true"
+              className="absolute top-1/2 h-1.5 -translate-y-1/2 bg-blue-tint-edge"
+              style={{ left: `calc(8px + (100% - 16px) * ${frac(plausible(p).low)})`, width: `calc((100% - 16px) * ${frac(plausible(p).high) - frac(plausible(p).low)})` }}
+            />
+            <input
+              type="range"
+              aria-label={p.label}
+              min={min}
+              max={max}
+              step={span / 200}
+              value={Math.min(max, Math.max(min, p.value))}
+              onChange={(event) => {
+                setTyped(null);
+                set(Number(event.target.value));
+              }}
+              className="relative block h-5 w-full cursor-pointer appearance-none bg-transparent [&::-moz-range-thumb]:size-4 [&::-moz-range-thumb]:rounded-none [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-paper [&::-moz-range-thumb]:bg-blue [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-paper [&::-webkit-slider-thumb]:bg-blue [&::-webkit-slider-thumb]:shadow-[0_0_0_1px_var(--color-blue)]"
+            />
+          </div>
+          <p className="flex items-center gap-2 text-meta text-grey">
+            <span aria-hidden="true" className="inline-block h-1.5 w-4.5 shrink-0 bg-blue-tint-edge" />
+            Plausible range: {fmt(plausible(p).low, p.unit)} to {fmt(plausible(p).high, p.unit)}. Starting value {fmt(start, p.unit)}.
+          </p>
+          <div>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={Math.abs(p.value - start) <= 1e-12}
+              onClick={() => {
+                setTyped(null);
+                onChange(start);
+              }}
+            >
+              Reset
+            </Button>
+          </div>
+          <p role="status" className="bg-ground px-3 py-2 text-body text-ink">
+            {effect}
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** The headline from "in full" to "likely", one real-world factor at a time. */
+function Waterfall({ model, r }: { model: Model; r: Report }) {
+  const w = r.waterfall;
+  const max = Math.max(...w.map((x) => x.value), 1e-9);
+  const head = model.steps.find((x) => x.id === model.headline);
+  const last = w[w.length - 1].value;
+  return (
+    <Block title="Applying realistic delivery assumptions" intro={`${head?.label ?? "Outcome"} a year, as each real-world factor is switched on in turn.`}>
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-meta text-grey">
+        <Swatch className="bg-navy">still counted</Swatch>
+        <Swatch className="border border-red bg-red-tint">lost at this step</Swatch>
+      </p>
+      <ul className="flex flex-col gap-2.5">
+        {w.map((x, i) => {
+          const prev = i ? w[i - 1].value : x.value;
+          const keep = (100 * x.value) / max;
+          const lost = (100 * (prev - x.value)) / max;
+          const p = model.parameters.find((q) => q.id === x.id);
+          const label =
+            i === 0 || p === undefined
+              ? "In full: everyone reached, delivered as designed, nothing would have happened anyway"
+              : `after ${lc(p.label)} (${fmt(r.evaluate[p.id], "share")})`;
+          return (
+            <li key={x.id ?? "full"}>
+              <p className="text-meta text-ink [overflow-wrap:anywhere]">{label}</p>
+              <Bar value={num(x.value)}>
+                <span className="absolute inset-y-0 left-0 bg-navy" style={{ width: `${keep}%` }} />
+                {lost > 0 && <span className="absolute inset-y-0 border border-red bg-red-tint" style={{ left: `${keep}%`, width: `${lost}%` }} />}
+              </Bar>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="text-body text-grey">
+        Likely: <b className="font-bold text-ink tabular-nums">{num(last)}</b> a year, {Math.round((100 * last) / max)}% of the in-full figure.
+      </p>
+    </Block>
+  );
+}
+
+/** Net present social value with each number at its low and its high end. */
+function Tornado({ model, r }: { model: Model; r: Report }) {
+  const rows = r.tornado.filter((t) => t.swing > 0).slice(0, 8);
+  const mid = r.appraise.npsv;
+  const lo = Math.min(mid, 0, ...rows.map((t) => Math.min(t.low, t.high)));
+  const hi = Math.max(mid, 0, ...rows.map((t) => Math.max(t.low, t.high)));
+  const x = (v: number) => (100 * (v - lo)) / (hi - lo || 1);
+  const seg = (a: number, b: number, className: string) => (
+    <span className={cn("absolute inset-y-0", className)} style={{ left: `${Math.min(x(a), x(b))}%`, width: `${Math.abs(x(b) - x(a))}%` }} />
+  );
+  return (
+    <Block
+      title="Which factors matter most"
+      intro="Net present social value when one number moves to the low or high end of its range and the rest stay the same. Longest bars first."
+    >
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-meta text-grey">
+        <Swatch className="bg-violet">number at its low end</Swatch>
+        <Swatch className="bg-green">number at its high end</Swatch>
+        <Swatch className="bg-ink">now</Swatch>
+        <Swatch className="bg-red">benefits equal costs</Swatch>
+      </p>
+      <ul className="flex flex-col gap-2.5">
+        {rows.map((t) => {
+          const p = model.parameters.find((q) => q.id === t.id)!;
+          return (
+            <li key={t.id}>
+              <p className="text-meta text-ink [overflow-wrap:anywhere]">
+                {p.label}{" "}
+                <span className="text-grey">
+                  ({fmt(p.low, p.unit)} to {fmt(p.high, p.unit)})
+                </span>
+              </p>
+              <Bar value={`${money(Math.min(t.low, t.high))} to ${money(Math.max(t.low, t.high))}`}>
+                {seg(mid, t.low, "bg-violet")}
+                {seg(mid, t.high, "bg-green")}
+                <span className="absolute -inset-y-[3px] w-0.5 bg-red" style={{ left: `${x(0)}%` }} />
+                <span className="absolute -inset-y-[3px] w-0.5 bg-ink" style={{ left: `${x(mid)}%` }} />
+              </Bar>
+            </li>
+          );
+        })}
+      </ul>
+    </Block>
+  );
+}
+
+/** A bar's track and its figure at the end. */
+function Bar({ value, children }: { value: string; children: ReactNode }) {
+  return (
+    <div className="mt-1 flex items-center gap-2">
+      <span className="relative block h-[18px] min-w-0 flex-1 bg-ground">{children}</span>
+      <span className="min-w-20 text-right text-meta font-bold whitespace-nowrap">{value}</span>
+    </div>
   );
 }

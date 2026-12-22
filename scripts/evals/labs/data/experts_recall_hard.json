@@ -1,0 +1,15 @@
+{
+  "about": "Set E2 (hard). More topics, outside health and education, and two questions in everyday policy words. The score is the share of the named researchers found among the first 30 people on the map.",
+  "topics": [
+    {"question": "Do unconditional cash transfers reduce poverty in low-income countries?", "people": ["Johannes Haushofer", "Jeremy Shapiro", "Christopher Blattman", "Sarah Baird", "Paul Niehaus"]},
+    {"question": "Does raising the minimum wage reduce employment?", "people": ["Arindrajit Dube", "David Card", "David Neumark", "Alan Manning", "Doruk Cengiz"]},
+    {"question": "Did Sure Start children's centres improve children's health and education?", "people": ["Sarah Cattan", "Christine Farquharson", "Edward Melhuish", "Jay Belsky", "Gabriella Conti"]},
+    {"question": "Does hot spots policing reduce crime?", "people": ["Anthony Braga", "David Weisburd", "Lawrence Sherman", "Brandon Turchan", "Barak Ariel"]},
+    {"question": "Do low-traffic neighbourhoods reduce car use and road injuries?", "people": ["Rachel Aldred", "Anna Goodman", "Jamie Furlong", "Anthony Laverty", "Asa Thomas"]},
+    {"question": "Does social prescribing improve wellbeing and reduce visits to the GP?", "people": ["Kerryn Husk", "Marie Polley", "Stephanie Tierney", "Daisy Fancourt", "Kamal Mahtani"]},
+    {"question": "Does the Nurse-Family Partnership home visiting programme improve outcomes for young mothers and their children?", "people": ["David Olds", "Harriet Kitzman", "Michael Robling", "John Eckenrode"]},
+    {"question": "Do body-worn cameras reduce police use of force?", "people": ["Barak Ariel", "Cynthia Lum", "Michael White", "David Yokum", "Alex Sutherland"]},
+    {"question": "How can we get more people cycling to work?", "people": ["Rachel Aldred", "Jenna Panter", "David Ogilvie", "John Pucher", "Ralph Buehler"]},
+    {"question": "What helps people with serious mental health problems get back into work?", "people": ["Gary Bond", "Robert Drake", "Deborah Becker", "Tom Burns", "Miles Rinaldi"]}
+  ]
+}

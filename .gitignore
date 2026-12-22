@@ -106,3 +106,6 @@ infra/.credentials/*.json
 # A dev sign-in issuer started from the repo root instead of backend/ (the real one is backend/.dev-issuer)
 .dev-issuer/
 .posthog/
+
+# Labs live checks: per-run details (not committed)
+scripts/evals/labs/out/

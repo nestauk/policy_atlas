@@ -540,6 +540,42 @@ describe("ProjectDetailView — the page header and list", () => {
     const { container } = renderDetail();
     expect(container.querySelector('[data-slot="filters"]')).toHaveTextContent("Supply and affordability.");
   });
+
+  it("links a chat's project back to its Policy Agent chat after the description", () => {
+    vi.mocked(queries.useProject).mockReturnValue(
+      {
+        data: {
+          project_id: PROJECT_ID,
+          name: "Costing a reading scheme",
+          description: "Tasks started in a Policy Agent chat.",
+          chat_id: "ch_1",
+          visibility: "org",
+          is_owner: true,
+          owner_display: "Ada Lovelace",
+          task_count: 1,
+        },
+        isPending: false,
+        isError: false,
+      } as unknown as ReturnType<typeof queries.useProject>,
+    );
+    const { container } = renderDetail();
+    const link = screen.getByRole("link", { name: "Open the Policy Agent chat" });
+    expect(link).toHaveAttribute("href", "/chats/ch_1");
+    expect(container.querySelector('[data-slot="filters"]')).toHaveTextContent(
+      "Tasks started in a Policy Agent chat. Open the Policy Agent chat",
+    );
+  });
+});
+
+describe("ProjectsView — a chat's project", () => {
+  it("says on its row that it holds a Policy Agent chat's tasks, in the row's name too", () => {
+    vi.mocked(queries.useProjectsPaged).mockReturnValue(projectPages([{ ...PROJECT_ROW, chat_id: "ch_1" }]));
+    renderList();
+
+    const row = screen.getByRole("link", { name: /Child health, Tower Hamlets/ });
+    expect(row).toHaveTextContent("Policy Agent chat");
+    expect(row).toHaveAccessibleName(/^Child health, Tower Hamlets · Policy Agent chat · 3 tasks · /);
+  });
 });
 
 describe("ProjectDetailView — arriving from the Projects list (lists polish)", () => {

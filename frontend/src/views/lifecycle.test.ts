@@ -129,6 +129,13 @@ describe("lifecycleTabs", () => {
       lifecycleTabs("/tasks/p1", "running").filter((entry) => entry.locked),
     ).toEqual([]);
   });
+
+  it("opens all five tabs, Sources included, on a Labs task with no run", () => {
+    const tabs = lifecycleTabs("/tasks/p1", null, { labs: true });
+    expect(tabs.map((entry) => entry.tab)).toEqual([...LIFECYCLE_TABS]);
+    expect(tabs.filter((entry) => entry.locked)).toEqual([]);
+    expect(isTabOpen("sources", null, { labs: true })).toBe(true);
+  });
 });
 
 describe("tabOfPath", () => {

@@ -1,0 +1,13 @@
+{
+  "about": "Set E3 (hard). Is the dossier about the right person, for every kind of name? For each paper (by DOI, a digital object identifier) the run reads the first 6 authors from OpenAlex, with the author id OpenAlex gives each. It then looks each one up the way the map does, from the name, the institution and the paper, and checks that the profile found has that same author id. A wrong person is worse than no profile, so the two are counted apart. The last paper has many authors with very common names.",
+  "dois": [
+    "10.1056/NEJMoa1808779",
+    "10.1016/S0140-6736(13)62417-4",
+    "10.1111/jcpp.12737",
+    "10.1177/0142723721989471",
+    "10.1093/qje/qjw025",
+    "10.1093/qje/qjz014",
+    "10.7326/M18-2101",
+    "10.1056/NEJMoa2001017"
+  ]
+}

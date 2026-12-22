@@ -148,7 +148,7 @@
       "kind": "scale",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "Children behind in language are more often from low-income families. We assume 40% of them qualify.",
       "toc": {
         "box": "eligible"
       }
@@ -163,7 +163,7 @@
       "kind": "choice",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "A design choice: up to 15 extra hours a week.",
       "toc": {
         "box": "funding"
       }
@@ -171,14 +171,18 @@
     {
       "id": "take_up",
       "label": "Share of qualifying families who use the hours",
-      "value": 0.7,
-      "low": 0.55,
-      "high": 0.85,
+      "value": 0.72,
+      "low": 0.6,
+      "high": 0.8,
       "unit": "share",
       "kind": "delivery",
-      "evidence": "assumed",
-      "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "evidence": "sourced",
+      "source": {
+        "title": "Education provision: children under 5 years of age (Department for Education, 2026)",
+        "url": "https://explore-education-statistics.service.gov.uk/find-statistics/education-provision-children-under-5",
+        "quote": "the proportion of eligible 2-year-olds registered for EL2 increased by 6.4 percentage points to 72%."
+      },
+      "assumption": "This is the take-up of today's free 15 hours for 2-year-olds from low-income families.",
       "toc": {
         "link": "l_take_up"
       }
@@ -193,7 +197,7 @@
       "kind": "delivery",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "Gains depend on good-quality settings. We assume 80% of places are in one.",
       "toc": {
         "link": "l_quality"
       }
@@ -201,14 +205,18 @@
     {
       "id": "effect_sd_15h",
       "label": "Language gain from 15 extra hours a week",
-      "value": 0.1,
-      "low": 0.03,
-      "high": 0.2,
+      "value": 0.04,
+      "low": 0.0,
+      "high": 0.15,
       "unit": "SD",
       "kind": "effect",
-      "evidence": "assumed",
-      "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "evidence": "sourced",
+      "source": {
+        "title": "SEED: early education use and child outcomes up to age five, research brief (Department for Education, 2020)",
+        "url": "https://assets.publishing.service.gov.uk/media/5e4e5c1ed3bf7f393c09149e/SEEDage5briefFEB.pdf",
+        "quote": "Verbal ability +0.029 +0.058 +0.059 **"
+      },
+      "assumption": "The first figure is the gain in verbal ability for 10 extra hours a week of group early education, about 0.04 for 15 hours. It is small, not statistically significant, and an association rather than a proven effect. The study found larger benefits for the 40% most disadvantaged children, so the range goes up to 0.15.",
       "toc": {
         "box": "gain"
       }
@@ -223,7 +231,7 @@
       "kind": "effect",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "No study links a gain in language scores to the share of children who reach the expected level. For children just below the line, a gain of 1 standard deviation lifts many over it; we assume 30%.",
       "toc": {
         "link": "l_threshold"
       }
@@ -238,7 +246,7 @@
       "kind": "additionality",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "Many of these children would have used some nursery hours anyway. We assume 30%.",
       "toc": {
         "box": "expected"
       }
@@ -246,14 +254,18 @@
     {
       "id": "value_per_child",
       "label": "Lifetime value of reaching the expected level at 5",
-      "value": 15000,
+      "value": 11000,
       "low": 5000,
-      "high": 30000,
+      "high": 20000,
       "unit": "£ per child",
       "kind": "value",
-      "evidence": "assumed",
-      "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "evidence": "sourced",
+      "source": {
+        "title": "SEED: the potential value for money of early education (Frontier Economics for the Department for Education, 2017)",
+        "url": "https://assets.publishing.service.gov.uk/media/5a81c1c1ed915d74e33ffe46/Frontier_SEED_VfM_Report.pdf",
+        "quote": "a change in these outcomes of a standard deviation is estimated to have a monetary value of around £8,000 (table 1)."
+      },
+      "assumption": "This is for a 1 standard deviation gain in vocabulary at age 3, in 2015 prices, mostly from higher lifetime earnings. For a child just below the expected level, reaching it is roughly that size of change. We raise it to about £11,000 in today's prices. No study gives a value for reaching the expected level itself.",
       "toc": {
         "link": "l_value"
       }
@@ -268,7 +280,7 @@
       "kind": "value",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "Parents can work more while their child is at nursery. We assume £500 a family a year.",
       "toc": {
         "link": "l_earn"
       }
@@ -283,7 +295,7 @@
       "kind": "cost",
       "evidence": "assumed",
       "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "assumption": "New places need some new rooms and staff. We assume £20 million one-off.",
       "toc": {
         "link": "l_capacity"
       }
@@ -291,14 +303,18 @@
     {
       "id": "cost_per_place_15h",
       "label": "Cost of 15 extra hours a week for one child",
-      "value": 3500,
-      "low": 2800,
-      "high": 4500,
+      "value": 5070,
+      "low": 4500,
+      "high": 5700,
       "unit": "£ per child per year",
       "kind": "cost",
-      "evidence": "assumed",
-      "source": null,
-      "assumption": "Illustrative number for the prototype, not checked",
+      "evidence": "sourced",
+      "source": {
+        "title": "2026 to 2027 early years national funding formulae: technical note (Department for Education, 2026)",
+        "url": "https://www.gov.uk/government/publications/early-years-funding-2026-to-2027/2026-to-2027-early-years-national-funding-formulae-technical-note",
+        "quote": "This results in a combined 2-year-old 2026 to 2027 average rate of £8.90."
+      },
+      "assumption": "£8.90 an hour × 15 hours × 38 weeks is about £5,070 a year.",
       "toc": {
         "box": "funding"
       }

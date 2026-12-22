@@ -22,7 +22,7 @@ function differences(a: unknown, b: unknown, path: string, out: string[]): strin
   return out;
 }
 
-describe("value model engine", () => {
+describe("cost-benefit model engine", () => {
   it("gives the same numbers as the Python engine for every example and their package", () => {
     const g = golden as unknown as Golden;
     const out: string[] = [];

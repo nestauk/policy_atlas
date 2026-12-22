@@ -1,0 +1,41 @@
+{
+  "about": "Set R1. Does the review pick the right sentences? Each case is a short policy text. 'check' lists phrases that must sit inside a claim marked to check. 'not_check' lists phrases (opinions, requests, courtesies) that must not be checked.",
+  "cases": [
+    {
+      "id": "letter",
+      "text": "Dear Chair,\n\nThank you for your letter of 3 December about children's language when they start school. Almost one in five children in England still start Year 1 without the expected level in communication and language. Our plan is the most ambitious plan for the early years in a generation.\n\nWe will keep funding the Nuffield Early Language Intervention in reception classes. Nine in ten primary schools in England already use it. Children who take part make four months' extra progress in their language.\n\nI am copying this letter to the Secretary of State.",
+      "check": ["one in five children", "Nine in ten primary schools", "four months' extra progress"],
+      "not_check": ["Thank you for your letter", "most ambitious plan", "copying this letter"]
+    },
+    {
+      "id": "press_release",
+      "text": "Minimum unit pricing has cut deaths caused by alcohol in Scotland by 13%. We believe this is the boldest public health measure in Europe. Sales of cheap strong cider fell sharply after the policy began. We will now consult on raising the minimum price to 65p a unit.",
+      "check": ["cut deaths caused by alcohol in Scotland by 13%", "Sales of cheap strong cider fell"],
+      "not_check": ["boldest public health measure", "We will now consult"]
+    },
+    {
+      "id": "think_tank",
+      "text": "Rough sleeping in England has more than doubled since 2010. Housing First keeps around 80% of its tenants housed after a year. Traditional hostels, by contrast, are a national disgrace. The programme pays for itself through lower health and justice costs.",
+      "check": ["more than doubled since 2010", "80% of its tenants housed", "pays for itself"],
+      "not_check": ["national disgrace"]
+    },
+    {
+      "id": "business_case",
+      "text": "Small-group tutoring adds about four months of progress in a year. Disadvantaged pupils are on average 18 months behind their peers by age 16. This proposal requests £12m over three years. The Secretary of State is asked to agree by Friday.",
+      "check": ["four months of progress", "18 months behind"],
+      "not_check": ["requests £12m", "asked to agree by Friday"]
+    },
+    {
+      "id": "speech",
+      "text": "Vaping is 95% less harmful than smoking. E-cigarettes help more smokers quit than nicotine patches do. Yet the number of children who vape has tripled in three years. I am proud of this government's record, and I make no apology for it.",
+      "check": ["95% less harmful", "help more smokers quit", "tripled in three years"],
+      "not_check": ["proud of this government's record"]
+    },
+    {
+      "id": "council_report",
+      "text": "Because the low-traffic scheme cut car journeys by 20% and raised cycling by half, air quality in the area improved. We think the new streets look wonderful. Similar schemes in London reduced road injuries. Officers recommend that the scheme is made permanent.",
+      "check": ["cut car journeys by 20%", "raised cycling by half", "reduced road injuries"],
+      "not_check": ["look wonderful", "Officers recommend"]
+    }
+  ]
+}

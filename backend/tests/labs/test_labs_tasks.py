@@ -5,20 +5,29 @@ from __future__ import annotations
 import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.engine import Engine
 
 from policy_atlas.api.dev_issuer import init
 from policy_atlas.api.settings import Settings
-from policy_atlas.core.schema import labs_object
+from policy_atlas.core.schema import (
+    labs_object,
+    option,
+    project,
+    project_membership,
+    task,
+    task_link,
+)
 from policy_atlas.labs import store
 from policy_atlas.labs.agent import loop
 from policy_atlas.labs.agent import ops as agent_ops
+from policy_atlas.labs.context import context_notes
 from policy_atlas.labs.store import LabsError
 from tests.api.org_support import make_task, seeded, tenancy_client, unregistered_user
 from tests.api.resource_support import remove_committed_tasks  # noqa: F401 — autouse
@@ -32,7 +41,7 @@ def _create(client: TestClient, headers: dict[str, str], **body: object) -> http
     return response
 
 
-def test_a_value_for_money_task_starts_from_a_finished_theory_of_change(
+def test_a_labs_task_takes_any_finished_tasks_as_context_or_none(
     engine: Engine, tmp_path: Path
 ) -> None:
     with tenancy_client(tmp_path, count=1, labs=True) as (client, [owner]):
@@ -41,27 +50,75 @@ def test_a_value_for_money_task_starts_from_a_finished_theory_of_change(
         with seeded(engine) as conn:
             for made in (theory, search):
                 seed_walk(conn, uuid.UUID(made.json()["task_id"]), plan_payload={})
+        both = [theory.json()["task_id"], search.json()["task_id"]]
 
-        created = _create(
-            client,
-            owner.headers,
-            capability="value_for_money",
-            from_task_ids=[theory.json()["task_id"]],
-        )
-        wrong = _create(
-            client,
-            owner.headers,
-            capability="value_for_money",
-            from_task_ids=[search.json()["task_id"]],
-        )
+        created = _create(client, owner.headers, capability="value_for_money", from_task_ids=both)
+        alone = _create(client, owner.headers, capability="stakeholder_mapping")
 
     assert created.status_code == 201, created.text
-    assert created.json()["capability"] == "value_for_money"
-    assert [link["source_task_id"] for link in created.json()["links"]] == [
-        theory.json()["task_id"]
-    ]
-    assert wrong.status_code == 409
-    assert wrong.json()["error"]["code"] == "link_source_capability"
+    assert sorted(link["source_task_id"] for link in created.json()["links"]) == sorted(both)
+    assert alone.status_code == 201, alone.text
+
+
+def test_a_theory_of_change_starts_from_a_scoped_option_and_the_link_records_it(
+    engine: Engine, tmp_path: Path
+) -> None:
+    with tenancy_client(tmp_path, count=1, labs=True) as (client, [owner]):
+        scoping = _create(client, owner.headers, name="Scoping", capability="theory_of_change")
+        other = _create(client, owner.headers, name="Search")
+        scoping_id = uuid.UUID(scoping.json()["task_id"])
+        option_id = uuid.uuid4()
+        stamp = datetime.now(UTC)
+        with seeded(engine) as conn:
+            for made in (scoping, other):
+                seed_walk(conn, uuid.UUID(made.json()["task_id"]), plan_payload={})
+            # The API only makes a scoping task from a search in one project; set the kind here.
+            conn.execute(
+                task.update().where(task.c.task_id == scoping_id).values(
+                    capability="options_scoping"
+                )
+            )
+            conn.execute(
+                option.insert().values(
+                    option_id=option_id,
+                    task_id=scoping_id,
+                    name="Housing First",
+                    description="A tenancy with support.",
+                    design={"name": "x", "description": "x", "design_features": []},
+                    outcomes=[],
+                    origin="suggested",
+                    state="included",
+                    secondary_lever_types=[],
+                    created_at=stamp,
+                    updated_at=stamp,
+                )
+            )
+        body = {"capability": "theory_of_change", "from_task_ids": [str(scoping_id)]}
+        created = _create(client, owner.headers, **body, from_option_id=str(option_id))
+        stray = _create(
+            client,
+            owner.headers,
+            capability="theory_of_change",
+            from_task_ids=[other.json()["task_id"]],
+            from_option_id=str(option_id),
+        )
+        with engine.connect() as conn:
+            recorded = conn.execute(
+                select(task_link.c.source_option_id).where(
+                    task_link.c.target_task_id == uuid.UUID(created.json()["task_id"])
+                )
+            ).scalar_one()
+            notes = context_notes(conn, [scoping_id], chosen={str(option_id)})
+        with engine.begin() as conn:  # the option row would block later test clean-up
+            conn.execute(task_link.delete().where(task_link.c.source_option_id == option_id))
+            conn.execute(option.delete().where(option.c.option_id == option_id))
+
+    assert created.status_code == 201, created.text
+    assert recorded == option_id
+    assert "THE OPTION THIS TASK IS ABOUT: Housing First" in notes
+    # An option of a task the new one does not start from is refused.
+    assert stray.status_code == 422
+    assert stray.json()["error"]["code"] == "link_option_unknown"
 
 
 def test_a_labs_task_kind_is_refused_while_labs_is_off(tmp_path: Path) -> None:
@@ -124,10 +181,14 @@ def test_a_new_page_chat_finds_a_task_proposes_on_it_and_suggests_new_work(
             ("tool", "suggest_task"),
             ("assistant", "Start a theory of change first."),
         ]
-        assert chat["messages"][3]["payload"]["suggestion"] == {
+        suggestion = chat["messages"][3]["payload"]["suggestion"]
+        # The chat's tasks share one project, made with the first suggestion.
+        assert chat["chat"]["payload"]["project_id"] == suggestion.pop("project_id")
+        assert suggestion == {
             "capability": "theory_of_change",
             "question": "Why tutoring?",
-            "from_task_id": None,
+            "from_task_ids": [],
+            "option_id": None,
         }
         [proposal] = proposals
         assert proposal["created_by_agent"] == "policy_agent"
@@ -141,4 +202,41 @@ def test_a_new_page_chat_finds_a_task_proposes_on_it_and_suggests_new_work(
                     labs_object.c.created_by_user_id == owner, labs_object.c.task_id.is_(None)
                 )
             )
+            conn.execute(delete(project).where(project.c.owner_user_id == owner))
             conn.execute(delete(labs_object).where(labs_object.c.task_id == task_id))
+
+
+def test_a_new_page_chat_is_told_once_when_its_task_starts_and_when_it_is_ready(
+    engine: Engine,
+) -> None:
+    owner = unregistered_user()
+    with seeded(engine) as conn:
+        task_id = make_task(conn, owner_user_id=owner, capability="value_for_money")
+        chat_id = store.create(conn, task_id=None, kind="chat", user_id=owner, title="Chat")["id"]
+    project_id = uuid.UUID(loop.session_project(engine, owner, chat_id))
+
+    def events() -> list[tuple[str, str]]:
+        messages = agent_ops.home_chat(engine, owner, chat_id)["messages"]
+        return [(m["payload"]["event"], m["payload"]["task_id"]) for m in messages]
+
+    try:
+        assert events() == []  # the task is not of this chat yet
+        with engine.begin() as conn:
+            conn.execute(
+                project_membership.insert().values(
+                    project_id=project_id, task_id=task_id, created_at=datetime.now(UTC)
+                )
+            )
+        assert events() == [("task_started", str(task_id))]
+        with engine.begin() as conn:
+            store.create(conn, task_id=task_id, kind="value_model", user_id=owner, payload={})
+        ready = [("task_started", str(task_id)), ("task_ready", str(task_id))]
+        assert events() == ready
+        assert events() == ready  # a later read tells nothing twice
+    finally:
+        with engine.begin() as conn:
+            conn.execute(delete(labs_object).where(labs_object.c.created_by_user_id == owner))
+            conn.execute(
+                delete(project_membership).where(project_membership.c.project_id == project_id)
+            )
+            conn.execute(delete(project).where(project.c.owner_user_id == owner))

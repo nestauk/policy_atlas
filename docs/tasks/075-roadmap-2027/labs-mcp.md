@@ -2,10 +2,10 @@
 
 Two prototypes, both off by default and meant for your own machine only.
 
-- **Policy Agent** — a chat in the Labs tab (Labs → Policy Agent). You ask in plain words; the
+- **Policy Agent** — a chat on the New page and beside a task. You ask in plain words; the
   agent answers by calling the same Labs operations the page uses (list results, read one,
   start a run, change a value model). Anything it would *change* becomes a **proposal** you
-  accept or dismiss — inline in the chat, or on Labs → Proposals.
+  accept or dismiss on its card in the chat.
 - **MCP endpoint** — MCP (Model Context Protocol) is the open standard that lets an outside AI
   assistant, such as Claude Code or Claude Desktop, call another program's tools. With it on,
   Claude Code on your laptop can call the Labs operations directly, signed in as you. Its
@@ -19,13 +19,14 @@ From the repository root:
 POLICY_ATLAS_LABS=1 POLICY_ATLAS_LABS_MCP=1 make dev
 ```
 
-- `POLICY_ATLAS_LABS=1` turns on the Labs tab and its routes.
+- `POLICY_ATLAS_LABS=1` turns on the three prototype capabilities, the Policy Agent and their routes.
 - `POLICY_ATLAS_LABS_MCP=1` adds the MCP endpoint at `http://localhost:8000/mcp`. It does
   nothing unless Labs is on too.
 - The Policy Agent calls the model provider, so the usual model key in `backend/.env` must be
   set (the same one Evidence search uses).
 
-Open a task, then Labs → Policy Agent → **New chat**.
+The Policy Agent is on the New page ("Ask the Policy Agent") and on the Agent tab of a
+critical review, stakeholder mapping or value for money task.
 
 ## 2. Make a sign-in token for Claude Code
 

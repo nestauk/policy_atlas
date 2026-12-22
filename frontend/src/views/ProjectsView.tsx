@@ -18,6 +18,8 @@ import { scrub } from "../lib/scrub";
 import { useDocumentTitle } from "../lib/title";
 import { COPY, PROJECT, TASK, TENANCY_COPY } from "../lib/vocabulary";
 import { Card } from "../ui/brand/Card";
+import { LINK_CLASS } from "../ui/brand/inlineActions";
+import { CHAT_LABEL } from "./labs/agent/homeChats";
 import {
   PAGE_COLUMN_CLASS,
   PAGE_CONTROL_CLASS,
@@ -283,14 +285,17 @@ function ProjectRowWithMenu({
         // Its content in order, as the task rows.
         aria-label={rowAccessibleName([
           scrub(project.name),
+          project.chat_id != null ? CHAT_LABEL : null,
           showOwner && owner !== TENANCY_COPY.ownerlessRow ? owner : null,
           count,
           date,
         ])}
         className={showOwner ? projectListRowGridClassWithOwner : projectListRowGridClass}
       >
-        <span className={`${rowNameCellClass} font-semibold text-navy max-md:col-span-2`}>
-          {scrub(project.name)}
+        {/* A chat's project says so after its name; the name truncates first. */}
+        <span className={`${rowNameCellClass} flex items-baseline gap-x-3 max-md:col-span-2`}>
+          <span className="min-w-0 truncate font-semibold text-navy">{scrub(project.name)}</span>
+          {project.chat_id != null && <span className="shrink-0 text-meta text-grey">{CHAT_LABEL}</span>}
         </span>
         {showOwner && <span className={`${rowOwnerCellClass} max-md:hidden`}>{owner}</span>}
         <span className={`${rowFigureCellClass} max-md:text-left`}>
@@ -456,9 +461,18 @@ export function ProjectDetailView() {
           )
         }
         actions={<PagePrimary to={newTaskHref(projectId)}>{COPY.newTask}</PagePrimary>}
+        // The description, and for a chat's project the way back to the chat.
         filters={
-          shown?.description != null ? (
-            <p className="max-w-prose text-body text-grey">{scrub(shown.description)}</p>
+          shown?.description != null || shown?.chat_id != null ? (
+            <p className="max-w-prose text-body text-grey">
+              {shown.description != null && scrub(shown.description)}
+              {shown.description != null && shown.chat_id != null && " "}
+              {shown.chat_id != null && (
+                <Link to={`/chats/${shown.chat_id}`} className={`${LINK_CLASS} whitespace-nowrap`}>
+                  Open the {CHAT_LABEL}
+                </Link>
+              )}
+            </p>
           ) : null
         }
         // The magnifier, then Make private (the header keeps

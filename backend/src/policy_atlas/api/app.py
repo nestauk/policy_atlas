@@ -178,6 +178,8 @@ _UNPROCESSABLE_CODES = {
     "upload_not_theory",
     # An announcement field broke a rule; the details name the field.
     "invalid_message",
+    # The chosen option is on none of the tasks the new task starts from.
+    "link_option_unknown",
 }
 
 

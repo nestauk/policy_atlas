@@ -11,7 +11,8 @@ import { ReauthRedirect } from "../ui/feedback";
 import { showOwnerColumn, newTaskHref } from "./listPageChrome";
 import type { Scope } from "./ScopeSwitcher";
 import { ARCHIVED_HEADING_CLASS, ArchivedToggle, ScopeSwitcher } from "./ScopeSwitcher";
-import { FindTasks, TaskListPanel, pagedTasks } from "./TaskListPanel";
+import { type ChatByProject, FindTasks, TaskListPanel, pagedTasks } from "./TaskListPanel";
+import { CHAT_LABEL, useHomeChats } from "./labs/agent/homeChats";
 import { ListEmpty } from "../ui/brand/list/ListStates";
 
 type TasksPages = ReturnType<typeof useTasksPaged>;
@@ -86,6 +87,22 @@ export function TasksListView() {
         : ownTasks;
   const { rows, more } = pagedTasks(tasks);
   const projects = useProjects(hasSwitcher ? { scope } : undefined);
+  // Labs: on the reader's own active tasks, the tasks a Policy Agent chat
+  // started are one row for the chat. Until the chats load, or if they
+  // fail, every task is its own row.
+  const labs = me.data?.labs === true;
+  const homeChats = useHomeChats(labs);
+  const chats: ChatByProject | undefined =
+    labs && scope === "mine" && !archived && homeChats.data !== undefined
+      ? new Map(
+          homeChats.data.flatMap((chat) => {
+            const projectId = chat.payload.project_id;
+            return typeof projectId === "string"
+              ? [[projectId, { id: chat.id, title: chat.title ?? CHAT_LABEL }] as const]
+              : [];
+          }),
+        )
+      : undefined;
 
   const projectName = new Map(
     (projects.data?.data ?? []).map((project) => [project.project_id, project.name]),
@@ -145,6 +162,7 @@ export function TasksListView() {
           showOwner={showOwner}
           ownerlessLabel={isAdminWideList ? TENANCY_COPY.noOrganisation : undefined}
           more={more}
+          chats={chats}
           footEnd={<ArchivedToggle pressed={archived} onToggle={() => setArchived((on) => !on)} />}
           empty={
             archived ? (

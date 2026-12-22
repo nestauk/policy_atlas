@@ -158,9 +158,12 @@ class ChatSend(BaseModel):
 
     Args:
         text: What the person wrote.
+        viewing_task_id: The task whose page the person has open, when the chat
+            sits beside one. The agent is told, so "this model" has a meaning.
     """
 
     text: str = Field(min_length=1, max_length=8000)
+    viewing_task_id: uuid.UUID | None = None
 
 
 @home_router.get("", response_model=list[LabsObjectOut])
@@ -182,6 +185,24 @@ def start_home_chat(
         chat_id=None,
         text=body.text,
     )
+
+
+class ChatEdits(BaseModel):
+    """How the agent's changes land in a chat.
+
+    Args:
+        edits: ``accept`` (each change is a proposal) or ``auto`` (changes apply at once).
+    """
+
+    edits: agent_ops.EditsMode
+
+
+@home_router.patch("/{chat_id}", response_model=LabsObjectOut)
+def set_home_chat_edits(
+    chat_id: str, body: ChatEdits, user: User, engine: EngineDep
+) -> dict[str, Any]:
+    """Choose whether the agent's changes in this chat are proposals or apply at once."""
+    return agent_ops.home_set_edits(engine, user.user_id, chat_id, body.edits)
 
 
 @home_router.get("/{chat_id}", response_model=dict[str, Any])
@@ -207,4 +228,5 @@ def send_home_chat(
         user_id=user.user_id,
         chat_id=chat_id,
         text=body.text,
+        viewing_task_id=body.viewing_task_id,
     )

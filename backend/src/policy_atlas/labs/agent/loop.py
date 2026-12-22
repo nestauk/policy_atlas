@@ -16,12 +16,17 @@ import json
 import uuid
 from collections.abc import Callable
 from concurrent.futures import Executor
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException
+from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
+from policy_atlas.api.deps import get_title_backend
+from policy_atlas.api.routers.access import creator_org_id
 from policy_atlas.api.settings import Settings
+from policy_atlas.api.titles import in_background
 from policy_atlas.core import tracing
 from policy_atlas.core.model_routes import route
 from policy_atlas.core.openai_client import (
@@ -31,6 +36,7 @@ from policy_atlas.core.openai_client import (
     send_turn,
 )
 from policy_atlas.core.prompt_fields import scrub_nul, scrub_nul_deep
+from policy_atlas.core.schema import labs_object, project, project_membership, task
 from policy_atlas.core.usage import UsageResult
 from policy_atlas.evidence_search.synthesis.cache_modes import cache_mode_for
 from policy_atlas.evidence_search.synthesis.synthesis_tools import (
@@ -47,20 +53,22 @@ from policy_atlas.labs.labs_prompt import (
 from policy_atlas.labs.operations import (
     REGISTRY,
     Operation,
+    fitted,
     list_my_tasks,
     run_operation,
     task_scoped_schema,
 )
 from policy_atlas.labs.store import LabsError
+from policy_atlas.runtime.title_prompt import clean_title
 
 AGENT = "policy_agent"
 STEP = "labs_agent"
 #: Tool rounds per turn; one more model call then forces the written answer.
-TOOL_ROUNDS = 8
+TOOL_ROUNDS = 12
 #: Stored messages sent with each turn; older ones are dropped first.
 HISTORY_MESSAGES = 40
 #: A tool result is cut to this many characters before the model reads it.
-RESULT_CHARS = 12_000
+RESULT_CHARS = 60_000
 #: A tool result is cut to this many characters when stored in the chat.
 STORED_RESULT_CHARS = 2_000
 
@@ -169,14 +177,20 @@ def history_messages(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 payload.get("result", ""),
             )
         elif payload.get("role") in ("user", "assistant"):
+            if payload.get("viewing_task_id"):  # the task page the chat sat beside
+                note = f"Policy Atlas note: the person has task {payload['viewing_task_id']} open."
+                out.append({"role": "system", "content": note})
             out.append({"role": payload["role"], "content": payload.get("text", "")})
+        elif payload.get("role") == "event":  # a task of this chat started or finished
+            note = f"Policy Atlas note: {payload.get('text', '')} (task {payload.get('task_id')})"
+            out.append({"role": "system", "content": note})
     return out
 
 
 def _exchange_messages(transcript: list[ToolExchange]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for index, exchange in enumerate(transcript):
-        result = _clip(exchange["result"], RESULT_CHARS)
+        result = fitted(exchange["result"], RESULT_CHARS)
         out += _call_pair(f"call_t{index}", exchange["tool"], exchange["arguments"], result)
     return out
 
@@ -240,6 +254,158 @@ def ask_model(
     )
 
 
+def _chat_project(engine: Engine, chat_id: str) -> uuid.UUID | None:
+    """The project of a New-page chat, when it has started one."""
+    with engine.connect() as conn:
+        found = store.get(conn, None, chat_id)["payload"].get("project_id")
+    return uuid.UUID(found) if found else None
+
+
+def session_project(engine: Engine, user_id: str, chat_id: str) -> str:
+    """The project that keeps one New-page chat's tasks together; made on first use.
+
+    The project is private and named after the chat. The project row names the chat
+    (``project.chat_id``); the chat's payload keeps the project id for a quick read.
+
+    Args:
+        engine: Database engine.
+        user_id: The person; the project's owner.
+        chat_id: The New-page chat.
+
+    Returns:
+        The project id.
+    """
+    with engine.begin() as conn:
+        conn.execute(
+            select(labs_object.c.id).where(labs_object.c.id == chat_id).with_for_update()
+        )
+        chat = store.get(conn, None, chat_id)
+        found = chat["payload"].get("project_id")
+        live = found and conn.execute(
+            select(project.c.project_id).where(
+                project.c.project_id == uuid.UUID(found), project.c.archived_at.is_(None)
+            )
+        ).scalar()
+        if live:
+            return str(found)
+        project_id = uuid.uuid4()
+        conn.execute(
+            project.insert().values(
+                project_id=project_id,
+                owner_user_id=user_id,
+                name=(chat["title"] or "Policy Agent session")[:80],
+                description="Tasks started in a Policy Agent chat.",
+                created_at=datetime.now(UTC),
+                org_id=creator_org_id(conn, user_id),
+                chat_id=chat_id,
+            )
+        )
+        store.update_object(
+            conn, None, chat_id, user_id=user_id,
+            payload={**chat["payload"], "project_id": str(project_id)},
+        )
+    return str(project_id)
+
+
+def note_task_events(engine: Engine, user_id: str, chat_id: str) -> None:
+    """Store a chat message for each task of the chat's project that started or finished.
+
+    A New-page chat's tasks run elsewhere, so nothing tells the chat when one
+    starts or ends. This looks, each time the chat is read or answered, and adds
+    one ``message`` (``payload.role`` ``event``; ``event`` ``task_started`` or
+    ``task_ready``) for each change not yet told. The chat's row lock makes two
+    reads at once tell each change once.
+
+    Args:
+        engine: Database engine.
+        user_id: The chat's owner.
+        chat_id: The chat.
+    """
+    with engine.begin() as conn:
+        chat = conn.execute(
+            select(labs_object)
+            .where(labs_object.c.task_id.is_(None), labs_object.c.id == chat_id)
+            .with_for_update()
+        ).mappings().one_or_none()
+        project_id = (chat["payload"] if chat else {}).get("project_id")
+        if not project_id:
+            return
+        # A project made before projects named their chat: name it now, so its tasks
+        # find their way back to this chat.
+        conn.execute(
+            update(project)
+            .where(project.c.project_id == uuid.UUID(project_id), project.c.chat_id.is_(None))
+            .values(chat_id=chat_id)
+        )
+        began = dict(
+            conn.execute(
+                select(task.c.task_id, task.c.created_at)
+                .join(project_membership, project_membership.c.task_id == task.c.task_id)
+                .where(project_membership.c.project_id == uuid.UUID(project_id))
+            ).all()
+        )
+        told = {
+            (m["payload"].get("task_id"), m["payload"].get("event"))
+            for m in store.list_objects(conn, None, "message", parent_id=chat_id)
+            if m["payload"].get("role") == "event"
+        }
+        tasks = list_my_tasks(engine, user_id, uuid.UUID(project_id))["tasks"]
+        for item in reversed(tasks):  # oldest first
+            if not item["in_this_session"]:
+                continue
+            for event, words in (("task_started", "Started"), ("task_ready", "Ready")):
+                due = event == "task_started" or item["finished"]
+                if due and (item["task_id"], event) not in told:
+                    text = f"{words}: {item['name']}"
+                    row = store.create(
+                        conn,
+                        task_id=None,
+                        kind="message",
+                        user_id=user_id,
+                        parent_id=chat_id,
+                        title=text[:80],
+                        payload={
+                            "role": "event",
+                            "event": event,
+                            "text": text,
+                            "task_id": item["task_id"],
+                            "name": item["name"],
+                            "capability": item["capability"],
+                        },
+                    )
+                    start = began.get(uuid.UUID(item["task_id"]))
+                    if event == "task_started" and start is not None:
+                        # In the thread where the task began, not where the chat noticed.
+                        conn.execute(
+                            update(labs_object)
+                            .where(labs_object.c.id == row["id"])
+                            .values(created_at=start)
+                        )
+
+
+def name_chat(
+    engine: Engine, *, task_id: uuid.UUID | None, user_id: str, chat_id: str, message: str
+) -> None:
+    """Give a chat a short written title in place of the cut of its first message.
+
+    The ``chat_title`` step writes it, as for the chats on a task's sources. The cut
+    stays when the call writes nothing, or when the chat was renamed meanwhile.
+    """
+    line = get_title_backend().write_title("chat", message)
+    if not line or not line.strip():
+        return
+    with engine.begin() as conn:
+        if store.get(conn, task_id, chat_id)["title"] == message[:80]:
+            store.update_object(
+                conn,
+                task_id,
+                chat_id,
+                user_id=user_id,
+                agent=AGENT,
+                title=clean_title(line, fallback=message),
+            )
+
+
 def answer(
     engine: Engine,
     *,
@@ -263,8 +429,19 @@ def answer(
     Returns:
         The stored answer's id and how many model turns it took.
     """
+    if task_id is None:
+        note_task_events(engine, user_id, chat_id)
     with engine.connect() as conn:
         rows = store.list_objects(conn, task_id, "message", parent_id=chat_id)
+        auto = store.get(conn, task_id, chat_id)["payload"].get("edits") == "auto"
+    asked = [r["payload"]["text"] for r in rows if r["payload"].get("role") == "user"]
+    if len(asked) == 1:  # the chat's first message: title it while the answer is written
+        in_background(
+            lambda: name_chat(
+                engine, task_id=task_id, user_id=user_id, chat_id=chat_id, message=asked[0]
+            ),
+            name="labs-chat-title",
+        )
     home = task_id is None
     base = [
         {"role": "system", "content": HOME_AGENT_SYSTEM_PROMPT if home else AGENT_SYSTEM_PROMPT},
@@ -304,6 +481,7 @@ def answer(
                     agent=AGENT,
                     name=op.name,
                     args=arguments,
+                    auto_apply=auto,
                 )
             except LabsError as exc:
                 result = {"error": exc.message}
@@ -343,13 +521,19 @@ def answer(
 
     def suggest(arguments: dict[str, Any]) -> dict[str, Any]:
         try:
-            return {"suggestion": SuggestTask.model_validate(arguments).model_dump()}
+            suggestion = SuggestTask.model_validate(arguments).model_dump()
         except ValueError as exc:
             return {"error": str(exc)}
+        # Tasks started from one chat share a project, so they stay together.
+        project_id = session_project(engine, user_id, chat_id)
+        return {"suggestion": {**suggestion, "project_id": project_id}}
 
     tools = {tool_name(op.name): tool(op) for op in ops}
     if home:
-        tools["list_tasks"] = own("list_tasks", lambda _: list_my_tasks(engine, user_id))
+        tools["list_tasks"] = own(
+            "list_tasks",
+            lambda _: list_my_tasks(engine, user_id, _chat_project(engine, chat_id)),
+        )
         tools["suggest_task"] = own("suggest_task", suggest)
     result = run_tool_loop(
         turn,
