@@ -119,15 +119,17 @@ ol.steps .where { display: block; font-family: var(--font-mono); font-size: 12px
 .dg .hd { fill: var(--muted); stroke: none; }
 .sub { display: grid; gap: 12px; padding-top: 10px; }
 
+pre { margin: 0; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; overflow-x: auto; font-family: var(--font-mono); font-size: 13px; line-height: 1.5; }
+
 footer { padding-block: 26px 40px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); }
 </style>
 
 <header class="band">
   <div class="wrap">
     <p class="eyebrow" style="color: var(--band-soft)">Technical notes</p>
-    <h1>How Policy Atlas Labs is built</h1>
-    <p>What we have built so far for the 2027 plans: the operation layer, how each capability connects to the Policy Agent chat, and the tools the agent can use.</p>
-    <p class="meta">Read this next to the strategy page, <a href="https://claude.ai/artifact/Qd3bERSsLBVWrhFeqGXuWB">Policy Atlas 2027</a>. It describes the Labs prototype on 22 December 2026. The prototype sits behind a flag and has not had a production review.</p>
+    <h1>Policy Atlas Labs</h1>
+    <p>Progress on prototyping some of the proposed capabilities and features for 2027</p>
+    <p class="meta">Read this next to the strategy page, <a href="https://claude.ai/artifact/Qd3bERSsLBVWrhFeqGXuWB">Policy Atlas 2027</a>. It describes the Labs prototype on 22 December 2026. To try it, start the local app with <code>POLICY_ATLAS_LABS=1 POLICY_ATLAS_LABS_MCP=1 make dev</code>. The steps are under <a href="#run">Run it locally</a>.</p>
   </div>
 </header>
 <nav class="toc" aria-label="On this page">
@@ -140,6 +142,7 @@ footer { padding-block: 26px 40px; font-size: 13px; color: var(--muted); border-
     <a href="#rules">Rules</a>
     <a href="#storage">What we store</a>
     <a href="#vfm">Value model numbers</a>
+    <a href="#run">Run it locally</a>
     <a href="#limits">Limits today</a>
   </div>
 </nav>
@@ -489,6 +492,27 @@ footer { padding-block: 26px 40px; font-size: 13px; color: var(--muted); border-
     </div>
     <p class="read">Most of the sourced numbers are weak. The count changes by about one number between runs of the same question. Abstracts report effects and base rates but rarely costs, take-up or completion, and those sit in the full text. The experiment got its passages from Semantic Scholar. We have not added that to the app, because it would send search text to a new outside service and we need to decide on that first. A draft now takes about three minutes; the first prototype took under one.</p>
     <p class="read muted">In the code: <code>labs/vfm/draft.py</code>. The test script is <code>scripts/evals/labs/vfm_sourcing.py</code>.</p>
+  </div>
+</section>
+
+<section id="run">
+  <div class="wrap">
+    <h2>Run it locally</h2>
+    <p class="read">Labs and the MCP server are off by default. Two settings switch them on when you start the local app. Run this from the top folder of the repository:</p>
+    <pre>POLICY_ATLAS_LABS=1 POLICY_ATLAS_LABS_MCP=1 make dev</pre>
+    <ul class="read">
+      <li><code>POLICY_ATLAS_LABS=1</code> turns on the three new capabilities and the Policy Agent. The chat is on the New page, and on the Agent tab of a Labs task.</li>
+      <li><code>POLICY_ATLAS_LABS_MCP=1</code> adds the MCP server at <code>http://localhost:8000/mcp</code>. It does nothing unless Labs is on too.</li>
+      <li>The model key in <code>backend/.env</code> must be set, the same one Evidence search uses.</li>
+    </ul>
+    <p class="read">To connect Claude Code, first make a sign-in token. It is valid for 4 hours, and you should treat it like a password until it expires.</p>
+    <pre>cd backend
+uv run python -m policy_atlas.api.dev_issuer mint \
+  --dir .dev-issuer --sub dev-user --client-id policy-atlas-dev --ttl 14400</pre>
+    <p class="read">Then add the server to Claude Code, with the token in place of <code>TOKEN</code>:</p>
+    <pre>claude mcp add --transport http policy-atlas-labs http://localhost:8000/mcp \
+  --header "Authorization: Bearer TOKEN"</pre>
+    <p class="read muted">The full guide is <code>docs/tasks/075-roadmap-2027/labs-mcp.md</code>.</p>
   </div>
 </section>
 
