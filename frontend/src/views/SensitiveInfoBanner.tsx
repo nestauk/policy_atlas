@@ -48,10 +48,14 @@ export function SensitiveInfoBanner() {
         // Both messages share one grid cell and take turns (`anim-banner-swap`);
         // the warning runs half a cycle (5 s) behind. Both delays skip the
         // 0.4 s slide-in, so the banner opens with the holiday message in
-        // place. Both stay in the page for screen readers.
-        <div className="grid min-w-0 items-center overflow-hidden">
-          <p className="anim-banner-swap [animation-delay:-0.4s]">{HOLIDAY_MESSAGE}</p>
-          <p className="anim-banner-swap [animation-delay:-5.4s]">{SENSITIVE_INFO_MESSAGE}</p>
+        // place. Each message is as tall as the cell, so a slide by its own
+        // height takes it fully out of the frame. Both stay in the page for
+        // screen readers.
+        <div className="grid min-w-0 overflow-hidden">
+          <p className="anim-banner-swap flex items-center [animation-delay:-0.4s]">{HOLIDAY_MESSAGE}</p>
+          <p className="anim-banner-swap flex items-center [animation-delay:-5.4s]">
+            {SENSITIVE_INFO_MESSAGE}
+          </p>
         </div>
       ) : (
         <p>{SENSITIVE_INFO_MESSAGE}</p>

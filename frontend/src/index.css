@@ -325,21 +325,20 @@
    into place, holds for half the cycle, then slides out upwards while the
    other slides in, so the banner is never empty. The second message starts
    half a cycle later (its `animation-delay` in `SensitiveInfoBanner.tsx`).
-   Under reduced motion nothing moves and both messages show, one above the
-   other. */
+   The messages only move, they never fade: the frame around them cuts off
+   the one that is out of place, and the text keeps its full contrast for the
+   whole cycle. Under reduced motion nothing moves and both messages show,
+   one above the other. */
 @keyframes banner-swap {
   0% {
-    opacity: 0;
     transform: translateY(100%);
   }
   4%,
   50% {
-    opacity: 1;
     transform: translateY(0);
   }
   54%,
   100% {
-    opacity: 0;
     transform: translateY(-100%);
   }
 }
