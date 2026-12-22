@@ -321,6 +321,37 @@
   }
 }
 
+/* The warning banner's two messages take turns on a 10 s cycle: each slides up
+   into place, holds for half the cycle, then slides out upwards while the
+   other slides in, so the banner is never empty. The second message starts
+   half a cycle later (its `animation-delay` in `SensitiveInfoBanner.tsx`).
+   Under reduced motion nothing moves and both messages show, one above the
+   other. */
+@keyframes banner-swap {
+  0% {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+  4%,
+  50% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  54%,
+  100% {
+    opacity: 0;
+    transform: translateY(-100%);
+  }
+}
+@utility anim-banner-swap {
+  grid-area: 1 / 1;
+  animation: banner-swap 10s var(--ease-out-strong) infinite both;
+  @media (prefers-reduced-motion: reduce) {
+    grid-area: auto;
+    animation: none;
+  }
+}
+
 @keyframes breathe {
   0%,
   100% {
