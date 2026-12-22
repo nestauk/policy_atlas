@@ -103,9 +103,10 @@ def test_table_count(conn: Connection) -> None:
     # and the scoping report, then the feature settings and defaults,
     # then the two invite-link tables, then the worker, live-tick, model-job,
     # token-day and deploy-state tables.
+    # Labs adds `labs_object`.
     # In-app feedback adds `feedback_event`, `follow_up_shown`,
     # `missing_paper_resolution` and `user_profile`.
-    assert len(metadata.tables) == 80
+    assert len(metadata.tables) == 81
 
 
 # --- Rubric and labels (pure Python, no DB) ---

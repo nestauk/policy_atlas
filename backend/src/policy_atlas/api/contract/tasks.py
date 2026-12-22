@@ -28,7 +28,20 @@ TASK_NAME_MAX = 200
 #: creation and never changed — turning one task into another is what a Link
 #: is for. ``theory_of_change`` is refused on create unless the
 #: server setting is on.
-Capability = Literal["evidence_search", "options_scoping", "theory_of_change"]
+Capability = Literal[
+    "evidence_search",
+    "options_scoping",
+    "theory_of_change",
+    "critical_review",
+    "stakeholder_mapping",
+    "value_for_money",
+]
+
+#: The kinds made in Labs (prototypes, offered only when ``POLICY_ATLAS_LABS=1``). Each
+#: may take any of the person's finished tasks as context, or none.
+LABS_KINDS: frozenset[str] = frozenset(
+    {"critical_review", "stakeholder_mapping", "value_for_money"}
+)
 
 
 class TaskCreate(BaseModel):
@@ -58,7 +71,11 @@ class TaskCreate(BaseModel):
             turn, and the models' context windows carry that comfortably at
             today's sizes. Refused 422 on an `evidence_search` create: in this slice a
             Link is how a scoping task inherits an Evidence search, and the
-            reverse direction lands with task 5.
+            reverse direction lands with task 5. A theory of change and the
+            Labs kinds take any finished tasks as context.
+        from_option_id: The option this task is about, when it starts from an
+            options-scoping task for one of its options. The option must belong
+            to one of ``from_task_ids``; it is recorded on that Link.
     """
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -74,6 +91,9 @@ class TaskCreate(BaseModel):
     # window is not the constraint at these sizes. Retrieval-shaped inherit is
     # the path if links ever grow past this (docs/deferred.md § task 044 seams).
     from_task_ids: list[uuid.UUID] = Field(default_factory=list, max_length=10)
+    # The one option, of an options-scoping task in ``from_task_ids``, that this task is
+    # about (a theory of change or a value-for-money model for that option).
+    from_option_id: uuid.UUID | None = None
 
     @model_validator(mode="after")
     def reject_links_on_an_evidence_search(self) -> TaskCreate:
@@ -87,11 +107,13 @@ class TaskCreate(BaseModel):
                 FastAPI renders this as the contract's 422
                 `validation_error`.
         """
-        if self.capability != "options_scoping" and self.from_task_ids:
+        if self.capability == "evidence_search" and self.from_task_ids:
             raise ValueError(
-                "from_task_ids is for options-scoping tasks — an Evidence "
-                "search does not start from another task in this release"
+                "from_task_ids is not for an Evidence search: it does not start "
+                "from another task in this release"
             )
+        if self.from_option_id is not None and not self.from_task_ids:
+            raise ValueError("from_option_id needs the options-scoping task in from_task_ids")
         return self
 
 
@@ -266,6 +288,10 @@ class TaskOut(BaseModel):
         created_at: When the task was created.
         updated_at: When the task row was last written.
         archived_at: When the task was archived, or `None` if active.
+        labs_status: For a task of a Labs kind (critical review, stakeholder
+            mapping, value for money), which has no runs of the usual kind:
+            where its newest Labs work stands. `None` before any has started,
+            and for every other kind.
         latest_run: The derived latest-run read model, or `None` before any
             run has been created. For an options-scoping task it is the
             latest walk that is neither an option search (a `targeted` walk)
@@ -317,6 +343,7 @@ class TaskOut(BaseModel):
     archived_at: datetime | None = None
     latest_run: LatestRun | None = None
     active_run: LatestRun | None = None
+    labs_status: Literal["running", "succeeded", "failed"] | None = None
     has_longlist: bool = False
     awaiting_shortlist_review: bool = False
     project_ids: list[uuid.UUID] = Field(default_factory=list)

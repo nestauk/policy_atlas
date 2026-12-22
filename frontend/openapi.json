@@ -1583,6 +1583,52 @@
         "title": "CharacteriseThemesFrame",
         "type": "object"
       },
+      "ChatEdits": {
+        "description": "How the agent's changes land in a chat.\n\nArgs:\n    edits: ``accept`` (each change is a proposal) or ``auto`` (changes apply at once).",
+        "properties": {
+          "edits": {
+            "enum": [
+              "accept",
+              "auto"
+            ],
+            "title": "Edits",
+            "type": "string"
+          }
+        },
+        "required": [
+          "edits"
+        ],
+        "title": "ChatEdits",
+        "type": "object"
+      },
+      "ChatSend": {
+        "description": "A message to the Policy Agent.\n\nArgs:\n    text: What the person wrote.\n    viewing_task_id: The task whose page the person has open, when the chat\n        sits beside one. The agent is told, so \"this model\" has a meaning.",
+        "properties": {
+          "text": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "viewing_task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewing Task Id"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "ChatSend",
+        "type": "object"
+      },
       "ChatTurnCreate": {
         "additionalProperties": false,
         "description": "One idempotent question submitted to an active chat conversation.",
@@ -5078,6 +5124,165 @@
         "title": "JudgementOut",
         "type": "object"
       },
+      "LabsObjectOut": {
+        "description": "One Labs object (a value model, run, proposal, comment\u2026).\n\nArgs:\n    id: Short id prefixed by the kind's initials.\n    task_id: The task it belongs to; none for a chat from the New page.\n    kind: What it is.\n    parent_id: The object it hangs off, if any.\n    status: E.g. ``running``, ``succeeded``, ``pending``, ``accepted``.\n    title: A short label.\n    payload: The content; its shape depends on ``kind``.\n    created_by_user_id: The person, or the person an agent acted for.\n    created_by_agent: The agent that made it, or ``None`` for a person.\n    depends_on: What it was built from (``kind``, ``id``, ``revision``).\n    stale: Whether something it depends on has changed since.\n    revision: Edit counter; send it back to change the object.\n    created_at: When it was made.\n    updated_at: When it last changed.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Agent"
+          },
+          "created_by_user_id": {
+            "title": "Created By User Id",
+            "type": "string"
+          },
+          "depends_on": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Depends On",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "task_id",
+          "kind",
+          "payload",
+          "created_by_user_id",
+          "depends_on",
+          "stale",
+          "revision",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "LabsObjectOut",
+        "type": "object"
+      },
+      "LabsOperationOut": {
+        "description": "One Labs operation.\n\nArgs:\n    name: Dotted name, e.g. ``vfm.update``.\n    summary: What it does, in one line.\n    effect: ``read`` and ``comment`` need read access to the task; ``write``\n        and ``start`` need the owner. An agent's ``write`` becomes a proposal.\n    person_only: Whether an agent is refused.\n    input_schema: The input, as a JSON Schema.",
+        "properties": {
+          "effect": {
+            "enum": [
+              "read",
+              "comment",
+              "write",
+              "start"
+            ],
+            "title": "Effect",
+            "type": "string"
+          },
+          "input_schema": {
+            "additionalProperties": true,
+            "title": "Input Schema",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "person_only": {
+            "title": "Person Only",
+            "type": "boolean"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "summary",
+          "effect",
+          "person_only",
+          "input_schema"
+        ],
+        "title": "LabsOperationOut",
+        "type": "object"
+      },
       "LandscapeOut": {
         "description": "Distributions over the screened-in set only (never the found count).\n\nArgs:\n    evidence_types: Counts by evidence type label.\n    years: Counts by publication year.\n    themes: Landscape themes.\n    geographies: Optional counts by geography label.",
         "properties": {
@@ -5655,7 +5860,7 @@
         "type": "object"
       },
       "MeOut": {
-        "description": "The authenticated caller's own identity row.\n\nReturned by `GET /api/v1/me`, which also provisions the row on first call\n(contract \u00a7 2). The frontend keys the whole tenancy UI off this shape: a\n`null` organisation hides the scope switcher entirely, which is what makes\nthe slice a dark launch for anyone not yet enrolled.\n\nArgs:\n    user_id: The caller's token subject \u2014 the identity the API keys on.\n    display_name: How the caller is named on screen. Never an address:\n        the ops-set name, or a rendering derived from `user_id` for a\n        caller provisioned by their first `/me` call.\n    email: The caller's own address once ops has resolved it, else\n        `None`. Ops- and admin-facing; never another person's.\n    organisation: The caller's organisation, or `None` when unenrolled.\n    is_admin: Whether the caller holds the read-across-organisations\n        support role. Read-only in every sense: no route and no request\n        body can set it. The one write path that consults it is task\n        creation, whose quota it exempts (ADR 0045).\n    task_quota: The caller's task quota, or `None` when the caller is\n        exempt (an administrator).\n    features: Each feature with whether it is on for the caller, in the\n        order the New page shows them (ADR 0052). Empty when the server\n        does not report them.",
+        "description": "The authenticated caller's own identity row.\n\nReturned by `GET /api/v1/me`, which also provisions the row on first call\n(contract \u00a7 2). The frontend keys the whole tenancy UI off this shape: a\n`null` organisation hides the scope switcher entirely, which is what makes\nthe slice a dark launch for anyone not yet enrolled.\n\nArgs:\n    user_id: The caller's token subject \u2014 the identity the API keys on.\n    display_name: How the caller is named on screen. Never an address:\n        the ops-set name, or a rendering derived from `user_id` for a\n        caller provisioned by their first `/me` call.\n    email: The caller's own address once ops has resolved it, else\n        `None`. Ops- and admin-facing; never another person's.\n    organisation: The caller's organisation, or `None` when unenrolled.\n    is_admin: Whether the caller holds the read-across-organisations\n        support role. Read-only in every sense: no route and no request\n        body can set it. The one write path that consults it is task\n        creation, whose quota it exempts (ADR 0045).\n    task_quota: The caller's task quota, or `None` when the caller is\n        exempt (an administrator).\n    features: Each feature with whether it is on for the caller, in the\n        order the New page shows them (ADR 0052). Empty when the server\n        does not report them.\n    labs: Whether this server has Labs switched on (the Labs tab shows).",
         "properties": {
           "display_name": {
             "title": "Display Name",
@@ -5681,6 +5886,11 @@
           },
           "is_admin": {
             "title": "Is Admin",
+            "type": "boolean"
+          },
+          "labs": {
+            "default": false,
+            "title": "Labs",
             "type": "boolean"
           },
           "organisation": {
@@ -9226,6 +9436,17 @@
             "title": "Archived Task Count",
             "type": "integer"
           },
+          "chat_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Id"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -9343,7 +9564,7 @@
         "type": "object"
       },
       "ProjectOut": {
-        "description": "A project resource.\n\nArgs:\n    project_id: The project's identity.\n    name: Current display name.\n    description: Current description, or `None` if not set.\n    created_at: When the project was created.\n    task_count: How many active tasks **the caller may read, in the\n        caller's own organisation** are assigned to this project,\n        derived per request and never cached on the row (contract \u00a7 8).\n        A colleague's private member is not counted, and an\n        administrator's count stays their own organisation's count rather\n        than a cross-organisation sum.\n    visibility: How widely the row is shared (task 033). `org` where the\n        organisation may read it, `private` where only its owner may.\n    is_owner: Whether the *calling* user owns this row. Per-caller, not a\n        property of the row.\n    owner_display: How to name the row's owner \u2014 the owner's display\n        name, or a rendering derived from their subject when they have no\n        identity row yet. **Never an email** (contract \u00a7 3b). `None` when\n        the row has no owner at all.\n    archived_at: When the owner archived the project, or `None` while it\n        is in use (task 058, round 11). Archiving leaves its tasks as\n        they are.\n    solo_task_count: The caller's own active tasks here that are in no\n        other active project: what archiving the project archives with it\n        (task 058, round 14).\n    last_activity_at: The newest of `created_at` and the `updated_at` of\n        the members `task_count` counts (task 058, round 12). `GET\n        /projects` lists newest activity first by it.",
+        "description": "A project resource.\n\nArgs:\n    project_id: The project's identity.\n    name: Current display name.\n    description: Current description, or `None` if not set.\n    created_at: When the project was created.\n    task_count: How many active tasks **the caller may read, in the\n        caller's own organisation** are assigned to this project,\n        derived per request and never cached on the row (contract \u00a7 8).\n        A colleague's private member is not counted, and an\n        administrator's count stays their own organisation's count rather\n        than a cross-organisation sum.\n    visibility: How widely the row is shared (task 033). `org` where the\n        organisation may read it, `private` where only its owner may.\n    is_owner: Whether the *calling* user owns this row. Per-caller, not a\n        property of the row.\n    owner_display: How to name the row's owner \u2014 the owner's display\n        name, or a rendering derived from their subject when they have no\n        identity row yet. **Never an email** (contract \u00a7 3b). `None` when\n        the row has no owner at all.\n    archived_at: When the owner archived the project, or `None` while it\n        is in use (task 058, round 11). Archiving leaves its tasks as\n        they are.\n    solo_task_count: The caller's own active tasks here that are in no\n        other active project: what archiving the project archives with it\n        (task 058, round 14).\n    last_activity_at: The newest of `created_at` and the `updated_at` of\n        the members `task_count` counts (task 058, round 12). `GET\n        /projects` lists newest activity first by it.\n    chat_id: The Policy Agent chat that made the project to keep its\n        tasks together, or `None` for a project a person made.",
         "properties": {
           "archived_at": {
             "anyOf": [
@@ -9356,6 +9577,17 @@
               }
             ],
             "title": "Archived At"
+          },
+          "chat_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Id"
           },
           "created_at": {
             "format": "date-time",
@@ -13408,17 +13640,32 @@
       },
       "TaskCreate": {
         "additionalProperties": false,
-        "description": "Inbound body for `POST /api/v1/tasks`.\n\nEverything a task needs to exist arrives in **one** request. Before\ntask 044 the frontend created the task and then patched its projects,\nwhich cannot be atomic: a failed patch left a real, unassigned task, and\n\"Starts from\" would have had the same shape with a worse failure \u2014 a\nscoping task linked to nothing.\n\nArgs:\n    name: Task display name, 1-200 characters. Outer whitespace is\n        stripped before the length constraint is applied\n        (`str_strip_whitespace`).\n    question: Optional initial evidence question.\n    capability: The kind of work. Defaults to `evidence_search`, so every\n        pre-044 caller is unchanged.\n    project_ids: Projects to assign the new task to, under exactly the\n        rules `PATCH` applies (dedupe, colleague-mutation grade, the\n        multi-organisation 409, the visibility derivation). Empty means\n        unassigned, which is a normal state.\n    from_task_ids: Tasks this one starts from \u2014 one `task_link` row each,\n        written in the same transaction. At most ten \u2014 a guard against an\n        accidental flood, not a design limit (owner, 2026-09-18): every\n        linked source is inherited into the Task Agent's context on every\n        turn, and the models' context windows carry that comfortably at\n        today's sizes. Refused 422 on an `evidence_search` create: in this slice a\n        Link is how a scoping task inherits an Evidence search, and the\n        reverse direction lands with task 5.",
+        "description": "Inbound body for `POST /api/v1/tasks`.\n\nEverything a task needs to exist arrives in **one** request. Before\ntask 044 the frontend created the task and then patched its projects,\nwhich cannot be atomic: a failed patch left a real, unassigned task, and\n\"Starts from\" would have had the same shape with a worse failure \u2014 a\nscoping task linked to nothing.\n\nArgs:\n    name: Task display name, 1-200 characters. Outer whitespace is\n        stripped before the length constraint is applied\n        (`str_strip_whitespace`).\n    question: Optional initial evidence question.\n    capability: The kind of work. Defaults to `evidence_search`, so every\n        pre-044 caller is unchanged.\n    project_ids: Projects to assign the new task to, under exactly the\n        rules `PATCH` applies (dedupe, colleague-mutation grade, the\n        multi-organisation 409, the visibility derivation). Empty means\n        unassigned, which is a normal state.\n    from_task_ids: Tasks this one starts from \u2014 one `task_link` row each,\n        written in the same transaction. At most ten \u2014 a guard against an\n        accidental flood, not a design limit (owner, 2026-09-18): every\n        linked source is inherited into the Task Agent's context on every\n        turn, and the models' context windows carry that comfortably at\n        today's sizes. Refused 422 on an `evidence_search` create: in this slice a\n        Link is how a scoping task inherits an Evidence search, and the\n        reverse direction lands with task 5. A theory of change and the\n        Labs kinds take any finished tasks as context.\n    from_option_id: The option this task is about, when it starts from an\n        options-scoping task for one of its options. The option must belong\n        to one of ``from_task_ids``; it is recorded on that Link.",
         "properties": {
           "capability": {
             "default": "evidence_search",
             "enum": [
               "evidence_search",
               "options_scoping",
-              "theory_of_change"
+              "theory_of_change",
+              "critical_review",
+              "stakeholder_mapping",
+              "value_for_money"
             ],
             "title": "Capability",
             "type": "string"
+          },
+          "from_option_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Option Id"
           },
           "from_task_ids": {
             "items": {
@@ -13506,7 +13753,7 @@
         "type": "object"
       },
       "TaskOut": {
-        "description": "A task resource.\n\nArgs:\n    capability: The kind of work this task does. Every pre-044 row reads\n        `evidence_search`.\n    links: The tasks this one starts from, oldest link first, with each\n        source's name and whether it is currently flagged.\n    task_id: The task's identity.\n    name: Current display name.\n    question: Current evidence question, or `None` if not yet set.\n    status: Lifecycle status (`active` unless archived; no hard delete).\n    created_at: When the task was created.\n    updated_at: When the task row was last written.\n    archived_at: When the task was archived, or `None` if active.\n    latest_run: The derived latest-run read model, or `None` before any\n        run has been created. For an options-scoping task it is the\n        latest walk that is neither an option search (a `targeted` walk)\n        nor a child walk; scoping readers should key on `active_run` and\n        the existence flags instead (task 045).\n    active_run: Any running or paused walk of the task, option searches\n        and child walks included, or `None` when nothing is running \u2014\n        \"is anything active\", not \"what ran last\" (task 045).\n    has_longlist: Whether a longlist exists for this task: a longlist\n        walk has written its result (task 045). Always `false` for an\n        Evidence search task.\n    awaiting_shortlist_review: Whether the shortlist waits for the\n        owner's review: an Options scoping task whose longlist walk\n        ended, with at least one option on the shortlist, no assessment\n        started and a plan that is not unattended. Always `false` for\n        an Evidence search task.\n    project_ids: Projects this task belongs to. Empty means\n        unassigned, which is a normal state, not an error.\n    source_count: How many Included sources this task has (funnel\n        `relevant`), or `None` when no run has started. `None` and `0`\n        differ: `None` means the question has not been asked yet, `0`\n        means a run asked and none are Included.\n    visibility: How widely the row is shared (task 033). `org` where the\n        organisation may read it, `private` where only its owner may.\n    is_owner: Whether the *calling* user owns this row. Per-caller, not a\n        property of the row: the same task is `true` for its owner and\n        `false` for a colleague reading it. Every read-only affordance on\n        screen keys off this.\n    owner_display: How to name the row's owner \u2014 the owner's display\n        name, or a rendering derived from their subject when they have no\n        identity row yet. **Never an email** (contract \u00a7 3b). `None` when\n        the row has no owner at all (the CLI-created rows), leaving the\n        placeholder glyph to the frontend.\n    is_public: Whether the owner has turned public sharing on for this\n        row (task 037). A property of the row, not the caller.\n    access: **Caller-relative**, not a property of the row: `\"public\"`\n        means this read was served by the public leg and the shape is\n        redacted (`owner_display = None`, `project_ids = []`,\n        `is_owner = False`); a graded read (owner, colleague or admin)\n        always says `\"full\"`.",
+        "description": "A task resource.\n\nArgs:\n    capability: The kind of work this task does. Every pre-044 row reads\n        `evidence_search`.\n    links: The tasks this one starts from, oldest link first, with each\n        source's name and whether it is currently flagged.\n    task_id: The task's identity.\n    name: Current display name.\n    question: Current evidence question, or `None` if not yet set.\n    status: Lifecycle status (`active` unless archived; no hard delete).\n    created_at: When the task was created.\n    updated_at: When the task row was last written.\n    archived_at: When the task was archived, or `None` if active.\n    labs_status: For a task of a Labs kind (critical review, stakeholder\n        mapping, value for money), which has no runs of the usual kind:\n        where its newest Labs work stands. `None` before any has started,\n        and for every other kind.\n    latest_run: The derived latest-run read model, or `None` before any\n        run has been created. For an options-scoping task it is the\n        latest walk that is neither an option search (a `targeted` walk)\n        nor a child walk; scoping readers should key on `active_run` and\n        the existence flags instead (task 045).\n    active_run: Any running or paused walk of the task, option searches\n        and child walks included, or `None` when nothing is running \u2014\n        \"is anything active\", not \"what ran last\" (task 045).\n    has_longlist: Whether a longlist exists for this task: a longlist\n        walk has written its result (task 045). Always `false` for an\n        Evidence search task.\n    awaiting_shortlist_review: Whether the shortlist waits for the\n        owner's review: an Options scoping task whose longlist walk\n        ended, with at least one option on the shortlist, no assessment\n        started and a plan that is not unattended. Always `false` for\n        an Evidence search task.\n    project_ids: Projects this task belongs to. Empty means\n        unassigned, which is a normal state, not an error.\n    source_count: How many Included sources this task has (funnel\n        `relevant`), or `None` when no run has started. `None` and `0`\n        differ: `None` means the question has not been asked yet, `0`\n        means a run asked and none are Included.\n    visibility: How widely the row is shared (task 033). `org` where the\n        organisation may read it, `private` where only its owner may.\n    is_owner: Whether the *calling* user owns this row. Per-caller, not a\n        property of the row: the same task is `true` for its owner and\n        `false` for a colleague reading it. Every read-only affordance on\n        screen keys off this.\n    owner_display: How to name the row's owner \u2014 the owner's display\n        name, or a rendering derived from their subject when they have no\n        identity row yet. **Never an email** (contract \u00a7 3b). `None` when\n        the row has no owner at all (the CLI-created rows), leaving the\n        placeholder glyph to the frontend.\n    is_public: Whether the owner has turned public sharing on for this\n        row (task 037). A property of the row, not the caller.\n    access: **Caller-relative**, not a property of the row: `\"public\"`\n        means this read was served by the public leg and the shape is\n        redacted (`owner_display = None`, `project_ids = []`,\n        `is_owner = False`); a graded read (owner, colleague or admin)\n        always says `\"full\"`.",
         "properties": {
           "access": {
             "enum": [
@@ -13548,7 +13795,10 @@
             "enum": [
               "evidence_search",
               "options_scoping",
-              "theory_of_change"
+              "theory_of_change",
+              "critical_review",
+              "stakeholder_mapping",
+              "value_for_money"
             ],
             "title": "Capability",
             "type": "string"
@@ -13570,6 +13820,22 @@
           "is_public": {
             "title": "Is Public",
             "type": "boolean"
+          },
+          "labs_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "running",
+                  "succeeded",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Labs Status"
           },
           "latest_run": {
             "anyOf": [
@@ -19265,6 +19531,250 @@
         ]
       }
     },
+    "/api/v1/labs/chats": {
+      "get": {
+        "description": "List the signed-in person's Policy Agent chats from the New page, newest first.",
+        "operationId": "list_home_chats_api_v1_labs_chats_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LabsObjectOut"
+                  },
+                  "title": "Response List Home Chats Api V1 Labs Chats Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Home Chats",
+        "tags": [
+          "labs"
+        ]
+      },
+      "post": {
+        "description": "Start a chat with its first message; the agent answers in a background run.",
+        "operationId": "start_home_chat_api_v1_labs_chats_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatSend"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Start Home Chat Api V1 Labs Chats Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start Home Chat",
+        "tags": [
+          "labs"
+        ]
+      }
+    },
+    "/api/v1/labs/chats/{chat_id}": {
+      "get": {
+        "description": "Read one chat with its messages (oldest first) and its runs.",
+        "operationId": "read_home_chat_api_v1_labs_chats__chat_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Home Chat Api V1 Labs Chats  Chat Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Home Chat",
+        "tags": [
+          "labs"
+        ]
+      },
+      "patch": {
+        "description": "Choose whether the agent's changes in this chat are proposals or apply at once.",
+        "operationId": "set_home_chat_edits_api_v1_labs_chats__chat_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatEdits"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabsObjectOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Home Chat Edits",
+        "tags": [
+          "labs"
+        ]
+      }
+    },
+    "/api/v1/labs/chats/{chat_id}/messages": {
+      "post": {
+        "description": "Send the next message to a chat.",
+        "operationId": "send_home_chat_api_v1_labs_chats__chat_id__messages_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatSend"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Send Home Chat Api V1 Labs Chats  Chat Id  Messages Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Send Home Chat",
+        "tags": [
+          "labs"
+        ]
+      }
+    },
     "/api/v1/me": {
       "get": {
         "description": "Return the caller's identity row, provisioning it on first call.\n\nThe insert carries only what the API can know: the subject, and a display\nname derived from it. `email`, `org_id` and `is_admin` are ops-owned and\nare never written here \u2014 not even as explicit NULLs on the conflict path,\nbecause `DO NOTHING` means the statement touches an existing row not at\nall.\n\nArgs:\n    user: The authenticated caller.\n    conn: Open database connection.\n    settings: Application settings (the yearly task quota, the starting features).\n\nReturns:\n    The caller's identity, with their organisation resolved by name, and\n    their task quota unless they are exempt, and their\n    features in the New page's order.",
@@ -21812,6 +22322,258 @@
         "summary": "Groups",
         "tags": [
           "read-models"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/labs/objects": {
+      "get": {
+        "description": "List this task's Labs objects, newest first, optionally of one kind.",
+        "operationId": "list_objects_api_v1_tasks__task_id__labs_objects_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LabsObjectOut"
+                  },
+                  "title": "Response List Objects Api V1 Tasks  Task Id  Labs Objects Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Objects",
+        "tags": [
+          "labs"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/labs/objects/{object_id}": {
+      "get": {
+        "description": "Read one Labs object.",
+        "operationId": "get_object_api_v1_tasks__task_id__labs_objects__object_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "object_id",
+            "required": true,
+            "schema": {
+              "title": "Object Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabsObjectOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Object",
+        "tags": [
+          "labs"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/labs/operations": {
+      "get": {
+        "description": "List every Labs operation with its input schema.",
+        "operationId": "list_operations_api_v1_tasks__task_id__labs_operations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LabsOperationOut"
+                  },
+                  "title": "Response List Operations Api V1 Tasks  Task Id  Labs Operations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Operations",
+        "tags": [
+          "labs"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/labs/operations/{name}": {
+      "post": {
+        "description": "Run one operation as the signed-in person and return its result.",
+        "operationId": "call_operation_api_v1_tasks__task_id__labs_operations__name__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Args",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Call Operation Api V1 Tasks  Task Id  Labs Operations  Name  Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Call Operation",
+        "tags": [
+          "labs"
         ]
       }
     },

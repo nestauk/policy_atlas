@@ -95,8 +95,8 @@ export function ConversationRail({
   toggleDisabled = false,
   onToggle,
   onNewChat,
-  chatsEnabled,
-  onTaskAgent,
+  chatsEnabled = false,
+  onTaskAgent = false,
   onSelectTaskAgent,
   recent = [],
   currentId = null,
@@ -107,10 +107,12 @@ export function ConversationRail({
   expanded: boolean;
   toggleDisabled?: boolean;
   onToggle: () => void;
-  onNewChat: () => void;
-  chatsEnabled: boolean;
-  onTaskAgent: boolean;
-  onSelectTaskAgent: () => void;
+  /** Absent where the tab has no New chat (a Labs task's one chat). */
+  onNewChat?: () => void;
+  chatsEnabled?: boolean;
+  onTaskAgent?: boolean;
+  /** Absent where the task has no Task Agent (a Labs task). */
+  onSelectTaskAgent?: () => void;
   recent?: readonly RailChat[];
   currentId?: string | null;
   onSelectChat?: (conversationId: string) => void;
@@ -125,17 +127,21 @@ export function ConversationRail({
         <RailButton label={toggleLabel} tip="Open sidebar" aria-expanded={expanded} disabled={toggleDisabled} onClick={onToggle}>
           <PanelIcon />
         </RailButton>
-        <RailButton
-          label={COPY.newChat}
-          tip={chatsEnabled ? COPY.newChat : COPY.newChatUnavailable}
-          disabled={!chatsEnabled}
-          onClick={onNewChat}
-        >
-          <PlusIcon />
-        </RailButton>
-        <RailButton label={COPY.taskAgent} current={onTaskAgent} onClick={onSelectTaskAgent}>
-          <FoldMarkIcon size={RAIL_MARK_SIZE} />
-        </RailButton>
+        {onNewChat !== undefined && (
+          <RailButton
+            label={COPY.newChat}
+            tip={chatsEnabled ? COPY.newChat : COPY.newChatUnavailable}
+            disabled={!chatsEnabled}
+            onClick={onNewChat}
+          >
+            <PlusIcon />
+          </RailButton>
+        )}
+        {onSelectTaskAgent !== undefined && (
+          <RailButton label={COPY.taskAgent} current={onTaskAgent} onClick={onSelectTaskAgent}>
+            <FoldMarkIcon size={RAIL_MARK_SIZE} />
+          </RailButton>
+        )}
         {recent.map((chat) => (
           <RailButton
             key={chat.id}

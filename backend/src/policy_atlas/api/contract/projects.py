@@ -138,6 +138,8 @@ class ProjectOut(BaseModel):
         last_activity_at: The newest of `created_at` and the `updated_at` of
             the members `task_count` counts (task 058, round 12). `GET
             /projects` lists newest activity first by it.
+        chat_id: The Policy Agent chat that made the project to keep its
+            tasks together, or `None` for a project a person made.
     """
 
     project_id: uuid.UUID
@@ -151,6 +153,7 @@ class ProjectOut(BaseModel):
     archived_at: datetime | None = None
     last_activity_at: datetime
     solo_task_count: int = 0
+    chat_id: str | None = None
 
 
 class ProjectArchiveOut(ProjectOut):

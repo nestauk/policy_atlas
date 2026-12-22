@@ -255,6 +255,22 @@ SITES: tuple[Site, ...] = (
     Site("toc:report", "toc_report", 300, TOC),
     # the ToC profile runs on the same OpenAITaskAgentBackend client (runtime/task_agent.py)
     Site("task_agent_toc:turn", "task_agent_toc", 180, TASK_AGENT_TOC),
+    # Labs: a value model drafted from a theory of change (labs/vfm/draft.py)
+    Site("labs:vfm_draft", "labs_vfm_draft", 90, "labs/vfm/draft.py"),
+    # the theory sketch, when no theory of change is in the context, on the same route step
+    Site("labs:vfm_sketch", "labs_vfm_draft", 90, "labs/vfm/draft.py"),
+    # the search for figures: one plan, one reading of each publication, one judgement per number
+    Site("labs:vfm_search_plan", "labs_vfm_draft", 90, "labs/vfm/draft.py"),
+    Site("labs:vfm_read_figures", "labs_claim_check", 60, "labs/vfm/draft.py"),
+    Site("labs:vfm_judge_figures", "labs_vfm_draft", 90, "labs/vfm/draft.py"),
+    # Labs: the Policy Agent's tool turns (labs/agent/loop.py)
+    Site("labs:agent", "labs_agent", 120, "labs/agent/loop.py"),
+    # Labs: critical review, claims then one check per claim (labs/review/ops.py)
+    Site("labs:claims", "labs_claims", 60, "labs/review/ops.py"),
+    Site("labs:claim_check", "labs_claim_check", 60, "labs/review/ops.py"),
+    # Labs: the expert map's dossier summaries (labs/experts/ops.py)
+    Site("labs:expert_summary", "labs_expert_summary", 60, "labs/experts/ops.py"),
+    Site("labs:expert_search", "labs_expert_summary", 60, "labs/experts/ops.py"),
 )
 
 

@@ -1,0 +1,351 @@
+{
+  "id": "a_oral_language",
+  "title": "Oral language programme in reception",
+  "plain": "Reception staff run short small-group talk sessions (like NELI, the Nuffield Early Language Intervention) for 4 and 5 year olds who are behind in language.",
+  "toc_ref": {
+    "task_id": "demo",
+    "revision": 1
+  },
+  "toc": {
+    "boxes": [
+      {
+        "id": "funding",
+        "layer": "input",
+        "text": "Funding, materials and staff training"
+      },
+      {
+        "id": "eligible",
+        "layer": "input",
+        "text": "Children starting reception behind in language"
+      },
+      {
+        "id": "reached",
+        "layer": "output",
+        "text": "Children who get the programme as designed"
+      },
+      {
+        "id": "gain",
+        "layer": "outcome_short",
+        "text": "Language gain"
+      },
+      {
+        "id": "expected",
+        "layer": "outcome_long",
+        "text": "Extra children at the expected level at age 5"
+      },
+      {
+        "id": "value",
+        "layer": "impact",
+        "text": "Lifetime value of a better start"
+      }
+    ],
+    "links": [
+      {
+        "id": "l_signup",
+        "from": "funding",
+        "to": "reached",
+        "text": "schools sign up and train staff"
+      },
+      {
+        "id": "l_select",
+        "from": "eligible",
+        "to": "reached",
+        "text": "staff screen and pick children"
+      },
+      {
+        "id": "l_sessions",
+        "from": "reached",
+        "to": "gain",
+        "text": "sessions build vocabulary and storytelling"
+      },
+      {
+        "id": "l_threshold",
+        "from": "gain",
+        "to": "expected",
+        "text": "a bigger gain lifts more children over the line"
+      },
+      {
+        "id": "l_value",
+        "from": "expected",
+        "to": "value",
+        "text": "better start carries into school and work"
+      }
+    ]
+  },
+  "channel": {
+    "id": "children_behind_in_language",
+    "base": 105536,
+    "basis": "576,700 children assessed x (1 - 81.7% at the expected level in communication and language), 2025/26"
+  },
+  "parameters": [
+    {
+      "id": "cohort",
+      "label": "Children in a year group",
+      "value": 576700,
+      "low": 560000,
+      "high": 589500,
+      "unit": "children",
+      "kind": "scale",
+      "evidence": "sourced",
+      "source": {
+        "title": "Early years foundation stage profile results 2025/26 (Department for Education)",
+        "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+        "quote": "For context, 576,700 children were assessed under the EYFS profile in 2025/26, down from 589,500 in 2024/25 and continuing the gradual decrease from 622,600 in 2021/22."
+      },
+      "assumption": null,
+      "toc": {
+        "box": "eligible"
+      }
+    },
+    {
+      "id": "share_expected_language",
+      "label": "Share of children at the expected level in communication and language at age 5",
+      "value": 0.817,
+      "low": 0.793,
+      "high": 0.83,
+      "unit": "share",
+      "kind": "scale",
+      "evidence": "sourced",
+      "source": {
+        "title": "Early years foundation stage profile results 2025/26, Figure 3 (columns 2021/22 to 2025/26; the last is 2025/26)",
+        "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+        "quote": "Communication and language All early learning goals 79.5% 79.7% 79.3% 79.5% 81.7%"
+      },
+      "assumption": null,
+      "toc": {
+        "box": "eligible"
+      }
+    },
+    {
+      "id": "school_take_up",
+      "label": "Share of schools that take part",
+      "value": 0.63,
+      "low": 0.5,
+      "high": 0.8,
+      "unit": "share",
+      "kind": "delivery",
+      "evidence": "sourced",
+      "source": {
+        "title": "Early years education recovery (Department for Education, 2025)",
+        "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-education-recovery",
+        "quote": "As of March 2025, 10,644 schools continue to be registered."
+      },
+      "assumption": "Out of about 16,800 primary schools in England (NFER, 2023), that is about 63%.",
+      "toc": {
+        "link": "l_signup"
+      }
+    },
+    {
+      "id": "fidelity",
+      "label": "Share of sessions delivered as designed",
+      "value": 0.8,
+      "low": 0.6,
+      "high": 0.95,
+      "unit": "share",
+      "kind": "delivery",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Schools do not always run every session, for example when staff are off. We assume 80% of sessions happen as designed.",
+      "toc": {
+        "box": "reached"
+      }
+    },
+    {
+      "id": "effect_sd",
+      "label": "Language gain from the full programme",
+      "value": 0.297,
+      "low": 0.12,
+      "high": 0.474,
+      "unit": "SD",
+      "kind": "effect",
+      "evidence": "sourced",
+      "source": {
+        "title": "Impact evaluation of the Nuffield Early Language Intervention (NELI), wave two (EEF and NFER, 2023)",
+        "url": "https://www.nfer.ac.uk/media/g0wlav3a/impact_evaluation_of_nuffield_early_language_intervention_wave_two_evaluation_report.pdf",
+        "quote": "For all pupils within the bandwidth, we found a statistically significant (p < 0.001) effect of the NELI intervention on pupils’ oral language skills measured by LanguageScreen of 0.297 (CI: 0.120, 0.474), which equates to four additional months’ progress."
+      },
+      "assumption": "SD means standard deviation, the usual way to measure the size of an effect. The range is the study's 95% confidence interval. An earlier randomised trial found 0.26.",
+      "toc": {
+        "box": "gain"
+      }
+    },
+    {
+      "id": "sd_to_expected",
+      "label": "Extra share of children over the expected-level line per 1 SD of gain",
+      "value": 0.3,
+      "low": 0.2,
+      "high": 0.4,
+      "unit": "share per SD",
+      "kind": "effect",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "No study links a gain in language scores to the share of children who reach the expected level. For children just below the line, a gain of 1 standard deviation lifts many over it; we assume 30%.",
+      "toc": {
+        "link": "l_threshold"
+      }
+    },
+    {
+      "id": "deadweight",
+      "label": "Share who would have caught up anyway",
+      "value": 0.15,
+      "low": 0.05,
+      "high": 0.3,
+      "unit": "share",
+      "kind": "additionality",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Some children catch up without help. No study measures this for this group; we assume 15%.",
+      "toc": {
+        "box": "expected"
+      }
+    },
+    {
+      "id": "value_per_child",
+      "label": "Lifetime value of reaching the expected level at 5",
+      "value": 11000,
+      "low": 5000,
+      "high": 20000,
+      "unit": "£ per child",
+      "kind": "value",
+      "evidence": "sourced",
+      "source": {
+        "title": "SEED: the potential value for money of early education (Frontier Economics for the Department for Education, 2017)",
+        "url": "https://assets.publishing.service.gov.uk/media/5a81c1c1ed915d74e33ffe46/Frontier_SEED_VfM_Report.pdf",
+        "quote": "a change in these outcomes of a standard deviation is estimated to have a monetary value of around £8,000 (table 1)."
+      },
+      "assumption": "This is for a 1 standard deviation gain in vocabulary at age 3, in 2015 prices, mostly from higher lifetime earnings. For a child just below the expected level, reaching it is roughly that size of change. We raise it to about £11,000 in today's prices. No study gives a value for reaching the expected level itself.",
+      "toc": {
+        "link": "l_value"
+      }
+    },
+    {
+      "id": "setup_cost",
+      "label": "Set-up cost (training and materials)",
+      "value": 17000000,
+      "low": 12000000,
+      "high": 22000000,
+      "unit": "£",
+      "kind": "cost",
+      "evidence": "sourced",
+      "source": {
+        "title": "Impact evaluation of the Nuffield Early Language Intervention (NELI), wave two (EEF and NFER, 2023)",
+        "url": "https://www.nfer.ac.uk/media/g0wlav3a/impact_evaluation_of_nuffield_early_language_intervention_wave_two_evaluation_report.pdf",
+        "quote": "£9 million—and then an additional £8 million—was provided to make NELI available to state-funded schools with reception pupils."
+      },
+      "assumption": "This is what the Department for Education spent to roll NELI out nationally.",
+      "toc": {
+        "box": "funding"
+      }
+    },
+    {
+      "id": "cost_per_child",
+      "label": "Running cost per child in a taking-part school",
+      "value": 350,
+      "low": 250,
+      "high": 450,
+      "unit": "£ per child per year",
+      "kind": "cost",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Materials and training cost £43 to £58 per child (EEF, 2020), but that leaves out teaching assistant time: about 20 hours per child. At about £15 an hour, the total is about £350 per child a year.",
+      "toc": {
+        "box": "funding"
+      }
+    }
+  ],
+  "steps": [
+    {
+      "id": "children_behind",
+      "label": "Children behind in language",
+      "formula": "cohort * (1 - share_expected_language)",
+      "unit": "children",
+      "toc": {
+        "box": "eligible"
+      }
+    },
+    {
+      "id": "children_reached",
+      "label": "Children reached as designed",
+      "formula": "children_behind * school_take_up * fidelity",
+      "unit": "children per year",
+      "toc": {
+        "box": "reached"
+      }
+    },
+    {
+      "id": "extra_share",
+      "label": "Extra share over the line",
+      "formula": "effect_sd * sd_to_expected",
+      "unit": "share",
+      "toc": {
+        "box": "gain"
+      }
+    },
+    {
+      "id": "extra_children",
+      "label": "Extra children at the expected level",
+      "formula": "children_reached * extra_share * (1 - deadweight)",
+      "unit": "children per year",
+      "toc": {
+        "box": "expected"
+      }
+    },
+    {
+      "id": "lifetime_value",
+      "label": "Value of the extra children",
+      "formula": "extra_children * value_per_child",
+      "unit": "£ per year",
+      "toc": {
+        "box": "value"
+      }
+    },
+    {
+      "id": "setup",
+      "label": "Set-up cost",
+      "formula": "setup_cost",
+      "unit": "£",
+      "toc": {
+        "box": "funding"
+      }
+    },
+    {
+      "id": "running_cost",
+      "label": "Running cost",
+      "formula": "children_behind * school_take_up * cost_per_child",
+      "unit": "£ per year",
+      "toc": {
+        "box": "funding"
+      }
+    }
+  ],
+  "streams": [
+    {
+      "step": "setup",
+      "type": "cost",
+      "who": "public",
+      "profile": "one_off",
+      "start_year": 0,
+      "end_year": 0,
+      "health": false
+    },
+    {
+      "step": "running_cost",
+      "type": "cost",
+      "who": "public",
+      "profile": "annual",
+      "start_year": 1,
+      "end_year": 9,
+      "health": false
+    },
+    {
+      "step": "lifetime_value",
+      "type": "benefit",
+      "who": "individuals",
+      "profile": "annual",
+      "start_year": 1,
+      "end_year": 9,
+      "health": false
+    }
+  ],
+  "headline": "extra_children"
+}

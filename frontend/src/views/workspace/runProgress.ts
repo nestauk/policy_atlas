@@ -1,5 +1,6 @@
 import type { PlanDraft, RunStatus, StageEntry, StageLiveness, TaskAgentThreadRun } from "../../store";
 import { isScoping } from "../scopingActivity";
+import { isLabsKind } from "../../lib/capabilities";
 import { formatCount } from "../../lib/format";
 import {
   endedWithoutResult,
@@ -68,13 +69,14 @@ export function isTocWalk(kind: WalkKind): boolean {
  *  known yet. A theory of change's walk follows the run read's `toc_walk`;
  *  before the read has it, its first step says: an upload's
  *  read reports `toc_read`, a draft `toc_draft`, and anything else is a
- *  check. */
+ *  check. A Labs kind's run is named for its capability. */
 export function walkKind(
   capability: string | null | undefined,
   stages: StageEntry[],
   purpose?: string | null,
   tocWalk?: string | null,
 ): WalkKind {
+  if (isLabsKind(capability)) return capability;
   if (capability === "theory_of_change") {
     const named = tocWalk != null ? TOC_WALK_KINDS[tocWalk] : undefined;
     if (named !== undefined) return named;
@@ -361,6 +363,8 @@ export function rowLink(
     return row.stages.every((stage) => stage === "inherit") ? null : longlist;
   }
   if (isTocWalk(kind)) return tocRowLink(row, taskId);
+  // A Labs kind's results build on the Result tab while its step runs.
+  if (isLabsKind(kind)) return row.state === "progress" ? { href: `/tasks/${taskId}/result`, label: "Result" } : null;
   if (kind !== "evidence_search" && kind !== "baseline") return null;
   const written =
     kind === "baseline"

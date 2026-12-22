@@ -205,6 +205,15 @@ function listPollMs(userStream: UserStreamStatus): number | false {
   return userStream === "blocked" ? LIST_POLL_BLOCKED_MS : LIST_POLL_MS;
 }
 
+/** Whether a Labs task's work runs (`TaskOut.labs_status`). Its work is no
+ *  run, so the user stream never carries it. */
+const labsWorking = (task: { labs_status?: string | null }) => task.labs_status === "running";
+
+/** A list holding Labs work is read on the timer even while the user stream is connected. */
+function labsPollMs(pollMs: number | false): number {
+  return pollMs === false ? LIST_POLL_MS : pollMs;
+}
+
 export function useTasks(query?: TasksQuery, options?: { enabled?: boolean; background?: boolean }) {
   const client = useApiClient();
   const pollMs = listPollMs(useUserStreamStatus());
@@ -219,9 +228,11 @@ export function useTasks(query?: TasksQuery, options?: { enabled?: boolean; back
       return data;
     },
     refetchInterval: (activeQuery) => {
+      const rows = activeQuery.state.data?.data ?? [];
+      if (rows.some(labsWorking)) return slowWhileFailing(labsPollMs(pollMs), activeQuery);
       // A scoping task can be busy while its `latest_run` is finished (an
       // option search runs under `active_run` only).
-      const hasActiveRun = activeQuery.state.data?.data.some(isRunActive);
+      const hasActiveRun = rows.some(isRunActive);
       return hasActiveRun && pollMs !== false ? slowWhileFailing(pollMs, activeQuery) : false;
     },
     // A hidden tab sends no timed request. While timers stand in for the
@@ -257,7 +268,9 @@ export function useTasksPaged(
     getNextPageParam: (last) =>
       last.pagination.has_more === true ? last.pagination.page + 1 : undefined,
     refetchInterval: (activeQuery) => {
-      const hasActiveRun = activeQuery.state.data?.pages.some((page) => page.data.some(isRunActive));
+      const rows = activeQuery.state.data?.pages.flatMap((page) => page.data) ?? [];
+      if (rows.some(labsWorking)) return slowWhileFailing(labsPollMs(pollMs), activeQuery);
+      const hasActiveRun = rows.some(isRunActive);
       return hasActiveRun && pollMs !== false ? slowWhileFailing(pollMs, activeQuery) : false;
     },
   });

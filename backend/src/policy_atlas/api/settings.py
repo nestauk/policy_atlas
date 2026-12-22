@@ -172,6 +172,12 @@ class Settings:
         release: The release number of the running image (``RELEASE``).
         drain_seconds: How long a process that holds runs keeps going after it
             is told to stop (``DRAIN_SECONDS``).
+        labs_enabled: Whether the Labs tab and its routes are on
+            (``POLICY_ATLAS_LABS=1``; off by default). Off, every Labs route
+            answers 404.
+        labs_mcp_enabled: Whether the local-only Model Context Protocol endpoint
+            ``/mcp`` is mounted (``POLICY_ATLAS_LABS_MCP=1``; off by default; needs
+            ``labs_enabled`` too).
     """
 
     oidc_issuer: str
@@ -225,6 +231,8 @@ class Settings:
     step_end_write_wait_seconds: float = 900.0
     release: int = 0
     drain_seconds: float = 300.0
+    labs_enabled: bool = False
+    labs_mcp_enabled: bool = False
 
 
 def load_settings() -> Settings:
@@ -315,6 +323,8 @@ def load_settings() -> Settings:
         limits=limits_from_env(),
         events_notify=_flag("EVENTS_NOTIFY"),
         **worker_settings_from_env(run_executor_max),
+        labs_enabled=_optional("POLICY_ATLAS_LABS") == "1",
+        labs_mcp_enabled=_optional("POLICY_ATLAS_LABS_MCP") == "1",
     )
 
 

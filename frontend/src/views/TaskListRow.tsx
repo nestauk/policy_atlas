@@ -18,6 +18,7 @@ import {
 } from "./listPageChrome";
 import { elapsedSeconds, formatElapsed } from "./workspace/runProgress";
 import { formatCount } from "../lib/format";
+import { CHAT_LABEL } from "./labs/agent/homeChats";
 
 type LatestRun = components["schemas"]["TaskOut"]["latest_run"];
 
@@ -54,6 +55,8 @@ type TaskListRowProps = {
   archived?: boolean;
   /** `TaskOut.awaiting_shortlist_review`: the row reads as paused. */
   awaitingShortlistReview?: boolean;
+  /** `TaskOut.labs_status`: a Labs task has no run, so its work's state reads in its place. */
+  labsStatus?: string | null;
 };
 
 /** One task row: name (optional project prefix), capability, aligned status, [owner], sources, date.
@@ -75,11 +78,12 @@ export function TaskListRow({
   ownerlessLabel = "—",
   archived = false,
   awaitingShortlistReview = false,
+  labsStatus = null,
 }: TaskListRowProps) {
   const safeOwner = ownerName != null ? scrub(ownerName) : null;
   // The words come from the one status vocabulary (who a paused
   // task waits on, one separator, "Archived").
-  const status = shownStatus(latestRun?.status, awaitingShortlistReview);
+  const status = shownStatus(latestRun?.status ?? labsStatus, awaitingShortlistReview);
   const statusWord = taskStatusWord(status, {
     isOwner,
     ownerName: safeOwner,
@@ -218,6 +222,58 @@ export function TaskListRow({
       ) : (
         <span aria-hidden="true" />
       )}
+    </Link>
+  );
+}
+
+/** Labs: one Policy Agent chat standing in for the tasks it started. The
+ *  chat's title, the kind, how many of its tasks are listed, and the date
+ *  of the newest; no menu. Like `TaskListRow`, it must sit in
+ *  `TaskListPanel`'s list. */
+export function ChatListRow({
+  to,
+  title,
+  taskCount,
+  updatedAt,
+}: {
+  to: string;
+  title: string;
+  taskCount: number;
+  updatedAt: string;
+}) {
+  const safeTitle = scrub(title);
+  const count = taskCount === 1 ? "1 task" : `${formatCount(taskCount)} tasks`;
+  const date = formatDate(updatedAt, "short");
+  // The kind is in the accessible name: it says the row opens a chat, not a task.
+  return (
+    <Link
+      to={to}
+      aria-label={rowAccessibleName([safeTitle, CHAT_LABEL, count, date])}
+      className={taskListRowGridClass}
+    >
+      <span className={`${rowNameCellClass} flex items-baseline max-md:col-span-2`}>
+        <span className="min-w-0 flex-1 truncate font-semibold text-navy">{safeTitle}</span>
+      </span>
+      <span className="truncate text-meta leading-7 text-grey max-md:hidden">{CHAT_LABEL}</span>
+      {/* The count stands where a task's status word does, after an empty
+          mark's room so the words line up; on a phone the kind follows it,
+          as a task's project does. */}
+      <span className={`flex min-w-0 items-center gap-1.5 text-meta leading-7 text-grey ${rowStatusCellClass}`}>
+        <span aria-hidden="true" className="size-1.5 flex-none" />
+        <span className="shrink-0">
+          <Figures text={count} />
+        </span>
+        <span className="flex min-w-0 shrink-[1000] items-baseline md:hidden">
+          <span aria-hidden="true" className="mx-1.5 shrink-0">
+            ·
+          </span>
+          <span className="truncate">{CHAT_LABEL}</span>
+        </span>
+      </span>
+      <span aria-hidden="true" className="max-md:hidden" />
+      <time dateTime={updatedAt} className={rowFigureCellClass}>
+        <Figures text={date} />
+      </time>
     </Link>
   );
 }

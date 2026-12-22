@@ -419,7 +419,7 @@ function judgementTint(judgement: CitationJudgement): string {
 /** A part's label on the sheet, the dossier's label style (Meta Grey).
  *  "Judge" carries the Policy Atlas blue diamond before it, the mark of the
  *  product's own AI work. */
-function ProvenanceLabel({ children, ai = false }: { children: string; ai?: boolean }) {
+export function ProvenanceLabel({ children, ai = false }: { children: string; ai?: boolean }) {
   return (
     <p data-provenance-label="" className="mb-1 flex items-center gap-1.5 text-meta text-grey">
       {ai && <FoldMarkIcon size={10} data-testid="ai-mark" />}

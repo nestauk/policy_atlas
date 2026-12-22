@@ -146,6 +146,7 @@ class MeOut(BaseModel):
         features: Each feature with whether it is on for the caller, in the
             order the New page shows them (ADR 0052). Empty when the server
             does not report them.
+        labs: Whether this server has Labs switched on (the Labs tab shows).
     """
 
     user_id: str
@@ -155,3 +156,4 @@ class MeOut(BaseModel):
     is_admin: bool
     task_quota: TaskQuotaOut | None = None
     features: list[FeatureOut] = Field(default_factory=list)
+    labs: bool = False

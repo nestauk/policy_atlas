@@ -350,6 +350,7 @@ export const mockMeUnenrolled: components["schemas"]["MeOut"] = {
   is_admin: false,
   task_quota: { used: 3, limit: 50 },
   features: mockFeaturesAllOn,
+  labs: false,
 };
 
 export const mockMeEnrolled: components["schemas"]["MeOut"] = {
@@ -360,6 +361,7 @@ export const mockMeEnrolled: components["schemas"]["MeOut"] = {
   is_admin: false,
   task_quota: { used: 3, limit: 50 },
   features: mockFeaturesAllOn,
+  labs: false,
 };
 
 export const mockFunnel: components["schemas"]["FunnelOut"] = {

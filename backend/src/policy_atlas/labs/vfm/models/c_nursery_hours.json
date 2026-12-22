@@ -1,0 +1,445 @@
+{
+  "id": "c_nursery_hours",
+  "title": "Extra funded nursery hours",
+  "plain": "Two year olds from low-income families get extra free nursery hours each week.",
+  "toc_ref": {
+    "task_id": "demo",
+    "revision": 1
+  },
+  "toc": {
+    "boxes": [
+      {
+        "id": "funding",
+        "layer": "input",
+        "text": "Funding for places and new capacity"
+      },
+      {
+        "id": "eligible",
+        "layer": "input",
+        "text": "Children behind in language from low-income families"
+      },
+      {
+        "id": "places",
+        "layer": "output",
+        "text": "Children using the extra hours in a good setting"
+      },
+      {
+        "id": "gain",
+        "layer": "outcome_short",
+        "text": "Language gain"
+      },
+      {
+        "id": "work",
+        "layer": "outcome_short",
+        "text": "Parents work more hours"
+      },
+      {
+        "id": "expected",
+        "layer": "outcome_long",
+        "text": "Extra children at the expected level at age 5"
+      },
+      {
+        "id": "value",
+        "layer": "impact",
+        "text": "Lifetime value of a better start"
+      },
+      {
+        "id": "earnings",
+        "layer": "impact",
+        "text": "Higher family earnings"
+      }
+    ],
+    "links": [
+      {
+        "id": "l_take_up",
+        "from": "eligible",
+        "to": "places",
+        "text": "families take up the hours"
+      },
+      {
+        "id": "l_capacity",
+        "from": "funding",
+        "to": "places",
+        "text": "settings open enough places"
+      },
+      {
+        "id": "l_quality",
+        "from": "places",
+        "to": "gain",
+        "text": "rich talk with trained staff"
+      },
+      {
+        "id": "l_childcare",
+        "from": "places",
+        "to": "work",
+        "text": "childcare frees parents' time"
+      },
+      {
+        "id": "l_threshold",
+        "from": "gain",
+        "to": "expected",
+        "text": "a bigger gain lifts more children over the line"
+      },
+      {
+        "id": "l_value",
+        "from": "expected",
+        "to": "value",
+        "text": "better start carries into school and work"
+      },
+      {
+        "id": "l_earn",
+        "from": "work",
+        "to": "earnings",
+        "text": "more paid hours"
+      }
+    ]
+  },
+  "channel": {
+    "id": "children_behind_in_language",
+    "base": 105536,
+    "basis": "576,700 children assessed x (1 - 81.7% at the expected level in communication and language), 2025/26"
+  },
+  "parameters": [
+    {
+      "id": "cohort",
+      "label": "Children in a year group (age-5 count used for 2 year olds)",
+      "value": 576700,
+      "low": 560000,
+      "high": 589500,
+      "unit": "children",
+      "kind": "scale",
+      "evidence": "sourced",
+      "source": {
+        "title": "Early years foundation stage profile results 2025/26 (Department for Education)",
+        "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+        "quote": "For context, 576,700 children were assessed under the EYFS profile in 2025/26, down from 589,500 in 2024/25 and continuing the gradual decrease from 622,600 in 2021/22."
+      },
+      "assumption": null,
+      "toc": {
+        "box": "eligible"
+      }
+    },
+    {
+      "id": "share_expected_language",
+      "label": "Share of children at the expected level in communication and language at age 5",
+      "value": 0.817,
+      "low": 0.793,
+      "high": 0.83,
+      "unit": "share",
+      "kind": "scale",
+      "evidence": "sourced",
+      "source": {
+        "title": "Early years foundation stage profile results 2025/26, Figure 3 (columns 2021/22 to 2025/26; the last is 2025/26)",
+        "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+        "quote": "Communication and language All early learning goals 79.5% 79.7% 79.3% 79.5% 81.7%"
+      },
+      "assumption": null,
+      "toc": {
+        "box": "eligible"
+      }
+    },
+    {
+      "id": "low_income_share",
+      "label": "Share of children behind who qualify (low income)",
+      "value": 0.4,
+      "low": 0.3,
+      "high": 0.5,
+      "unit": "share",
+      "kind": "scale",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Children behind in language are more often from low-income families. We assume 40% of them qualify.",
+      "toc": {
+        "box": "eligible"
+      }
+    },
+    {
+      "id": "hours",
+      "label": "Extra hours a week",
+      "value": 15,
+      "low": 5,
+      "high": 15,
+      "unit": "hours per week",
+      "kind": "choice",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "A design choice: up to 15 extra hours a week.",
+      "toc": {
+        "box": "funding"
+      }
+    },
+    {
+      "id": "take_up",
+      "label": "Share of qualifying families who use the hours",
+      "value": 0.72,
+      "low": 0.6,
+      "high": 0.8,
+      "unit": "share",
+      "kind": "delivery",
+      "evidence": "sourced",
+      "source": {
+        "title": "Education provision: children under 5 years of age (Department for Education, 2026)",
+        "url": "https://explore-education-statistics.service.gov.uk/find-statistics/education-provision-children-under-5",
+        "quote": "the proportion of eligible 2-year-olds registered for EL2 increased by 6.4 percentage points to 72%."
+      },
+      "assumption": "This is the take-up of today's free 15 hours for 2-year-olds from low-income families.",
+      "toc": {
+        "link": "l_take_up"
+      }
+    },
+    {
+      "id": "good_quality",
+      "label": "Share of places in good-quality settings",
+      "value": 0.8,
+      "low": 0.6,
+      "high": 0.95,
+      "unit": "share",
+      "kind": "delivery",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Gains depend on good-quality settings. We assume 80% of places are in one.",
+      "toc": {
+        "link": "l_quality"
+      }
+    },
+    {
+      "id": "effect_sd_15h",
+      "label": "Language gain from 15 extra hours a week",
+      "value": 0.04,
+      "low": 0.0,
+      "high": 0.15,
+      "unit": "SD",
+      "kind": "effect",
+      "evidence": "sourced",
+      "source": {
+        "title": "SEED: early education use and child outcomes up to age five, research brief (Department for Education, 2020)",
+        "url": "https://assets.publishing.service.gov.uk/media/5e4e5c1ed3bf7f393c09149e/SEEDage5briefFEB.pdf",
+        "quote": "Verbal ability +0.029 +0.058 +0.059 **"
+      },
+      "assumption": "The first figure is the gain in verbal ability for 10 extra hours a week of group early education, about 0.04 for 15 hours. It is small, not statistically significant, and an association rather than a proven effect. The study found larger benefits for the 40% most disadvantaged children, so the range goes up to 0.15.",
+      "toc": {
+        "box": "gain"
+      }
+    },
+    {
+      "id": "sd_to_expected",
+      "label": "Extra share of children over the expected-level line per 1 SD of gain",
+      "value": 0.3,
+      "low": 0.2,
+      "high": 0.4,
+      "unit": "share per SD",
+      "kind": "effect",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "No study links a gain in language scores to the share of children who reach the expected level. For children just below the line, a gain of 1 standard deviation lifts many over it; we assume 30%.",
+      "toc": {
+        "link": "l_threshold"
+      }
+    },
+    {
+      "id": "deadweight",
+      "label": "Share who would have caught up anyway",
+      "value": 0.3,
+      "low": 0.15,
+      "high": 0.45,
+      "unit": "share",
+      "kind": "additionality",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Many of these children would have used some nursery hours anyway. We assume 30%.",
+      "toc": {
+        "box": "expected"
+      }
+    },
+    {
+      "id": "value_per_child",
+      "label": "Lifetime value of reaching the expected level at 5",
+      "value": 11000,
+      "low": 5000,
+      "high": 20000,
+      "unit": "£ per child",
+      "kind": "value",
+      "evidence": "sourced",
+      "source": {
+        "title": "SEED: the potential value for money of early education (Frontier Economics for the Department for Education, 2017)",
+        "url": "https://assets.publishing.service.gov.uk/media/5a81c1c1ed915d74e33ffe46/Frontier_SEED_VfM_Report.pdf",
+        "quote": "a change in these outcomes of a standard deviation is estimated to have a monetary value of around £8,000 (table 1)."
+      },
+      "assumption": "This is for a 1 standard deviation gain in vocabulary at age 3, in 2015 prices, mostly from higher lifetime earnings. For a child just below the expected level, reaching it is roughly that size of change. We raise it to about £11,000 in today's prices. No study gives a value for reaching the expected level itself.",
+      "toc": {
+        "link": "l_value"
+      }
+    },
+    {
+      "id": "earnings_value",
+      "label": "Extra family earnings per child using the hours",
+      "value": 500,
+      "low": 0,
+      "high": 1500,
+      "unit": "£ per family per year",
+      "kind": "value",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Parents can work more while their child is at nursery. We assume £500 a family a year.",
+      "toc": {
+        "link": "l_earn"
+      }
+    },
+    {
+      "id": "capacity_cost",
+      "label": "One-off cost of new places",
+      "value": 20000000,
+      "low": 10000000,
+      "high": 40000000,
+      "unit": "£",
+      "kind": "cost",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "New places need some new rooms and staff. We assume £20 million one-off.",
+      "toc": {
+        "link": "l_capacity"
+      }
+    },
+    {
+      "id": "cost_per_place_15h",
+      "label": "Cost of 15 extra hours a week for one child",
+      "value": 5070,
+      "low": 4500,
+      "high": 5700,
+      "unit": "£ per child per year",
+      "kind": "cost",
+      "evidence": "sourced",
+      "source": {
+        "title": "2026 to 2027 early years national funding formulae: technical note (Department for Education, 2026)",
+        "url": "https://www.gov.uk/government/publications/early-years-funding-2026-to-2027/2026-to-2027-early-years-national-funding-formulae-technical-note",
+        "quote": "This results in a combined 2-year-old 2026 to 2027 average rate of £8.90."
+      },
+      "assumption": "£8.90 an hour × 15 hours × 38 weeks is about £5,070 a year.",
+      "toc": {
+        "box": "funding"
+      }
+    }
+  ],
+  "steps": [
+    {
+      "id": "children_behind",
+      "label": "Children behind in language",
+      "formula": "cohort * (1 - share_expected_language)",
+      "unit": "children",
+      "toc": {
+        "box": "eligible"
+      }
+    },
+    {
+      "id": "children_in_places",
+      "label": "Children using the hours",
+      "formula": "children_behind * low_income_share * take_up",
+      "unit": "children per year",
+      "toc": {
+        "box": "places"
+      }
+    },
+    {
+      "id": "children_good",
+      "label": "In a good-quality setting",
+      "formula": "children_in_places * good_quality",
+      "unit": "children per year",
+      "toc": {
+        "box": "places"
+      }
+    },
+    {
+      "id": "gain_sd",
+      "label": "Language gain",
+      "formula": "effect_sd_15h * hours / 15",
+      "unit": "SD",
+      "toc": {
+        "box": "gain"
+      }
+    },
+    {
+      "id": "extra_children",
+      "label": "Extra children at the expected level",
+      "formula": "children_good * gain_sd * sd_to_expected * (1 - deadweight)",
+      "unit": "children per year",
+      "toc": {
+        "box": "expected"
+      }
+    },
+    {
+      "id": "lifetime_value",
+      "label": "Value of the extra children",
+      "formula": "extra_children * value_per_child",
+      "unit": "£ per year",
+      "toc": {
+        "box": "value"
+      }
+    },
+    {
+      "id": "earnings_benefit",
+      "label": "Extra family earnings",
+      "formula": "children_in_places * earnings_value * hours / 15",
+      "unit": "£ per year",
+      "toc": {
+        "box": "earnings"
+      }
+    },
+    {
+      "id": "capacity",
+      "label": "New places",
+      "formula": "capacity_cost",
+      "unit": "£",
+      "toc": {
+        "box": "funding"
+      }
+    },
+    {
+      "id": "running_cost",
+      "label": "Running cost",
+      "formula": "children_in_places * cost_per_place_15h * hours / 15",
+      "unit": "£ per year",
+      "toc": {
+        "box": "funding"
+      }
+    }
+  ],
+  "streams": [
+    {
+      "step": "capacity",
+      "type": "cost",
+      "who": "public",
+      "profile": "one_off",
+      "start_year": 0,
+      "end_year": 0,
+      "health": false
+    },
+    {
+      "step": "running_cost",
+      "type": "cost",
+      "who": "public",
+      "profile": "annual",
+      "start_year": 1,
+      "end_year": 9,
+      "health": false
+    },
+    {
+      "step": "lifetime_value",
+      "type": "benefit",
+      "who": "individuals",
+      "profile": "annual",
+      "start_year": 4,
+      "end_year": 9,
+      "health": false
+    },
+    {
+      "step": "earnings_benefit",
+      "type": "benefit",
+      "who": "private",
+      "profile": "annual",
+      "start_year": 1,
+      "end_year": 9,
+      "health": false
+    }
+  ],
+  "headline": "extra_children"
+}

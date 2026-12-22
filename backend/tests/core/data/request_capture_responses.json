@@ -821,6 +821,235 @@
  {
   "body": {
    "input": [
+    "system:6aca199b7a1a8ce7",
+    "user:520b7f35ef1b1a12"
+   ],
+   "model": "global.openai.gpt-6.1-terra",
+   "reasoning": {
+    "effort": "none"
+   },
+   "store": false,
+   "tool_choice": "auto",
+   "tools": {
+    "list_operations": "5658bb8f7c238262",
+    "list_objects": "7b26acfa88c86b80",
+    "get_object": "9a555b950c2da92b",
+    "add_comment": "82fb061cec27b408",
+    "task_summary": "c41af868ff2300af",
+    "search_publications": "86d1fe0b330640d9",
+    "sift_publications": "5460449001b79de3",
+    "review__start": "11d8293eb4675b23",
+    "review__check_sentence": "a566a5e1fa6452d4",
+    "vfm__create": "6b016531753ac978",
+    "vfm__update": "48d490ac67b68ba9",
+    "vfm__appraise": "4dec599b30c82fc6",
+    "vfm__draft": "977ecf1f80dd2eb1",
+    "vfm__check_stale": "85b8571cf3fcf92f",
+    "vfm__duplicate": "5e1de6b5e7841051",
+    "comment__reply": "aa07e83cbe183b26",
+    "comment__resolve": "6f29dd015c99cd34",
+    "comment__reopen": "ffba9bba56dc31ec",
+    "comment__list": "81f41895b6fb06b6",
+    "activity__list": "f341bce4ae03767f",
+    "experts__build": "db7ff9df322e4536"
+   }
+  },
+  "path": "/openai/v1/responses",
+  "step": "labs_agent",
+  "timeout": {
+   "connect": 120.0,
+   "pool": 120.0,
+   "read": 120.0,
+   "write": 120.0
+  },
+  "variant": ""
+ },
+ {
+  "body": {
+   "input": [
+    "system:df7ebf8f40a0a668",
+    "user:d6f99e07d4a6973c"
+   ],
+   "model": "global.openai.gpt-6.1-terra",
+   "reasoning": {
+    "effort": "none"
+   },
+   "store": false,
+   "tool_choice": "auto",
+   "tools": {
+    "list_tasks": "8115dc40295c682b",
+    "suggest_task": "f1c943ac4d2e39cf",
+    "list_operations": "2c9d43cbad33129a",
+    "list_objects": "bf0374df15c424dc",
+    "get_object": "99ec8461e3c4260b",
+    "add_comment": "db09654c787d9cc3",
+    "task_summary": "bac055b9e927a19d",
+    "search_publications": "4ddd161f4196213f",
+    "sift_publications": "3b94c32ea5954a5f",
+    "review__start": "6c8df3a046b9b216",
+    "review__check_sentence": "f769e00c60123204",
+    "vfm__create": "483f46ed583d3e16",
+    "vfm__update": "b2ba05a2472cc34b",
+    "vfm__appraise": "fde60a31bb2fa9fb",
+    "vfm__draft": "b98b1eb217a29447",
+    "vfm__check_stale": "8cb89bcd5c639b0e",
+    "vfm__duplicate": "da396a7da04753d7",
+    "comment__reply": "8b44c0fe5d015a2d",
+    "comment__resolve": "ecab050ef60b4b6d",
+    "comment__reopen": "1c16d7ffc4c99202",
+    "comment__list": "d41f5721ce45b065",
+    "activity__list": "e2a143fce224e94f",
+    "experts__build": "a680e2ebc197feb1"
+   }
+  },
+  "path": "/openai/v1/responses",
+  "step": "labs_agent",
+  "timeout": {
+   "connect": 120.0,
+   "pool": 120.0,
+   "read": 120.0,
+   "write": 120.0
+  },
+  "variant": "home"
+ },
+ {
+  "body": {
+   "input": [
+    "system:cdb95f58e7a0489d",
+    "user:a5e2dd166667cbea"
+   ],
+   "max_output_tokens": 4000,
+   "model": "global.openai.gpt-6-luna",
+   "prompt_cache_options": {
+    "mode": "explicit"
+   },
+   "reasoning": {
+    "effort": "medium"
+   },
+   "store": false,
+   "text": "8ee20e7a15dcf3bc"
+  },
+  "path": "/openai/v1/responses",
+  "step": "labs_claim_check",
+  "timeout": {
+   "connect": 60.0,
+   "pool": 60.0,
+   "read": 60.0,
+   "write": 60.0
+  },
+  "variant": ""
+ },
+ {
+  "body": {
+   "input": [
+    "system:ba56a4530f60e1b3",
+    "user:981e4144ce3f65ad"
+   ],
+   "max_output_tokens": 6000,
+   "model": "global.openai.gpt-6.1-terra",
+   "prompt_cache_options": {
+    "mode": "explicit"
+   },
+   "reasoning": {
+    "effort": "none"
+   },
+   "store": false,
+   "text": "fe1f11a17ce59544"
+  },
+  "path": "/openai/v1/responses",
+  "step": "labs_claims",
+  "timeout": {
+   "connect": 60.0,
+   "pool": 60.0,
+   "read": 60.0,
+   "write": 60.0
+  },
+  "variant": ""
+ },
+ {
+  "body": {
+   "input": [
+    "system:5026e76c253e3ff8",
+    "user:e038bf001dea84d5"
+   ],
+   "max_output_tokens": 4000,
+   "model": "global.openai.gpt-6-luna",
+   "prompt_cache_options": {
+    "mode": "explicit"
+   },
+   "reasoning": {
+    "effort": "none"
+   },
+   "store": false,
+   "text": "a5c606d2c1d17fc5"
+  },
+  "path": "/openai/v1/responses",
+  "step": "labs_expert_summary",
+  "timeout": {
+   "connect": 60.0,
+   "pool": 60.0,
+   "read": 60.0,
+   "write": 60.0
+  },
+  "variant": ""
+ },
+ {
+  "body": {
+   "input": [
+    "system:c80a67775fef2d0d",
+    "user:9cd33bd404c22e47"
+   ],
+   "max_output_tokens": 8000,
+   "model": "global.openai.gpt-6.2-sol",
+   "prompt_cache_options": {
+    "mode": "explicit"
+   },
+   "reasoning": {
+    "effort": "medium"
+   },
+   "store": false,
+   "text": "f03d57f83d171d56"
+  },
+  "path": "/openai/v1/responses",
+  "step": "labs_vfm_draft",
+  "timeout": {
+   "connect": 90.0,
+   "pool": 90.0,
+   "read": 90.0,
+   "write": 90.0
+  },
+  "variant": ""
+ },
+ {
+  "body": {
+   "input": [
+    "system:b113e27bdb63d071",
+    "user:406a4d61875f2c1b"
+   ],
+   "max_output_tokens": 4000,
+   "model": "global.openai.gpt-6.2-sol",
+   "prompt_cache_options": {
+    "mode": "explicit"
+   },
+   "reasoning": {
+    "effort": "medium"
+   },
+   "store": false,
+   "text": "66e6de281aead505"
+  },
+  "path": "/openai/v1/responses",
+  "step": "labs_vfm_draft",
+  "timeout": {
+   "connect": 90.0,
+   "pool": 90.0,
+   "read": 90.0,
+   "write": 90.0
+  },
+  "variant": "sketch"
+ },
+ {
+  "body": {
+   "input": [
     "system:e7a5497acbb75447",
     "user:206b8b1cd6c06999"
    ],

@@ -49,6 +49,7 @@ from policy_atlas.core.posthog_logs import (
     log_api_stopping,
 )
 from policy_atlas.core.uploads import DIR_ENV, LocalUploadStore, S3UploadStore, UploadStore
+from policy_atlas.labs.store import LabsError
 from policy_atlas.ops.mail import MailSettings
 from policy_atlas.theory_of_change.edits import EditRefused
 
@@ -177,6 +178,8 @@ _UNPROCESSABLE_CODES = {
     "upload_not_theory",
     # An announcement field broke a rule; the details name the field.
     "invalid_message",
+    # The chosen option is on none of the tasks the new task starts from.
+    "link_option_unknown",
 }
 
 
@@ -597,6 +600,8 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         router as email_preferences_router,
     )
     from policy_atlas.api.routers.feedback import router as feedback_router
+    from policy_atlas.api.routers.labs import home_router as labs_home_router
+    from policy_atlas.api.routers.labs import router as labs_router
     from policy_atlas.api.routers.longlist import router as longlist_router
     from policy_atlas.api.routers.me import router as me_router
     from policy_atlas.api.routers.profile import router as profile_router
@@ -633,9 +638,15 @@ def create_app(*, settings: Settings | None = None, routers: Iterable[APIRouter]
         toc_router,
         waitlist_router,
         email_preferences_router,
+        labs_router,
+        labs_home_router,
         *routers,
     ):
         app.include_router(router)
+    if app_settings.labs_enabled and app_settings.labs_mcp_enabled:
+        from policy_atlas.labs.mcp_server import mount_mcp
+
+        mount_mcp(app)
     return app
 
 
@@ -996,6 +1007,11 @@ def _install_exception_handlers(app: FastAPI) -> None:
         if exc.status == 422:
             return _error_response(422, "toc_invalid", exc.message)
         return _error_response(409, exc.code, exc.message)
+
+    @app.exception_handler(LabsError)
+    async def labs_error_handler(_: Request, exc: LabsError) -> JSONResponse:
+        # A Labs refusal raised after the task's access check passed.
+        return _error_response(exc.status, exc.code, exc.message)
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(_: Request, exc: RequestValidationError) -> JSONResponse:

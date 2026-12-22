@@ -1,0 +1,437 @@
+{
+  "id": "b_home_learning",
+  "title": "Health-visitor home learning support",
+  "plain": "Health visitors spot 2 year olds who are behind at their check and coach parents in talking, reading and play at home.",
+  "toc_ref": {
+    "task_id": "demo",
+    "revision": 1
+  },
+  "toc": {
+    "boxes": [
+      {
+        "id": "funding",
+        "layer": "input",
+        "text": "Funding and health-visitor training"
+      },
+      {
+        "id": "eligible",
+        "layer": "input",
+        "text": "2 year olds behind in language"
+      },
+      {
+        "id": "families",
+        "layer": "output",
+        "text": "Families who get the full set of visits"
+      },
+      {
+        "id": "gain",
+        "layer": "outcome_short",
+        "text": "Language gain"
+      },
+      {
+        "id": "parents",
+        "layer": "outcome_short",
+        "text": "Parents feel more confident"
+      },
+      {
+        "id": "expected",
+        "layer": "outcome_long",
+        "text": "Extra children at the expected level at age 5"
+      },
+      {
+        "id": "value",
+        "layer": "impact",
+        "text": "Lifetime value of a better start"
+      },
+      {
+        "id": "wellbeing",
+        "layer": "impact",
+        "text": "Parent wellbeing"
+      }
+    ],
+    "links": [
+      {
+        "id": "l_identify",
+        "from": "eligible",
+        "to": "families",
+        "text": "spotted at the 2-year check"
+      },
+      {
+        "id": "l_offer",
+        "from": "funding",
+        "to": "families",
+        "text": "families accept the offer"
+      },
+      {
+        "id": "l_coach",
+        "from": "families",
+        "to": "gain",
+        "text": "more talk and reading at home"
+      },
+      {
+        "id": "l_confident",
+        "from": "families",
+        "to": "parents",
+        "text": "coaching builds confidence"
+      },
+      {
+        "id": "l_threshold",
+        "from": "gain",
+        "to": "expected",
+        "text": "a bigger gain lifts more children over the line"
+      },
+      {
+        "id": "l_value",
+        "from": "expected",
+        "to": "value",
+        "text": "better start carries into school and work"
+      },
+      {
+        "id": "l_wellbeing",
+        "from": "parents",
+        "to": "wellbeing",
+        "text": "less stress at home"
+      }
+    ]
+  },
+  "channel": {
+    "id": "children_behind_in_language",
+    "base": 105536,
+    "basis": "576,700 children assessed x (1 - 81.7% at the expected level in communication and language), 2025/26"
+  },
+  "parameters": [
+    {
+      "id": "cohort",
+      "label": "Children in a year group (age-5 count used for 2 year olds)",
+      "value": 576700,
+      "low": 560000,
+      "high": 589500,
+      "unit": "children",
+      "kind": "scale",
+      "evidence": "sourced",
+      "source": {
+        "title": "Early years foundation stage profile results 2025/26 (Department for Education)",
+        "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+        "quote": "For context, 576,700 children were assessed under the EYFS profile in 2025/26, down from 589,500 in 2024/25 and continuing the gradual decrease from 622,600 in 2021/22."
+      },
+      "assumption": null,
+      "toc": {
+        "box": "eligible"
+      }
+    },
+    {
+      "id": "share_expected_language",
+      "label": "Share of children at the expected level in communication and language at age 5",
+      "value": 0.817,
+      "low": 0.793,
+      "high": 0.83,
+      "unit": "share",
+      "kind": "scale",
+      "evidence": "sourced",
+      "source": {
+        "title": "Early years foundation stage profile results 2025/26, Figure 3 (columns 2021/22 to 2025/26; the last is 2025/26)",
+        "url": "https://explore-education-statistics.service.gov.uk/find-statistics/early-years-foundation-stage-profile-results",
+        "quote": "Communication and language All early learning goals 79.5% 79.7% 79.3% 79.5% 81.7%"
+      },
+      "assumption": null,
+      "toc": {
+        "box": "eligible"
+      }
+    },
+    {
+      "id": "identified",
+      "label": "Share of children behind whom the 2-year check spots",
+      "value": 0.6,
+      "low": 0.45,
+      "high": 0.75,
+      "unit": "share",
+      "kind": "delivery",
+      "evidence": "sourced",
+      "source": {
+        "title": "Health visitor service delivery metrics, 2025 to 2026 (Office for Health Improvement and Disparities, 2026)",
+        "url": "https://www.gov.uk/government/statistics/health-visitor-service-delivery-metrics-data-for-2025-to-2026/health-visitor-service-delivery-metrics-2025-to-2026-statistical-commentary",
+        "quote": "81.3% of children received their 2-to-2-and-a-half-year health and development review"
+      },
+      "assumption": "95% of those reviewed get the screening questionnaire. We assume it spots three in four of the children who are behind, so about 60% overall.",
+      "toc": {
+        "link": "l_identify"
+      }
+    },
+    {
+      "id": "family_take_up",
+      "label": "Share of offered families who take part",
+      "value": 0.55,
+      "low": 0.35,
+      "high": 0.75,
+      "unit": "share",
+      "kind": "delivery",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Families offered extra home visits do not all accept. We assume just over half do.",
+      "toc": {
+        "link": "l_offer"
+      }
+    },
+    {
+      "id": "visits_completed",
+      "label": "Share of planned visits that happen",
+      "value": 0.7,
+      "low": 0.5,
+      "high": 0.9,
+      "unit": "share",
+      "kind": "delivery",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Some planned visits do not happen. We assume 70% do.",
+      "toc": {
+        "box": "families"
+      }
+    },
+    {
+      "id": "effect_sd",
+      "label": "Language gain from the full set of visits",
+      "value": 0.1,
+      "low": 0.0,
+      "high": 0.25,
+      "unit": "SD",
+      "kind": "effect",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "The one UK trial we found of a similar home-visiting programme for 2-year-olds (ParentChild+, tested by the EEF) found no gain in vocabulary. We assume a small gain of 0.1 standard deviations, with a range down to none.",
+      "toc": {
+        "box": "gain"
+      }
+    },
+    {
+      "id": "sd_to_expected",
+      "label": "Extra share of children over the expected-level line per 1 SD of gain",
+      "value": 0.3,
+      "low": 0.2,
+      "high": 0.4,
+      "unit": "share per SD",
+      "kind": "effect",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "No study links a gain in language scores to the share of children who reach the expected level. For children just below the line, a gain of 1 standard deviation lifts many over it; we assume 30%.",
+      "toc": {
+        "link": "l_threshold"
+      }
+    },
+    {
+      "id": "deadweight",
+      "label": "Share who would have caught up anyway",
+      "value": 0.2,
+      "low": 0.1,
+      "high": 0.35,
+      "unit": "share",
+      "kind": "additionality",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Some 2-year-olds who are behind catch up by age 5 without help. We assume 20%.",
+      "toc": {
+        "box": "expected"
+      }
+    },
+    {
+      "id": "displacement",
+      "label": "Share of the gain lost because health visitors spend less time on other families",
+      "value": 0.1,
+      "low": 0.0,
+      "high": 0.25,
+      "unit": "share",
+      "kind": "additionality",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Health visitors' time spent on these families is time not spent on others. We assume this loses 10% of the gain.",
+      "toc": {
+        "link": "l_offer"
+      }
+    },
+    {
+      "id": "value_per_child",
+      "label": "Lifetime value of reaching the expected level at 5",
+      "value": 11000,
+      "low": 5000,
+      "high": 20000,
+      "unit": "£ per child",
+      "kind": "value",
+      "evidence": "sourced",
+      "source": {
+        "title": "SEED: the potential value for money of early education (Frontier Economics for the Department for Education, 2017)",
+        "url": "https://assets.publishing.service.gov.uk/media/5a81c1c1ed915d74e33ffe46/Frontier_SEED_VfM_Report.pdf",
+        "quote": "a change in these outcomes of a standard deviation is estimated to have a monetary value of around £8,000 (table 1)."
+      },
+      "assumption": "This is for a 1 standard deviation gain in vocabulary at age 3, in 2015 prices, mostly from higher lifetime earnings. For a child just below the expected level, reaching it is roughly that size of change. We raise it to about £11,000 in today's prices. No study gives a value for reaching the expected level itself.",
+      "toc": {
+        "link": "l_value"
+      }
+    },
+    {
+      "id": "wellbeing_value",
+      "label": "Value of better parent wellbeing per family",
+      "value": 200,
+      "low": 0,
+      "high": 500,
+      "unit": "£ per family per year",
+      "kind": "value",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Parents may feel more confident and less stressed. We found no money value for this; we assume £200 a family a year.",
+      "toc": {
+        "link": "l_wellbeing"
+      }
+    },
+    {
+      "id": "setup_cost",
+      "label": "Set-up cost (training)",
+      "value": 3000000,
+      "low": 2000000,
+      "high": 5000000,
+      "unit": "£",
+      "kind": "cost",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Training health visitors in the coaching. We assume £3 million nationally.",
+      "toc": {
+        "box": "funding"
+      }
+    },
+    {
+      "id": "cost_per_family",
+      "label": "Cost per family offered and taking part",
+      "value": 600,
+      "low": 400,
+      "high": 900,
+      "unit": "£ per family per year",
+      "kind": "cost",
+      "evidence": "assumed",
+      "source": null,
+      "assumption": "Extra visits cost health-visitor time. We assume about 12 hours per family at about £50 an hour.",
+      "toc": {
+        "box": "funding"
+      }
+    }
+  ],
+  "steps": [
+    {
+      "id": "children_behind",
+      "label": "Children behind in language",
+      "formula": "cohort * (1 - share_expected_language)",
+      "unit": "children",
+      "toc": {
+        "box": "eligible"
+      }
+    },
+    {
+      "id": "families_enrolled",
+      "label": "Families taking part",
+      "formula": "children_behind * identified * family_take_up",
+      "unit": "families per year",
+      "toc": {
+        "box": "families"
+      }
+    },
+    {
+      "id": "families_full",
+      "label": "Families with the full set of visits",
+      "formula": "families_enrolled * visits_completed",
+      "unit": "families per year",
+      "toc": {
+        "box": "families"
+      }
+    },
+    {
+      "id": "extra_share",
+      "label": "Extra share over the line",
+      "formula": "effect_sd * sd_to_expected",
+      "unit": "share",
+      "toc": {
+        "box": "gain"
+      }
+    },
+    {
+      "id": "extra_children",
+      "label": "Extra children at the expected level",
+      "formula": "families_full * extra_share * (1 - deadweight) * (1 - displacement)",
+      "unit": "children per year",
+      "toc": {
+        "box": "expected"
+      }
+    },
+    {
+      "id": "lifetime_value",
+      "label": "Value of the extra children",
+      "formula": "extra_children * value_per_child",
+      "unit": "£ per year",
+      "toc": {
+        "box": "value"
+      }
+    },
+    {
+      "id": "wellbeing_benefit",
+      "label": "Value of parent wellbeing",
+      "formula": "families_full * wellbeing_value",
+      "unit": "£ per year",
+      "toc": {
+        "box": "wellbeing"
+      }
+    },
+    {
+      "id": "setup",
+      "label": "Set-up cost",
+      "formula": "setup_cost",
+      "unit": "£",
+      "toc": {
+        "box": "funding"
+      }
+    },
+    {
+      "id": "running_cost",
+      "label": "Running cost",
+      "formula": "families_enrolled * cost_per_family",
+      "unit": "£ per year",
+      "toc": {
+        "box": "funding"
+      }
+    }
+  ],
+  "streams": [
+    {
+      "step": "setup",
+      "type": "cost",
+      "who": "public",
+      "profile": "one_off",
+      "start_year": 0,
+      "end_year": 0,
+      "health": false
+    },
+    {
+      "step": "running_cost",
+      "type": "cost",
+      "who": "public",
+      "profile": "annual",
+      "start_year": 1,
+      "end_year": 9,
+      "health": false
+    },
+    {
+      "step": "lifetime_value",
+      "type": "benefit",
+      "who": "individuals",
+      "profile": "annual",
+      "start_year": 4,
+      "end_year": 9,
+      "health": false
+    },
+    {
+      "step": "wellbeing_benefit",
+      "type": "benefit",
+      "who": "individuals",
+      "profile": "annual",
+      "start_year": 1,
+      "end_year": 9,
+      "health": true
+    }
+  ],
+  "headline": "extra_children"
+}

@@ -811,8 +811,8 @@ function CitedMark() {
 
 /** The title's second line: "Venue · Origin" (Origin folds
  *  in here). While the table stacks the year joins it after the venue, its
- *  column hidden. */
-function SourceMetaLine({ item }: { item: EvidenceItem }) {
+ *  column hidden. A Labs task's list passes its own first piece as `venue`. */
+export function SourceMetaLine({ item }: { item: { venue?: string | null; year?: number | null; origin?: string | null } }) {
   const pieces: Array<{ key: string; text: string; phoneOnly: boolean }> = [];
   if (item.venue) pieces.push({ key: "venue", text: scrub(item.venue), phoneOnly: false });
   if (item.year != null) pieces.push({ key: "year", text: String(item.year), phoneOnly: true });

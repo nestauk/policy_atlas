@@ -1,14 +1,16 @@
 import { useState } from "react";
 import { blobUrl } from "../lib/blobUrl";
-import { useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 
-import { useMe, useProjects, useTasks } from "../api/queries";
+import { useApiClient, useMe, useProjects, useTasks } from "../api/queries";
 import { useCreateTask } from "../api/mutations";
 import {
   type CapabilityRow,
   type SelectableCapabilityKey,
   STATUS_MEANING,
+  capabilityLabel,
   capabilityRows,
+  isLabsKind,
   isSelectableCapability,
 } from "../lib/capabilities";
 import { actionFailedNotice } from "../lib/errors";
@@ -27,8 +29,10 @@ import { CAPTION_LABEL_CLASS } from "../ui/brand/label";
 import { Tooltip, TooltipProvider } from "../ui/radix/Tooltip";
 import { useMakeProject } from "./projectActions";
 import { ProjectPicker } from "./ProjectPicker";
+import { CHAT_LABEL, useHomeChats, useSendHomeChat } from "./labs/agent/homeChats";
+import { startLabsWork } from "./labs/labsApi";
 import { AttachFileButton } from "./toc/uploads";
-import type { TocUploadHandOff } from "./workspace/TaskAgentPane";
+import { SendButton, type TocUploadHandOff } from "./workspace/TaskAgentPane";
 
 /** Step one: pick a kind of work. A row that is off reads "Coming soon". */
 function CapabilityList({
@@ -55,7 +59,7 @@ function CapabilityList({
   );
   return (
     <TooltipProvider delayDuration={500}>
-    <ul role="list" className="mt-10 flex flex-col">
+    <ul role="list" className="flex flex-col">
       {rows.map((capability) =>
         capability.available ? (
           <li key={capability.key}>
@@ -108,30 +112,38 @@ export const START_FROM_HELP =
 const FIELD_LABEL_CLASS = "block text-body font-semibold text-navy";
 const FIELD_HELP_CLASS = "mt-1 max-w-prose text-body font-normal text-grey";
 
-/** A finished Evidence search a scoping task can start from:
- *  one the reader owns whose latest walk finished. The page offers the
- *  chosen project's only. */
-type LinkableSearch = { task_id: string; name: string; project_ids: string[] };
+/** A finished task another can start from: one the reader owns whose latest
+ *  walk finished. Options scoping starts from Evidence searches in the chosen
+ *  project; a Labs kind takes any kind as context. */
+type LinkableSearch = { task_id: string; name: string; capability: string; project_ids: string[] };
 
-function linkableSearches(
-  rows: ReadonlyArray<{
-    task_id: string;
-    name: string;
-    capability?: string | null;
-    is_owner?: boolean;
-    project_ids?: string[] | null;
-    latest_run?: { status: string } | null;
-  }>,
-): LinkableSearch[] {
+type TaskRow = {
+  task_id: string;
+  name: string;
+  capability?: string | null;
+  is_owner?: boolean;
+  project_ids?: string[] | null;
+  latest_run?: { status: string } | null;
+};
+
+function linkableSearches(rows: ReadonlyArray<TaskRow>, capability: string | null = "evidence_search"): LinkableSearch[] {
   return rows
     .filter(
       (task) =>
-        task.capability === "evidence_search" &&
+        (capability === null || task.capability === capability) &&
         task.is_owner !== false &&
         hasResult(task.latest_run?.status),
     )
-    .map((task) => ({ task_id: task.task_id, name: task.name, project_ids: task.project_ids ?? [] }));
+    .map((task) => ({
+      task_id: task.task_id,
+      name: task.name,
+      capability: task.capability ?? "evidence_search",
+      project_ids: task.project_ids ?? [],
+    }));
 }
+
+/** The help line under a Labs kind's "Context (optional)". */
+export const CONTEXT_HELP = "Policy Atlas draws on these tasks' sources and results.";
 
 /** Per-capability copy for step two. The form SHAPE is the same for both
  *  — question, project and (scoping only) the search to start
@@ -165,6 +177,27 @@ const FORM_COPY: Record<
       "Describe the change you want, the intervention you have in mind, or paste a theory of change you already have.",
     submitLabel: "Start",
   },
+  critical_review: {
+    heading: "What text should be checked?",
+    blurb:
+      "Paste a briefing, report or speech. Policy Atlas finds the claims in it and checks each one against evidence, quoting the sources.",
+    placeholder: "Paste the text here.",
+    submitLabel: "Check claims",
+  },
+  stakeholder_mapping: {
+    heading: "Whose expertise do you need?",
+    blurb:
+      "Policy Atlas finds the researchers working on your question, including people who are often overlooked. It searches publications for them. Add tasks as context to read their sources instead.",
+    placeholder: "e.g. Researchers and practitioners on early language development",
+    submitLabel: "Find experts",
+  },
+  value_for_money: {
+    heading: "Which intervention should be costed?",
+    blurb:
+      "Policy Atlas drafts a value-for-money model and searches publications for its main numbers. Add a theory of change as context to also draw on the figures from its evidence. Each number is marked as sourced or assumed, and you can change it.",
+    placeholder: "e.g. Oral language programme in reception classes",
+    submitLabel: "Draft model",
+  },
 };
 
 /** Upload your own theory of change: a paperclip, then the picked file with a way to remove it. */
@@ -194,11 +227,17 @@ function AttachTheory({ file, onFile }: { file: File | null; onFile: (file: File
 function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
   const [searchParams] = useSearchParams();
   const presetProject = searchParams.get("project") ?? "";
-  const [question, setQuestion] = useState("");
+  // `?question=` and `?from=` fill the form in (the Policy Agent's suggestions link here).
+  const [question, setQuestion] = useState(searchParams.get("question") ?? "");
   const [projectId, setProjectId] = useState(presetProject);
-  // Options scoping only: the Evidence searches it starts from, none by
-  // default (several again, `from_task_ids` is a list).
-  const [fromTaskIds, setFromTaskIds] = useState<string[]>([]);
+  // Options scoping: the Evidence searches it starts from; a Labs kind: its
+  // context tasks. None by default (`from_task_ids` is a list).
+  const [fromTaskIds, setFromTaskIds] = useState<string[]>(() => searchParams.getAll("from").filter(Boolean));
+  // `?option=`: the option, of an options-scoping task in the context, this task is about.
+  const [fromOptionId] = useState(() => searchParams.get("option"));
+  const labsKind = isLabsKind(capability) ? capability : null;
+  // A Labs kind and a theory of change take any finished task as context.
+  const takesContext = labsKind !== null || capability === "theory_of_change";
   // The projects the task menu's "Add to project" offers (one cached query).
   // Every task this caller can read is a valid target: assignment resolves
   // under the colleague-mutation grade.
@@ -208,7 +247,15 @@ function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
   // Evidence searches. Owned is
   // read off the rows (`is_owner`), so a caller without an organisation
   // sends no `scope` (organisations stay invisible to such a caller).
-  const tasks = useTasks({ status: "active", page_size: 200 }, { enabled: capability === "options_scoping" });
+  const tasks = useTasks(
+    { status: "active", page_size: 200 },
+    { enabled: capability === "options_scoping" || takesContext },
+  );
+  // A Labs kind or a theory of change draws on any of the reader's own
+  // finished tasks, of any kind and whatever their project. Labs kinds have
+  // no runs, so none is listed.
+  const contextTasks = takesContext ? linkableSearches(tasks.data?.data ?? [], null) : [];
+  const chosenContext = fromTaskIds.filter((id) => contextTasks.some((task) => task.task_id === id));
   // While a new project is being named (`ProjectPicker`'s field is open),
   // the typed name; null otherwise.
   const [namingProject, setNamingProject] = useState<string | null>(null);
@@ -223,6 +270,7 @@ function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
     : linkableSearches(tasks.data?.data ?? []).filter((search) => search.project_ids.includes(projectId));
   const chooseProject = (next: string) => {
     setProjectId(next);
+    if (takesContext) return;
     setFromTaskIds((ids) =>
       ids.filter((id) => {
         const search = linkableSearches(tasks.data?.data ?? []).find((candidate) => candidate.task_id === id);
@@ -237,20 +285,29 @@ function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
   const navigate = useNavigate();
   // A theory of change can start from the user's own diagram.
   const [file, setFile] = useState<File | null>(null);
-  const pending = create.isPending || makeProject.isPending;
-  const canSend = (question.trim().length > 0 || file !== null) && !pending;
+  // A Labs task's work starts once it exists; the page waits for that call.
+  const client = useApiClient();
+  const [starting, setStarting] = useState(false);
+  const pending = create.isPending || makeProject.isPending || starting;
+  const asked = question.trim().length > 0;
+  // A Labs kind builds from its question alone; context is optional.
+  const ready = labsKind !== null ? asked : asked || file !== null;
+  const canSend = ready && !pending;
   const copy = FORM_COPY[capability];
 
   // Create the task and open it. `draw` goes straight to the empty canvas: the user
   // draws the theory without the Task Agent. An upload opens with its file.
   const createTask = (taskProjectId: string | null, draw: boolean) => {
     const upload = draw ? null : file;
+    const sentFrom = takesContext ? chosenContext : fromTaskIds;
     create.mutate(
       {
-        question: question.trim() !== "" ? question : upload !== null ? `My own theory of change (${upload.name})` : "My own theory of change",
+        question: asked ? question : upload !== null ? `My own theory of change (${upload.name})` : "My own theory of change",
         projectId: taskProjectId,
         capability,
-        fromTaskIds,
+        fromTaskIds: sentFrom,
+        // The option only travels with the task it belongs to.
+        fromOptionId: sentFrom.length > 0 ? (fromOptionId ?? undefined) : undefined,
       },
       {
         // A drawn theory opens on the empty canvas; an upload opens with its
@@ -258,6 +315,16 @@ function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
         // the words the person typed travel with the navigation, with
         // the turn id minted here so a repeated mount can never post it twice.
         onSuccess: (task) => {
+          // A Labs task: start its work, then open its Agent tab, where the
+          // Progress chat says what the work is doing as it goes. A start
+          // that fails still opens it; the Result can start the work again.
+          if (labsKind !== null) {
+            setStarting(true);
+            void startLabsWork(client, task.task_id, labsKind)
+              .catch(() => undefined)
+              .finally(() => void navigate(`/tasks/${task.task_id}`));
+            return;
+          }
           if (draw) void navigate(`/tasks/${task.task_id}/result`);
           else if (upload !== null)
             void navigate(`/tasks/${task.task_id}`, {
@@ -324,12 +391,16 @@ function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
             event.target.style.height = `${event.target.scrollHeight}px`;
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
+            // A pasted text keeps its paragraphs: Enter is a new line there.
+            if (event.key === "Enter" && !event.shiftKey && capability !== "critical_review") {
               event.preventDefault();
               submit();
             }
           }}
-          className="block max-h-[50vh] min-h-[5.5rem] w-full resize-none overflow-y-auto border-0 bg-transparent p-0 text-lead leading-[25px] text-ink focus-visible:outline-none"
+          className={cn(
+            "block max-h-[50vh] w-full resize-none overflow-y-auto border-0 bg-transparent p-0 text-lead leading-[25px] text-ink focus-visible:outline-none",
+            capability === "critical_review" ? "min-h-[16rem]" : "min-h-[5.5rem]",
+          )}
         />
         {/* A theory of change can start from the user's own diagram, or from an empty canvas. */}
         {capability === "theory_of_change" && (
@@ -349,15 +420,38 @@ function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
           </div>
         )}
       </div>
-      <p className="mt-2 text-meta font-normal leading-5 text-grey">
-        Enter to send · Shift+Enter for a new line
-      </p>
+      {capability !== "critical_review" && (
+        <p className="mt-2 text-meta font-normal leading-5 text-grey">
+          Enter to send · Shift+Enter for a new line
+        </p>
+      )}
+
+      {/* A Labs kind's or a theory of change's context comes first, under the text it works on. */}
+      {takesContext && (
+        <div className="mt-8 max-w-md">
+          <label className={FIELD_LABEL_CLASS} htmlFor="new-task-from">
+            Context (optional)
+          </label>
+          <p className={FIELD_HELP_CLASS}>{CONTEXT_HELP}</p>
+          <MultiSelect
+            id="new-task-from"
+            label="Context"
+            options={contextTasks.map((task) => ({ value: task.task_id, label: task.name, sub: capabilityLabel(task.capability) }))}
+            values={chosenContext}
+            onChange={setFromTaskIds}
+            placeholder="None"
+            filterLabel="Find a task"
+            empty="No finished tasks"
+            className="mt-2"
+          />
+        </div>
+      )}
 
       {/* Two plain optional fields, each a label, one line of help and its
           control, 24 px apart. The create call
           carries both: the project membership and the links land with the
           task. */}
-      <div className="mt-8 max-w-md">
+      <div className={cn(takesContext ? "mt-6" : "mt-8", "max-w-md")}>
         <label className={FIELD_LABEL_CLASS} htmlFor="new-task-project">
           {PROJECT.one}
         </label>
@@ -373,8 +467,8 @@ function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
             noneLabel="None"
             onChange={chooseProject}
             onNaming={(name) => {
-              // Naming a new project clears the picks: it holds none.
-              if (name !== null) setFromTaskIds([]);
+              // Naming a new project clears the scoping picks: it holds none.
+              if (name !== null && !takesContext) setFromTaskIds([]);
               setNamingProject(name);
             }}
           />
@@ -424,6 +518,79 @@ function QuestionForm({ capability }: { capability: SelectableCapabilityKey }) {
   );
 }
 
+/**
+ * Labs: the Policy Agent's box at the top of New. The person says what they
+ * want in their own words; sending starts a chat (no task) and opens it.
+ * Their last five chats follow, newest first.
+ */
+function AgentChatBox() {
+  const [text, setText] = useState("");
+  const start = useSendHomeChat(null);
+  const chats = useHomeChats();
+  const navigate = useNavigate();
+  const send = () => {
+    if (text.trim() === "" || start.isPending) return;
+    start.mutate(text.trim(), { onSuccess: (out) => void navigate(`/chats/${out.chat.id}`) });
+  };
+  const recent = (chats.data ?? []).slice(0, 5);
+  return (
+    <section aria-label="Policy Agent" className="mt-6">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          send();
+        }}
+        className="flex items-end gap-3 border border-navy bg-paper py-3.5 pr-3.5 pl-[18px] focus-within:outline-2 focus-within:outline-blue"
+      >
+        <label className="sr-only" htmlFor="new-agent-message">
+          Message the Policy Agent
+        </label>
+        <textarea
+          id="new-agent-message"
+          autoFocus
+          rows={3}
+          placeholder="Tell the Policy Agent what you want to do, in your own words."
+          value={text}
+          disabled={start.isPending}
+          onChange={(event) => {
+            setText(event.target.value);
+            event.target.style.height = "auto";
+            event.target.style.height = `${event.target.scrollHeight}px`;
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              send();
+            }
+          }}
+          className="block max-h-[50vh] min-h-[5.5rem] flex-1 resize-none overflow-y-auto border-0 bg-transparent p-0 text-lead leading-[25px] text-ink focus-visible:outline-none disabled:text-grey max-md:text-body"
+        />
+        <SendButton disabled={start.isPending || text.trim() === ""} />
+      </form>
+      <p className="mt-2 text-meta font-normal leading-5 text-grey">Enter to send · Shift+Enter for a new line</p>
+      {start.isError && (
+        <Card role="alert" className="mt-4 max-w-md p-4 text-body text-navy">
+          {start.error.message}
+        </Card>
+      )}
+      {recent.length > 0 && (
+        <div className="mt-6">
+          <h2 className={CAPTION_LABEL_CLASS}>Recent chats</h2>
+          <ul className="mt-1 flex flex-col">
+            {recent.map((chat) => (
+              <li key={chat.id} className="min-w-0">
+                <Link to={`/chats/${chat.id}`} className={cn(LINK_CLASS, "block truncate py-1 text-meta max-md:py-2.5")}>
+                  {chat.title ?? CHAT_LABEL}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** New task: choose a kind of work, then ask the question. */
 export function NewTaskView() {
   useDocumentTitle(COPY.newTask);
@@ -433,7 +600,9 @@ export function NewTaskView() {
   // falls back to the picker rather than rendering a form for work the
   // server would refuse to create. Until `/me` answers only Evidence search
   // counts, so a link to another kind shows the picker, then its form.
-  const rows = capabilityRows(useMe().data?.features);
+  const me = useMe().data;
+  const labs = me?.labs === true;
+  const rows = capabilityRows(me?.features, labs);
   const requested = searchParams.get("capability");
   // A form once shown stays while the URL names it, even if `/me` now says
   // the feature is off: a refused create keeps the question and its notice.
@@ -451,6 +620,15 @@ export function NewTaskView() {
             <h1 className="text-display font-extrabold tracking-[-0.5px] text-navy text-pretty max-md:text-title">
               {COPY.newTaskPrompt}
             </h1>
+            {/* Labs: say it in words first, or pick a kind of work below. */}
+            {labs ? (
+              <>
+                <AgentChatBox />
+                <h2 className={cn(CAPTION_LABEL_CLASS, "mt-10 mb-1")}>Choose a capability</h2>
+              </>
+            ) : (
+              <div className="mt-10" />
+            )}
             <CapabilityList
               rows={rows}
               onPick={(key) => {

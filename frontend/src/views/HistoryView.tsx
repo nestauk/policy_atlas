@@ -3,6 +3,7 @@ import { useParams } from "react-router";
 
 import { useDecisions, useTaskAgentTurns, useTask, useToc } from "../api/queries";
 import { formatDate } from "../lib/dates";
+import { isLabsKind } from "../lib/capabilities";
 import { errorCode } from "../lib/errors";
 import { scrub } from "../lib/scrub";
 import { useDocumentTitle } from "../lib/title";
@@ -19,6 +20,7 @@ import {
   type HistoryEntry,
   type HistoryRun,
 } from "./historyPresentation";
+import { LabsComments } from "./labs/collab/CommentsSidebar";
 import { isToc } from "./scopingActivity";
 import { LIFECYCLE_PAGE_CLASS } from "./listPageChrome";
 import { ListEmpty, ListError } from "../ui/brand/list/ListStates";
@@ -64,13 +66,15 @@ const DISCLOSURE_CLASS =
  * in here, so they appear above the run events rather than nowhere. Rows are
  * grouped by day, each run folds to its outcome line, and every sentence
  * names who acted. A theory of change's edits are merged in too,
- * with Undo for an editor.
+ * with Undo for an editor. A Labs task has its comment threads over the record.
  */
 export function HistoryView() {
   const { taskId = "" } = useParams();
   const task = useTask(taskId);
   const decisions = useDecisions(taskId, { page_size: PAGE_SIZE });
-  const turns = useTaskAgentTurns(taskId, { page_size: PAGE_SIZE });
+  // A Labs task has no Task Agent: its record is the decision log alone.
+  const labs = isLabsKind(task.data?.capability);
+  const turns = useTaskAgentTurns(labs ? "" : taskId, { page_size: PAGE_SIZE });
   const toc = useToc(isToc(task.data) ? taskId : "");
   // Only an editor reads a theory's edits: the list names people.
   const { editor, toast, dismissToast, undoLast, error: editError, history: edits } = useTocEditor(
@@ -83,8 +87,8 @@ export function HistoryView() {
   // Rows only once both reads have landed: a half list beside the
   // skeleton, or a partial list under an error, would present part of the
   // record as the whole of it.
-  const isError = decisions.isError || turns.isError;
-  const isPending = !isError && (decisions.isPending || turns.isPending);
+  const isError = decisions.isError || (!labs && turns.isError);
+  const isPending = !isError && (decisions.isPending || (!labs && turns.isPending));
 
   if (isError && errorCode(decisions.error ?? turns.error) === "unauthenticated") {
     return <ReauthRedirect />;
@@ -114,6 +118,13 @@ export function HistoryView() {
       <h1 id={headingId} className="sr-only">
         {LIFECYCLE_LABELS.history}
       </h1>
+
+      {/* A Labs task's comment threads sit over its record. */}
+      {labs && (
+        <div className="mb-8 empty:hidden">
+          <LabsComments />
+        </div>
+      )}
 
       {isPending && <HistorySkeleton />}
 

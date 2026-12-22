@@ -6,6 +6,9 @@ import { ArtefactView } from "./views/ArtefactView";
 import { ProfileView } from "./views/feedback/ProfileView";
 import { FindingsView } from "./views/FindingsView";
 import { HistoryView } from "./views/HistoryView";
+import { ChatView } from "./views/labs/agent/ChatView";
+import { ByTaskKind, LabsAgentTab, LabsResultTab } from "./views/labs/LabsTask";
+import { LabsSources } from "./views/labs/LabsSources";
 import { LandscapeSkeleton } from "./views/LandscapeViewSkeleton";
 import { LifecycleRoute, RedirectToPath } from "./views/LifecycleRoute";
 import { OptionCard } from "./views/longlist/OptionCard";
@@ -123,6 +126,8 @@ export const authenticatedRouter = createBrowserRouter([
         children: [
           { path: "/", element: <TasksListView /> },
           { path: "/new", element: <NewTaskView /> },
+          // A Policy Agent chat started on the New page (Labs): no task.
+          { path: "/chats/:chatId", element: <ChatView /> },
           { path: "/projects", element: <ProjectsView /> },
           { path: "/projects/:projectId", element: <ProjectDetailView /> },
           { path: "/privacy", element: <Suspense fallback={null}><PrivacyView /></Suspense> },
@@ -139,7 +144,10 @@ export const authenticatedRouter = createBrowserRouter([
               // public-leg gate — a signed-in outsider on a
               // public Task lands on Result, never the Agent tab.
               <LifecycleRoute tab="agent">
-                <WorkspaceView />
+                {/* A Labs task's Agent tab is the Policy Agent on it. */}
+                <ByTaskKind labs={<LabsAgentTab />}>
+                  <WorkspaceView />
+                </ByTaskKind>
               </LifecycleRoute>
             ),
           },
@@ -147,7 +155,10 @@ export const authenticatedRouter = createBrowserRouter([
             path: "/tasks/:taskId/result",
             element: (
               <LifecycleRoute tab="result">
-                <ArtefactView />
+                {/* A Labs task's Result is its kind's panel. */}
+                <ByTaskKind labs={<LabsResultTab />}>
+                  <ArtefactView />
+                </ByTaskKind>
               </LifecycleRoute>
             ),
           },
@@ -165,7 +176,11 @@ export const authenticatedRouter = createBrowserRouter([
             path: "/tasks/:taskId/sources",
             element: (
               <LifecycleRoute tab="sources">
-                <SourcesLayout />
+                {/* A Labs task's Sources is one list from its Labs objects;
+                    it renders no outlet, so every Sources sub-path shows it. */}
+                <ByTaskKind labs={<LabsSources />}>
+                  <SourcesLayout />
+                </ByTaskKind>
               </LifecycleRoute>
             ),
             children: sourcesChildren,

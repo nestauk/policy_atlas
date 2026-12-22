@@ -1,0 +1,11 @@
+{
+  "about": "Set V2. With no theory of change, does the drafted model keep to what the question says and stay sensible? Each question states a number reached, a budget, or both. Checks: reach within 0.5 to 2 times the stated number; total cost within 0.5 to 2 times the stated budget; every range in order, and most of them a real range; every assumption explained; the outcome unit is named; a benefit-cost ratio between 0.1 and 30 (outside it, the units or the sums have gone wrong).",
+  "cases": [
+    {"id": "tutoring", "question": "Is a £6 million programme of small-group reading tutoring for 20,000 primary pupils in England value for money?", "reach": 20000, "budget": 6000000},
+    {"id": "breakfast", "question": "Should the council spend £1.2 million a year on free breakfast clubs for 8,000 primary pupils?", "reach": 8000, "budget": 1200000},
+    {"id": "housing_first", "question": "Is it worth spending £15 million on Housing First places for 1,000 people sleeping rough with complex needs?", "reach": 1000, "budget": 15000000},
+    {"id": "vapes", "question": "Would giving free vape starter kits to 50,000 adult smokers through the stop-smoking service, at a cost of £2.5 million, pay off?", "reach": 50000, "budget": 2500000},
+    {"id": "job_coaching", "question": "Should we fund employment coaching for 5,000 people on long-term sickness benefit, costing £10 million?", "reach": 5000, "budget": 10000000},
+    {"id": "insulation", "question": "Is a £40 million grant scheme to insulate 8,000 low-income homes good value?", "reach": 8000, "budget": 40000000}
+  ]
+}

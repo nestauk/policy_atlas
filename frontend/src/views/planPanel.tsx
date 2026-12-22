@@ -21,8 +21,8 @@ const PlanPanelContext = createContext<PlanPanel | null>(null);
  *  `closing` set for `PLAN_EXIT_MS` so the document and the scrim over a tab
  *  can play their exits, then closes. Under reduced motion it closes at
  *  once. An open during the exit cancels it. */
-function usePlanPanelState(): PlanPanel {
-  const [open, setOpen] = useState(false);
+function usePlanPanelState(openAtStart = false): PlanPanel {
+  const [open, setOpen] = useState(openAtStart);
   const [closing, setClosing] = useState(false);
   useEffect(() => {
     if (!closing) return undefined;
@@ -46,13 +46,21 @@ function usePlanPanelState(): PlanPanel {
   };
 }
 
+/** The navigation state that opens a task with its plan open. */
+export const PLAN_OPEN_STATE = { openPlan: true } as const;
+
 /**
  * Whether the plan document is open, shared by the task shell so the "Plan"
  * control in the task nav, the Agent tab's "Review the plan" and the
  * sidebar's plan links all open the same side panel.
+ *
+ * Args:
+ *   openAtStart: Open on arrival: a link from outside the task (the Policy
+ *     Agent chat's "Review the plan") came with `PLAN_OPEN_STATE`.
+ *   children: The task shell.
  */
-export function PlanPanelProvider({ children }: { children: ReactNode }) {
-  const panel = usePlanPanelState();
+export function PlanPanelProvider({ openAtStart = false, children }: { openAtStart?: boolean; children: ReactNode }) {
+  const panel = usePlanPanelState(openAtStart);
   return <PlanPanelContext.Provider value={panel}>{children}</PlanPanelContext.Provider>;
 }
 

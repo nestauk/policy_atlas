@@ -287,6 +287,7 @@ def _project_out(
         is_owner=row["owner_user_id"] == user_id,
         owner_display=owner_display,
         archived_at=row["archived_at"],
+        chat_id=row["chat_id"],
     )
 
 

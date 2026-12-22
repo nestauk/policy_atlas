@@ -37,6 +37,8 @@ function openTabs(
   status: RunStatus | null | undefined,
   options?: TabOptions,
 ): readonly LifecycleTab[] {
+  // A Labs task has no capability runs to wait for: every tab is open.
+  if (options?.labs === true) return LIFECYCLE_TABS;
   const open = baseTabs(status);
   // An options-scoping task's Result is its baseline, and the
   // baseline outlives the walk that wrote it — a walk aborted at the gate
@@ -59,6 +61,8 @@ export interface TabOptions {
   hasLonglist?: boolean;
   /** A theory-of-change task whose read returned at least one box. */
   hasToc?: boolean;
+  /** A Labs task (`isLabsKind`): every tab open, its Sources read from its Labs objects. */
+  labs?: boolean;
 }
 
 function baseTabs(status: RunStatus | null | undefined): readonly LifecycleTab[] {

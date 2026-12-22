@@ -285,6 +285,8 @@ def test_migration_roundtrip_project_layer(engine: Engine) -> None:
             "visibility",
             # Task 058, round 11: a project can be archived.
             "archived_at",
+            # The Policy Agent chat that made the project, if one did.
+            "chat_id",
         }
         assert {c["name"] for c in inspector.get_columns("project_membership")} == {
             "project_id",

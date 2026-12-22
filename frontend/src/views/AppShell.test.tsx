@@ -36,6 +36,7 @@ const meState = vi.hoisted(() => ({
     email: null as string | null,
     organisation: null as { org_id: string; name: string } | null,
     is_admin: false,
+    labs: false,
   },
 }));
 const taskState = vi.hoisted(() => ({
@@ -207,6 +208,49 @@ describe("AppShell — pending check-in nav badge (027 strand 14)", () => {
   it("hides the badge while already on the Agent tab", () => {
     renderShell(`/tasks/${TASK_ID}`);
     expect(screen.queryByText("Check-in pending")).not.toBeInTheDocument();
+  });
+});
+
+describe("AppShell — a Labs task", () => {
+  afterEach(() => {
+    taskState.capability = "evidence_search";
+  });
+
+  it("opens every tab, Sources included, and never asks for the Task Agent's chats", () => {
+    taskState.capability = "value_for_money";
+    useConversationsState.mock.mockClear();
+    renderShell(`/tasks/${TASK_ID}/history`);
+    const stages = screen.getByRole("navigation", { name: "Task stages" });
+    for (const label of ["Agent", "Result", "Sources", "Share", "History"]) {
+      // Open: a link, not the locked stage's inert span.
+      expect(within(stages).getByText(label).closest("a")).not.toBeNull();
+    }
+    expect(useConversationsState.mock).not.toHaveBeenCalled();
+  });
+});
+
+describe("AppShell — a task started in a Policy Agent chat", () => {
+  beforeEach(() => {
+    projectsState.rows = [{ project_id: "p_chat", name: "Costing a reading scheme", chat_id: "ch_1" } as never];
+    taskState.projectIds = ["p_chat"];
+  });
+  afterEach(() => {
+    meState.data.labs = false;
+    projectsState.rows = [];
+    taskState.projectIds = [];
+  });
+
+  it("says so under the task's name, with the way back to the chat, when Labs is on", () => {
+    meState.data.labs = true;
+    renderShell(`/tasks/${TASK_ID}/sources`);
+    const task = screen.getByRole("navigation", { name: TASK.one });
+    expect(within(task).getByText("Started in a Policy Agent chat")).toBeInTheDocument();
+    expect(within(task).getByRole("link", { name: "Open the chat" })).toHaveAttribute("href", "/chats/ch_1");
+  });
+
+  it("says nothing of the chat when Labs is off", () => {
+    renderShell(`/tasks/${TASK_ID}/sources`);
+    expect(screen.queryByRole("link", { name: "Open the chat" })).not.toBeInTheDocument();
   });
 });
 
@@ -754,6 +798,7 @@ describe("AppShell — the account menu (task 033 phase 10b, contract § 11 / ru
       email: null,
       organisation: null,
       is_admin: false,
+      labs: false,
     };
   });
 
@@ -778,6 +823,7 @@ describe("AppShell — the account menu (task 033 phase 10b, contract § 11 / ru
       email: "ada.lovelace@example.gov.uk",
       organisation: { org_id: "org-1", name: "Department for Local Growth" },
       is_admin: false,
+      labs: false,
     };
     await openAccountMenu();
     expect(screen.getByText("ada.lovelace@example.gov.uk")).toBeInTheDocument();
@@ -792,6 +838,7 @@ describe("AppShell — the account menu (task 033 phase 10b, contract § 11 / ru
       email: "grace.hopper@example.gov.uk",
       organisation: { org_id: "org-1", name: "Department for Local Growth" },
       is_admin: true,
+      labs: false,
     };
     await openAccountMenu();
     expect(screen.getByText("Administrator")).toBeInTheDocument();

@@ -35,6 +35,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -88,6 +89,11 @@ from policy_atlas.evidence_search.synthesis.grounding_judge import (
     OpenAIGroundingJudgeBackend,
 )
 from policy_atlas.evidence_search.synthesis.synthesis_backend import OpenAISynthesisBackend
+from policy_atlas.labs.agent import loop as labs_agent
+from policy_atlas.labs.experts import ops as labs_experts
+from policy_atlas.labs.labs_prompt import AGENT_SYSTEM_PROMPT, HOME_AGENT_SYSTEM_PROMPT
+from policy_atlas.labs.review import ops as labs_review
+from policy_atlas.labs.vfm import draft as vfm_draft
 from policy_atlas.options_scoping.assess.analyst_prompt import (
     HappenedPaperWire,
     build_option_analyst_brief,
@@ -169,6 +175,7 @@ from policy_atlas.runtime.task_agent import EVIDENCE_SEARCH_TASK_AGENT, OpenAITa
 from policy_atlas.runtime.task_agent_scoping import OPTIONS_SCOPING_TASK_AGENT, ScopingInputs
 from policy_atlas.runtime.task_agent_toc import TOC_TASK_AGENT, TocInputs
 from policy_atlas.theory_of_change.backend import OpenAITocBackend
+from policy_atlas.theory_of_change.graph import Box, Graph, Link
 
 API_KEY = "sk-test-request-capture"
 FIXED_ID = "00000000-0000-4000-8000-000000000063"
@@ -514,6 +521,23 @@ _SEARCH_TOOL = ("search_chunks", {"query": "Housing First outcomes"})
 _LOOKUP_TOOL = ("lookup", {"kind": "chunk", "id": "chunk-1"})
 _PROSE = "Housing First helps people keep their tenancies."
 _EMIT = {"prose": _PROSE, "claims": []}
+
+
+def _vfm_theory() -> vfm_draft.Theory:
+    """A two-box theory with no figures, for the value-model draft."""
+    funding, sessions = Box("b1", "input", "Funding"), Box("b2", "output", "Sessions")
+    link = Link("l1", "b1", "b2", sentence="Funding pays for sessions")
+    graph = Graph(boxes={"b1": funding, "b2": sessions}, links={"l1": link}, pathways=[])
+    return vfm_draft.Theory(
+        task_id=uuid.UUID(int=0),
+        graph=graph,
+        chain=[link],
+        boxes=[funding, sessions],
+        codes={"b1": "A1", "b2": "P1", "l1": "#1"},
+        pathway=None,
+        figures={},
+        fingerprint="0",
+    )
 
 
 @dataclass(frozen=True)
@@ -1008,6 +1032,55 @@ ENTRIES: tuple[Entry, ...] = (
     ])),
     Entry("toc_import", "", lambda: _toc().import_theory(pages=[_PAGE])),
     Entry("toc_verdict", "", lambda: _toc().theory_verdict(theory=_THEORY, sense_check=None)),
+    Entry("labs_vfm_draft", "", lambda: vfm_draft.ask_model(_vfm_theory())),
+    Entry("labs_vfm_draft", "sketch", lambda: vfm_draft.sketch_theory(
+        uuid.UUID(int=1), "Is tutoring worth it?", ""
+    ), answers=({"text": json.dumps({
+        "title": "Tutoring",
+        "boxes": [
+            {"key": "B1", "layer": "input", "text": "Tutors"},
+            {"key": "B2", "layer": "output", "text": "Pupils tutored"},
+        ],
+        "links": [{"key": "L1", "source": "B1", "target": "B2", "text": "schools hire"}],
+    })},)),
+    Entry("labs_claims", "", lambda: labs_review._claims(
+        "Free school meals raised attainment by two months.", uuid.UUID(int=1)
+    ), answers=({"claims": []},)),
+    Entry("labs_claim_check", "", lambda: labs_review._check(
+        "Free school meals raised attainment.",
+        [{
+            "passage_id": "p1",
+            "text": "Attainment rose by two months.",
+            "source": {"title": "Pilot"},
+        }],
+        uuid.UUID(int=1),
+    ), answers=(
+        {"negated": False, "judged_claim": "The claim.", "judgements": [], "summary": "s"},
+    )),
+    Entry("labs_expert_summary", "", lambda: labs_experts._summaries(
+        [{
+            "name": "A. Researcher",
+            "institution": "University of Somewhere",
+            "profile": {"key_works": [{"title": "Early language intervention: a trial"}]},
+            "works": [],
+            "summary": None,
+        }],
+        uuid.UUID(int=1),
+    ), answers=({"summaries": []},)),
+    Entry("labs_agent", "", lambda: labs_agent.ask_model(
+        labs_agent.make_client(),
+        [{"role": "system", "content": AGENT_SYSTEM_PROMPT},
+         {"role": "user", "content": "Which cost-benefit models does this task have?"}],
+        labs_agent.tool_schemas(),
+        force_emit=False,
+    ), answers=({"text": "None yet."},)),
+    Entry("labs_agent", "home", lambda: labs_agent.ask_model(
+        labs_agent.make_client(),
+        [{"role": "system", "content": HOME_AGENT_SYSTEM_PROMPT},
+         {"role": "user", "content": "Is tutoring worth the money?"}],
+        labs_agent.tool_schemas(home=True),
+        force_emit=False,
+    ), answers=({"text": "Start a theory of change first."},)),
 )
 
 

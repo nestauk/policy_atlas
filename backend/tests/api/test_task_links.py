@@ -19,7 +19,7 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
@@ -58,10 +58,10 @@ def _create(
     client: TestClient,
     headers: dict[str, str],
     **body: object,
-) -> httpx.Response:
+) -> httpx2.Response:
     payload: dict[str, object] = {"name": "A task", "question": "What works?"}
     payload.update(body)
-    response: httpx.Response = client.post(
+    response: httpx2.Response = client.post(
         "/api/v1/tasks", headers=headers, json=payload
     )
     return response

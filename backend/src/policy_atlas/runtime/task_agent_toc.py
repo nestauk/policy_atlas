@@ -92,6 +92,8 @@ class TocInputs:
     imported: dict[str, Any] | None = None
     #: Before a draft: the theory the user drew on the canvas, as text.
     sketch: str | None = None
+    #: What the tasks this one starts from found (a chosen option, a report); "" when none.
+    linked_context: str = ""
 
 
 def read_theory_state(conn: Connection, task_id: uuid.UUID) -> tuple[str, bool]:
@@ -164,7 +166,23 @@ def load_toc_inputs(conn: Connection, task_id: uuid.UUID) -> TocInputs:
         theory_outline=outline,
         imported=imported,
         sketch=sketch,
+        linked_context="" if drafted else _linked_context(conn, task_id),
     )
+
+
+def _linked_context(conn: Connection, task_id: uuid.UUID) -> str:
+    """What the tasks this one starts from found, for the planning turns before a draft.
+
+    A Link is a pointer, not a grant: only sources the task's owner can read now
+    are read. The option the task was started for is marked in the text.
+    """
+    from policy_atlas.labs.context import chosen_options, context_notes
+    from policy_atlas.runtime.inherit import _sources_owner_reads
+
+    sources = sorted(_sources_owner_reads(conn, task_id=task_id), key=str)
+    if not sources:
+        return ""
+    return context_notes(conn, sources, chosen=chosen_options(conn, task_id), chars_each=6_000)
 
 
 def theory_outline(conn: Connection, task_id: uuid.UUID) -> str:
@@ -383,7 +401,11 @@ def _build_messages(
     turns: list[dict[str, str]], previous: dict[str, object] | None, inputs: TocInputs
 ) -> list[Any]:
     return build_toc_messages(
-        turns, previous, theory_state=inputs.theory_state, theory_outline=inputs.theory_outline
+        turns,
+        previous,
+        theory_state=inputs.theory_state,
+        theory_outline=inputs.theory_outline,
+        linked_context=inputs.linked_context,
     )
 
 

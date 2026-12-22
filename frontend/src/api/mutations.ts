@@ -63,6 +63,8 @@ export function useCreateTask() {
       projectId?: string | null;
       capability?: components["schemas"]["TaskCreate"]["capability"];
       fromTaskIds?: string[];
+      /** The option, of an options-scoping task in `fromTaskIds`, this task is about. */
+      fromOptionId?: string | null;
     }) => {
       const question = input.question.trim();
       const { data: task, error, response } = await client.POST("/api/v1/tasks", {
@@ -72,6 +74,7 @@ export function useCreateTask() {
           capability: input.capability ?? "evidence_search",
           project_ids: input.projectId != null ? [input.projectId] : [],
           from_task_ids: input.fromTaskIds ?? [],
+          ...(input.fromOptionId ? { from_option_id: input.fromOptionId } : {}),
         },
       });
       if (task === undefined) raise(error, response.status);

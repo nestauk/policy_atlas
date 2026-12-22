@@ -1,0 +1,20 @@
+{
+  "about": "Set E1 (hard). Harder name cases. Each authorship is (name, institution) or (name, institution, OpenAlex author id). 'groups' is how many people they are.",
+  "cases": [
+    {"id": "surname_first", "authors": [["Snowling, Margaret J.", "University of Oxford"], ["Margaret J. Snowling", "University of Oxford"]], "groups": 1},
+    {"id": "particle", "authors": [["Frank van Lenthe", "Erasmus University Rotterdam"], ["F. J. van Lenthe", "Erasmus University Rotterdam"]], "groups": 1},
+    {"id": "particle_two_people", "authors": [["Marc de Vries", "Utrecht University"], ["Hans de Vries", "Utrecht University"]], "groups": 2},
+    {"id": "hyphen_first_name", "authors": [["Jean-Pierre Dupont", "Sciences Po"], ["Jean Pierre Dupont", "Sciences Po"], ["J.-P. Dupont", "Sciences Po"]], "groups": 1},
+    {"id": "apostrophe", "authors": [["Mary O'Connor", "University College Dublin"], ["Mary O’Connor", "University College Dublin"], ["Mary OConnor", "University College Dublin"]], "groups": 1},
+    {"id": "suffix", "authors": [["Robert Smith Jr.", "Duke University"], ["Robert Smith", "Duke University"]], "groups": 1},
+    {"id": "one_id_two_places", "authors": [["Tim Aubry", "University of Ottawa", "A1"], ["Tim Aubry", "Carleton University", "A1"]], "groups": 1},
+    {"id": "one_name_two_ids", "authors": [["Wei Wang", "Tsinghua University", "A1"], ["Wei Wang", "Tsinghua University", "A2"]], "groups": 2},
+    {"id": "initial_two_places", "authors": [["J. Law", "Newcastle University"], ["James Law", "Newcastle University"], ["J. Law", "University of Leeds"]], "groups": 2},
+    {"id": "the_university", "authors": [["Silke  Fricke ", "University of Sheffield"], ["Silke Fricke", "The University of Sheffield"]], "groups": 1},
+    {"id": "no_institution_two_fits", "authors": [["A. Brennan", "University of Sheffield"], ["Alan Brennan", "University of Sheffield"], ["Alan Brennan", null], ["Anne Brennan", null]], "groups": 2},
+    {"id": "study_team", "authors": [["ALSPAC Study Team", null], ["ALSPAC Study Team", null]], "groups": 1},
+    {"id": "one_word_name", "authors": [["Sukarno", "Universitas Indonesia"], ["Sukarno", "Universitas Indonesia"]], "groups": 1},
+    {"id": "initials_no_dots", "authors": [["JE Dockrell", "University College London"], ["Julie E. Dockrell", "University College London"]], "groups": 1},
+    {"id": "two_initials_two_people", "authors": [["J. Smith", "University of Leeds"], ["J. Smith", "University of Leeds"], ["Jane Smith", "University of Leeds"]], "groups": 1}
+  ]
+}

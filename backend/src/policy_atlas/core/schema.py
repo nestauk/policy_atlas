@@ -435,8 +435,12 @@ project = Table(
     Column("visibility", Text, nullable=False, server_default="private"),
     # When the owner archived it; NULL while in use.
     Column("archived_at", DateTime(timezone=True), nullable=True),
+    # The Policy Agent chat (a labs_object id) that made the project to keep its
+    # tasks together; NULL for a project a person made.
+    Column("chat_id", Text, nullable=True),
     CheckConstraint("visibility IN ('org', 'private')", name="ck_project_visibility"),
     Index("ix_project_org_visibility", "org_id", "visibility"),
+    Index("ix_project_chat_id", "chat_id"),
 )
 
 project_membership = Table(
@@ -479,7 +483,8 @@ task = Table(
     Column("capability", Text, nullable=False, server_default="evidence_search"),
     CheckConstraint("status IN ('active', 'archived')", name="ck_task_status"),
     CheckConstraint(
-        "capability IN ('evidence_search', 'options_scoping', 'theory_of_change')",
+        "capability IN ('evidence_search', 'options_scoping', 'theory_of_change', "
+        "'critical_review', 'stakeholder_mapping', 'value_for_money')",
         name="ck_task_capability",
     ),
     CheckConstraint(
@@ -1918,7 +1923,8 @@ capability_run = Table(
     # Composite-FK target for runs.capability_run_id.
     UniqueConstraint("capability_run_id", "task_id", name="uq_capr_id_task"),
     CheckConstraint(
-        "capability IN ('evidence_search', 'options_scoping', 'theory_of_change')",
+        "capability IN ('evidence_search', 'options_scoping', 'theory_of_change', "
+        "'critical_review', 'stakeholder_mapping', 'value_for_money')",
         name="ck_capr_capability",
     ),
     CheckConstraint(
@@ -2079,6 +2085,15 @@ task_link = Table(
         ["option_id", "target_task_id"],
         ["option.option_id", "option.task_id"],
         name="fk_task_link_option_target",
+        match="SIMPLE",
+    ),
+    # The option of the SOURCE task that the target was started for (a theory of
+    # change for one scoped option). MATCH SIMPLE: NULL skips the guard.
+    Column("source_option_id", UUID(as_uuid=True), nullable=True),
+    ForeignKeyConstraint(
+        ["source_option_id", "source_task_id"],
+        ["option.option_id", "option.task_id"],
+        name="fk_task_link_option_source",
         match="SIMPLE",
     ),
     # The pinned walk must belong to the source task — the same cross-task FK
@@ -2985,6 +3000,35 @@ task_upload = Table(
     CheckConstraint("size_bytes > 0 AND size_bytes <= 10485760", name="ck_task_upload_size"),
     Index("ix_task_upload_task", "task_id"),
 )
+
+#: One object made in Labs, the in-app space for trying new features before they
+#: get their own tables: a value model, a chat and its messages, a background run,
+#: a proposal an agent made, a comment. ``kind`` says which; ``payload`` holds the
+#: rest. The task gives tenancy and access. ``created_by_agent`` is null when a
+#: person acted, else the agent that acted for ``created_by_user_id``.
+#: ``depends_on`` lists ``{"kind", "id", "revision"}`` the object was built from;
+#: ``stale`` turns on when one of them changes. ``revision`` counts edits, so an
+#: edit made against an old copy is refused (compare-and-apply).
+labs_object = Table(
+    "labs_object",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("task_id", UUID(as_uuid=True), ForeignKey("task.task_id"), nullable=True),
+    Column("kind", Text, nullable=False),
+    Column("parent_id", Text, ForeignKey("labs_object.id", ondelete="CASCADE"), nullable=True),
+    Column("status", Text, nullable=True),
+    Column("title", Text, nullable=True),
+    Column("payload", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Column("created_by_user_id", Text, nullable=False),
+    Column("created_by_agent", Text, nullable=True),
+    Column("depends_on", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
+    Column("stale", Boolean, nullable=False, server_default=text("false")),
+    Column("revision", Integer, nullable=False, server_default=text("1")),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Index("ix_labs_object_task_kind", "task_id", "kind"),
+)
+
 
 # --- In-app feedback -------------------------------------------------------
 #

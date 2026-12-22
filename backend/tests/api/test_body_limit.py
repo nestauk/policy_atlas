@@ -8,7 +8,7 @@ import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.engine import Engine
@@ -24,7 +24,7 @@ ORIGIN = "http://app.example.test"
 TOO_BIG = b"x" * (DEFAULT_LIMIT + 1)
 
 
-def _assert_too_large(response: httpx.Response) -> None:
+def _assert_too_large(response: httpx2.Response) -> None:
     assert response.status_code == 413
     assert response.json()["error"]["code"] == "payload_too_large"
 

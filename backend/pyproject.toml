@@ -79,6 +79,10 @@ dependencies = [
     # AWS's span-metrics processor (core/otel.py): request, error and duration
     # figures from our own spans, for CloudWatch Omni's service views.
     "cloudwatch-plugin-otel>=0.1.1,<0.2",
+    # Task 075 Labs (owner-approved dependency): the Model Context Protocol SDK for
+    # the local-only /mcp endpoint (POLICY_ATLAS_LABS_MCP=1). Exact pin: the
+    # prototype was proven on 2.4.0 and the 2.x API is still moving.
+    "mcp==2.4.0",
 ]
 
 [build-system]

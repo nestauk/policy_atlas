@@ -1,0 +1,26 @@
+{
+  "status": "Check before use: copied from the gov.uk page on 2026-12-19 for a prototype.",
+  "price_year": 2026,
+  "appraisal_years": 10,
+  "discount": {
+    "schedule": [
+      {"from_year": 0, "to_year": 30, "rate": 0.03},
+      {"from_year": 31, "to_year": 75, "rate": 0.025}
+    ],
+    "source": {
+      "title": "Green Book discount rate review 2026: HM Treasury response",
+      "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response",
+      "quote": "The discount rate for years 1 to 30 is reduced from 3.50% to 3.00%. The discount rate for years 31 to 75 is reduced from 3.00% to 2.50%."
+    },
+    "status": "check before use"
+  },
+  "health_uprating": {
+    "rate": 0.02,
+    "source": {
+      "title": "Green Book discount rate review 2026: HM Treasury response",
+      "url": "https://www.gov.uk/government/publications/green-book-discount-rate-review-2026/green-book-discount-rate-review-hm-treasury-response",
+      "quote": "Instead, the value of future real health effects should be uprated by 2% per annum over time."
+    },
+    "status": "check before use"
+  }
+}

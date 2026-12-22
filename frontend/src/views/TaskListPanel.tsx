@@ -13,7 +13,7 @@ import {
   taskListGridClassWithOwner,
   taskListItemClass,
 } from "./listPageChrome";
-import { TaskListRow } from "./TaskListRow";
+import { ChatListRow, TaskListRow } from "./TaskListRow";
 import { hasLonglist, statusRun } from "./scopingActivity";
 import { LIST_FRAME_CLASS, ListError, ListSkeleton } from "../ui/brand/list/ListStates";
 import { ListFootRow, ShowMore } from "../ui/brand/list/ListFoot";
@@ -40,6 +40,8 @@ type TaskListItem = {
   owner_display?: string | null;
   /** `TaskOut.status`: an archived task's row reads "Archived". */
   status?: "active" | "archived";
+  /** `TaskOut.labs_status`: a Labs task's work, which has no run. */
+  labs_status?: components["schemas"]["TaskOut"]["labs_status"];
 };
 
 /** Where a row lands: the Result once there is one to read (a finished run,
@@ -150,6 +152,38 @@ export function pagedTasks(result: PagedTasks): { rows: TaskRow[]; more: MoreTas
   };
 }
 
+/** Labs: a Policy Agent chat, by the project its tasks are created in. */
+export type ChatByProject = ReadonlyMap<string, { id: string; title: string }>;
+
+type ListEntry =
+  | { key: string; row: TaskListItem }
+  | { key: string; chat: { id: string; title: string }; count: number; updatedAt: string };
+
+/**
+ * The list's entries: each task, except that a chat's tasks become one entry
+ * for the chat, where its newest task stood (the rows come newest first).
+ */
+function listEntries(rows: readonly TaskListItem[], chats?: ChatByProject): ListEntry[] {
+  const entries: ListEntry[] = [];
+  const counted = new Map<string, { count: number }>();
+  for (const row of rows) {
+    const chat = chats === undefined ? undefined : row.project_ids?.map((id) => chats.get(id)).find(Boolean);
+    if (chat === undefined) {
+      entries.push({ key: row.task_id, row });
+      continue;
+    }
+    const entry = counted.get(chat.id);
+    if (entry !== undefined) {
+      entry.count += 1;
+      continue;
+    }
+    const first = { key: `chat:${chat.id}`, chat, count: 1, updatedAt: row.updated_at };
+    counted.set(chat.id, first);
+    entries.push(first);
+  }
+  return entries;
+}
+
 type TaskListPanelProps = {
   rows: readonly TaskListItem[];
   projectNames?: ReadonlyMap<string, string>;
@@ -167,6 +201,8 @@ type TaskListPanelProps = {
   empty?: ReactNode;
   /** The list's foot: "Show more" while the server holds more rows. */
   more?: MoreTasks;
+  /** Labs: a chat's tasks are listed as one row that opens the chat. */
+  chats?: ChatByProject;
   /** The foot row's right end, shown in every state (the archived toggle). */
   footEnd?: ReactNode;
 };
@@ -230,6 +266,7 @@ function TaskRowWithMenu({
         sourceCount={row.source_count}
         updatedAt={row.updated_at}
         latestRun={statusRun(row)}
+        labsStatus={row.labs_status}
         activeRun={row.active_run}
         isOwner={isOwner}
         ownerName={row.owner_display ?? null}
@@ -280,7 +317,9 @@ export function TaskListPanel({
   empty,
   more,
   footEnd,
+  chats,
 }: TaskListPanelProps) {
+  const entries = listEntries(rows, chats);
   // After "Show more", focus moves to the first row that arrived, so a
   // keyboard reader carries on reading where the list grew rather than at a
   // button that may now be gone.
@@ -288,13 +327,13 @@ export function TaskListPanel({
   const focusFrom = useRef<number | null>(null);
   useEffect(() => {
     const from = focusFrom.current;
-    if (from === null || rows.length <= from) return;
+    if (from === null || entries.length <= from) return;
     focusFrom.current = null;
     listRef.current?.querySelectorAll<HTMLAnchorElement>(":scope > li a[href]")[from]?.focus();
-  }, [rows.length]);
+  }, [entries.length]);
 
   // An archived row folds away where it stood.
-  const { shown, depart } = useDepartingRows(rows, (row) => row.task_id);
+  const { shown, depart } = useDepartingRows(entries, (entry) => entry.key);
 
   const foot = (start?: ReactNode) => <ListFootRow start={start} end={footEnd} />;
 
@@ -334,17 +373,26 @@ export function TaskListPanel({
         role="list"
         className={`${LIST_FRAME_CLASS} ${showOwner ? taskListGridClassWithOwner : taskListGridClass}`}
       >
-        {shown.map(({ row, leaving }) => (
-          <li key={row.task_id} className={`${taskListItemClass} group border-b border-line last:border-b-0`}>
+        {shown.map(({ row: entry, leaving }) => (
+          <li key={entry.key} className={`${taskListItemClass} group border-b border-line last:border-b-0`}>
             <RowFold leaving={leaving} subgrid>
-              <TaskRowWithMenu
-                row={row}
-                projectNames={projectNames}
-                showProjectPrefix={showProjectPrefix}
-                showOwner={showOwner}
-                ownerlessLabel={ownerlessLabel}
-                onArchived={() => depart(row.task_id)}
-              />
+              {"row" in entry ? (
+                <TaskRowWithMenu
+                  row={entry.row}
+                  projectNames={projectNames}
+                  showProjectPrefix={showProjectPrefix}
+                  showOwner={showOwner}
+                  ownerlessLabel={ownerlessLabel}
+                  onArchived={() => depart(entry.key)}
+                />
+              ) : (
+                <ChatListRow
+                  to={`/chats/${entry.chat.id}`}
+                  title={entry.chat.title}
+                  taskCount={entry.count}
+                  updatedAt={entry.updatedAt}
+                />
+              )}
             </RowFold>
           </li>
         ))}
@@ -362,7 +410,7 @@ export function TaskListPanel({
           <ShowMore
             loading={more.loading}
             onShowMore={() => {
-              focusFrom.current = rows.length;
+              focusFrom.current = entries.length;
               more.onShowMore();
             }}
           />

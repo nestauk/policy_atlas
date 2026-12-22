@@ -1,0 +1,10 @@
+{
+  "about": "Set E2. With no context task, does a search for the question find the people a specialist would name? Each topic lists well-known researchers by surname and first name; the score is the share found among the first 30 people on the map.",
+  "topics": [
+    {"question": "What works to improve young children's oral language in nursery and reception classes?", "people": ["Charles Hulme", "Margaret Snowling", "Silke Fricke", "Julie Dockrell", "James Law"]},
+    {"question": "Does minimum unit pricing for alcohol reduce drinking and alcohol harm?", "people": ["John Holmes", "Petra Meier", "Colin Angus", "Alan Brennan", "Tim Stockwell"]},
+    {"question": "Do taxes on sugary drinks reduce consumption and obesity?", "people": ["Barry Popkin", "Arantxa Colchero", "Shu Wen Ng", "Peter Scarborough", "Jean Adams"]},
+    {"question": "Does Housing First reduce homelessness for people with mental illness?", "people": ["Sam Tsemberis", "Tim Aubry", "Deborah Padgett", "Vicky Stergiopoulos", "Paula Goering"]},
+    {"question": "Do e-cigarettes help smokers to quit smoking?", "people": ["Peter Hajek", "Jamie Hartmann-Boyce", "Ann McNeill", "Nicola Lindson", "Robert West"]}
+  ]
+}

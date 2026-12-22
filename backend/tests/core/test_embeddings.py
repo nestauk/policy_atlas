@@ -151,7 +151,8 @@ def test_table_count(conn: Connection) -> None:
     # In-app feedback adds `feedback_event`, `follow_up_shown`,
     # `missing_paper_resolution` and `user_profile`.
     # The self-signup switch adds `self_signup_setting`.
-    assert len(metadata.tables) == 80
+    # Labs adds `labs_object`.
+    assert len(metadata.tables) == 81
 
 
 def test_uq_chunk_embedding_unit_rejects_duplicate(conn: Connection) -> None:

@@ -8,6 +8,7 @@ import * as queries from "../api/queries";
 import { NewTaskView } from "./NewTaskView";
 
 vi.mock("../api/queries", () => ({
+  useApiClient: vi.fn(() => ({})),
   useMe: vi.fn(),
   useProjects: vi.fn(),
   useTasks: vi.fn(),
@@ -16,6 +17,11 @@ vi.mock("../api/queries", () => ({
 vi.mock("../api/mutations", () => ({
   useCreateTask: vi.fn(),
   useCreateProject: vi.fn(),
+}));
+
+vi.mock("./labs/agent/homeChats", () => ({
+  useHomeChats: () => ({ data: [{ id: "ch_1", title: "Costing a reading scheme" }] }),
+  useSendHomeChat: () => ({ mutate: vi.fn(), isPending: false, isError: false, error: null }),
 }));
 
 const mutate = vi.fn();
@@ -27,11 +33,12 @@ const ALL_ON = [
   { key: "theory_of_change", enabled: true },
 ];
 
-/** What `/me` answers: its `features`, or no answer yet when `undefined`. */
-function mockMe(features: { key: string; enabled: boolean }[] | null | undefined) {
+/** What `/me` answers: its `features`, or no answer yet when `undefined`;
+ *  `labs` when the server has Labs on. */
+function mockMe(features: { key: string; enabled: boolean }[] | null | undefined, labs = false) {
   vi.mocked(queries.useMe).mockReturnValue(
     {
-      data: features === undefined ? undefined : features === null ? {} : { features },
+      data: features === undefined ? undefined : features === null ? {} : { features, labs },
     } as unknown as ReturnType<typeof queries.useMe>,
   );
 }
@@ -739,5 +746,147 @@ describe("NewTaskView — New project… (round 13)", () => {
     expect(screen.queryByRole("textbox", { name: "New project name" })).not.toBeInTheDocument();
     expect(project()).toHaveTextContent("None");
     await waitFor(() => expect(project()).toHaveFocus());
+  });
+});
+
+describe("NewTaskView — Labs", () => {
+  it("offers the Policy Agent box and the three Labs kinds only when Labs is on", () => {
+    const off = renderNewTask();
+    expect(screen.queryByLabelText("Message the Policy Agent")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Critical review/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Mapping stakeholders")).toBeInTheDocument();
+    off.unmount();
+
+    mockMe(ALL_ON, true);
+    renderNewTask();
+    expect(screen.getByLabelText("Message the Policy Agent")).toHaveAttribute(
+      "placeholder",
+      "Tell the Policy Agent what you want to do, in your own words.",
+    );
+    expect(screen.getByText("Choose a capability")).toBeInTheDocument();
+    for (const name of ["Critical review", "Stakeholder mapping", "Value for money"]) {
+      expect(screen.getByRole("button", { name: new RegExp(name) })).toBeInTheDocument();
+    }
+    expect(screen.queryByText("Mapping stakeholders")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Costing a reading scheme" })).toHaveAttribute("href", "/chats/ch_1");
+  });
+
+  it("fills the form in from the URL: the question and a context task", () => {
+    mockMe(ALL_ON, true);
+    vi.mocked(queries.useTasks).mockReturnValue({
+      data: {
+        data: [
+          {
+            task_id: "toc-1",
+            name: "Reception oral language theory",
+            capability: "theory_of_change",
+            is_owner: true,
+            latest_run: { status: "succeeded" },
+          },
+        ],
+      },
+    } as unknown as ReturnType<typeof queries.useTasks>);
+    renderNewTask("/new?capability=value_for_money&question=Oral%20language%20programme&from=toc-1");
+    expect(screen.getByRole("heading", { name: "Which intervention should be costed?" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Your question")).toHaveValue("Oral language programme");
+    expect(screen.getByRole("button", { name: "Context: Reception oral language theory" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Draft model" }));
+    expect(mutate).toHaveBeenCalledWith(
+      expect.objectContaining({ capability: "value_for_money", fromTaskIds: ["toc-1"] }),
+      expect.anything(),
+    );
+  });
+
+  it("sends the URL's option with its context task, and drops it once no context task is left", async () => {
+    const user = userEvent.setup();
+    mockMe(ALL_ON, true);
+    vi.mocked(queries.useTasks).mockReturnValue({
+      data: {
+        data: [
+          { task_id: "os-1", name: "NEET options", capability: "options_scoping", is_owner: true, latest_run: { status: "succeeded" } },
+        ],
+      },
+    } as unknown as ReturnType<typeof queries.useTasks>);
+    const first = renderNewTask("/new?capability=value_for_money&question=Mentoring&from=os-1&option=opt-1");
+    fireEvent.click(screen.getByRole("button", { name: "Draft model" }));
+    expect(mutate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fromTaskIds: ["os-1"], fromOptionId: "opt-1" }),
+      expect.anything(),
+    );
+    first.unmount();
+
+    renderNewTask("/new?capability=value_for_money&question=Mentoring&from=os-1&option=opt-1");
+    await user.click(screen.getByRole("button", { name: "Context: NEET options" }));
+    await user.click(screen.getByRole("checkbox", { name: /NEET options/ }));
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Draft model" }));
+    expect(mutate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fromTaskIds: [], fromOptionId: undefined }),
+      expect.anything(),
+    );
+  });
+
+  it("offers a theory of change the reader's finished tasks as context, the URL's one picked, and sends the picks", async () => {
+    const user = userEvent.setup();
+    vi.mocked(queries.useTasks).mockReturnValue({
+      data: {
+        data: [
+          { task_id: "es-1", name: "Task es-1", capability: "evidence_search", is_owner: true, latest_run: { status: "succeeded" } },
+          { task_id: "os-1", name: "Task os-1", capability: "options_scoping", is_owner: true, latest_run: { status: "succeeded" } },
+        ],
+      },
+    } as unknown as ReturnType<typeof queries.useTasks>);
+    renderNewTask("/new?capability=theory_of_change&question=Mentoring%20for%20NEET%20young%20people&from=os-1");
+    expect(screen.getByText("Context (optional)")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Context: Task os-1" }));
+    await user.click(screen.getByRole("checkbox", { name: /Task es-1/ }));
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Start" }));
+    expect(mutate).toHaveBeenCalledWith(
+      expect.objectContaining({ capability: "theory_of_change", fromTaskIds: ["os-1", "es-1"] }),
+      expect.anything(),
+    );
+  });
+
+  it("starts a Labs kind from its question alone, offering the reader's finished tasks of any kind as context", async () => {
+    const user = userEvent.setup();
+    mockMe(ALL_ON, true);
+    const task = (task_id: string, capability: string, status: string, is_owner = true) => ({
+      task_id,
+      name: `Task ${task_id}`,
+      capability,
+      is_owner,
+      latest_run: { status },
+    });
+    vi.mocked(queries.useTasks).mockReturnValue({
+      data: {
+        data: [
+          task("es-1", "evidence_search", "succeeded"),
+          task("toc-1", "theory_of_change", "succeeded"),
+          task("es-2", "evidence_search", "running"),
+          task("es-3", "evidence_search", "succeeded", false),
+        ],
+      },
+    } as unknown as ReturnType<typeof queries.useTasks>);
+    renderNewTask("/new?capability=stakeholder_mapping");
+
+    const start = screen.getByRole("button", { name: "Find experts" });
+    expect(start).toBeDisabled();
+    await user.type(screen.getByLabelText("Your question"), "Early language");
+    expect(start).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "Context: None" }));
+    expect(screen.getByRole("checkbox", { name: /Task es-1/ })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /Task toc-1/ })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Task es-2/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Task es-3/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: /Task toc-1/ }));
+    await user.keyboard("{Escape}");
+
+    await user.click(start);
+    expect(mutate).toHaveBeenCalledWith(
+      expect.objectContaining({ capability: "stakeholder_mapping", question: "Early language", fromTaskIds: ["toc-1"] }),
+      expect.anything(),
+    );
   });
 });

@@ -532,8 +532,10 @@ def delete_task_data(conn: Connection, task_id: uuid.UUID, *, lock_timeout: str 
 
     # Task 054 theory-of-change rows first: judgements name documents and walks.
     for toc_table in (
+        "labs_object",
         "task_upload",
         "toc_proposal",
+        "toc_figure",
         "toc_item_evidence",
         "toc_pathway_link",
         "toc_pathway",

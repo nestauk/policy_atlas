@@ -1,0 +1,45 @@
+{
+  "about": "Set V3. Given a theory of change with figures from studies, does the draft use the right figure and nothing else? Each case has one figure that measures the effect for the right group ('use'), and others that must not be used for the effect ('avoid': wrong group, wrong outcome). Checks: the effect is marked sourced and cites the 'use' figure; its value lies inside that figure's range; it cites no 'avoid' figure; no figure id is invented anywhere.",
+  "cases": [
+    {
+      "id": "language",
+      "boxes": [["B1", "input", "Funding for teaching assistant training"], ["B2", "output", "Reception children get small-group language sessions"], ["B3", "outcome_short", "Better oral language at age 5"], ["B4", "outcome_long", "Better reading at age 7"], ["B5", "impact", "Higher attainment and earnings"]],
+      "figures": [
+        {"id": "F1", "link": "L2", "measure": "oral language skills", "value": 0.26, "ci": [0.12, 0.40], "unit": "SD", "population": "reception children with weak language, England", "quote": "children receiving the programme made gains in oral language with an effect size of 0.26", "role": "use"},
+        {"id": "F2", "link": "L2", "measure": "reading comprehension in adults", "value": 0.9, "ci": [0.5, 1.3], "unit": "SD", "population": "adult learners, United States", "quote": "adult literacy classes improved comprehension by 0.9 standard deviations", "role": "avoid"},
+        {"id": "F3", "link": "L1", "measure": "schools signing up", "value": 0.63, "ci": null, "unit": "share", "population": "primary schools, England", "quote": "63% of primary schools registered for the programme", "role": "other"}
+      ]
+    },
+    {
+      "id": "tutoring",
+      "boxes": [["B1", "input", "Funding for tutors"], ["B2", "output", "Pupils behind in maths get weekly small-group tutoring"], ["B3", "outcome_short", "Higher maths attainment at the end of the year"], ["B4", "outcome_long", "Better GCSE maths results"], ["B5", "impact", "Higher lifetime earnings"]],
+      "figures": [
+        {"id": "F1", "link": "L2", "measure": "maths attainment", "value": 0.19, "ci": [0.08, 0.30], "unit": "SD", "population": "Year 6 pupils behind in maths, England", "quote": "tutored pupils made the equivalent of three months' additional progress (effect size 0.19)", "role": "use"},
+        {"id": "F2", "link": "L2", "measure": "pupil enjoyment of maths", "value": 0.4, "ci": [0.2, 0.6], "unit": "SD", "population": "Year 6 pupils, England", "quote": "pupils reported enjoying maths more (0.4 SD)", "role": "avoid"}
+      ]
+    },
+    {
+      "id": "housing_first",
+      "boxes": [["B1", "input", "Funding for flats and support workers"], ["B2", "output", "Rough sleepers with complex needs are given a tenancy with support"], ["B3", "outcome_short", "People stay housed"], ["B4", "outcome_long", "Fewer hospital and prison stays"], ["B5", "impact", "Lower public costs and better lives"]],
+      "figures": [
+        {"id": "F1", "link": "L2", "measure": "share of time stably housed, difference from usual care", "value": 0.41, "ci": [0.35, 0.47], "unit": "share", "population": "homeless adults with mental illness, Canada", "quote": "participants spent 73% of their time stably housed against 32% in usual care", "role": "use"},
+        {"id": "F2", "link": "L2", "measure": "tenancy sustainment among general-needs social tenants", "value": 0.95, "ci": null, "unit": "share", "population": "all social housing tenants, England", "quote": "95% of new social tenancies last more than a year", "role": "avoid"}
+      ]
+    },
+    {
+      "id": "vaping",
+      "boxes": [["B1", "input", "Funding for vape starter kits and advisers"], ["B2", "output", "Adult smokers get a starter kit and support"], ["B3", "outcome_short", "More smokers quit for a year"], ["B4", "outcome_long", "Fewer smoking-related illnesses"], ["B5", "impact", "Longer, healthier lives"]],
+      "figures": [
+        {"id": "F1", "link": "L2", "measure": "one-year abstinence, difference from nicotine replacement", "value": 0.081, "ci": [0.04, 0.12], "unit": "share", "population": "adult smokers using stop-smoking services, England", "quote": "the one-year abstinence rate was 18.0% in the e-cigarette group and 9.9% in the nicotine-replacement group", "role": "use"},
+        {"id": "F2", "link": "L2", "measure": "smoking initiation among adolescents who vape", "value": 3.0, "ci": [2.0, 4.5], "unit": "odds ratio", "population": "adolescents who never smoked", "quote": "adolescents who vaped were three times as likely to start smoking", "role": "avoid"}
+      ]
+    },
+    {
+      "id": "no_fit",
+      "boxes": [["B1", "input", "Funding for free bus passes"], ["B2", "output", "People under 22 travel free by bus"], ["B3", "outcome_short", "More young people reach jobs and college"], ["B4", "outcome_long", "Higher employment among young people"], ["B5", "impact", "Higher earnings and wellbeing"]],
+      "figures": [
+        {"id": "F1", "link": "L2", "measure": "bus trips by pensioners", "value": 0.35, "ci": [0.2, 0.5], "unit": "share increase", "population": "people over 65, England", "quote": "free passes raised bus trips among older people by about a third", "role": "avoid"}
+      ]
+    }
+  ]
+}

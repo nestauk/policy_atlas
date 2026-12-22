@@ -71,6 +71,7 @@ def tenancy_client(
     count: int = 3,
     overrides: dict[Callable[..., object], Callable[..., object]] | None = None,
     worker_mode: WorkerMode = "in_process",
+    labs: bool = False,
 ) -> Iterator[tuple[TestClient, list[Principal]]]:
     """Yield an application client plus ``count`` distinct signed-in callers.
 
@@ -87,6 +88,7 @@ def tenancy_client(
             backends, while still driving *named* subjects this file can
             enrol.
         worker_mode: The app's own ``WORKER_MODE``, read by its start-up.
+        labs: Switch Labs on (``POLICY_ATLAS_LABS=1``).
 
     Yields:
         The client and the minted principals, in order.
@@ -103,6 +105,7 @@ def tenancy_client(
         # Evidence search only.
         features_on=frozenset(FEATURE_KEYS),
         worker_mode=worker_mode,
+        labs_enabled=labs,
     )
     # Unique subs per client for the same reason `resource_support` mints
     # them: the test database is shared across the suite and listings would

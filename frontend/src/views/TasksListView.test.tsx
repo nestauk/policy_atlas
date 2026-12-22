@@ -47,6 +47,13 @@ vi.mock("../api/mutations", () => ({
   useCreateProject: vi.fn(() => ({ mutate: taskMutations.createProject, isPending: false })),
 }));
 
+// Labs: the reader's Policy Agent chats, off unless a test sets them.
+const { homeChats } = vi.hoisted(() => ({ homeChats: vi.fn() }));
+vi.mock("./labs/agent/homeChats", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./labs/agent/homeChats")>()),
+  useHomeChats: vi.fn((...args: unknown[]) => homeChats(...args) ?? { data: undefined }),
+}));
+
 vi.mock("../api/queries", () => ({
   useMe: vi.fn(),
   useProjects: vi.fn(),
@@ -889,5 +896,45 @@ describe("TasksListView — the row's menu: the dots and Add to project (round 1
     expect(screen.getByRole("combobox", { name: "Add to a project" })).toHaveTextContent("Coastal towns");
     await user.click(screen.getByRole("button", { name: "Add" }));
     expect(taskMutations.update).toHaveBeenCalledWith({ project_ids: ["p-1", "p-new"] }, expect.anything());
+  });
+});
+
+describe("TasksListView — a Policy Agent chat's tasks", () => {
+  const chatTasks = [
+    { ...ROW, task_id: "t-a", name: "Draft the theory of change", project_ids: ["p-chat"], updated_at: "2026-07-23T09:00:00Z" },
+    { ...ROW, task_id: "t-b", name: "Healthier childhoods", project_ids: [], updated_at: "2026-07-22T09:00:00Z" },
+    { ...ROW, task_id: "t-c", name: "Search the evidence", project_ids: ["p-chat"], updated_at: "2026-07-21T09:00:00Z" },
+  ];
+
+  function withLabs(labs: boolean) {
+    vi.mocked(queries.useMe).mockReturnValue(
+      { data: { user_id: "u1", organisation: null, is_admin: false, labs } } as unknown as ReturnType<typeof queries.useMe>,
+    );
+    homeChats.mockReturnValue({
+      data: [{ id: "chat-1", title: "School readiness", payload: { project_id: "p-chat" } }],
+    });
+    tasks.mockReturnValue({ data: { data: chatTasks }, isPending: false, isError: false, refetch: vi.fn() } as unknown as Flat);
+  }
+
+  it("with Labs on, lists the chat's two tasks as one row that opens the chat", () => {
+    withLabs(true);
+    renderView();
+    const links = screen.getAllByRole("link", { name: /^(School readiness|Healthier childhoods)/ });
+    expect(links.map((link) => link.getAttribute("aria-label")?.split(" · ")[0])).toEqual([
+      "School readiness",
+      "Healthier childhoods",
+    ]);
+    const chat = screen.getByRole("link", { name: /^School readiness · Policy Agent chat · 2 tasks/ });
+    expect(chat).toHaveAttribute("href", "/chats/chat-1");
+    expect(screen.queryByRole("link", { name: /^Draft the theory of change/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Search the evidence/ })).not.toBeInTheDocument();
+  });
+
+  it("with Labs off, lists every task as its own row", () => {
+    withLabs(false);
+    renderView();
+    expect(screen.getByRole("link", { name: /^Draft the theory of change/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /^Search the evidence/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Policy Agent chat/ })).not.toBeInTheDocument();
   });
 });
