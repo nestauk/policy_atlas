@@ -4,7 +4,7 @@ import { useParams } from "react-router";
 import { formatDate } from "../../../lib/dates";
 import { Button } from "../../../ui/brand/Button";
 import { FIELD_CLASS, FIELD_LABEL_CLASS } from "../../toc/Editing";
-import { useLabsOp, type LabsObject } from "../labsApi";
+import { useLabsObjects, useLabsOp, type LabsObject } from "../labsApi";
 import { ActorBadge } from "./ActorBadge";
 import { useLabsRead } from "./labsRead";
 
@@ -84,10 +84,20 @@ function ReplyBox({ taskId, thread }: { taskId: string; thread: Thread }) {
 /**
  * Comment threads on one Labs object: start a thread (anchored to a selected quote
  * when one is given), reply, resolve and reopen. Anyone who can read the task can comment.
+ * With `wholeTask`, the list holds every thread of the task (those an agent
+ * started on another object too); a new comment still goes on `targetId`.
  */
-export function CommentsSidebar({ targetId, quote }: { targetId: string; quote?: SelectedQuote }) {
+export function CommentsSidebar({
+  targetId,
+  quote,
+  wholeTask = false,
+}: {
+  targetId: string;
+  quote?: SelectedQuote;
+  wholeTask?: boolean;
+}) {
   const taskId = useParams().taskId ?? "";
-  const threads = useLabsRead<{ threads: Thread[] }>(taskId, "comment.list", { target_id: targetId });
+  const threads = useLabsRead<{ threads: Thread[] }>(taskId, "comment.list", wholeTask ? {} : { target_id: targetId });
   const add = useLabsOp(taskId, "add_comment");
   const [draft, setDraft] = useState("");
   const submit = (event: FormEvent) => {
@@ -146,4 +156,20 @@ export function CommentsSidebar({ targetId, quote }: { targetId: string; quote?:
       </ul>
     </aside>
   );
+}
+
+/** The kinds that are a Labs task's result, which a comment on the task goes on. */
+const RESULT_KINDS = new Set(["review", "expert_map", "value_model"]);
+
+/**
+ * The task's comment threads, on its History tab: every thread of the task,
+ * with a box to add one on the task's newest result. Nothing until the task
+ * has a result to comment on.
+ */
+export function LabsComments() {
+  const taskId = useParams().taskId ?? "";
+  const objects = useLabsObjects(taskId);
+  const target = (objects.data ?? []).find((row) => RESULT_KINDS.has(row.kind));
+  if (target === undefined) return null;
+  return <CommentsSidebar targetId={target.id} wholeTask />;
 }

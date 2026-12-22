@@ -20,6 +20,7 @@ import {
   type HistoryEntry,
   type HistoryRun,
 } from "./historyPresentation";
+import { LabsComments } from "./labs/collab/CommentsSidebar";
 import { isToc } from "./scopingActivity";
 import { LIFECYCLE_PAGE_CLASS } from "./listPageChrome";
 import { ListEmpty, ListError } from "../ui/brand/list/ListStates";
@@ -65,7 +66,7 @@ const DISCLOSURE_CLASS =
  * in here, so they appear above the run events rather than nowhere. Rows are
  * grouped by day, each run folds to its outcome line, and every sentence
  * names who acted. A theory of change's edits are merged in too,
- * with Undo for an editor.
+ * with Undo for an editor. A Labs task has its comment threads over the record.
  */
 export function HistoryView() {
   const { taskId = "" } = useParams();
@@ -117,6 +118,13 @@ export function HistoryView() {
       <h1 id={headingId} className="sr-only">
         {LIFECYCLE_LABELS.history}
       </h1>
+
+      {/* A Labs task's comment threads sit over its record. */}
+      {labs && (
+        <div className="mb-8 empty:hidden">
+          <LabsComments />
+        </div>
+      )}
 
       {isPending && <HistorySkeleton />}
 

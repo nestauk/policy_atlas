@@ -75,7 +75,11 @@ export function useLabsOp(taskId: string, name: string) {
       if (data === undefined) raise(error);
       return data;
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: labsKeys.root(taskId) }),
+    onSettled: () => {
+      // The History tab lists what Labs operations did (a comment, an accepted proposal).
+      void queryClient.invalidateQueries({ queryKey: ["tasks", taskId, "decisions"] });
+      return queryClient.invalidateQueries({ queryKey: labsKeys.root(taskId) });
+    },
   });
 }
 
